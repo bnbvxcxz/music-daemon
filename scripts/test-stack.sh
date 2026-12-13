@@ -4,22 +4,56 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO_BIN="${GO_BIN:-$(command -v go)}"
 WORK_TMP="${TMPDIR:-/tmp}/md-test"
+RUN_UNIT=true
+RUN_LINT=true
 RUN_PG=false
 RUN_E2E=false
+PKGS=()
 PG_CONTAINER=""
 DAEMON_PID=""
 
-for arg in "$@"; do
-  case "${arg}" in
-    --pg) RUN_PG=true ;;
-    --e2e) RUN_E2E=true ;;
-    --all) RUN_PG=true; RUN_E2E=true ;;
+usage() {
+  cat <<EOF
+Usage: $0 [options]
+  --pg             Run PostgreSQL integration tests
+  --e2e            Run Playwright E2E smoke tests
+  --all            Run full suite (unit, lint, compose, pg, e2e)
+  --no-lint        Skip golangci-lint
+  --no-unit        Skip go build, go vet, and unit go test
+  --pg-only        Run only PostgreSQL integration tests (implies --pg --no-lint --no-unit)
+  --e2e-only       Run only Playwright E2E tests (implies --e2e --no-lint --no-unit)
+  --pkg <path...>  Target specific Go package(s) for unit/PG tests
+  -h, --help       Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --pg) RUN_PG=true; shift ;;
+    --e2e) RUN_E2E=true; shift ;;
+    --all) RUN_PG=true; RUN_E2E=true; shift ;;
+    --no-lint) RUN_LINT=false; shift ;;
+    --no-unit) RUN_UNIT=false; shift ;;
+    --pg-only) RUN_PG=true; RUN_LINT=false; RUN_UNIT=false; shift ;;
+    --e2e-only) RUN_E2E=true; RUN_LINT=false; RUN_UNIT=false; shift ;;
+    --pkg)
+      shift
+      if [[ $# -eq 0 || "$1" == -* ]]; then
+        echo "Error: --pkg requires at least one package path" >&2
+        exit 1
+      fi
+      while [[ $# -gt 0 && "$1" != -* ]]; do
+        PKGS+=("$1")
+        shift
+      done
+      ;;
     -h|--help)
-      echo "Usage: $0 [--pg] [--e2e] [--all]"
+      usage
       exit 0
       ;;
     *)
-      echo "Unknown flag: ${arg}" >&2
+      echo "Unknown flag: $1" >&2
+      usage >&2
       exit 1
       ;;
   esac
@@ -40,21 +74,31 @@ trap cleanup EXIT
 mkdir -p "${WORK_TMP}/music" "${WORK_TMP}/staging"
 
 cd "${ROOT_DIR}"
-echo "==> Running go build"
-"${GO_BIN}" build -buildvcs=false ./...
 
-echo "==> Running go vet"
-"${GO_BIN}" vet ./...
-
-echo "==> Running go test -race -count=1"
-"${GO_BIN}" test -race -count=1 ./...
-
-if command -v golangci-lint >/dev/null 2>&1; then
-  echo "==> Running golangci-lint"
-  golangci-lint run
+UNIT_PKGS=("./...")
+PG_PKGS=("./internal/store/...")
+if [[ ${#PKGS[@]} -gt 0 ]]; then
+  UNIT_PKGS=("${PKGS[@]}")
+  PG_PKGS=("${PKGS[@]}")
 fi
 
-if command -v docker >/dev/null 2>&1; then
+if [[ "${RUN_UNIT}" == "true" ]]; then
+  echo "==> Running go build"
+  "${GO_BIN}" build -buildvcs=false ./...
+
+  echo "==> Running go vet"
+  "${GO_BIN}" vet ./...
+
+  echo "==> Running go test -race -count=1"
+  "${GO_BIN}" test -race -count=1 "${UNIT_PKGS[@]}"
+fi
+
+if [[ "${RUN_LINT}" == "true" ]] && command -v golangci-lint >/dev/null 2>&1; then
+  echo "==> Running golangci-lint"
+  golangci-lint run --max-issues-per-linter=0 --max-same-issues=0 ./...
+fi
+
+if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && command -v docker >/dev/null 2>&1; then
   for compose_file in "${ROOT_DIR}/compose.yml" "${ROOT_DIR}/dev/compose.yml"; do
     if [[ -f "${compose_file}" ]]; then
       echo "==> Validating ${compose_file#${ROOT_DIR}/} syntax"
@@ -95,7 +139,7 @@ start_ephemeral_pg() {
 if [[ "${RUN_PG}" == "true" ]]; then
   start_ephemeral_pg
   echo "==> Running PostgreSQL integration tests"
-  PG_TEST_DSN="${PG_TEST_DSN}" "${GO_BIN}" test -race -count=1 ./internal/store/...
+  PG_TEST_DSN="${PG_TEST_DSN}" "${GO_BIN}" test -race -count=1 "${PG_PKGS[@]}"
 fi
 
 if [[ "${RUN_E2E}" == "true" ]]; then
