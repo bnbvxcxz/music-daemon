@@ -186,7 +186,6 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		"settings":       "templates/settings.html",
 		"stats":          "templates/stats.html",
 		"audit":          "templates/audit.html",
-		"quarantine":     "templates/quarantine.html",
 		"logs":           "templates/logs.html",
 		"health":         "templates/health.html",
 		"import":         "templates/import.html",

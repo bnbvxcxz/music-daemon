@@ -1,11 +1,19 @@
 {{define "content"}}
+{{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+{{if .Error}}<div class="flash-toast flash-toast-err" role="status"><span>{{.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 <div class="page-header page-header-card">
   <div class="page-header-text">
-    <h2>Manual Review</h2>
-    <p class="page-subtitle">Failed acquisitions and quarantined files.</p>
+    <h2>Manual Review &amp; Quarantine</h2>
+    <p class="page-subtitle">Failed acquisitions and untrusted/quarantined files awaiting review.</p>
   </div>
 </div>
 
+<div class="tabs">
+  <a href="/review?tab=failed" {{if ne .Tab "quarantine"}}class="active"{{end}}>Failed Grabs ({{len .Items}})</a>
+  <a href="/review?tab=quarantine" {{if eq .Tab "quarantine"}}class="active"{{end}}>Quarantined Files ({{len .Quarantine}})</a>
+</div>
+
+{{if ne .Tab "quarantine"}}
 <div class="table-wrap"><table>
   <thead>
     <tr>
@@ -52,15 +60,14 @@
     {{end}}
   </tbody>
 </table></div>
-
-<h3 style="margin-top:1.25rem;">Quarantined / Staged Files</h3>
+{{else}}
 <div class="table-wrap"><table>
   <thead>
     <tr>
       <th>File</th>
       <th>Audio Preview</th>
       <th>Size / Modified</th>
-      <th>Actions</th>
+      <th class="col-actions">Actions</th>
     </tr>
   </thead>
   <tbody>
@@ -69,16 +76,25 @@
       <td><strong>{{.Name}}</strong><div class="muted"><code>{{.Path}}</code></div></td>
       <td><audio controls preload="none" src="/stream/quarantine?path={{urlquery .Path}}" style="height:34px;max-width:260px;"></audio></td>
       <td class="muted">{{formatBytes .SizeBytes}}<br>{{.ModifiedAt}}</td>
-      <td>
+      <td class="col-actions">
         <div class="actions">
           <form method="post" action="/quarantine/retry" class="inline">
             <input type="hidden" name="path" value="{{.Path}}">
             <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Validate &amp; Recover</button>
           </form>
           <details class="menu">
-            <summary title="More actions">⋯</summary>
+            <summary title="More quarantine actions">⋯</summary>
             <div class="menu-pop">
               <button type="button" class="identify-quarantine-btn" data-path="{{.Path}}">Identify (AcoustID)</button>
+              <form method="post" action="/quarantine/force-import" onsubmit="return confirm('Bypass strict validation and force-import this file?');">
+                <input type="hidden" name="path" value="{{.Path}}">
+                <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Force Import</button>
+              </form>
+              <form method="post" action="/quarantine/force-import" style="display:flex;flex-direction:column;gap:0.25rem;">
+                <input type="hidden" name="path" value="{{.Path}}">
+                <input type="text" name="release_mbid" placeholder="Release MBID">
+                <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
+              </form>
               <form method="post" action="/quarantine/purge" onsubmit="return confirm('Permanently delete this quarantined file?');">
                 <input type="hidden" name="path" value="{{.Path}}">
                 <button type="submit" class="danger">Purge</button>
@@ -89,10 +105,11 @@
       </td>
     </tr>
     {{else}}
-    <tr><td colspan="4" class="muted">No quarantined files to review.</td></tr>
+    <tr><td colspan="4" class="muted">Quarantine is empty.</td></tr>
     {{end}}
   </tbody>
 </table></div>
+{{end}}
 
 <script>
 if (!window.__mdReviewIdentifyWired) {

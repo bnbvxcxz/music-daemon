@@ -176,6 +176,12 @@ window.OverlayManager = (function() {
     if (kind === "menu") positionMenuPop(el);
   }
 
+  function openModal(el) {
+    if (!el) return;
+    el.classList.add("open");
+    push("modal", el);
+  }
+
   function remove(el) {
     const idx = findIndex(el);
     if (idx !== -1) stack.splice(idx, 1);
@@ -253,7 +259,7 @@ window.OverlayManager = (function() {
     }
   }
 
-  return { init, push, remove, closeTop, closeTransient, closeElement, positionMenuPop };
+  return { init, push, remove, openModal, closeTop, closeTransient, closeElement, positionMenuPop };
 })();
 
 window.toggleSidebar = toggleSidebar;

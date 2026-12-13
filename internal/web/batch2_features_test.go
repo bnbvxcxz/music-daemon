@@ -111,13 +111,13 @@ func TestArtistProfileLocalAndMismatchedRGs(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// Local-only artist profile route renders cleanly with Local View / Remote MBZ View toggle.
+	// Local-only artist profile route renders cleanly with single Remote MBZ View toggle.
 	lw := httptest.NewRecorder()
 	h.ServeHTTP(lw, httptest.NewRequest(http.MethodGet, "/artists/local?name=Midori", nil))
 	if lw.Code != http.StatusOK {
 		t.Fatalf("GET /artists/local = %d", lw.Code)
 	}
-	if !strings.Contains(lw.Body.String(), "Local View") || !strings.Contains(lw.Body.String(), "Remote MBZ View") || !strings.Contains(lw.Body.String(), "Midori") {
+	if !strings.Contains(lw.Body.String(), "Remote MBZ View") || !strings.Contains(lw.Body.String(), "Midori") {
 		t.Fatalf("artist_detail local view missing expected toggle/title")
 	}
 

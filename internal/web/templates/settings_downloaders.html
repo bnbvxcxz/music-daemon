@@ -86,7 +86,6 @@
         </div>
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
           <span id="conn-test-acoustid" class="actions"></span>
-          <input type="text" name="acoustid_api_key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}" placeholder="AcoustID Application Key" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" style="width:190px;">
           <button type="button" hx-post="/settings/test-connection?service=acoustid" hx-target="#conn-test-acoustid" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Test</button>
           <button type="button" class="dl-open-cfg" data-section="acoustid">Configure</button>
         </div>

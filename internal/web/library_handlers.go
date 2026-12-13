@@ -12,7 +12,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
-func saveLibraryPrefsCookie(w http.ResponseWriter, qp url.Values, prefs libraryPrefs, tab, artistMode, sortBy, dir, genre string, groupRG bool) {
+func saveLibraryPrefsCookie(w http.ResponseWriter, qp url.Values, prefs libraryPrefs, tab, artistMode, sortBy, dir, genre, albumView string, groupRG bool) {
 	if tab != "" {
 		prefs.Tab = tab
 	}
@@ -29,6 +29,9 @@ func saveLibraryPrefsCookie(w http.ResponseWriter, qp url.Values, prefs libraryP
 	}
 	if artistMode != "" {
 		prefs.ArtistMode = artistMode
+	}
+	if albumView != "" {
+		prefs.AlbumView = albumView
 	}
 	rg := groupRG
 	prefs.GroupByRG = &rg
@@ -68,20 +71,24 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 		artistMode = prefs.ArtistMode
 	}
 	sortBy := qp.Get("sort")
-	if !qp.Has("sort") && prefs.Sort != "" {
+	if !qp.Has("sort") && (!qp.Has("tab") || qp.Get("tab") == prefs.Tab) && prefs.Sort != "" {
 		sortBy = prefs.Sort
 	}
 	dir := qp.Get("dir")
-	if !qp.Has("dir") && prefs.Dir != "" {
+	if !qp.Has("dir") && (!qp.Has("tab") || qp.Get("tab") == prefs.Tab) && prefs.Dir != "" {
 		dir = prefs.Dir
 	}
 	genre := qp.Get("genre")
 	if !qp.Has("genre") && !qp.Has("tab") && prefs.Genre != "" {
 		genre = prefs.Genre
 	}
+	albumView := qp.Get("view")
+	if !qp.Has("view") && prefs.AlbumView != "" {
+		albumView = prefs.AlbumView
+	}
 
-	if qp.Has("tab") || qp.Has("sort") || qp.Has("dir") || qp.Has("genre") || qp.Has("artist_mode") || qp.Has("group_rg") || qp.Get("group_rg_submitted") == "1" {
-		saveLibraryPrefsCookie(w, qp, prefs, tab, artistMode, sortBy, dir, genre, groupRG)
+	if qp.Has("tab") || qp.Has("sort") || qp.Has("dir") || qp.Has("genre") || qp.Has("artist_mode") || qp.Has("view") || qp.Has("group_rg") || qp.Get("group_rg_submitted") == "1" {
+		saveLibraryPrefsCookie(w, qp, prefs, tab, artistMode, sortBy, dir, genre, albumView, groupRG)
 	}
 
 	page, limit := parsePageParams(r, 48)
@@ -94,6 +101,7 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 		Genre:         genre,
 		Query:         qp.Get("q"),
 		GroupByRG:     groupRG,
+		View:          albumView,
 		Starred:       qp.Get("starred") == "1",
 		StarredCutoff: qp.Get("starred_cutoff") == "1",
 		Page:          page,
@@ -135,6 +143,10 @@ func resolveScanRedirectTarget(r *http.Request) string {
 func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
 	if err := s.backend.TriggerLibraryScan(r.Context()); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if r.URL.Query().Get("inline") == "1" {
+		s.handleFooterStatus(w, r)
 		return
 	}
 	target := resolveScanRedirectTarget(r)

@@ -11,12 +11,12 @@
   </div>
 </div>
 <div class="tabs">
-  <a href="/library?tab=overview&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}" {{if eq .Library.Query.Tab "overview"}}class="active"{{end}}>Overview</a>
-  <a href="/library?tab=artists&artist_mode={{.Library.Query.ArtistMode}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}" {{if eq .Library.Query.Tab "artists"}}class="active"{{end}}>Artists ({{.Library.ArtistCount}})</a>
-  <a href="/library?tab=albums&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}" {{if eq .Library.Query.Tab "albums"}}class="active"{{end}}>Albums ({{.Library.AlbumCount}})</a>
-  <a href="/library?tab=genres&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}" {{if eq .Library.Query.Tab "genres"}}class="active"{{end}}>Genres ({{.Library.GenreCount}})</a>
-  <a href="/library?tab=tracks&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}" {{if eq .Library.Query.Tab "tracks"}}class="active"{{end}}>Tracks ({{.Library.TrackCount}})</a>
-  <a href="/library?tab=folders&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}" {{if eq .Library.Query.Tab "folders"}}class="active"{{end}}>Folders</a>
+  <a href="/library?tab=overview{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}" {{if eq .Library.Query.Tab "overview"}}class="active"{{end}}>Overview</a>
+  <a href="/library?tab=artists&artist_mode={{.Library.Query.ArtistMode}}" {{if eq .Library.Query.Tab "artists"}}class="active"{{end}}>Artists ({{.Library.ArtistCount}})</a>
+  <a href="/library?tab=albums{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}{{if eq .Library.Query.View "list"}}&view=list{{end}}" {{if eq .Library.Query.Tab "albums"}}class="active"{{end}}>Albums ({{.Library.AlbumCount}})</a>
+  <a href="/library?tab=genres" {{if eq .Library.Query.Tab "genres"}}class="active"{{end}}>Genres ({{.Library.GenreCount}})</a>
+  <a href="/library?tab=tracks" {{if eq .Library.Query.Tab "tracks"}}class="active"{{end}}>Tracks ({{.Library.TrackCount}})</a>
+  <a href="/library?tab=folders" {{if eq .Library.Query.Tab "folders"}}class="active"{{end}}>Folders</a>
 </div>
 
 <div class="card">
@@ -61,6 +61,12 @@
     <label class="muted" style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;">
       <input type="checkbox" name="starred_cutoff" value="1" {{if .Library.Query.StarredCutoff}}checked{{end}} onchange="this.form.requestSubmit()"> Starred &amp; Below Cutoff
     </label>
+    {{end}}
+    {{if eq .Library.Query.Tab "albums"}}
+    <div class="btn-group view-toggle" role="group" aria-label="Album view">
+      <a href="/library?tab=albums&view=grid&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.Query}}&q={{urlquery .Library.Query.Query}}{{end}}{{if .Library.Query.Genre}}&genre={{urlquery .Library.Query.Genre}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}"><button type="button" {{if ne .Library.Query.View "list"}}class="active"{{end}}>Grid</button></a>
+      <a href="/library?tab=albums&view=list&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.Query}}&q={{urlquery .Library.Query.Query}}{{end}}{{if .Library.Query.Genre}}&genre={{urlquery .Library.Query.Genre}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}"><button type="button" {{if eq .Library.Query.View "list"}}class="active"{{end}}>List</button></a>
+    </div>
     {{end}}
     <button type="submit">Apply</button>
   </form>
@@ -112,6 +118,39 @@
 {{end}}
 
 {{else if eq .Library.Query.Tab "albums"}}
+{{if eq .Library.Query.View "list"}}
+<div class="table-wrap"><table>
+  <thead><tr>
+    <th class="col-check"></th>
+    <th>Album</th>
+    <th class="col-artist">Artist</th>
+    <th>Year</th>
+    <th>Tracks</th>
+    <th>Quality</th>
+    <th class="col-actions">Actions</th>
+  </tr></thead>
+  <tbody>
+    {{range .Library.Albums}}
+    <tr class="album-row" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
+      <td class="col-check"><input type="checkbox" class="album-select" value="{{.FirstTrackID}}" aria-label="Select album"></td>
+      <td>
+        <div class="actions" style="gap:0.5rem;align-items:center;">
+          <img class="thumb-sm" src="{{.CoverURL}}" alt="" loading="lazy" style="width:36px;height:36px;flex-shrink:0;">
+          <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
+        </div>
+      </td>
+      <td class="col-artist">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}</td>
+      <td class="muted">{{if gt .Year 0}}{{.Year}}{{else}}-{{end}}</td>
+      <td>{{.TrackCount}}{{if gt .DiscCount 1}} ({{.DiscCount}}d){{end}}</td>
+      <td>{{if .Quality}}<span class="badge">{{.Quality}}</span>{{end}}{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
+      <td class="col-actions"><button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="7" class="muted">No albums match the current filter.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{else}}
 <div class="grid">
   {{range .Library.Albums}}
   <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
@@ -131,6 +170,7 @@
   <div class="card"><span class="muted">No albums match the current filter.</span></div>
   {{end}}
 </div>
+{{end}}
 
 
 {{else if eq .Library.Query.Tab "artists"}}

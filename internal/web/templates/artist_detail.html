@@ -11,17 +11,20 @@
   <div class="actions page-header-actions">
     {{$artName := or .Detail.Artist.Name .Detail.Profile.Name}}
     {{$remoteMBID := or .Detail.RemoteArtistMBID .Detail.Artist.MBID}}
-    <div class="btn-group" role="group" aria-label="View mode">
-      <a href="/artists/local?name={{urlquery $artName}}"><button type="button" {{if .Detail.IsLocalOnly}}class="btn-primary"{{end}}>Local View</button></a>
-      {{if $remoteMBID}}
-        <a href="/artists/mbz/{{$remoteMBID}}?view={{or .View "grid"}}&filter={{or .Filter "all"}}"><button type="button" {{if not .Detail.IsLocalOnly}}class="btn-primary"{{end}}>Remote MBZ View</button></a>
+    {{if .Detail.IsLocalOnly}}
+      <button type="button" class="js-match-artist-btn" data-artist="{{$artName}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Match to MB</button>
+    {{end}}
+    <div class="btn-group view-toggle" role="group" aria-label="View mode">
+      {{if .Detail.IsLocalOnly}}
+        {{if $remoteMBID}}
+          <a href="/artists/mbz/{{$remoteMBID}}?view={{or .View "grid"}}&filter={{or .Filter "all"}}"><button type="button">Remote MBZ View</button></a>
+        {{else}}
+          <a href="/artists/local?name={{urlquery $artName}}&show_mb=1"><button type="button">Remote MBZ View</button></a>
+        {{end}}
       {{else}}
-        <a href="/artists/local?name={{urlquery $artName}}&show_mb=1"><button type="button" {{if and (not .Detail.IsLocalOnly) .Detail.ShowRemoteMB}}class="btn-primary"{{end}}>Remote MBZ View</button></a>
+        <a href="/artists/local?name={{urlquery $artName}}"><button type="button" class="btn-primary">Local View</button></a>
       {{end}}
     </div>
-    {{if .Detail.IsLocalOnly}}
-      <button type="button" data-artist="{{$artName}}" onclick="openMatchArtistModal(this.dataset.artist)">Match to MB</button>
-    {{end}}
     <button type="button" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}" onclick="openArtistMergeModal([this.dataset.artist], this.dataset.artist, this.dataset.mbid)">Merge Artists...</button>
     <a href="/library?tab=artists"><button type="button">← Artists</button></a>
   </div>
@@ -50,7 +53,7 @@
           <a href="https://musicbrainz.org/artist/{{.Detail.Artist.MBID}}" target="_blank" rel="noopener" class="badge">MusicBrainz ↗</a>
           <a href="https://listenbrainz.org/artist/{{.Detail.Artist.MBID}}" target="_blank" rel="noopener" class="badge">ListenBrainz ↗</a>
         {{else}}
-          <a href="/search?scope=remote&q={{urlquery .Detail.Artist.Name}}" class="badge">Search MusicBrainz ↗</a>
+          <button type="button" class="badge js-match-artist-btn" data-artist="{{$artName}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Search MusicBrainz</button>
         {{end}}
         <span class="muted">· Local Albums: {{len .Detail.LocalAlbums}} · Tracks: {{.Detail.TrackCount}}</span>
       </div>

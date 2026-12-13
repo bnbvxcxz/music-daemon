@@ -384,7 +384,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 		{"/queue", ""},
 		{"/duplicates", "Title Screen"},
 		{"/review", ""},
-		{"/quarantine", ""},
+		{"/review?tab=quarantine", ""},
 		{"/health", ""},
 		{"/stats", ""},
 		{"/audit", ""},
@@ -405,6 +405,13 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 		if tc.wantSub != "" && !strings.Contains(rec.Body.String(), tc.wantSub) {
 			t.Fatalf("GET %s body missing %q", tc.path, tc.wantSub)
 		}
+	}
+
+	// Legacy /quarantine redirects to /review?tab=quarantine.
+	qRec := httptest.NewRecorder()
+	h.ServeHTTP(qRec, httptest.NewRequest(http.MethodGet, "/quarantine", nil))
+	if qRec.Code != http.StatusSeeOther || qRec.Header().Get("Location") != "/review?tab=quarantine" {
+		t.Fatalf("GET /quarantine = (%d, %q), want (303, /review?tab=quarantine)", qRec.Code, qRec.Header().Get("Location"))
 	}
 
 	// Gzip compression check on HTML library response.

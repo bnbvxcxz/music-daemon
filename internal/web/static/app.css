@@ -54,6 +54,9 @@ body.sidebar-collapsed .sidebar { width: 0; padding-left: 0; padding-right: 0; b
 .page-header h1, .page-header h2 { margin: 0; font-size: 1.15rem; font-weight: 600; line-height: 1.25; }
 .page-sub, .page-subtitle { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.84rem; line-height: 1.35; }
 .page-header-actions { flex-shrink: 0; }
+.btn-group, .view-toggle { display: inline-flex; align-items: center; gap: 0.25rem; }
+.btn-group a, .view-toggle a { text-decoration: none; }
+.btn-group button.active, .view-toggle button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
 .nav-group-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 0 0.5rem 0.25rem; }
 .side-nav { display: flex; flex-direction: column; gap: 0.2rem; }
 .side-nav a { color: var(--muted); text-decoration: none; padding: 0.38rem 0.55rem; border-radius: var(--radius); font-size: 0.88rem; display: flex; justify-content: space-between; align-items: center; transition: background 85ms var(--ease-snappy), color 85ms var(--ease-snappy); }

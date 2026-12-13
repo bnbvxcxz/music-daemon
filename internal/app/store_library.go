@@ -47,7 +47,19 @@ func NormalizeSortQuery(q LibraryQuery) LibraryQuery {
 			q.Sort = "alb_artist"
 		}
 	default:
-		q.Sort = "last_added"
+		switch q.Tab {
+		case "artists":
+			q.Sort = "alb_artist"
+		case "tracks":
+			q.Sort = "last_added"
+		default:
+			q.Sort = "last_added"
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(q.View), "list") {
+		q.View = "list"
+	} else {
+		q.View = "grid"
 	}
 	switch {
 	case strings.EqualFold(strings.TrimSpace(q.Dir), "asc"):

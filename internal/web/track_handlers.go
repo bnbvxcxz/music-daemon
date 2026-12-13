@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 )
 
@@ -123,8 +125,12 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 			q = fielded
 		}
 	}
-	searchCtx, cancel := context.WithTimeout(mb.WithMaxBusyRetries(r.Context(), 1), 6*time.Second)
+	searchCtx, cancel := context.WithTimeout(mb.WithMaxBusyRetries(httpclient.WithInteractivePriority(r.Context()), 1), 6*time.Second)
 	defer cancel()
+	if kind == "artist" {
+		s.handleMatchArtistSearch(w, searchCtx, q, r.URL.Query().Get("albums"))
+		return
+	}
 	rels, recs, err := s.backend.SearchMatchCandidates(searchCtx, kind, q)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -144,6 +150,104 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`</ul>`)
 	_, _ = w.Write([]byte(b.String()))
+}
+
+type artistMatchCandidate struct {
+	MBID           string `json:"mbid"`
+	Name           string `json:"name"`
+	Disambiguation string `json:"disambiguation,omitempty"`
+	Country        string `json:"country,omitempty"`
+	MatchedAlbums  int    `json:"matched_albums,omitempty"`
+	Score          int    `json:"score"`
+}
+
+func (s *Server) handleMatchArtistSearch(w http.ResponseWriter, ctx context.Context, q, albumsParam string) {
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"artists": []artistMatchCandidate{}, "unambiguous": false})
+		return
+	}
+	view, err := s.backend.GetSearch(ctx, q)
+	if err == nil && (view.Status == "idle" || len(view.Result.Artists) == 0) {
+		_ = s.backend.RefreshSearch(ctx, q)
+		view, err = s.backend.GetSearch(ctx, q)
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search unavailable: "+err.Error())
+		return
+	}
+	albumSet := make(map[string]struct{})
+	for _, raw := range strings.Split(albumsParam, "|") {
+		if norm := domain.FoldSearchText(raw); norm != "" {
+			albumSet[norm] = struct{}{}
+		}
+	}
+	rgByArtist := make(map[string]map[string]struct{})
+	addRGs := func(hits []mb.ReleaseGroupHit) {
+		for _, rg := range hits {
+			if rg.ArtistMBID == "" {
+				continue
+			}
+			if norm := domain.FoldSearchText(rg.Title); norm != "" {
+				if rgByArtist[rg.ArtistMBID] == nil {
+					rgByArtist[rg.ArtistMBID] = make(map[string]struct{})
+				}
+				rgByArtist[rg.ArtistMBID][norm] = struct{}{}
+			}
+		}
+	}
+	addRGs(view.Result.Albums)
+	addRGs(view.Result.SinglesEPs)
+
+	normQ := domain.FoldSearchText(q)
+	candidates := make([]artistMatchCandidate, 0, len(view.Result.Artists))
+	exactCount := 0
+	for _, a := range view.Result.Artists {
+		if a.MBID == "" {
+			continue
+		}
+		score := a.Score
+		normName := domain.FoldSearchText(a.Name)
+		if normName == normQ {
+			score += 100
+			exactCount++
+		} else if strings.Contains(normName, normQ) || strings.Contains(normQ, normName) {
+			score += 30
+		}
+		matchedAlbums := 0
+		if len(albumSet) > 0 {
+			for title := range rgByArtist[a.MBID] {
+				if _, ok := albumSet[title]; ok {
+					matchedAlbums++
+				}
+			}
+			score += matchedAlbums * 80
+		}
+		candidates = append(candidates, artistMatchCandidate{
+			MBID:           a.MBID,
+			Name:           a.Name,
+			Disambiguation: a.Disambiguation,
+			Country:        a.Country,
+			MatchedAlbums:  matchedAlbums,
+			Score:          score,
+		})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].Score > candidates[j].Score
+	})
+	unambiguous := false
+	if len(candidates) == 1 && candidates[0].Score >= 30 {
+		unambiguous = true
+	} else if len(candidates) > 1 {
+		if candidates[0].MatchedAlbums > 0 && candidates[1].MatchedAlbums == 0 {
+			unambiguous = true
+		} else if exactCount == 1 && candidates[0].Score >= 100 {
+			unambiguous = true
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"artists":     candidates,
+		"unambiguous": unambiguous,
+	})
 }
 
 func writeRecordingMatchListHTML(b *strings.Builder, recs []mb.RecordingSearchHit) {

@@ -110,6 +110,10 @@ func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
+	tab := strings.TrimSpace(r.URL.Query().Get("tab"))
+	if tab != "quarantine" {
+		tab = "failed"
+	}
 	items, err := s.backend.ListWanted(r.Context(), string(domain.WantedStatusFailed))
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
@@ -119,8 +123,11 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, r, "review", map[string]any{
 		"Title":      "Manual Review",
 		"Nav":        "review",
+		"Tab":        tab,
 		"Items":      items,
 		"Quarantine": qItems,
+		"Message":    r.URL.Query().Get("msg"),
+		"Error":      r.URL.Query().Get("err"),
 	})
 }
 
@@ -371,6 +378,9 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStatsPage(w http.ResponseWriter, r *http.Request) {
 	smart := strings.TrimSpace(r.URL.Query().Get("smart"))
+	if smart == "" {
+		smart = strings.TrimSpace(r.URL.Query().Get("view"))
+	}
 	view, err := s.backend.GetStats(r.Context(), smart)
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
@@ -645,6 +655,11 @@ func (s *Server) handleSaveDailyBackup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRefreshSlskdShares(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
+	if r.URL.Query().Get("inline") == "1" {
+		_ = s.backend.RefreshSlskdShares(r.Context())
+		s.handleFooterStatus(w, r)
+		return
+	}
 	redir := redirectTarget(r, "/health")
 	if err := s.backend.RefreshSlskdShares(r.Context()); err != nil {
 		redirectWithFlash(w, r, redir, "slskd share refresh failed: "+FormatUserError(err))
@@ -707,21 +722,15 @@ func (s *Server) handleQueueUpgrades(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/stats?view=below_cutoff"), fmt.Sprintf("Queued %d upgrade(s)", n))
+	redirectWithFlash(w, r, redirectTarget(r, "/stats?smart=below_cutoff"), fmt.Sprintf("Queued %d upgrade(s)", n))
 }
 
 func (s *Server) handleQuarantinePage(w http.ResponseWriter, r *http.Request) {
-	items, err := s.backend.ListQuarantine(r.Context())
-	if err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
-		return
+	target := "/review?tab=quarantine"
+	if msg := strings.TrimSpace(r.URL.Query().Get("msg")); msg != "" {
+		target += "&msg=" + url.QueryEscape(msg)
 	}
-	s.renderPage(w, r, "quarantine", map[string]any{
-		"Title":   "Quarantine",
-		"Nav":     "quarantine",
-		"Items":   items,
-		"Message": r.URL.Query().Get("msg"),
-	})
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *Server) handlePurgeQuarantine(w http.ResponseWriter, r *http.Request) {

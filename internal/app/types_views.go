@@ -20,6 +20,7 @@ type LibraryQuery struct {
 	Genre         string
 	Query         string
 	GroupByRG     bool
+	View          string // grid | list
 	Starred       bool
 	StarredCutoff bool
 	Page          int

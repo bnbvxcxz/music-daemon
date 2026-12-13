@@ -35,8 +35,9 @@
 </div>
 
 {{if or (eq .Activity.Tab "queue") (eq .Activity.Tab "history")}}
-<div class="card">
-  <form method="post" action="/wanted" class="inline">
+<details class="card">
+  <summary style="cursor:pointer;font-weight:600;">Add by MusicBrainz ID</summary>
+  <form method="post" action="/wanted" class="inline" style="margin-top:0.65rem;">
     <select name="kind">
       <option value="release">Release</option>
       <option value="recording">Recording (Loosie)</option>
@@ -46,7 +47,7 @@
     <input type="text" name="title" placeholder="Title" required>
     <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Queue</button>
   </form>
-</div>
+</details>
 
 <div class="table-wrap"><table>
   <thead>
@@ -106,8 +107,10 @@
 <div class="card">
   <div class="muted">Indexed tracks below the configured quality cutoff.</div>
   <div class="actions">
+    <a href="/stats?smart=below_cutoff"><button type="button">Inspect in Stats</button></a>
     <a hx-boost="false" href="/export/playlist.m3u?view=below_cutoff"><button type="button">Export M3U</button></a>
     <form method="post" action="/stats/queue-upgrades" class="inline">
+      <input type="hidden" name="redirect" value="/activity?tab=cutoff">
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>
     </form>
   </div>

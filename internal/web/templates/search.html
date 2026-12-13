@@ -5,8 +5,10 @@
     <p class="page-subtitle">Search your indexed library, MusicBrainz catalog, or import direct Spotify, Apple Music, or Bandcamp links.</p>
   </div>
   <div class="actions page-header-actions">
-    <a href="/search?scope=unified&q={{urlquery .Search.Query}}"><button type="button" {{if ne .Search.Scope "local"}}class="active"{{end}}>Unified Search (Ctrl+/)</button></a>
-    <a href="/search?scope=local&q={{urlquery .Search.Query}}"><button type="button" {{if eq .Search.Scope "local"}}class="active"{{end}}>Local Only (/)</button></a>
+    <div class="btn-group view-toggle" role="group" aria-label="Search scope">
+      <a href="/search?scope=unified&q={{urlquery .Search.Query}}"><button type="button" {{if ne .Search.Scope "local"}}class="active"{{end}}>Unified Search (Ctrl+/)</button></a>
+      <a href="/search?scope=local&q={{urlquery .Search.Query}}"><button type="button" {{if eq .Search.Scope "local"}}class="active"{{end}}>Local Only (/)</button></a>
+    </div>
   </div>
 </div>
 

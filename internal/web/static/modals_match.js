@@ -104,7 +104,17 @@ function openSplitModal() {
   document.getElementById("split-modal").classList.add("open");
 }
 
-function openMatchArtistModal(artistName) {
+function collectLocalAlbumContext() {
+  const seen = new Set();
+  for (const el of document.querySelectorAll('[data-ctx-type="album"]')) {
+    const t = (el.dataset.ctxAlbum || el.dataset.album || el.dataset.title || "").trim();
+    if (t) seen.add(t);
+    if (seen.size >= 12) break;
+  }
+  return Array.from(seen).join("|");
+}
+
+function openMatchArtistModal(artistName, albumsStr) {
   const modal = document.getElementById("match-artist-modal");
   if (!modal) return;
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
@@ -115,8 +125,13 @@ function openMatchArtistModal(artistName) {
   setVal("match-artist-redirect", window.location.pathname + window.location.search);
   const res = document.getElementById("match-artist-mb-results");
   if (res) res.innerHTML = "";
+  const albums = (albumsStr || "").trim() || collectLocalAlbumContext();
+  modal.dataset.albums = albums;
   if (window.OverlayManager) window.OverlayManager.openModal(modal);
   else modal.classList.add("open");
+  if ((artistName || "").trim()) {
+    searchArtistForModal("match-artist-query", "match-artist-mb-results", "match-artist-mbid", "match-artist-canonical", { albums, autoFill: true });
+  }
 }
 
 function openArtistMergeModal(sources, targetName, targetMBID) {
@@ -164,14 +179,18 @@ function openSelectedArtistsMergeModal() {
   openArtistMergeModal(names, names[0], mbid);
 }
 
-function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId) {
+function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId, opts) {
   const qEl = document.getElementById(queryInputId);
   const resEl = document.getElementById(resultsId);
   if (!qEl || !resEl) return;
   const q = (qEl.value || "").trim();
   if (!q) return;
-  resEl.innerHTML = "<span class='muted'>Searching MusicBrainz...</span>";
-  fetch("/match/search?kind=artist&q=" + encodeURIComponent(q))
+  const modal = resEl.closest(".modal-backdrop");
+  const albums = (opts && opts.albums) || (modal && modal.dataset.albums) || "";
+  resEl.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching MusicBrainz...</span>';
+  let url = "/match/search?kind=artist&q=" + encodeURIComponent(q);
+  if (albums) url += "&albums=" + encodeURIComponent(albums);
+  fetch(url)
     .then(r => r.json())
     .then(data => {
       const items = (data && data.artists) || [];
@@ -180,11 +199,28 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId)
         return;
       }
       resEl.innerHTML = "";
+      if (opts && opts.autoFill && data.unambiguous && items[0]) {
+        const mbEl = document.getElementById(mbidInputId);
+        if (mbEl) mbEl.value = items[0].mbid || "";
+        if (nameInputId) {
+          const nEl = document.getElementById(nameInputId);
+          if (nEl && items[0].name) nEl.value = items[0].name;
+        }
+        const note = document.createElement("div");
+        note.className = "badge badge-ok";
+        note.style.marginBottom = "0.4rem";
+        note.textContent = "Auto-matched best candidate" + (items[0].matched_albums ? " (" + items[0].matched_albums + " local album match)" : "") + " — select below to override";
+        resEl.appendChild(note);
+      }
       items.slice(0, 6).forEach((a) => {
         const row = document.createElement("div");
         row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.25rem 0;border-bottom:1px solid var(--border);";
         const info = document.createElement("span");
-        info.textContent = a.name + (a.disambiguation ? " (" + a.disambiguation + ")" : "");
+        const meta = [];
+        if (a.disambiguation) meta.push(a.disambiguation);
+        else if (a.sort_name && a.sort_name !== a.name) meta.push(a.sort_name);
+        if (a.matched_albums) meta.push(a.matched_albums + " album match");
+        info.textContent = a.name + (meta.length ? " (" + meta.join(" · ") + ")" : "");
         const btn = document.createElement("button");
         btn.type = "button";
         btn.textContent = "Use";
@@ -201,6 +237,15 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId)
       });
     })
     .catch(() => { resEl.innerHTML = "<span class='badge badge-err'>MusicBrainz search failed.</span>"; });
+}
+
+if (!window.__mdMatchArtistDelegated) {
+  window.__mdMatchArtistDelegated = true;
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".js-match-artist-btn");
+    if (!btn) return;
+    openMatchArtistModal(btn.dataset.artist || "", btn.dataset.albums || "");
+  });
 }
 
 function openReplaceTrackModal(tid, title) {

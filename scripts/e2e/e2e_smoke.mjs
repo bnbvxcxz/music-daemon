@@ -88,7 +88,6 @@ async function runForBrowser(browserName) {
       "/maintenance/health",
       "/duplicates",
       "/review",
-      "/quarantine",
       "/settings",
       "/audit",
       "/logs",

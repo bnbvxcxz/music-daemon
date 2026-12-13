@@ -27,6 +27,7 @@ type libraryPrefs struct {
 	Dir        string `json:"dir,omitempty"`
 	Genre      string `json:"genre,omitempty"`
 	Density    string `json:"density,omitempty"`
+	AlbumView  string `json:"album_view,omitempty"`
 	GroupByRG  *bool  `json:"group_rg,omitempty"`
 	ArtistMode string `json:"artist_mode,omitempty"`
 }

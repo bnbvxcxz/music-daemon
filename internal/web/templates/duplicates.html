@@ -1,10 +1,11 @@
 {{define "content"}}
+<div id="duplicates-container" {{if .DupView.Scanning}}hx-get="/duplicates?tab={{.DupTab}}" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#duplicates-container" hx-target="#duplicates-container" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
 <div class="page-header page-header-card">
   <div class="page-header-text">
     <h2>Duplicate Tracks</h2>
     <p id="dup-scan-status" class="page-subtitle">
       {{if .DupView.Scanning}}
-        <span class="badge badge-warn" hx-get="/duplicates" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#dup-scan-status" hx-target="#dup-scan-status" hx-swap="outerHTML">Scanning in background...</span>
+        <span class="badge badge-warn">Scanning in background...</span>
       {{else if .DupView.LastScanAt}}
         Last duplicate scan: {{.DupView.LastScanAt}}
       {{else}}
@@ -88,4 +89,5 @@
   <button type="submit" class="danger">Delete Selected</button>
 </div>
 </form>
+</div>
 {{end}}
