@@ -67,19 +67,19 @@
       <div>
         <label class="muted">Standard Release Template</label>
         <input id="std-tmpl" type="text" name="standard_template" value="{{.Settings.PathRules.StandardTemplate}}"
-               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-standard" hx-select="unset" hx-vals='js:{template: event.target.value}'>
+               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-standard" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-vals='js:{template: event.target.value}'>
         <div id="preview-standard" class="muted"><code>{{.Settings.PreviewStandard}}</code></div>
       </div>
       <div>
         <label class="muted">Compilation / Various Artists Template</label>
         <input id="comp-tmpl" type="text" name="compilation_template" value="{{.Settings.PathRules.CompilationTemplate}}"
-               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-comp" hx-select="unset" hx-vals='js:{template: event.target.value}'>
+               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-comp" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-vals='js:{template: event.target.value}'>
         <div id="preview-comp" class="muted"><code>{{.Settings.PreviewComp}}</code></div>
       </div>
       <div>
         <label class="muted">Single / Loosie Template</label>
         <input id="sng-tmpl" type="text" name="single_template" value="{{.Settings.PathRules.SingleTemplate}}"
-               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-single" hx-select="unset" hx-vals='js:{template: event.target.value}'>
+               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-single" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-vals='js:{template: event.target.value}'>
         <div id="preview-single" class="muted"><code>{{.Settings.PreviewSingle}}</code></div>
       </div>
       <div>
@@ -169,7 +169,7 @@
     <div class="muted">Previews and moves files under writable roots without touching read-only mounts.</div>
   </div>
   <div class="actions">
-    <form method="post" action="/settings/organize/preview" hx-post="/settings/organize/preview" hx-target="#organize-preview-result" hx-select="unset" hx-swap="innerHTML" class="inline"><button type="submit">Dry-Run Preview</button></form>
+    <form method="post" action="/settings/organize/preview" hx-post="/settings/organize/preview" hx-target="#organize-preview-result" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML" class="inline"><button type="submit">Dry-Run Preview</button></form>
     <form method="post" action="/settings/organize/execute" class="inline"><button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Execute Organize</button></form>
   </div>
 </div>

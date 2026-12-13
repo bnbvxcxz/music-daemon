@@ -42,7 +42,7 @@
           <span id="conn-test-{{.}}" class="actions"></span>
           <button type="button" class="dl-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
           <button type="button" class="dl-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
-          <button type="button" hx-post="/settings/test-connection?service={{.}}" hx-target="#conn-test-{{.}}" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" hx-post="/settings/test-connection?service={{.}}" hx-target="#conn-test-{{.}}" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Test</button>
           <button type="button" class="dl-open-cfg" data-section="{{.}}">Configure</button>
         </div>
       </div>
@@ -71,8 +71,8 @@
         </div>
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
           <span id="conn-test-subsonic" class="actions"></span>
-          <button type="button" hx-post="/settings/subsonic/scan" hx-target="#conn-test-subsonic" hx-select="unset" hx-swap="innerHTML">Trigger Navidrome Scan</button>
-          <button type="button" hx-post="/settings/test-connection?service=subsonic" hx-target="#conn-test-subsonic" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" hx-post="/settings/subsonic/scan" hx-target="#conn-test-subsonic" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Trigger Navidrome Scan</button>
+          <button type="button" hx-post="/settings/test-connection?service=subsonic" hx-target="#conn-test-subsonic" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Test</button>
           <button type="button" class="dl-open-cfg" data-section="subsonic">Configure</button>
         </div>
       </div>
@@ -87,7 +87,7 @@
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
           <span id="conn-test-acoustid" class="actions"></span>
           <input type="text" name="acoustid_api_key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}" placeholder="AcoustID Application Key" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" style="width:190px;">
-          <button type="button" hx-post="/settings/test-connection?service=acoustid" hx-target="#conn-test-acoustid" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" hx-post="/settings/test-connection?service=acoustid" hx-target="#conn-test-acoustid" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Test</button>
           <button type="button" class="dl-open-cfg" data-section="acoustid">Configure</button>
         </div>
       </div>
@@ -100,7 +100,7 @@
         </div>
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
           <span id="conn-test-listenbrainz" class="actions"></span>
-          <button type="button" hx-post="/settings/test-connection?service=listenbrainz" hx-target="#conn-test-listenbrainz" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" hx-post="/settings/test-connection?service=listenbrainz" hx-target="#conn-test-listenbrainz" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Test</button>
           <button type="button" class="dl-open-cfg" data-section="listenbrainz">Configure</button>
         </div>
       </div>
