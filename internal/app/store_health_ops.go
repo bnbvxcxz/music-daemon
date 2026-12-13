@@ -1,0 +1,578 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+// ListDuplicates implements ListDuplicates.
+func (b *StoreBackend) ListDuplicates(ctx context.Context) ([]scanner.DuplicateGroup, error) {
+	if b.scanner == nil {
+		return nil, nil
+	}
+	b.dupMu.RLock()
+	if b.dupHasCached && time.Since(b.dupCachedAt) < duplicateCacheTTL {
+		out := append([]scanner.DuplicateGroup(nil), b.dupCached...)
+		b.dupMu.RUnlock()
+		return out, nil
+	}
+	b.dupMu.RUnlock()
+	return b.RescanDuplicates(ctx)
+}
+
+// RescanDuplicates implements RescanDuplicates.
+func (b *StoreBackend) RescanDuplicates(ctx context.Context) ([]scanner.DuplicateGroup, error) {
+	if b.scanner == nil {
+		return nil, nil
+	}
+	res, err := b.scanner.Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.dupMu.Lock()
+	b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
+	b.dupCrossCached = append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...)
+	b.dupCachedAt = time.Now()
+	b.dupHasCached = true
+	b.dupMu.Unlock()
+	return res.Duplicates, nil
+}
+
+// DeleteDuplicate implements DeleteDuplicate.
+func (b *StoreBackend) DeleteDuplicate(ctx context.Context, targetPath string) error {
+	_, err := b.DeleteDuplicatesBulk(ctx, []string{targetPath})
+	return err
+}
+
+// DeleteDuplicatesBulk implements DeleteDuplicatesBulk.
+func (b *StoreBackend) DeleteDuplicatesBulk(ctx context.Context, targetPaths []string) (int, error) {
+	resolved := make([]string, 0, len(targetPaths))
+	for _, p := range targetPaths {
+		r, err := b.guard.AssertWritablePath(p)
+		if err != nil {
+			return 0, err
+		}
+		resolved = append(resolved, r)
+	}
+	deleted := 0
+	for _, r := range resolved {
+		if err := b.deleteTrackFileWithAudit(ctx, 0, r, "delete_duplicate", "deleted duplicate track"); err != nil {
+			return deleted, fmt.Errorf("remove duplicate %s: %w", r, err)
+		}
+		deleted++
+	}
+	b.dupMu.Lock()
+	b.dupHasCached = false
+	b.dupMu.Unlock()
+	if deleted > 0 {
+		b.triggerSubsonicScan()
+	}
+	return deleted, nil
+}
+
+// TrackStreamPath implements TrackStreamPath.
+func (b *StoreBackend) TrackStreamPath(ctx context.Context, trackID int64) (string, DownloaderConfig, string, error) {
+	path, err := b.trackPathByID(ctx, trackID)
+	dc := b.loadDownloaderConfig(ctx)
+	var artist, title string
+	if b.st != nil && b.st.HasDB() {
+		if tr, ok, qErr := b.st.Tracks().GetTrackByID(ctx, trackID); qErr != nil {
+			log.Printf("web: TrackStreamPath query track %d: %v", trackID, qErr)
+		} else if ok {
+			artist = tr.ArtistCredit
+			title = tr.TrackTitle
+		}
+	}
+	if err == nil && path != "" {
+		if _, stErr := os.Stat(path); stErr == nil {
+			return path, dc, title, nil
+		}
+	}
+	query := strings.TrimSpace(strings.TrimSpace(artist) + " " + strings.TrimSpace(title))
+	return "", dc, query, err
+}
+
+// QuarantineStreamPath implements QuarantineStreamPath.
+func (b *StoreBackend) QuarantineStreamPath(path string) (string, error) {
+	return b.AssertInQuarantineDir(path)
+}
+
+// AcoustIDClient implements AcoustIDClient.
+func (b *StoreBackend) AcoustIDClient(ctx context.Context) *worker.AcoustIDClient {
+	dc := b.loadDownloaderConfig(ctx)
+	cli := worker.NewAcoustIDClient(dc.AcoustIDAPIKey, "fpcalc")
+	b.mu.RLock()
+	baseURL := b.acoustIDBaseURL
+	b.mu.RUnlock()
+	if baseURL != "" {
+		cli.BaseURL = baseURL
+	}
+	return cli
+}
+
+// FingerprintQuarantine implements FingerprintQuarantine.
+func (b *StoreBackend) FingerprintQuarantine(ctx context.Context, path string) ([]worker.AcoustIDMatch, error) {
+	resolved, err := b.AssertInQuarantineDir(path)
+	if err != nil {
+		return nil, err
+	}
+	return b.AcoustIDClient(ctx).LookupFile(ctx, resolved)
+}
+
+// FingerprintTrack fingerprints a library track by ID and queries AcoustID.
+func (b *StoreBackend) FingerprintTrack(ctx context.Context, trackID int64) ([]worker.AcoustIDMatch, error) {
+	if trackID <= 0 {
+		return nil, fmt.Errorf("invalid track id")
+	}
+	p, err := b.trackPathByID(ctx, trackID)
+	if err != nil {
+		return nil, err
+	}
+	return b.AcoustIDClient(ctx).LookupFile(ctx, p)
+}
+
+type acoustidReleaseVote struct {
+	match worker.AcoustIDMatch
+	hits  int
+}
+
+func dedupePositiveTrackIDs(trackIDs []int64, limit int) []int64 {
+	var unique []int64
+	seen := make(map[int64]bool, limit)
+	for _, id := range trackIDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+		if len(unique) >= limit {
+			break
+		}
+	}
+	return unique
+}
+
+func accumulateReleaseVotes(matches []worker.AcoustIDMatch, votes map[string]*acoustidReleaseVote) {
+	seenInTrack := make(map[string]bool)
+	for _, m := range matches {
+		for _, rel := range m.Releases {
+			relID := domain.NormalizeMBID(rel.ID)
+			if !domain.IsValidMBID(relID) || seenInTrack[relID] {
+				continue
+			}
+			seenInTrack[relID] = true
+			if v, ok := votes[relID]; ok {
+				v.hits++
+				if m.Score > v.match.Score {
+					v.match.Score = m.Score
+				}
+				continue
+			}
+			copyM := m
+			copyM.ReleaseMBID = relID
+			copyM.ReleaseTitle = domain.FirstNonEmpty(rel.Title, m.Album, m.Title)
+			copyM.ReleaseCountry = rel.Country
+			copyM.TrackCount = rel.TrackCount
+			votes[relID] = &acoustidReleaseVote{match: copyM, hits: 1}
+		}
+	}
+}
+
+// FingerprintAlbumTracks fingerprints up to 3 library tracks and ranks candidate releases by consensus.
+func (b *StoreBackend) FingerprintAlbumTracks(ctx context.Context, trackIDs []int64) ([]worker.AcoustIDMatch, error) {
+	unique := dedupePositiveTrackIDs(trackIDs, 3)
+	if len(unique) == 0 {
+		return nil, fmt.Errorf("no library tracks available to fingerprint")
+	}
+	cli := b.AcoustIDClient(ctx)
+	votes := make(map[string]*acoustidReleaseVote)
+	var fallback []worker.AcoustIDMatch
+	var lastErr error
+	for _, tid := range unique {
+		p, err := b.trackPathByID(ctx, tid)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		matches, err := cli.LookupFile(ctx, p)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		fallback = append(fallback, matches...)
+		accumulateReleaseVotes(matches, votes)
+	}
+	if len(votes) == 0 {
+		if len(fallback) == 0 && lastErr != nil {
+			return nil, lastErr
+		}
+		return fallback, nil
+	}
+	ranked := make([]*acoustidReleaseVote, 0, len(votes))
+	for _, v := range votes {
+		ranked = append(ranked, v)
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].hits != ranked[j].hits {
+			return ranked[i].hits > ranked[j].hits
+		}
+		return ranked[i].match.Score > ranked[j].match.Score
+	})
+	out := make([]worker.AcoustIDMatch, 0, len(ranked))
+	for _, r := range ranked {
+		out = append(out, r.match)
+		if len(out) >= 12 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// TrackSpectrogramPNG implements TrackSpectrogramPNG.
+func (b *StoreBackend) TrackSpectrogramPNG(ctx context.Context, trackID int64) ([]byte, error) {
+	p, err := b.trackPathByID(ctx, trackID)
+	if err != nil {
+		return nil, err
+	}
+	cacheDir := b.diskCoverCacheDir(ctx)
+	var cachePath string
+	if cacheDir != "" {
+		cachePath = filepath.Join(cacheDir, fmt.Sprintf("spec-%d.png", trackID))
+		if info, sErr := os.Stat(cachePath); sErr == nil && info.Size() > 0 && time.Since(info.ModTime()) < 7*24*time.Hour {
+			if raw, rErr := os.ReadFile(cachePath); rErr == nil && len(raw) > 0 {
+				return raw, nil
+			}
+		}
+	}
+	tmp, err := os.CreateTemp("", "md-spec-*.png")
+	if err != nil {
+		return nil, fmt.Errorf("create temp spectrogram: %w", err)
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(tmpPath)
+
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", p, "-t", "90", "-lavfi", "showspectrumpic=s=640x240:legend=1", tmpPath)
+	if _, err := cmd.CombinedOutput(); err != nil {
+		cmd2 := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", p, "-t", "90", "-lavfi", "showspectrumpic=s=640x240:legend=0", tmpPath)
+		if out2, err2 := cmd2.CombinedOutput(); err2 != nil {
+			return nil, fmt.Errorf("ffmpeg spectrogram: %w (%s)", err2, strings.TrimSpace(string(out2)))
+		}
+	}
+	data, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return nil, fmt.Errorf("read spectrogram png: %w", err)
+	}
+	if cachePath != "" && len(data) > 0 {
+		_ = tagger.AtomicWriteFile(ctx, cachePath, data, 0o644, nil)
+		pruneDiskCoverCache(cacheDir, 14*24*time.Hour, 256<<20)
+	}
+	return data, nil
+}
+
+// TranscodeCheckResult represents TranscodeCheckResult data.
+type TranscodeCheckResult struct {
+	Status      string  `json:"status"`
+	LowBandDB   float64 `json:"low_band_db"`
+	HighBandDB  float64 `json:"high_band_db"`
+	ShelfDropDB float64 `json:"shelf_drop_db"`
+	Note        string  `json:"note"`
+}
+
+// CheckTrackTranscode implements CheckTrackTranscode.
+func (b *StoreBackend) CheckTrackTranscode(ctx context.Context, trackID int64) (TranscodeCheckResult, error) {
+	p, err := b.trackPathByID(ctx, trackID)
+	if err != nil {
+		return TranscodeCheckResult{}, err
+	}
+	if strings.ToLower(filepath.Ext(p)) != ".flac" {
+		return TranscodeCheckResult{Status: "not_flac", Note: "Only lossless FLAC files are checked for lossy transcode shelves."}, nil
+	}
+	measureRMS := func(filter string) (float64, bool) {
+		cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostats", "-i", p, "-t", "60", "-af", filter+",astats=metadata=0:reset=0", "-f", "null", "-")
+		out, _ := cmd.CombinedOutput()
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, "RMS level dB:") {
+				parts := strings.Split(line, "RMS level dB:")
+				if len(parts) > 1 {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err == nil {
+						return v, true
+					}
+				}
+			}
+		}
+		return -90, false
+	}
+	lowDB, ok1 := measureRMS("lowpass=f=15000")
+	highDB, ok2 := measureRMS("highpass=f=16500")
+	if !ok1 || !ok2 {
+		return TranscodeCheckResult{Status: "unknown", Note: "Could not measure spectral bands via ffmpeg."}, nil
+	}
+	drop := lowDB - highDB
+	res := TranscodeCheckResult{
+		LowBandDB:   lowDB,
+		HighBandDB:  highDB,
+		ShelfDropDB: drop,
+	}
+	if drop > 45.0 && highDB < -72.0 {
+		res.Status = "suspect_transcode"
+		res.Note = fmt.Sprintf("Sharp >16.5kHz drop (%.1f dB cliff). Inspect spectrogram — lo-fi or vintage masters can also trigger this.", drop)
+	} else {
+		res.Status = "clean"
+		res.Note = fmt.Sprintf("Natural high-frequency rolloff (%.1f dB delta).", drop)
+	}
+	return res, nil
+}
+
+// GetLibraryHealth implements GetLibraryHealth.
+func (b *StoreBackend) GetLibraryHealth(ctx context.Context) (LibraryHealthView, error) {
+	var out LibraryHealthView
+	all, err := b.loadAllLibraryTracks(ctx)
+	if err != nil {
+		return out, err
+	}
+	dirRep := make(map[string]LibraryTrackRow)
+	dirCounts := make(map[string]int)
+	var dirs []string
+	for _, tr := range all {
+		if tr.DurationMS <= 0 {
+			out.CorruptTracks = append(out.CorruptTracks, tr)
+		}
+		if tr.ArtistCredit == "Unknown Artist" || tr.AlbumTitle == "Unknown Album" || tr.TrackNumber <= 0 {
+			out.MissingTags = append(out.MissingTags, tr)
+		}
+		if tr.ReleaseMBID == "" && !tr.IgnoreMBMatching {
+			out.MissingMBIDs = append(out.MissingMBIDs, tr)
+		}
+		dir := filepath.Dir(tr.Path)
+		dirCounts[dir]++
+		if _, exists := dirRep[dir]; !exists {
+			dirRep[dir] = tr
+			dirs = append(dirs, dir)
+		}
+	}
+	out.MissingCovers = b.collectMissingCovers(ctx, dirs, dirRep, dirCounts)
+	out.Diagnostics = b.collectHealthDiagnostics(ctx)
+	if b.st != nil && b.st.HasDB() {
+		if jobRows, jErr := b.st.Jobs().ListFailedOrStale(ctx, 100); jErr == nil {
+			now := time.Now().UTC()
+			out.Jobs = make([]HealthJobRow, 0, len(jobRows))
+			for _, j := range jobRows {
+				stale := j.Status == "running" && j.LeaseExpiresAt != nil && j.LeaseExpiresAt.Before(now)
+				leaseStr := ""
+				if j.LeaseExpiresAt != nil {
+					leaseStr = FormatTimeInCtx(ctx, *j.LeaseExpiresAt, "2006-01-02 15:04:05")
+				}
+				out.Jobs = append(out.Jobs, HealthJobRow{
+					ID:             j.ID,
+					Kind:           j.Kind,
+					Summary:        summarizeJobPayload(j.Payload),
+					Status:         j.Status,
+					Attempts:       j.Attempts,
+					MaxAttempts:    j.MaxAttempts,
+					Error:          j.LastError,
+					RunAt:          FormatTimeInCtx(ctx, j.RunAt, "2006-01-02 15:04:05"),
+					LeaseExpiresAt: leaseStr,
+					UpdatedAt:      FormatTimeInCtx(ctx, j.UpdatedAt, "2006-01-02 15:04:05"),
+					IsStale:        stale,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+// RetryHealthJob re-queues a failed or stale background job for immediate execution.
+func (b *StoreBackend) RetryHealthJob(ctx context.Context, jobID int64) error {
+	if b.st == nil || !b.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	return b.st.Jobs().RetryJob(ctx, jobID)
+}
+
+// DismissHealthJob deletes a failed or stale background job from the queue.
+func (b *StoreBackend) DismissHealthJob(ctx context.Context, jobID int64) error {
+	if b.st == nil || !b.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	return b.st.Jobs().DismissJob(ctx, jobID)
+}
+
+// ClearHealthJobs deletes all failed or stale background jobs from the queue.
+func (b *StoreBackend) ClearHealthJobs(ctx context.Context) (int64, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	return b.st.Jobs().ClearFailedOrStale(ctx)
+}
+
+func summarizeJobPayload(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "{}"
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return strings.TrimSpace(string(raw))
+	}
+	var parts []string
+	for _, key := range []string{"artist_name", "title", "album_name", "release_mbid", "release_group_mbid", "recording_mbid", "artist_mbid", "path", "reason"} {
+		if v, ok := m[key]; ok {
+			s := strings.TrimSpace(fmt.Sprint(v))
+			if s != "" && s != "<nil>" {
+				parts = append(parts, s)
+			}
+		}
+	}
+	if len(parts) > 0 {
+		out := strings.Join(parts, " · ")
+		if len(out) > 160 {
+			return out[:157] + "..."
+		}
+		return out
+	}
+	s := strings.TrimSpace(string(raw))
+	if len(s) > 160 {
+		return s[:157] + "..."
+	}
+	return s
+}
+
+func (b *StoreBackend) checkCoverSidecarsBatch(ctx context.Context, dirs []string) map[string]bool {
+	const sidecarTTL = 2 * time.Minute
+	res := make(map[string]bool, len(dirs))
+	var toCheck []string
+	now := time.Now()
+	b.sidecarMu.RLock()
+	for _, d := range dirs {
+		if entry, ok := b.sidecarCache[d]; ok && now.Sub(entry.checkedAt) < sidecarTTL {
+			res[d] = entry.hasCover
+		} else {
+			toCheck = append(toCheck, d)
+		}
+	}
+	b.sidecarMu.RUnlock()
+	if len(toCheck) == 0 {
+		return res
+	}
+
+	const maxWorkers = 8
+	ch := make(chan string, len(toCheck))
+	for _, d := range toCheck {
+		ch <- d
+	}
+	close(ch)
+
+	checked := make(map[string]bool, len(toCheck))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	workers := min(maxWorkers, len(toCheck))
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for d := range ch {
+				if ctx.Err() != nil {
+					return
+				}
+				found := hasCoverSidecar(d)
+				mu.Lock()
+				checked[d] = found
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	b.sidecarMu.Lock()
+	if b.sidecarCache == nil {
+		b.sidecarCache = make(map[string]sidecarCacheEntry, len(checked))
+	}
+	doneAt := time.Now()
+	for d, found := range checked {
+		res[d] = found
+		b.sidecarCache[d] = sidecarCacheEntry{hasCover: found, checkedAt: doneAt}
+	}
+	b.sidecarMu.Unlock()
+	return res
+}
+
+// SetNowPlaying updates the UsageScheduler's active playback indicator.
+func (b *StoreBackend) SetNowPlaying(active bool) {
+	if b != nil && b.scheduler != nil {
+		b.scheduler.SetNowPlaying(active)
+	}
+}
+
+// HasCachedRemoteCoverForIDs reports whether a remote cover is cached for the given IDs.
+func (b *StoreBackend) HasCachedRemoteCoverForIDs(ctx context.Context, relMBID, rgMBID string) bool {
+	for _, id := range []string{relMBID, rgMBID} {
+		if !domain.IsValidMBID(id) {
+			continue
+		}
+		if lp, _ := b.readDiskCachedCover(ctx, "cover-"+id); lp != "" {
+			return true
+		}
+		if raw, _, ok := b.getCachedRemoteCover("caa:" + id); ok && len(raw) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *StoreBackend) collectMissingCovers(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) []LibraryAlbumRow {
+	hasCover := b.checkCoverSidecarsBatch(ctx, dirs)
+	embedChecks := 0
+	var missing []LibraryAlbumRow
+	for _, dir := range dirs {
+		if hasCover[dir] {
+			continue
+		}
+		tr := dirRep[dir]
+		relMBID := domain.NormalizeMBID(tr.ReleaseMBID)
+		rgMBID := domain.NormalizeMBID(tr.ReleaseGroupMBID)
+		coverURL := fmt.Sprintf("/covers/track/%d", tr.ID)
+		if domain.IsValidMBID(relMBID) {
+			coverURL = "/covers/" + relMBID
+		} else if domain.IsValidMBID(rgMBID) {
+			coverURL = "/covers/" + rgMBID
+		}
+		hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
+		hasEmbedded := false
+		if embedChecks < 50 && tr.Path != "" {
+			embedChecks++
+			if data, _ := b.extractEmbeddedCoverCached(ctx, tr.Path); len(data) > 0 {
+				hasEmbedded = true
+			}
+		}
+		if hasEmbedded || hasCached {
+			continue
+		}
+		missing = append(missing, LibraryAlbumRow{
+			ReleaseMBID:      tr.ReleaseMBID,
+			ReleaseGroupMBID: tr.ReleaseGroupMBID,
+			FirstTrackID:     tr.ID,
+			DetailURL:        canonicalAlbumURL(rgMBID, relMBID, tr.ID),
+			CoverURL:         coverURL,
+			AlbumArtist:      tr.AlbumArtist,
+			Title:            tr.AlbumTitle,
+			TrackCount:       dirCounts[dir],
+			ReadOnly:         tr.ReadOnly,
+		})
+	}
+	return missing
+}

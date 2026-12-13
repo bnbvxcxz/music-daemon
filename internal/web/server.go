@@ -1,0 +1,997 @@
+package web
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static/*
+var staticFS embed.FS
+
+// Server represents Server data.
+type Server struct {
+	backend            Backend
+	guard              *tagger.PathGuard
+	templates          map[string]*template.Template
+	rowsTmpl           *template.Template
+	logRowsTmpl        *template.Template
+	importSessionsTmpl *template.Template
+	logBuf             *LogBuffer
+	auth               *AuthManager
+	authTmpls          map[string]*template.Template
+	setupPrompt        bool
+	trustedProxyHeader string
+	trustedProxyCIDRs  []*net.IPNet
+	prometheusMetrics  bool
+	webhookClient      *http.Client
+}
+
+// EnableSetupPrompt implements EnableSetupPrompt.
+func (s *Server) EnableSetupPrompt() {
+	s.setupPrompt = true
+}
+
+type auditDiffRow struct {
+	Field string
+	Old   string
+	New   string
+}
+
+func parseAuditDiffRows(detail string) []auditDiffRow {
+	var out []auditDiffRow
+	for _, seg := range strings.Split(detail, ";") {
+		s := strings.TrimSpace(seg)
+		arrow := "->"
+		if strings.Contains(s, "→") {
+			arrow = "→"
+		}
+		if !strings.Contains(s, arrow) {
+			continue
+		}
+		field := "Change"
+		rest := s
+		if idx := strings.IndexAny(s, ":="); idx > 0 && idx < strings.Index(s, arrow) {
+			field = strings.TrimSpace(s[:idx])
+			rest = strings.TrimSpace(s[idx+1:])
+		}
+		parts := strings.SplitN(rest, arrow, 2)
+		if len(parts) == 2 {
+			out = append(out, auditDiffRow{
+				Field: field,
+				Old:   strings.Trim(strings.TrimSpace(parts[0]), `"`),
+				New:   strings.Trim(strings.TrimSpace(parts[1]), `"`),
+			})
+		}
+	}
+	return out
+}
+
+func templateFuncs() template.FuncMap {
+	return template.FuncMap{
+		"formatGenreAliases": func(m map[string]string) string {
+			if len(m) == 0 {
+				return ""
+			}
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			parts := make([]string, 0, len(keys))
+			for _, k := range keys {
+				parts = append(parts, k+"="+m[k])
+			}
+			return strings.Join(parts, ", ")
+		},
+		"join":      strings.Join,
+		"hasPrefix": strings.HasPrefix,
+		"containsFold": func(items []string, target string) bool {
+			for _, item := range items {
+				if strings.EqualFold(strings.TrimSpace(item), strings.TrimSpace(target)) {
+					return true
+				}
+			}
+			return false
+		},
+		"addOne": func(i int) int { return i + 1 },
+		"releaseYear": func(d string) string {
+			d = strings.TrimSpace(d)
+			if len(d) >= 4 {
+				return d[:4]
+			}
+			return d
+		},
+		"dict": func(kv ...any) map[string]any {
+			m := make(map[string]any, len(kv)/2)
+			for i := 0; i+1 < len(kv); i += 2 {
+				if k, ok := kv[i].(string); ok {
+					m[k] = kv[i+1]
+				}
+			}
+			return m
+		},
+		"hasItem":        domain.ContainsFold,
+		"parseAuditDiff": parseAuditDiffRows,
+		"formatDuration": func(ms int) string {
+			if ms <= 0 {
+				return "--:--"
+			}
+			sec := ms / 1000
+			return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+		},
+		"formatBytes": func(v any) string {
+			var b uint64
+			switch n := v.(type) {
+			case uint64:
+				b = n
+			case int64:
+				if n > 0 {
+					b = uint64(n)
+				}
+			case int:
+				if n > 0 {
+					b = uint64(n)
+				}
+			}
+			const unit = 1024
+			if b < unit {
+				return fmt.Sprintf("%d B", b)
+			}
+			div, exp := uint64(unit), 0
+			for n := b / unit; n >= unit; n /= unit {
+				div *= unit
+				exp++
+			}
+			return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
+		},
+	}
+}
+
+// NewServer performs NewServer.
+func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
+	pages := map[string]string{
+		"home":           "templates/home.html",
+		"library":        "templates/library.html",
+		"queue":          "templates/queue.html",
+		"search":         "templates/search.html",
+		"artists":        "templates/artists.html",
+		"artist_detail":  "templates/artist_detail.html",
+		"label_detail":   "templates/label_detail.html",
+		"release_detail": "templates/release_detail.html",
+		"duplicates":     "templates/duplicates.html",
+		"review":         "templates/review.html",
+		"settings":       "templates/settings.html",
+		"stats":          "templates/stats.html",
+		"audit":          "templates/audit.html",
+		"quarantine":     "templates/quarantine.html",
+		"logs":           "templates/logs.html",
+		"health":         "templates/health.html",
+		"import":         "templates/import.html",
+		"import_session": "templates/import_session.html",
+	}
+	funcs := templateFuncs()
+	parsed := make(map[string]*template.Template, len(pages))
+	for name, file := range pages {
+		files := []string{"templates/layout.html", "templates/_partials.html", file}
+		switch name {
+		case "queue":
+			files = append(files, "templates/queue_rows.html")
+		case "logs":
+			files = append(files, "templates/log_rows.html")
+		case "import":
+			files = append(files, "templates/import_sessions_rows.html")
+		case "settings":
+			files = append(files, "templates/settings_roots.html", "templates/settings_downloaders.html", "templates/settings_upgrades.html", "templates/settings_schedule.html", "templates/settings_appearance.html", "templates/settings_backup.html")
+		}
+		t, err := template.New("layout").Funcs(funcs).ParseFS(templateFS, files...)
+		if err != nil {
+			return nil, fmt.Errorf("parse template %s: %w", name, err)
+		}
+		parsed[name] = t
+	}
+	rowsTmpl, err := template.New("queue_rows").Funcs(funcs).ParseFS(templateFS, "templates/queue_rows.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse queue_rows template: %w", err)
+	}
+	logRowsTmpl, err := template.New("log_rows").Funcs(funcs).ParseFS(templateFS, "templates/log_rows.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse log_rows template: %w", err)
+	}
+	importSessionsTmpl, err := template.New("import_sessions_rows").Funcs(funcs).ParseFS(templateFS, "templates/import_sessions_rows.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse import_sessions_rows template: %w", err)
+	}
+	authTmpls := make(map[string]*template.Template, 2)
+	for name, files := range map[string][]string{
+		"login": {"templates/login.html"},
+		"setup": {"templates/login.html", "templates/setup.html"},
+	} {
+		t, err := template.New("auth_layout").Funcs(funcs).ParseFS(templateFS, files...)
+		if err != nil {
+			return nil, fmt.Errorf("parse auth template %s: %w", name, err)
+		}
+		authTmpls[name] = t
+	}
+	return &Server{
+		backend:            backend,
+		guard:              guard,
+		templates:          parsed,
+		rowsTmpl:           rowsTmpl,
+		logRowsTmpl:        logRowsTmpl,
+		importSessionsTmpl: importSessionsTmpl,
+		logBuf:             DefaultLogBuffer(),
+		auth:               NewAuthManager(false),
+		authTmpls:          authTmpls,
+	}, nil
+}
+
+// EnableAuth implements EnableAuth.
+func (s *Server) EnableAuth(ctx context.Context, adminUser, adminPass string) error {
+	s.auth = NewAuthManager(true)
+	if rec, err := s.backend.LoadAuth(ctx); err == nil && rec.SetupDone {
+		s.auth.Load(rec)
+		return nil
+	}
+	if strings.TrimSpace(adminUser) != "" && len(adminPass) >= 8 {
+		rec, err := s.auth.CompleteSetup(adminUser, adminPass)
+		if err != nil {
+			return err
+		}
+		return s.backend.SaveAuth(ctx, rec)
+	}
+	return nil
+}
+
+// Handler implements Handler.
+func (s *Server) Handler() http.Handler {
+	return s.wrapHandler(s.routesMux())
+}
+
+// Shutdown gracefully stops any background tasks owned by the server's backend.
+func (s *Server) Shutdown(ctx context.Context) error {
+	if s == nil || s.backend == nil {
+		return nil
+	}
+	if sd, ok := s.backend.(interface{ Shutdown(context.Context) error }); ok {
+		return sd.Shutdown(ctx)
+	}
+	return nil
+}
+
+func (s *Server) routesMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	s.registerCoreRoutes(mux)
+	s.registerCatalogRoutes(mux)
+	s.registerSettingsRoutes(mux)
+	return mux
+}
+
+func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /status/footer", s.handleFooterStatus)
+	mux.HandleFunc("GET /static/{file}", s.handleStaticAsset)
+	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("POST /login", s.handleLoginSubmit)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.HandleFunc("GET /setup", s.handleSetupPage)
+	mux.HandleFunc("POST /setup", s.handleSetupSubmit)
+
+	// Library
+	mux.HandleFunc("GET /library", s.handleLibraryPage)
+	mux.HandleFunc("POST /library/scan", s.requireWritable(s.handleLibraryScan))
+	mux.HandleFunc("GET /library/merge/preview", s.handleMergePreview)
+	mux.HandleFunc("POST /library/merge", s.handleMergeAlbums)
+	mux.HandleFunc("POST /library/tracks/split", s.handleSplitTracks)
+	mux.HandleFunc("POST /library/albums/batch", s.handleBatchAlbums)
+	mux.HandleFunc("POST /library/tracks/batch", s.handleBatchTracks)
+	mux.HandleFunc("POST /library/sync-starred", s.handleSyncSubsonicStarred)
+
+	// Queue & Activity
+	mux.HandleFunc("GET /{$}", s.handleHomePage)
+	mux.HandleFunc("GET /activity", s.handleQueuePage)
+	mux.HandleFunc("GET /queue", s.handleQueuePage)
+	mux.HandleFunc("GET /queue/rows", s.handleQueueRows)
+	mux.HandleFunc("POST /queue/pause", s.handlePauseQueue)
+	mux.HandleFunc("POST /queue/resume", s.handleResumeQueue)
+	mux.HandleFunc("POST /queue/{id}/delete", s.handleDeleteWanted)
+	mux.HandleFunc("POST /queue/clear", s.handleClearWanted)
+	mux.HandleFunc("POST /queue/retry-failed", s.handleRetryFailedWanted)
+	mux.HandleFunc("POST /wanted", s.requireWritable(s.handleAddWanted))
+	mux.HandleFunc("POST /wanted/tracks", s.requireWritable(s.handleAddWantedTracks))
+	mux.HandleFunc("POST /wanted/{id}/release-mbid", s.requireWritable(s.handleOverrideReleaseMBID))
+	mux.HandleFunc("POST /wanted/{id}/blacklist-retry", s.requireWritable(s.handleBlacklistRetry))
+	mux.HandleFunc("POST /wanted/{id}/ytdlp", s.requireWritable(s.handleGrabYtdlp))
+
+	// Search
+	mux.HandleFunc("GET /search", s.handleSearchPage)
+	mux.HandleFunc("GET /search/results", s.handleSearchResults)
+	mux.HandleFunc("POST /search/refresh", s.handleSearchRefresh)
+}
+
+func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
+	s.registerArtistRoutes(mux)
+
+	// Labels
+	mux.HandleFunc("GET /labels/{mbid}", s.handleLabelDetailPage)
+	mux.HandleFunc("GET /labels/{mbid}/results", s.handleLabelResults)
+	mux.HandleFunc("POST /labels/{mbid}/refresh", s.handleRefreshLabel)
+
+	// Releases, Release Groups, Tag/Cover Editors & Matching
+	mux.HandleFunc("GET /release-groups/mbz/{mbid}", s.handleReleaseGroupDetailPage)
+	mux.HandleFunc("GET /releases/mbz/{mbid}", s.handleReleaseDetailPage)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/refresh", s.handleRefreshRelease)
+	mux.HandleFunc("GET /releases/{mbid}", s.handleLegacyReleaseRedirect)
+	mux.HandleFunc("POST /releases/{mbid}/refresh", s.handleRefreshRelease)
+	mux.HandleFunc("GET /albums/local/{id}", s.handleLocalAlbumDetailPage)
+	mux.HandleFunc("POST /albums/local/{id}/tags", s.handleUpdateLocalAlbumTags)
+	mux.HandleFunc("POST /albums/local/{id}/cover", s.handleUpdateLocalAlbumCover)
+	mux.HandleFunc("POST /albums/local/{id}/match", s.handleMatchLocalAlbum)
+	mux.HandleFunc("GET /albums/local/{id}/replace/candidates", s.handleReplaceLocalAlbumCandidates)
+	mux.HandleFunc("POST /albums/local/{id}/replace", s.requireWritable(s.handleReplaceLocalAlbum))
+	mux.HandleFunc("POST /releases/mbz/{mbid}/tags", s.handleUpdateAlbumTags)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/cover", s.handleUpdateAlbumCover)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/match", s.handleMatchAlbum)
+	mux.HandleFunc("GET /releases/mbz/{mbid}/replace/candidates", s.handleReplaceAlbumCandidates)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/replace", s.requireWritable(s.handleReplaceAlbum))
+	mux.HandleFunc("POST /releases/mbz/{mbid}/unmatch", s.handleUnmatchAlbum)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/seed", s.handleSeedRelease)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/switch-edition", s.handleSwitchEdition)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/grab-missing", s.requireWritable(s.handleGrabMissingReleaseTracks))
+	mux.HandleFunc("POST /releases/mbz/{mbid}/reassign", s.requireWritable(s.handleReassignReleaseTracks))
+	mux.HandleFunc("POST /releases/{mbid}/tags", s.handleUpdateAlbumTags)
+	mux.HandleFunc("POST /releases/{mbid}/cover", s.handleUpdateAlbumCover)
+	mux.HandleFunc("POST /releases/{mbid}/match", s.handleMatchAlbum)
+	mux.HandleFunc("GET /releases/{mbid}/replace/candidates", s.handleReplaceAlbumCandidates)
+	mux.HandleFunc("POST /releases/{mbid}/replace", s.requireWritable(s.handleReplaceAlbum))
+	mux.HandleFunc("POST /releases/{mbid}/unmatch", s.handleUnmatchAlbum)
+	mux.HandleFunc("POST /releases/{mbid}/seed", s.handleSeedRelease)
+	mux.HandleFunc("POST /releases/{mbid}/switch-edition", s.handleSwitchEdition)
+	mux.HandleFunc("POST /releases/{mbid}/grab-missing", s.requireWritable(s.handleGrabMissingReleaseTracks))
+	mux.HandleFunc("POST /releases/{mbid}/reassign", s.requireWritable(s.handleReassignReleaseTracks))
+	mux.HandleFunc("POST /tracks/{id}/tags", s.handleUpdateTrackTags)
+	mux.HandleFunc("POST /tracks/{id}/lyrics", s.handleSaveTrackLyrics)
+	mux.HandleFunc("POST /tracks/{id}/cover", s.handleUpdateTrackCover)
+	mux.HandleFunc("POST /tracks/{id}/match", s.handleMatchTrack)
+	mux.HandleFunc("POST /tracks/{id}/fingerprint", s.handleFingerprintTrack)
+	mux.HandleFunc("POST /albums/fingerprint", s.handleFingerprintAlbum)
+	mux.HandleFunc("GET /tracks/{id}/replace/candidates", s.handleReplaceTrackCandidates)
+	mux.HandleFunc("POST /tracks/{id}/replace", s.requireWritable(s.handleReplaceTrack))
+	mux.HandleFunc("POST /tracks/{id}/toggle-cutoff-lock", s.handleToggleTrackCutoffLock)
+	mux.HandleFunc("POST /tracks/{id}/toggle-ignore-mb", s.handleToggleTrackIgnoreMBMatching)
+	mux.HandleFunc("POST /albums/local/{id}/toggle-ignore-mb", s.handleToggleLocalAlbumIgnoreMBMatching)
+	mux.HandleFunc("POST /tracks/{id}/delete", s.handleDeleteTrack)
+	mux.HandleFunc("GET /match/search", s.handleMatchSearch)
+
+	// Duplicates & Review
+	mux.HandleFunc("GET /duplicates", s.handleDuplicatesPage)
+	mux.HandleFunc("POST /duplicates/rescan", s.handleRescanDuplicates)
+	mux.HandleFunc("POST /duplicates/delete", s.handleDeleteDuplicate)
+	mux.HandleFunc("POST /duplicates/bulk-delete", s.handleBulkDeleteDuplicates)
+	mux.HandleFunc("GET /review", s.handleReviewPage)
+	mux.HandleFunc("POST /quarantine/fingerprint", s.handleFingerprintQuarantine)
+
+	// Covers, Streams & Diagnostics
+	mux.HandleFunc("GET /covers/candidates", s.handleCoverCandidates)
+	mux.HandleFunc("GET /covers/local-files", s.handleLocalCoverFiles)
+	mux.HandleFunc("GET /covers/local-file", s.handleServeLocalCoverFile)
+	mux.HandleFunc("GET /covers/artist", s.handleServeArtistCover)
+	mux.HandleFunc("GET /covers/{mbid}", s.handleServeCover)
+	mux.HandleFunc("GET /covers/track/{id}", s.handleServeTrackCover)
+	mux.HandleFunc("GET /stream/track/{id}", s.handleStreamTrack)
+	mux.HandleFunc("GET /stream/quarantine", s.handleStreamQuarantine)
+	mux.HandleFunc("GET /tracks/{id}/spectrogram.png", s.handleTrackSpectrogram)
+	mux.HandleFunc("GET /tracks/{id}/transcode-check", s.handleTrackTranscodeCheck)
+	mux.HandleFunc("GET /tracks/{id}/inspect", s.handleInspectTrack)
+}
+
+func (s *Server) registerArtistRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /artists", s.handleArtistsPage)
+	mux.HandleFunc("GET /artists/calendar", s.handleArtistsCalendarPage)
+	mux.HandleFunc("GET /artists/lookup", s.handleArtistLookup)
+	mux.HandleFunc("GET /artists/local", s.handleLocalArtistDetailPage)
+	mux.HandleFunc("POST /artists/local/cover", s.requireWritable(s.handleUploadArtistCover))
+	mux.HandleFunc("POST /artists/local/match", s.handleMatchLocalArtist)
+	mux.HandleFunc("POST /artists/merge", s.handleMergeArtists)
+	mux.HandleFunc("POST /artists", s.requireWritable(s.handleAddArtist))
+	mux.HandleFunc("POST /artists/import-file", s.requireWritable(s.handleImportArtistList))
+	mux.HandleFunc("POST /artists/bulk-monitoring", s.handleBulkMonitoring)
+	mux.HandleFunc("GET /artists/mbz/{mbid}", s.handleArtistDetailPage)
+	mux.HandleFunc("POST /artists/mbz/{mbid}/cover", s.requireWritable(s.handleUploadArtistCover))
+	mux.HandleFunc("POST /artists/mbz/{mbid}/delete", s.handleDeleteArtist)
+	mux.HandleFunc("GET /artists/mbz/{mbid}/discography", s.handleArtistDetailDiscography)
+	mux.HandleFunc("POST /artists/mbz/{mbid}/refresh", s.handleArtistRefresh)
+	mux.HandleFunc("POST /artists/mbz/{mbid}/monitoring", s.handleArtistMonitoring)
+	mux.HandleFunc("POST /artists/mbz/{mbid}/toggle", s.handleToggleArtist)
+	mux.HandleFunc("POST /artists/mbz/{mbid}/check", s.requireWritable(s.handleCheckArtist))
+	mux.HandleFunc("GET /artists/{mbid}", s.handleLegacyArtistRedirect)
+	mux.HandleFunc("POST /artists/{mbid}/cover", s.requireWritable(s.handleUploadArtistCover))
+	mux.HandleFunc("POST /artists/{mbid}/delete", s.handleDeleteArtist)
+	mux.HandleFunc("POST /artists/{mbid}/refresh", s.handleArtistRefresh)
+	mux.HandleFunc("POST /artists/{mbid}/monitoring", s.handleArtistMonitoring)
+	mux.HandleFunc("POST /artists/{mbid}/toggle", s.handleToggleArtist)
+	mux.HandleFunc("POST /artists/{mbid}/check", s.requireWritable(s.handleCheckArtist))
+}
+
+func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
+	// Settings, Path Rules, Organize & Backup/Restore
+	mux.HandleFunc("GET /settings", s.handleSettingsPage)
+	mux.HandleFunc("POST /settings/paths", s.handleSavePathRules)
+	mux.HandleFunc("POST /settings/upgrades", s.handleSaveUpgradePolicy)
+	mux.HandleFunc("POST /settings/downloaders", s.handleSaveDownloaders)
+	mux.HandleFunc("POST /settings/covers", s.handleSaveCoverSettings)
+	mux.HandleFunc("POST /settings/lyrics", s.handleSaveLyricsSettings)
+	mux.HandleFunc("POST /settings/directories", s.handleSaveDirectories)
+	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
+	mux.HandleFunc("GET /import", s.handleImportPage)
+	mux.HandleFunc("GET /import/sessions", s.handleImportSessionsPartial)
+	mux.HandleFunc("GET /import/sessions/{id}", s.handleImportSessionPage)
+	mux.HandleFunc("GET /upload/sessions", s.handleListUploadSessions)
+	mux.HandleFunc("POST /upload/session", s.requireWritable(s.handleCreateUploadSession))
+	mux.HandleFunc("GET /upload/session/{id}", s.handleGetUploadSession)
+	mux.HandleFunc("PUT /upload/session/{id}/chunk", s.requireWritable(s.handleUploadChunk))
+	mux.HandleFunc("POST /upload/session/{id}/extract", s.requireWritable(s.handleExtractUploadSession))
+	mux.HandleFunc("POST /upload/session/{id}/fingerprint", s.handleFingerprintUploadSession)
+	mux.HandleFunc("POST /upload/session/{id}/import", s.requireWritable(s.handleImportUploadSession))
+	mux.HandleFunc("POST /upload/session/{id}/remove-album", s.requireWritable(s.handleRemoveUploadAlbum))
+	mux.HandleFunc("DELETE /upload/session/{id}", s.handleDeleteUploadSession)
+	mux.HandleFunc("POST /upload/session/{id}/delete", s.handleDeleteUploadSession)
+	mux.HandleFunc("GET /settings/preview", s.handlePathPreview)
+	mux.HandleFunc("POST /settings/organize/preview", s.handleOrganizePreview)
+	mux.HandleFunc("POST /settings/organize/execute", s.requireWritable(s.handleOrganizeExecute))
+	mux.HandleFunc("GET /settings/backup", s.handleExportBackup)
+	mux.HandleFunc("POST /settings/backup/schedule", s.handleSaveDailyBackup)
+	mux.HandleFunc("POST /settings/restore", s.handleImportBackup)
+	mux.HandleFunc("POST /settings/test-webhook", s.handleTestWebhook)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.HandleFunc("POST /settings/extended", s.handleSaveExtendedSettings)
+	mux.HandleFunc("POST /settings/sleep", s.handleToggleSleep)
+	mux.HandleFunc("POST /settings/replaygain/run", s.handleTriggerReplayGainPass)
+	mux.HandleFunc("POST /settings/test-connection", s.handleTestConnection)
+	mux.HandleFunc("POST /maintenance/health/slskd/refresh", s.handleRefreshSlskdShares)
+	mux.HandleFunc("POST /settings/subsonic/scan", s.handleTriggerSubsonicScan)
+	mux.HandleFunc("POST /settings/import-lists", s.handleAddImportList)
+	mux.HandleFunc("POST /settings/import-lists/{id}/delete", s.handleDeleteImportList)
+	mux.HandleFunc("POST /settings/import-lists/{id}/sync", s.requireWritable(s.handleSyncImportList))
+	mux.HandleFunc("POST /settings/users", s.handleCreateUser)
+	mux.HandleFunc("POST /settings/users/{id}/delete", s.handleDeleteUser)
+	mux.HandleFunc("GET /stats", s.handleStatsPage)
+	mux.HandleFunc("GET /export/playlist.m3u", s.handleExportM3U)
+	mux.HandleFunc("POST /library/push-playlist", s.handlePushNavidromePlaylist)
+	mux.HandleFunc("GET /export/library.csv", s.handleExportCSV)
+	mux.HandleFunc("GET /audit", s.handleAuditPage)
+	mux.HandleFunc("POST /audit/{id}/undo", s.handleUndoAudit)
+	mux.HandleFunc("POST /audit/revert-actor", s.requireWritable(s.handleRevertActorAudit))
+	mux.HandleFunc("GET /health", s.handleLibraryHealthPage)
+	mux.HandleFunc("GET /maintenance/health", s.handleLibraryHealthPage)
+	mux.HandleFunc("POST /maintenance/health/jobs/{id}/retry", s.handleRetryHealthJob)
+	mux.HandleFunc("POST /maintenance/health/jobs/{id}/dismiss", s.handleDismissHealthJob)
+	mux.HandleFunc("POST /maintenance/health/jobs/clear", s.handleClearHealthJobs)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/delete", s.handleDeleteRelease)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/lyrics", s.handleBackfillReleaseLyrics)
+	mux.HandleFunc("POST /releases/{mbid}/delete", s.handleDeleteRelease)
+	mux.HandleFunc("POST /releases/{mbid}/lyrics", s.handleBackfillReleaseLyrics)
+	mux.HandleFunc("GET /quarantine", s.handleQuarantinePage)
+	mux.HandleFunc("POST /quarantine/purge", s.handlePurgeQuarantine)
+	mux.HandleFunc("POST /quarantine/retry", s.requireWritable(s.handleRetryQuarantine))
+	mux.HandleFunc("POST /quarantine/force-import", s.requireWritable(s.handleForceImportQuarantine))
+	mux.HandleFunc("POST /stats/queue-upgrades", s.requireWritable(s.handleQueueUpgrades))
+	mux.HandleFunc("GET /logs", s.handleLogsPage)
+	mux.HandleFunc("GET /logs/rows", s.handleLogsRows)
+	mux.HandleFunc("POST /logs/clear", s.handleLogsClear)
+	mux.HandleFunc("POST /logs/debug", s.handleToggleDebugLogs)
+}
+
+func (s *Server) wrapHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Referrer-Policy", "same-origin")
+
+		if rejectReason := s.rejectUnsafeCrossOrigin(r); rejectReason != "" {
+			http.Error(w, rejectReason, http.StatusForbidden)
+			return
+		}
+		needSetup := s.isSetupRequired(r.Context())
+		if !s.enforceSetupAndAuth(w, r, needSetup) {
+			return
+		}
+		p := r.URL.Path
+		if (!needSetup || (p != "/setup" && p != "/api/fs/browse")) && isAdminRoute(p) && !s.isAdminRequest(r) {
+			http.Error(w, "admin privileges required", http.StatusForbidden)
+			return
+		}
+		s.backend.RecordUIActivity(time.Now())
+		r = r.WithContext(withRequestLocation(r.Context(), resolveRequestLocation(r)))
+		if actor := s.resolveActor(r); actor != "" {
+			r = r.WithContext(domain.WithActor(r.Context(), actor))
+		}
+		if shouldCapRequestBody(r, p) {
+			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		}
+		start := time.Now()
+		outW := w
+		var gz *gzip.Writer
+		if shouldCompressHTTP(r, p) {
+			w.Header().Add("Vary", "Accept-Encoding")
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Del("Content-Length")
+			gz = gzip.NewWriter(w)
+			defer func() { _ = gz.Close() }()
+			outW = &gzipResponseWriter{ResponseWriter: w, Writer: gz}
+		}
+		rec := &statusRecorder{ResponseWriter: outW, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		dur := time.Since(start)
+		switch {
+		case rec.status >= http.StatusInternalServerError:
+			log.Printf("ERROR http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
+		case dur >= time.Second && !strings.HasPrefix(p, "/stream/") && !strings.HasPrefix(p, "/static/") && !strings.HasSuffix(p, "/chunk"):
+			log.Printf("WARN slow http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
+		}
+	})
+}
+
+func shouldCapRequestBody(r *http.Request, p string) bool {
+	if r.Body == nil {
+		return false
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch:
+	default:
+		return false
+	}
+	if strings.HasPrefix(p, "/upload") || strings.HasPrefix(p, "/settings/backup/import") {
+		return false
+	}
+	return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data")
+}
+
+func shouldCompressHTTP(r *http.Request, p string) bool {
+	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+		return false
+	}
+	if strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
+		return false
+	}
+	if strings.HasPrefix(p, "/static/") {
+		return strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")
+	}
+	return true
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	io.Writer
+}
+
+func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	n, err := g.Writer.Write(b)
+	if err != nil {
+		return n, fmt.Errorf("gzip write: %w", err)
+	}
+	return n, nil
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if gw, ok := g.Writer.(*gzip.Writer); ok {
+		_ = gw.Flush()
+	}
+	if fl, ok := g.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Flush() {
+	if fl, ok := sr.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (s *Server) rejectUnsafeCrossOrigin(r *http.Request) string {
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return "cross-site request rejected"
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		if strings.EqualFold(origin, "null") {
+			return "cross-origin request rejected"
+		}
+		if u, err := url.Parse(origin); err != nil || u.Host == "" || !s.matchesRequestHost(u.Host, r) {
+			return "cross-origin request rejected"
+		}
+		return ""
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		if u, err := url.Parse(ref); err != nil || u.Host == "" || !s.matchesRequestHost(u.Host, r) {
+			return "cross-origin request rejected"
+		}
+	}
+	return ""
+}
+
+func (s *Server) isSetupRequired(ctx context.Context) bool {
+	authEnabled := s.auth != nil && s.auth.Enabled()
+	return (authEnabled && !s.auth.IsSetupComplete()) || (!authEnabled && s.setupPrompt && !s.backend.IsInitialSetupDone(ctx))
+}
+
+func (s *Server) enforceSetupAndAuth(w http.ResponseWriter, r *http.Request, needSetup bool) bool {
+	p := r.URL.Path
+	if p == "/healthz" || strings.HasPrefix(p, "/static/") {
+		return true
+	}
+	authEnabled := s.auth != nil && s.auth.Enabled()
+	if needSetup {
+		if p == "/setup" || p == "/api/fs/browse" {
+			return true
+		}
+		redirectOrHTMX(w, r, "/setup", "setup required")
+		return false
+	}
+	if authEnabled && p != "/login" && !s.auth.IsAuthenticated(r) {
+		redirectOrHTMX(w, r, "/login", "authentication required")
+		return false
+	}
+	return true
+}
+
+func redirectOrHTMX(w http.ResponseWriter, r *http.Request, target, msg string) {
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", target)
+		http.Error(w, msg, http.StatusUnauthorized)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func parsePathID(w http.ResponseWriter, r *http.Request, param string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(param), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid "+param, http.StatusBadRequest)
+		return 0, false
+	}
+	return id, true
+}
+
+func parseMBIDParam(w http.ResponseWriter, raw string) (string, bool) {
+	mbid := domain.NormalizeMBID(raw)
+	if !domain.IsValidMBID(mbid) {
+		http.Error(w, "invalid MusicBrainz UUID", http.StatusBadRequest)
+		return "", false
+	}
+	return mbid, true
+}
+
+func handlePathGuardError(w http.ResponseWriter, err error, badRequest bool) {
+	if errors.Is(err, tagger.ErrReadOnlyPath) || errors.Is(err, tagger.ErrOutsideWritableRoot) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if badRequest {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusInternalServerError)
+}
+
+func (s *Server) assertAllWritable(paths []string) error {
+	if s.guard == nil {
+		return nil
+	}
+	for _, p := range paths {
+		if _, err := s.guard.AssertWritablePath(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolveViewMode(w http.ResponseWriter, r *http.Request) string {
+	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view"))); q == "grid" || q == "list" {
+		http.SetCookie(w, &http.Cookie{Name: "md_view", Value: q, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 86400 * 30})
+		return q
+	}
+	if c, err := r.Cookie("md_view"); err == nil && (c.Value == "grid" || c.Value == "list") {
+		return c.Value
+	}
+	return "grid"
+}
+
+func parseMonitoringRuleFromForm(r *http.Request) MonitoringRule {
+	rule := DefaultMonitoringRule()
+	if sc := strings.TrimSpace(r.FormValue("scope")); sc != "" {
+		rule.Scope = sc
+	}
+	switch {
+	case r.FormValue("use_default_types") == "1":
+		rule.PrimaryTypes = []string{"Album", "EP"}
+		rule.SecondaryTypes = nil
+	case r.FormValue("monitoring_submitted") == "1":
+		rule.PrimaryTypes = r.Form["primary_types"]
+		rule.SecondaryTypes = r.Form["secondary_types"]
+	default:
+		if pt := r.Form["primary_types"]; len(pt) > 0 {
+			rule.PrimaryTypes = pt
+		}
+		if st := r.Form["secondary_types"]; len(st) > 0 {
+			rule.SecondaryTypes = st
+		}
+	}
+	if qp := strings.TrimSpace(r.FormValue("quality_profile")); qp != "" {
+		rule.QualityProfile = qp
+	}
+	if ct := strings.TrimSpace(r.FormValue("cutoff_tier")); ct != "" {
+		rule.CutoffTier = ct
+	}
+	rule.MaxTier = strings.TrimSpace(r.FormValue("max_tier"))
+	rule.TierOrder = strings.TrimSpace(r.FormValue("tier_order"))
+	return rule
+}
+
+func (s *Server) rootsWritable(ctx context.Context) (bool, string) {
+	return s.backend.RootsWritableStatus(ctx)
+}
+
+func (s *Server) requireWritable(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireWritableRoots(w, r) {
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) requireWritableRoots(w http.ResponseWriter, r *http.Request) bool {
+	ok, reason := s.rootsWritable(r.Context())
+	if ok {
+		return true
+	}
+	msg := "Library/staging roots are unconfigured or not writable"
+	if reason != "" {
+		msg += ": " + reason
+	}
+	msg += ". Configure writable roots at /settings?tab=roots."
+	http.Error(w, msg, http.StatusConflict)
+	return false
+}
+
+func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
+	name := path.Base(strings.TrimSpace(r.PathValue("file")))
+	if name == "" || name == "." || name == ".." {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := staticFS.ReadFile("static/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	switch path.Ext(name) {
+	case ".js":
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	case ".css":
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	}
+	etag := staticAssetETag(data)
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	if headerMatchesETag(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write(data)
+}
+
+func staticAssetETag(data []byte) string {
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:8]) + `"`
+}
+
+func headerMatchesETag(hdr, etag string) bool {
+	if strings.TrimSpace(hdr) == "" {
+		return false
+	}
+	for _, candidate := range strings.Split(hdr, ",") {
+		c := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
+		if c == "*" || c == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.backend.PingDB(pingCtx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"status": "unavailable",
+			"error":  "database unreachable",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
+	t := s.templates[page]
+	if t == nil {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	if _, ok := data["View"]; !ok {
+		data["View"] = resolveViewMode(w, r)
+	}
+	if _, ok := data["Footer"]; !ok {
+		data["Footer"] = s.backend.FooterStatus(r.Context())
+	}
+	if _, ok := data["NavSections"]; !ok {
+		if ft, okFt := data["Footer"].(FooterStatus); okFt {
+			data["NavSections"] = BuildNavSections(ft)
+		}
+	}
+	if _, ok := data["AuthEnabled"]; !ok {
+		data["AuthEnabled"] = s.auth != nil && s.auth.Enabled()
+	}
+	if _, ok := data["Query"]; !ok {
+		data["Query"] = r.URL.Query().Get("q")
+	}
+	if _, ok := data["TopbarSearchScope"]; !ok {
+		data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
+	}
+	if page == "settings" {
+		if _, ok := data["SlskdThrottleDismissed"]; !ok {
+			data["SlskdThrottleDismissed"] = hasCookieFlag(r, cookieSlskdThrottleDismiss)
+		}
+	}
+	if _, ok := data["Density"]; !ok {
+		var lp libraryPrefs
+		if readJSONCookie(r, cookieLibraryPrefs, &lp) && lp.Density != "" {
+			data["Density"] = lp.Density
+		}
+	}
+	if _, ok := data["RootsReadOnlyMode"]; !ok {
+		okRoots, reason := s.rootsWritable(r.Context())
+		data["RootsReadOnlyMode"] = !okRoots
+		data["RootsReadOnlyReason"] = reason
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, "layout", data); err != nil {
+		log.Printf("ERROR template %s: %v", page, err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}
+
+func firstForwardedValue(raw string) string {
+	first, _, _ := strings.Cut(raw, ",")
+	return strings.TrimSpace(first)
+}
+
+func (s *Server) matchesRequestHost(originHost string, r *http.Request) bool {
+	originHost = strings.TrimSpace(originHost)
+	if originHost == "" {
+		return false
+	}
+	if strings.EqualFold(originHost, strings.TrimSpace(r.Host)) {
+		return true
+	}
+	if s.isTrustedProxy(r.RemoteAddr) {
+		if xfHost := firstForwardedValue(r.Header.Get("X-Forwarded-Host")); xfHost != "" {
+			return strings.EqualFold(originHost, xfHost)
+		}
+	}
+	return false
+}
+
+func isSafeRedirect(target string) bool {
+	t := strings.TrimSpace(target)
+	return strings.HasPrefix(t, "/") && !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "/\\")
+}
+
+func isAdminRoute(path string) bool {
+	if path == "/settings" || strings.HasPrefix(path, "/settings/") {
+		return true
+	}
+	switch path {
+	case "/logs/clear", "/logs/debug", "/api/fs/browse", "/library/albums/batch", "/library/tracks/batch",
+		"/library/merge", "/library/tracks/split",
+		"/quarantine/purge", "/quarantine/force-import", "/quarantine/retry":
+		return true
+	}
+	if strings.HasPrefix(path, "/duplicates/") && strings.Contains(path, "delete") {
+		return true
+	}
+	if path == "/audit/revert-actor" || (strings.HasPrefix(path, "/audit/") && strings.HasSuffix(path, "/undo")) {
+		return true
+	}
+	if strings.HasPrefix(path, "/maintenance/health/jobs/") {
+		return true
+	}
+	if strings.HasPrefix(path, "/upload/session/") && (strings.HasSuffix(path, "/import") || strings.HasSuffix(path, "/delete") || strings.HasSuffix(path, "/remove-album")) {
+		return true
+	}
+	if hasAdminMutationSuffix(path) {
+		return true
+	}
+	return false
+}
+
+func hasAdminMutationSuffix(path string) bool {
+	for _, sfx := range []string{"/delete", "/tags", "/cover", "/match", "/unmatch", "/switch-edition", "/reassign", "/replace", "/lyrics"} {
+		if !strings.HasSuffix(path, sfx) {
+			continue
+		}
+		if strings.HasPrefix(path, "/releases/") || strings.HasPrefix(path, "/tracks/") || strings.HasPrefix(path, "/albums/local/") || strings.HasPrefix(path, "/artists/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
+	t := s.templates["home"]
+	if t == nil {
+		for _, cand := range s.templates {
+			if cand != nil {
+				t = cand
+				break
+			}
+		}
+	}
+	okRoots, _ := s.rootsWritable(r.Context())
+	data := map[string]any{
+		"Footer":            s.backend.FooterStatus(r.Context()),
+		"RootsReadOnlyMode": !okRoots,
+	}
+	renderPartialTemplate(w, t, "status_footer", data)
+}

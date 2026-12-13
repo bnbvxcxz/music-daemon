@@ -1,0 +1,356 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "github.com/lib/pq"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+)
+
+func openTestPostgres(t *testing.T) *Store {
+	t.Helper()
+	dsn := strings.TrimSpace(os.Getenv("PG_TEST_DSN"))
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	}
+	if dsn == "" {
+		t.Skip("PG_TEST_DSN / TEST_DATABASE_URL not set")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("ping postgres: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;`); err != nil {
+		t.Fatalf("reset public schema: %v", err)
+	}
+	return New(db)
+}
+
+func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+
+	migs, err := LoadMigrations()
+	if err != nil {
+		t.Fatalf("LoadMigrations: %v", err)
+	}
+	if len(migs) < 6 {
+		t.Fatalf("expected at least 6 migrations, got %d", len(migs))
+	}
+
+	// 1. Concurrent Store.Migrate calls must serialize safely via pg_advisory_lock.
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- st.Migrate(ctx)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for mErr := range errs {
+		if mErr != nil {
+			t.Fatalf("concurrent Migrate failed: %v", mErr)
+		}
+	}
+
+	// Verify all migration versions recorded and Ping succeeds.
+	if err := st.Ping(ctx); err != nil {
+		t.Fatalf("Store.Ping failed: %v", err)
+	}
+	var migCount int
+	if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if migCount != len(migs) {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, len(migs))
+	}
+
+	// Idempotent second migration pass.
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("idempotent Migrate failed: %v", err)
+	}
+
+	// 2. ON CONFLICT upserts + search_norm + SearchTracks.
+	relMBID := "11111111-1111-4111-8111-111111111111"
+	recMBID := "22222222-2222-4222-8222-222222222222"
+	initial := []ScannedTrackInput{
+		{
+			Path:          "/tmp/music_root/Bjork/Homogenic/01 - Joga.flac",
+			ReleaseMBID:   relMBID,
+			RecordingMBID: recMBID,
+			ArtistCredit:  "Björk",
+			AlbumArtist:   "Björk",
+			AlbumTitle:    "Homogenic",
+			TrackTitle:    "Jóga",
+			DiscNumber:    1,
+			TrackNumber:   1,
+			DurationMS:    305000,
+			Format:        "flac",
+			BitrateKbps:   900,
+			BitDepth:      16,
+			SampleRate:    44100,
+			SizeBytes:     35000000,
+			Genres:        "Electronic",
+			Year:          1997,
+		},
+		{
+			Path:         "/tmp/music_root/Misc/100% _underscore.flac",
+			ArtistCredit: "Special Artist",
+			AlbumArtist:  "Special Artist",
+			AlbumTitle:   "Edge Cases",
+			TrackTitle:   "Track 100% _underscore",
+			DiscNumber:   1,
+			TrackNumber:  2,
+			DurationMS:   180000,
+			Format:       "flac",
+			BitrateKbps:  850,
+			SizeBytes:    20000000,
+		},
+		{
+			Path:         "/tmp/music_root/Stale/removed.flac",
+			ArtistCredit: "Gone Artist",
+			AlbumArtist:  "Gone Artist",
+			AlbumTitle:   "Gone Album",
+			TrackTitle:   "Removed",
+			DiscNumber:   1,
+			TrackNumber:  1,
+			DurationMS:   120000,
+			Format:       "flac",
+		},
+		{
+			Path:         "/tmp/music_root_other/Keep/other.flac",
+			ArtistCredit: "Other Artist",
+			AlbumArtist:  "Other Artist",
+			AlbumTitle:   "Other Album",
+			TrackTitle:   "Kept",
+			DiscNumber:   1,
+			TrackNumber:  1,
+			DurationMS:   200000,
+			Format:       "flac",
+			ReadOnly:     true,
+		},
+	}
+	if err := st.Tracks().PersistScannedTracks(ctx, initial); err != nil {
+		t.Fatalf("PersistScannedTracks initial: %v", err)
+	}
+	if err := st.Tracks().PersistScannedTrackMeta(ctx, initial); err != nil {
+		t.Fatalf("PersistScannedTrackMeta initial: %v", err)
+	}
+
+	// Re-upsert same path with updated metadata via ON CONFLICT (path) DO UPDATE.
+	updated := []ScannedTrackInput{
+		{
+			Path:          "/tmp/music_root/Bjork/Homogenic/01 - Joga.flac",
+			ReleaseMBID:   relMBID,
+			RecordingMBID: recMBID,
+			ArtistCredit:  "Björk",
+			AlbumArtist:   "Björk",
+			AlbumTitle:    "Homogenic (Remaster)",
+			TrackTitle:    "Jóga",
+			DiscNumber:    1,
+			TrackNumber:   1,
+			DurationMS:    306000,
+			Format:        "flac",
+			BitrateKbps:   1050,
+			BitDepth:      24,
+			SampleRate:    48000,
+			SizeBytes:     42000000,
+			Genres:        "Art Pop",
+			Year:          1997,
+		},
+	}
+	if err := st.Tracks().PersistScannedTracks(ctx, updated); err != nil {
+		t.Fatalf("PersistScannedTracks conflict update: %v", err)
+	}
+	if err := st.Tracks().PersistScannedTrackMeta(ctx, updated); err != nil {
+		t.Fatalf("PersistScannedTrackMeta conflict update: %v", err)
+	}
+
+	cnt, err := st.Tracks().CountTracks(ctx)
+	if err != nil {
+		t.Fatalf("CountTracks: %v", err)
+	}
+	if cnt != 4 {
+		t.Fatalf("CountTracks after upsert = %d, want 4", cnt)
+	}
+
+	// SearchTracks using folded ASCII queries against diacritic metadata via search_norm.
+	for _, q := range []string{domain.FoldSearchText("Björk"), domain.FoldSearchText("Jóga")} {
+		hits, err := st.Tracks().SearchTracks(ctx, q)
+		if err != nil {
+			t.Fatalf("SearchTracks(%q): %v", q, err)
+		}
+		if len(hits) != 1 || hits[0].AlbumTitle != "Homogenic (Remaster)" || hits[0].BitrateKbps != 1050 || hits[0].SampleRate != 48000 {
+			t.Fatalf("unexpected SearchTracks hits for %q: %+v", q, hits)
+		}
+	}
+
+	// SearchTracks with literal LIKE special chars (% and _).
+	escHits, err := st.Tracks().SearchTracks(ctx, "100% _under")
+	if err != nil {
+		t.Fatalf("SearchTracks(escaped): %v", err)
+	}
+	if len(escHits) != 1 || escHits[0].Path != "/tmp/music_root/Misc/100% _underscore.flac" {
+		t.Fatalf("unexpected SearchTracks escaped hits: %+v", escHits)
+	}
+
+	// StateRepo ON CONFLICT (key) DO UPDATE.
+	if err := st.State().SetJSON(ctx, "test_key", map[string]int{"v": 1}); err != nil {
+		t.Fatalf("SetJSON v1: %v", err)
+	}
+	if err := st.State().SetJSON(ctx, "test_key", map[string]int{"v": 2}); err != nil {
+		t.Fatalf("SetJSON v2: %v", err)
+	}
+	var stateVal map[string]int
+	if ok, err := st.State().GetJSON(ctx, "test_key", &stateVal); err != nil || !ok || stateVal["v"] != 2 {
+		t.Fatalf("GetJSON after upsert = (%v, %v, %+v), want v=2", ok, err, stateVal)
+	}
+
+	// 3. PruneMissingTracksForRoot scoped to /tmp/music_root (must prune removed.flac, keep sibling root /tmp/music_root_other).
+	pruned, err := st.Tracks().PruneMissingTracksForRoot(ctx, "/tmp/music_root", []string{
+		"/tmp/music_root/Bjork/Homogenic/01 - Joga.flac",
+		"/tmp/music_root/Misc/100% _underscore.flac",
+	})
+	if err != nil {
+		t.Fatalf("PruneMissingTracksForRoot: %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("PruneMissingTracksForRoot pruned = %d, want 1", pruned)
+	}
+
+	remaining, err := st.Tracks().ListTracks(ctx)
+	if err != nil {
+		t.Fatalf("ListTracks after prune: %v", err)
+	}
+	if len(remaining) != 3 {
+		t.Fatalf("remaining tracks = %d, want 3", len(remaining))
+	}
+	for _, tr := range remaining {
+		if tr.Path == "/tmp/music_root/Stale/removed.flac" {
+			t.Fatal("stale track was not pruned")
+		}
+	}
+	if _, ok, err := st.Tracks().GetTrackByPath(ctx, "/tmp/music_root_other/Keep/other.flac"); err != nil || !ok {
+		t.Fatalf("sibling root track unexpectedly pruned: ok=%v err=%v", ok, err)
+	}
+
+	// 4. Batch 1 regression checks against real PostgreSQL schema.
+	rgMBID := "55555555-5555-4555-8555-555555555555"
+	artistMBID := "66666666-6666-4666-8666-666666666666"
+	if created, err := st.Artists().UpsertNewMonitoredReleaseGroup(ctx, domain.ReleaseGroup{
+		MBID:       rgMBID,
+		ArtistMBID: artistMBID,
+		Title:      "PG New RG",
+	}); err != nil || !created {
+		t.Fatalf("UpsertNewMonitoredReleaseGroup: created=%v err=%v", created, err)
+	}
+	if err := st.Artists().EnsureRelease(ctx, relMBID, rgMBID, "Homogenic", "Björk"); err != nil {
+		t.Fatalf("EnsureRelease: %v", err)
+	}
+	if title, _, ok, err := st.Artists().GetReleaseWithTrackCount(ctx, relMBID); err != nil || !ok || title == "" {
+		t.Fatalf("GetReleaseWithTrackCount: title=%q ok=%v err=%v", title, ok, err)
+	}
+	if rows, err := st.Tracks().ListTracksByPaths(ctx, []string{"/tmp/music_root/Bjork/Homogenic/01 - Joga.flac"}); err != nil || len(rows) != 1 {
+		t.Fatalf("ListTracksByPaths: len=%d err=%v", len(rows), err)
+	}
+	if err := st.Tracks().UpsertTrackMetaBatchEdit(ctx, "/tmp/music_root/Bjork/Homogenic/01 - Joga.flac", "", "", 1998); err != nil {
+		t.Fatalf("UpsertTrackMetaBatchEdit empty strings: %v", err)
+	}
+	if _, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind: "recording", RecordingMBID: recMBID, ArtistName: "Björk", Title: "Jóga", Status: "pending",
+	}); err != nil {
+		t.Fatalf("InsertWanted: %v", err)
+	}
+	if has, err := st.Wanted().HasActiveWantedForRecording(ctx, recMBID, "Björk", "Jóga"); err != nil || !has {
+		t.Fatalf("HasActiveWantedForRecording = (%v, %v)", has, err)
+	}
+	jid, err := st.Jobs().Enqueue(ctx, "test_job", []byte(`{"k":"v"}`), time.Now().UTC())
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if _, ok, err := st.Jobs().ClaimNext(ctx, time.Now().UTC(), time.Minute); err != nil || !ok {
+		t.Fatalf("ClaimNext: ok=%v err=%v", ok, err)
+	}
+	if err := st.Jobs().Fail(ctx, jid, "boom", time.Now().UTC()); err != nil {
+		t.Fatalf("Jobs().Fail: %v", err)
+	}
+
+	// 5. TrackRepo stats fast-path queries.
+	fmtCounts, err := st.Tracks().ListFormatCounts(ctx)
+	if err != nil || fmtCounts["flac"] != 3 {
+		t.Fatalf("ListFormatCounts = (%+v, %v), want flac=3", fmtCounts, err)
+	}
+	qCounts, err := st.Tracks().ListQualityCounts(ctx)
+	if err != nil || len(qCounts) == 0 {
+		t.Fatalf("ListQualityCounts = (%+v, %v)", qCounts, err)
+	}
+	rootCounts, err := st.Tracks().ListRootCounts(ctx, []string{"/tmp/music_root", "/tmp/music_root_other"})
+	if err != nil || rootCounts["/tmp/music_root"] != 2 || rootCounts["/tmp/music_root_other"] != 1 {
+		t.Fatalf("ListRootCounts = (%+v, %v)", rootCounts, err)
+	}
+	genreCounts, err := st.Tracks().ListGenreCounts(ctx)
+	if err != nil || genreCounts["Art Pop"] != 1 {
+		t.Fatalf("ListGenreCounts = (%+v, %v)", genreCounts, err)
+	}
+
+	// 6. WantedRepo retry/cooldown escalation + ArtistRepo pg_trgm search.
+	wid2, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind: "release", ReleaseMBID: relMBID, ArtistName: "Björk", Title: "Homogenic", Status: "pending",
+	})
+	if err != nil {
+		t.Fatalf("InsertWanted release: %v", err)
+	}
+	if err := st.Wanted().ScheduleWantedRetry(ctx, wid2, "transient 503", time.Now().UTC().Add(time.Minute), 3); err != nil {
+		t.Fatalf("ScheduleWantedRetry: %v", err)
+	}
+	step1, err := st.Wanted().RecordPeerFailureStep(ctx, "peer_pg_test", false, "timeout")
+	if err != nil || step1 < 1 {
+		t.Fatalf("RecordPeerFailureStep 1 = (%d, %v)", step1, err)
+	}
+	step2, err := st.Wanted().RecordPeerFailureStep(ctx, "peer_pg_test", true, "corrupt")
+	if err != nil || step2 <= step1 {
+		t.Fatalf("RecordPeerFailureStep 2 = (%d, %v)", step2, err)
+	}
+	if err := st.Wanted().SetPeerCooldown(ctx, "peer_pg_test", time.Now().UTC().Add(5*time.Minute)); err != nil {
+		t.Fatalf("SetPeerCooldown: %v", err)
+	}
+	cdPeers, err := st.Wanted().ListCooldownPeers(ctx)
+	if err != nil || len(cdPeers) == 0 {
+		t.Fatalf("ListCooldownPeers = (%+v, %v)", cdPeers, err)
+	}
+	if err := st.Artists().UpsertArtist(ctx, artistMBID, "Björk", true); err != nil {
+		t.Fatalf("UpsertArtist: %v", err)
+	}
+	matchedArtists, err := st.Artists().ListArtists(ctx, "Bjork")
+	if err != nil || len(matchedArtists) == 0 {
+		t.Fatalf("ListArtists(Bjork) = (%+v, %v)", matchedArtists, err)
+	}
+
+	// 7. EntityCacheRepo roundtrip & transient empty-key safety.
+	if err := st.EntityCache().Put(ctx, "artist", artistMBID, `{"name":"Björk"}`); err != nil {
+		t.Fatalf("EntityCache.Put: %v", err)
+	}
+	if ent, ok, err := st.EntityCache().Get(ctx, "artist", artistMBID, time.Hour); err != nil || !ok || !strings.Contains(ent.PayloadJSON, "Björk") {
+		t.Fatalf("EntityCache.Get = (%+v, %v, %v)", ent, ok, err)
+	}
+	if err := st.EntityCache().Put(ctx, "", artistMBID, `{}`); err != nil {
+		t.Fatalf("EntityCache.Put empty kind should be no-op, got: %v", err)
+	}
+}

@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: music
+          POSTGRES_PASSWORD: music
+          POSTGRES_DB: music_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U music -d music_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libchromaprint-tools
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          skip-pkg-cache: true
+          args: --version
+
+      - name: Run check.sh and drift_check.sh
+        run: |
+          ./scripts/check.sh
+          ./scripts/drift_check.sh
+
+      - name: Run PostgreSQL integration tests
+        env:
+          PG_TEST_DSN: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
+        run: go test -race -count=1 ./internal/store/...
+
+      - name: Install Playwright browsers
+        run: |
+          npm --prefix scripts/e2e install
+          npx --prefix scripts/e2e playwright install --with-deps firefox chromium
+
+      - name: Run Playwright E2E smoke tests
+        env:
+          DATABASE_URL: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
+          HTTP_ADDR: 127.0.0.1:8080
+          AUTH_DISABLED: "true"
+          BASE_URL: http://127.0.0.1:8080
+          BROWSER: all
+        run: |
+          mkdir -p /tmp/md-e2e-music /tmp/md-e2e-staging
+          go build -buildvcs=false -o /tmp/music-daemon ./cmd/music-daemon
+          MUSIC_ROOT=/tmp/md-e2e-music STAGING_ROOT=/tmp/md-e2e-staging /tmp/music-daemon >/tmp/md-e2e.log 2>&1 &
+          DAEMON_PID=$!
+          trap 'kill $DAEMON_PID >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8080/healthz >/dev/null
+          node scripts/e2e/e2e_smoke.mjs
+
+      - name: Validate docker compose
+        run: |
+          docker compose -f compose.yml config -q
+          docker compose -f dev/compose.yml config -q

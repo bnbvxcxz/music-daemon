@@ -1,0 +1,516 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+)
+
+func (s *Server) handleUpdateTrackTags(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	trk, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("track_number")))
+	dsc, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("disc_number")))
+	upd := TrackTagUpdate{
+		TrackNumber:      trk,
+		DiscNumber:       dsc,
+		Title:            strings.TrimSpace(r.FormValue("title")),
+		ArtistCredit:     strings.TrimSpace(r.FormValue("artist_credit")),
+		ISRC:             strings.TrimSpace(r.FormValue("isrc")),
+		Lyrics:           strings.TrimSpace(r.FormValue("lyrics")),
+		ReleaseTrackMBID: domain.NormalizeMBID(r.FormValue("release_track_mbid")),
+		RecordingMBID:    domain.NormalizeMBID(r.FormValue("recording_mbid")),
+		ReleaseMBID:      domain.NormalizeMBID(r.FormValue("release_mbid")),
+	}
+	if err := s.backend.UpdateTrackTags(r.Context(), id, upd); err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+}
+
+func (s *Server) handleSaveTrackLyrics(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	lyrics := r.FormValue("lyrics")
+	mode := strings.TrimSpace(r.FormValue("lyrics_mode"))
+	if err := s.backend.SaveTrackLyrics(r.Context(), id, lyrics, mode); err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	if strings.EqualFold(r.Header.Get("HX-Request"), "true") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<span class="badge badge-ok">Lyrics saved</span>`)
+		return
+	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+}
+
+func (s *Server) handleUpdateTrackCover(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	data, ext, _, err := readCoverSubmission(r)
+	if err != nil {
+		writeUserError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.backend.UpdateTrackCover(r.Context(), id, data, ext); err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+}
+
+func (s *Server) handleMatchTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	recMBID := domain.NormalizeMBID(r.FormValue("recording_mbid"))
+	relMBID := domain.NormalizeMBID(r.FormValue("release_mbid"))
+	rtMBID := domain.NormalizeMBID(r.FormValue("release_track_mbid"))
+	if !domain.IsValidMBID(recMBID) {
+		http.Error(w, "valid recording_mbid required", http.StatusBadRequest)
+		return
+	}
+	if err := s.backend.MatchTrack(r.Context(), id, recMBID, relMBID, rtMBID); err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+}
+
+func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	artist := strings.TrimSpace(r.URL.Query().Get("artist"))
+	album := strings.TrimSpace(r.URL.Query().Get("album"))
+	trackCnt, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("tracks")))
+	if kind == "release" && (artist != "" || album != "") {
+		if fielded := mb.BuildReleaseSearchQuery(artist, album); fielded != "" {
+			q = fielded
+		}
+	}
+	searchCtx, cancel := context.WithTimeout(mb.WithMaxBusyRetries(r.Context(), 1), 6*time.Second)
+	defer cancel()
+	rels, recs, err := s.backend.SearchMatchCandidates(searchCtx, kind, q)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`<span class="badge badge-err">MusicBrainz search unavailable: ` + html.EscapeString(err.Error()) + `</span>`))
+		return
+	}
+	if kind == "release" && (artist != "" || album != "" || trackCnt > 0) {
+		rels = mb.RankReleaseMatches(rels, artist, album, trackCnt)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	var b strings.Builder
+	b.WriteString(`<ul class="match-list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.35rem;max-height:240px;overflow:auto;">`)
+	if kind == "release" {
+		writeReleaseMatchListHTML(&b, rels)
+	} else {
+		writeRecordingMatchListHTML(&b, recs)
+	}
+	b.WriteString(`</ul>`)
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func writeRecordingMatchListHTML(b *strings.Builder, recs []mb.RecordingSearchHit) {
+	if len(recs) == 0 {
+		b.WriteString(`<li class="muted">No matching recordings found.</li>`)
+		return
+	}
+	for _, rec := range recs {
+		var meta []string
+		if rec.ArtistName != "" {
+			meta = append(meta, rec.ArtistName)
+		}
+		if rec.ReleaseTitle != "" {
+			meta = append(meta, rec.ReleaseTitle)
+		}
+		if rec.DurationMS > 0 {
+			sec := rec.DurationMS / 1000
+			meta = append(meta, fmt.Sprintf("%d:%02d", sec/60, sec%60))
+		}
+		if rec.Score > 0 {
+			meta = append(meta, fmt.Sprintf("%d%%", rec.Score))
+		}
+		metaLine := strings.Join(meta, " · ")
+		b.WriteString(`<li class="mb-release-card" data-mbid="` + html.EscapeString(rec.MBID) + `" data-title="` + html.EscapeString(rec.Title) + `" data-artist="` + html.EscapeString(rec.ArtistName) + `" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.4rem 0.55rem;background:#13161d;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">`)
+		b.WriteString(`<div style="min-width:0;"><strong>` + html.EscapeString(rec.Title) + `</strong>`)
+		if metaLine != "" {
+			b.WriteString(`<div class="muted" style="font-size:0.75rem;">` + html.EscapeString(metaLine) + `</div>`)
+		}
+		b.WriteString(`<code>` + html.EscapeString(rec.MBID) + `</code> <a href="https://musicbrainz.org/recording/` + html.EscapeString(rec.MBID) + `" target="_blank" rel="noopener" class="muted">MB ↗</a></div>`)
+		b.WriteString(`<button type="button" class="mb-select-btn" style="min-height:0;padding:0.2rem 0.5rem;white-space:nowrap;">Use MBID</button>`)
+		b.WriteString(`</li>`)
+	}
+}
+
+func (s *Server) handleFingerprintTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	matches, err := s.backend.FingerprintTrack(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "matches": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})
+}
+
+func (s *Server) handleFingerprintAlbum(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid form")
+		return
+	}
+	var ids []int64
+	for _, raw := range r.Form["track_ids"] {
+		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	matches, err := s.backend.FingerprintAlbumTracks(r.Context(), ids)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "matches": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})
+}
+
+func (s *Server) handleBatchTracks(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	var ids []int64
+	for _, raw := range r.Form["track_ids"] {
+		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		http.Error(w, "select at least one track", http.StatusBadRequest)
+		return
+	}
+	action := strings.TrimSpace(r.FormValue("action"))
+	switch action {
+	case "organize", "delete", "tag", "backfill_lyrics":
+		if !s.requireWritableRoots(w, r) {
+			return
+		}
+	}
+	yr, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("year")))
+	patch := BatchTrackPatch{
+		Title:       strings.TrimSpace(r.FormValue("title")),
+		Artist:      strings.TrimSpace(r.FormValue("artist_credit")),
+		Album:       strings.TrimSpace(r.FormValue("album_title")),
+		AlbumArtist: strings.TrimSpace(r.FormValue("album_artist")),
+		Genre:       strings.TrimSpace(r.FormValue("genre")),
+		Year:        yr,
+		ReleaseMBID: strings.TrimSpace(r.FormValue("release_mbid")),
+	}
+	n, err := s.backend.BatchTrackAction(r.Context(), ids, action, patch)
+	if err != nil {
+		writeUserError(w, http.StatusBadRequest, err)
+		return
+	}
+	msg := fmt.Sprintf("Batch %s completed (%d tracks)", action, n)
+	redirectWithFlash(w, r, redirectTarget(r, "/library?tab=tracks"), msg)
+}
+
+func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.DeleteTrack(r.Context(), id); err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/library?tab=tracks"), "Track deleted")
+}
+
+func (s *Server) handleInspectTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	info, err := s.backend.InspectTrack(r.Context(), id)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, FormatUserError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleSplitTracks(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	var ids []int64
+	for _, raw := range r.Form["track_ids"] {
+		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	n, err := s.backend.SplitTracksToAlbum(r.Context(), ids, r.FormValue("new_title"), r.FormValue("new_artist"))
+	if err != nil {
+		writeUserError(w, http.StatusBadRequest, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), fmt.Sprintf("Split %d tracks into new album", n))
+}
+
+func (s *Server) handlePushNavidromePlaylist(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	parseCSV := func(raw string) []int64 {
+		var out []int64
+		for _, p := range strings.Split(raw, ",") {
+			if id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil && id > 0 {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	trackIDs := parseCSV(r.FormValue("track_ids"))
+	albumIDs := parseCSV(r.FormValue("album_ids"))
+	name := strings.TrimSpace(r.FormValue("name"))
+	n, err := s.backend.PushPlaylistToNavidrome(r.Context(), name, trackIDs, albumIDs)
+	redir := redirectTarget(r, "/library")
+	if err != nil {
+		redirectWithFlash(w, r, redir, "Navidrome playlist error: "+FormatUserError(err))
+		return
+	}
+	redirectWithFlash(w, r, redir, fmt.Sprintf("Pushed %d track(s) to Navidrome playlist", n))
+}
+
+func writeReleaseMatchListHTML(b *strings.Builder, rels []domain.Release) {
+	for _, rel := range rels {
+		meta := make([]string, 0, 4)
+		if rel.ReleaseDate != "" {
+			meta = append(meta, rel.ReleaseDate)
+		}
+		if rel.Country != "" {
+			meta = append(meta, rel.Country)
+		}
+		if rel.Format != "" {
+			meta = append(meta, rel.Format)
+		}
+		if rel.TrackCount > 0 {
+			meta = append(meta, fmt.Sprintf("%d tracks", rel.TrackCount))
+		}
+		metaSuffix := ""
+		if len(meta) > 0 {
+			metaSuffix = " · " + html.EscapeString(strings.Join(meta, " · "))
+		}
+		b.WriteString(`<li class="mb-release-card" data-mbid="` + html.EscapeString(rel.MBID) + `" style="border:1px solid var(--border);border-radius:var(--radius);padding:0.45rem 0.6rem;background:#13161d;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">`)
+		b.WriteString(`<div><strong>` + html.EscapeString(rel.Title) + `</strong> <span class="muted">— ` + html.EscapeString(rel.ArtistCredit) + `</span><div class="muted" style="font-size:0.76rem;"><code>` + html.EscapeString(rel.MBID) + `</code> <a href="https://musicbrainz.org/release/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener" class="muted">MB ↗</a>` + metaSuffix + `</div></div>`)
+		b.WriteString(`<button type="button" class="mb-select-btn" style="min-height:0;padding:0.2rem 0.5rem;white-space:nowrap;">Select &amp; Map Tracks</button>`)
+		b.WriteString(`</li>`)
+	}
+}
+
+func parseReplaceTrackInput(r *http.Request) (TrackReplaceInput, func(), int, error) {
+	var in TrackReplaceInput
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if !strings.HasPrefix(ct, "multipart/form-data") {
+		if err := r.ParseForm(); err != nil {
+			return in, nil, http.StatusBadRequest, fmt.Errorf("invalid form")
+		}
+		in.Mode = strings.TrimSpace(r.FormValue("mode"))
+		in.PreferYtdlp = isFormChecked(r.FormValue("prefer_ytdlp"))
+		in.Peer = strings.TrimSpace(r.FormValue("peer"))
+		in.Filename = strings.TrimSpace(r.FormValue("filename"))
+		return in, nil, 0, nil
+	}
+	if err := r.ParseMultipartForm(256 << 20); err != nil {
+		return in, nil, http.StatusBadRequest, fmt.Errorf("invalid multipart form")
+	}
+	in.Mode = strings.TrimSpace(r.FormValue("mode"))
+	in.PreferYtdlp = isFormChecked(r.FormValue("prefer_ytdlp"))
+	file, hdr, err := r.FormFile("file")
+	if err != nil || hdr == nil || hdr.Size <= 0 {
+		return in, nil, 0, nil
+	}
+	defer file.Close()
+	tmpDir, err := os.MkdirTemp("", "md-replace-*")
+	if err != nil {
+		return in, nil, http.StatusInternalServerError, fmt.Errorf("create temp upload dir: %w", err)
+	}
+	tmpPath := filepath.Join(tmpDir, "upload"+filepath.Ext(hdr.Filename))
+	out, err := os.Create(tmpPath)
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return in, nil, http.StatusInternalServerError, fmt.Errorf("create temp upload file: %w", err)
+	}
+	_, copyErr := io.Copy(out, file)
+	_ = out.Close()
+	if copyErr != nil {
+		_ = os.RemoveAll(tmpDir)
+		return in, nil, http.StatusInternalServerError, fmt.Errorf("copy temp upload file: %w", copyErr)
+	}
+	in.UploadPath = tmpPath
+	in.Filename = hdr.Filename
+	in.Mode = "upload"
+	return in, func() { _ = os.RemoveAll(tmpDir) }, 0, nil
+}
+
+func (s *Server) handleReplaceTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	in, cleanupUpload, statusCode, err := parseReplaceTrackInput(r)
+	if err != nil {
+		writeUserError(w, statusCode, err)
+		return
+	}
+	if cleanupUpload != nil {
+		defer cleanupUpload()
+	}
+
+	msg, err := s.backend.ReplaceTrack(r.Context(), id, in)
+	if err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity?tab=queue"), msg)
+}
+
+func (s *Server) handleToggleTrackCutoffLock(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	locked, err := s.backend.ToggleTrackCutoffLock(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := "Cutoff upgrades re-enabled"
+	if locked {
+		msg = "Track locked (cutoff upgrades ignored)"
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity?tab=cutoff"), msg)
+}
+
+func (s *Server) handleToggleTrackIgnoreMBMatching(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ignored, err := s.backend.ToggleTrackIgnoreMBMatching(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := "MusicBrainz matching re-enabled for track"
+	if ignored {
+		msg = "Track marked local-only (MusicBrainz matching ignored)"
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), msg)
+}
+
+func (s *Server) handleToggleLocalAlbumIgnoreMBMatching(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ignored, err := s.backend.ToggleLocalAlbumIgnoreMBMatching(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := "MusicBrainz matching re-enabled for album"
+	if ignored {
+		msg = "Album marked local-only (MusicBrainz matching ignored)"
+	}
+	redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), msg)
+}
+
+func (s *Server) handleReplaceTrackCandidates(w http.ResponseWriter, r *http.Request) {
+	tid, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	redir := strings.TrimSpace(r.URL.Query().Get("redirect"))
+	if !isSafeRedirect(redir) {
+		redir = "/activity?tab=queue"
+	}
+	cands, err := s.backend.SearchReplaceCandidates(r.Context(), tid)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err != nil {
+		_, _ = fmt.Fprintf(w, `<div class="badge badge-err">Search failed: %s</div>`, html.EscapeString(err.Error()))
+		return
+	}
+	if len(cands) == 0 {
+		_, _ = w.Write([]byte(`<div class="muted">No candidates found.</div>`))
+		return
+	}
+	var sb strings.Builder
+	sb.WriteString(`<div class="table-wrap" style="max-height:220px;overflow:auto;margin-top:0.5rem;"><table><thead><tr><th>Source</th><th>Peer / File</th><th>Bitrate</th><th class="col-actions">Action</th></tr></thead><tbody>`)
+	for _, c := range cands {
+		preferYt := ""
+		if c.Source == "ytdlp" {
+			preferYt = `<input type="hidden" name="prefer_ytdlp" value="1">`
+		}
+		bps := "-"
+		if c.BitrateKbps > 0 {
+			bps = fmt.Sprintf("%d kbps", c.BitrateKbps)
+		} else if c.Ext != "" {
+			bps = c.Ext
+		}
+		_, _ = fmt.Fprintf(&sb,
+			`<tr><td><span class="badge">%s</span></td><td><strong>%s</strong><div class="muted" style="font-size:0.75rem;word-break:break-all;">%s</div></td><td>%s</td><td class="col-actions"><form method="post" action="/tracks/%d/replace" class="inline"><input type="hidden" name="mode" value="reacquire"><input type="hidden" name="peer" value="%s"><input type="hidden" name="filename" value="%s"><input type="hidden" name="redirect" value="%s">%s<button type="submit">Use Candidate</button></form></td></tr>`,
+			html.EscapeString(c.Source),
+			html.EscapeString(c.Peer),
+			html.EscapeString(c.Filename),
+			html.EscapeString(bps),
+			tid,
+			html.EscapeString(c.Peer),
+			html.EscapeString(c.Filename),
+			html.EscapeString(redir),
+			preferYt,
+		)
+	}
+	sb.WriteString(`</tbody></table></div>`)
+	_, _ = w.Write([]byte(sb.String()))
+}

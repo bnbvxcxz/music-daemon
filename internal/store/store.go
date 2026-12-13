@@ -1,0 +1,316 @@
+// Package store provides the concrete PostgreSQL handle, embedded schema migration
+// runner, and driver-agnostic repository abstractions used across workers and HTTP handlers.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// migrationAdvisoryLockID is a fixed 64-bit key used with pg_advisory_lock so
+// concurrent daemon and CLI startups serialize schema migrations safely.
+const migrationAdvisoryLockID int64 = 783421901
+
+// Migration represents a single versioned SQL script embedded in the binary.
+type Migration struct {
+	Version int
+	Name    string
+	SQL     string
+}
+
+// ErrNotFound is returned by repository lookups when a requested record does not exist.
+var ErrNotFound = errors.New("record not found")
+
+// Store wraps the PostgreSQL connection pool and exposes domain-oriented repositories.
+type Store struct {
+	db *sql.DB
+	tx *sql.Tx
+}
+
+type dbConn interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// New constructs a Store backed by db with bounded connection pool limits.
+func New(db *sql.DB) *Store {
+	if db != nil {
+		db.SetMaxOpenConns(25)
+		db.SetMaxIdleConns(10)
+		db.SetConnMaxLifetime(30 * time.Minute)
+	}
+	return &Store{db: db}
+}
+
+// WithStatementTimeout bounds a database query context so slow searches cannot stall handlers.
+func WithStatementTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+// DB exposes the underlying *sql.DB for internal store packages and low-level checks.
+func (s *Store) DB() *sql.DB {
+	return s.db
+}
+
+// HasDB implements HasDB.
+func (s *Store) HasDB() bool {
+	return s != nil && (s.db != nil || s.tx != nil)
+}
+
+func (s *Store) conn() dbConn {
+	if s == nil {
+		return nil
+	}
+	if s.tx != nil {
+		return s.tx
+	}
+	if s.db == nil {
+		return nil
+	}
+	return s.db
+}
+
+// InTx executes fn inside a PostgreSQL transaction when backed by a live database,
+// passing a scoped *Store whose Tracks() and Audit() repositories share the transaction.
+func (s *Store) InTx(ctx context.Context, op string, fn func(txStore *Store) error) error {
+	if s == nil || s.db == nil || s.tx != nil {
+		return fn(s)
+	}
+	return withTx(ctx, s.db, op, func(tx *sql.Tx) error {
+		return fn(&Store{db: s.db, tx: tx})
+	})
+}
+
+// Ping verifies connectivity to the underlying PostgreSQL database.
+func (s *Store) Ping(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("store db is nil")
+	}
+	if err := s.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
+}
+
+// State returns the StateRepo backed by this Store.
+func (s *Store) State() StateRepo { return &pgStateRepo{db: s.db} }
+
+// Audit returns the AuditRepo backed by this Store.
+func (s *Store) Audit() AuditRepo { return &pgAuditRepo{db: s.conn()} }
+
+// Jobs returns the JobRepo backed by this Store.
+func (s *Store) Jobs() JobRepo { return &pgJobRepo{db: s.db} }
+
+// Artists returns the ArtistRepo backed by this Store.
+func (s *Store) Artists() ArtistRepo { return &pgArtistRepo{db: s.db} }
+
+// Wanted returns the WantedRepo backed by this Store.
+func (s *Store) Wanted() WantedRepo { return &pgWantedRepo{db: s.db} }
+
+// Tracks returns the TrackRepo backed by this Store.
+func (s *Store) Tracks() TrackRepo { return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx} }
+
+// Users returns the UserRepo backed by this Store.
+func (s *Store) Users() UserRepo { return &pgUserRepo{db: s.db} }
+
+// EntityCache returns the EntityCacheRepo backed by this Store.
+func (s *Store) EntityCache() EntityCacheRepo { return &pgEntityCacheRepo{db: s.conn()} }
+
+// ProviderBudget returns a persistent provider rate-limit budget tracker.
+func (s *Store) ProviderBudget() *ProviderBudget {
+	if s == nil {
+		return nil
+	}
+	return NewProviderBudget(s.db)
+}
+
+// LoadMigrations parses and sorts all embedded SQL migrations by ascending version.
+func LoadMigrations() ([]Migration, error) {
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded migrations: %w", err)
+	}
+
+	migs := make([]Migration, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		ver, name, err := parseMigrationFilename(entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		raw, err := fs.ReadFile(migrationsFS, path.Join("migrations", entry.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read migration %s: %w", entry.Name(), err)
+		}
+		migs = append(migs, Migration{
+			Version: ver,
+			Name:    name,
+			SQL:     string(raw),
+		})
+	}
+
+	sort.Slice(migs, func(i, j int) bool {
+		return migs[i].Version < migs[j].Version
+	})
+	return migs, nil
+}
+
+// Migrate applies all pending embedded SQL migrations under a Postgres session
+// advisory lock, running each migration inside an explicit transaction.
+func (s *Store) Migrate(ctx context.Context) error {
+	if s.db == nil {
+		return fmt.Errorf("store db is nil")
+	}
+
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration connection: %w", err)
+	}
+	defer conn.Close()
+
+	if err := acquireAdvisoryLock(ctx, conn, migrationAdvisoryLockID); err != nil {
+		return err
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = releaseAdvisoryLock(unlockCtx, conn, migrationAdvisoryLockID)
+	}()
+
+	// Bootstrap the tracking table before querying applied versions on a fresh database.
+	const ensureTable = `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version    INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`
+	if _, err := conn.ExecContext(ctx, ensureTable); err != nil {
+		return fmt.Errorf("ensure schema_migrations: %w", err)
+	}
+
+	applied, err := appliedVersionsConn(ctx, conn)
+	if err != nil {
+		return err
+	}
+
+	migs, err := LoadMigrations()
+	if err != nil {
+		return err
+	}
+
+	for _, m := range migs {
+		if applied[m.Version] {
+			continue
+		}
+		if err := applyOneConn(ctx, conn, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func acquireAdvisoryLock(ctx context.Context, conn *sql.Conn, lockID int64) error {
+	var ignored any
+	if err := conn.QueryRowContext(ctx, `SELECT pg_advisory_lock($1)`, lockID).Scan(&ignored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("acquire migration advisory lock: %w", err)
+	}
+	return nil
+}
+
+func releaseAdvisoryLock(ctx context.Context, conn *sql.Conn, lockID int64) error {
+	var ignored any
+	if err := conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, lockID).Scan(&ignored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("release advisory lock: %w", err)
+	}
+	return nil
+}
+
+func appliedVersionsConn(ctx context.Context, conn *sql.Conn) (map[int]bool, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	if err != nil {
+		return nil, fmt.Errorf("query applied migrations: %w", err)
+	}
+	defer rows.Close()
+
+	applied := make(map[int]bool)
+	for rows.Next() {
+		var ver int
+		if err := rows.Scan(&ver); err != nil {
+			return nil, fmt.Errorf("scan migration version: %w", err)
+		}
+		applied[ver] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate migration versions: %w", err)
+	}
+	return applied, nil
+}
+
+type txBeginner interface {
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+}
+
+func withTx(ctx context.Context, db txBeginner, op string, fn func(tx *sql.Tx) error) error {
+	if db == nil {
+		return fmt.Errorf("%s: store is nil", op)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin %s: %w", op, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit %s: %w", op, err)
+	}
+	return nil
+}
+
+func applyOneConn(ctx context.Context, conn *sql.Conn, m Migration) error {
+	return withTx(ctx, conn, fmt.Sprintf("migration %d (%s)", m.Version, m.Name), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
+			return fmt.Errorf("exec migration %d (%s): %w", m.Version, m.Name, err)
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`,
+			m.Version,
+			m.Name,
+		); err != nil {
+			return fmt.Errorf("record migration %d (%s): %w", m.Version, m.Name, err)
+		}
+		return nil
+	})
+}
+
+func parseMigrationFilename(filename string) (int, string, error) {
+	base := strings.TrimSuffix(filename, ".sql")
+	verStr, name, ok := strings.Cut(base, "_")
+	if !ok || name == "" {
+		return 0, "", fmt.Errorf("invalid migration filename %q: expected <version>_<name>.sql", filename)
+	}
+	ver, err := strconv.Atoi(verStr)
+	if err != nil || ver <= 0 {
+		return 0, "", fmt.Errorf("invalid migration version in %q", filename)
+	}
+	return ver, name, nil
+}

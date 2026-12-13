@@ -1,0 +1,81 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Library Stats</h2>
+    <p class="page-subtitle">Indexed catalog totals, quality distribution, and smart playlist exports.</p>
+  </div>
+  <div class="actions page-header-actions">
+    <a hx-boost="false" href="/export/playlist.m3u?smart={{.Stats.SmartView}}"><button type="button">Export .m3u</button></a>
+    <a hx-boost="false" href="/export/library.csv"><button type="button">Export CSV</button></a>
+    <a hx-boost="false" href="/settings/backup"><button type="button">Export JSON</button></a>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="grid-card"><div class="muted">Artists</div><strong>{{.Stats.Stats.Artists}}</strong></div>
+  <div class="grid-card"><div class="muted">Albums / Groups</div><strong>{{.Stats.Stats.ReleaseGroups}}</strong></div>
+  <div class="grid-card"><div class="muted">Releases</div><strong>{{.Stats.Stats.Releases}}</strong></div>
+  <div class="grid-card"><div class="muted">Tracks</div><strong>{{.Stats.Stats.Tracks}}</strong></div>
+  <div class="grid-card"><div class="muted">Total Size</div><strong>{{formatBytes .Stats.Stats.TotalBytes}}</strong></div>
+  <div class="grid-card"><div class="muted">Quarantined</div><strong>{{.Stats.Stats.QuarantinedCount}}</strong></div>
+  <div class="grid-card"><div class="muted">Missing Files</div><strong>{{.Stats.Stats.MissingFileCount}}</strong></div>
+</div>
+
+<div class="stats-breakdown-grid">
+  <div class="grid-card">
+    <strong>By Format</strong>
+    {{range .Stats.Stats.ByFormat}}<div>{{.Label}}: <strong>{{.Count}}</strong></div>{{else}}<div class="muted">None</div>{{end}}
+  </div>
+  <div class="grid-card">
+    <strong>By Quality Tier</strong>
+    {{range .Stats.Stats.ByTier}}<div>{{.Label}}: <strong>{{.Count}}</strong></div>{{else}}<div class="muted">None</div>{{end}}
+  </div>
+  <div class="grid-card">
+    <strong>By Root / Mount</strong>
+    {{range .Stats.Stats.ByRoot}}<div><code>{{.Label}}</code>: <strong>{{.Count}}</strong></div>{{else}}<div class="muted">None</div>{{end}}
+  </div>
+  <div class="grid-card stats-genres-card">
+    <strong>Top Genres</strong>
+    <div class="stats-genre-pills">
+      {{range .Stats.Stats.TopGenres}}<span class="badge">{{.Label}}: <strong>{{.Count}}</strong></span>{{else}}<span class="muted">None</span>{{end}}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <strong>Smart Views:</strong>
+  <div class="actions">
+    <a href="/stats"><button type="button">All Tracks</button></a>
+    <a href="/stats?smart=lossless"><button type="button">Lossless Only</button></a>
+    <a href="/stats?smart=missing_lyrics"><button type="button">Missing Lyrics</button></a>
+    <a href="/stats?smart=read_only"><button type="button">Read-Only Roots</button></a>
+  </div>
+</div>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Track</th><th>Artist</th><th>Quality</th><th>Path</th></tr></thead>
+  <tbody>
+    {{range .Stats.Tracks}}
+    <tr>
+      <td><strong>{{.Title}}</strong></td>
+      <td>{{.ArtistCredit}}</td>
+      <td><span class="badge">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">Read-Only</span>{{end}}</td>
+      <td><code>{{.Path}}</code></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">No tracks matching this smart view.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} tracks)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/stats?smart={{urlquery .Stats.SmartView}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/stats?smart={{urlquery .Stats.SmartView}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
+{{end}}
+{{end}}

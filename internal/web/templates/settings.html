@@ -1,0 +1,330 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Settings</h2>
+    <p class="page-subtitle">Manage storage roots, downloaders, quality profiles, schedules, appearance themes, and backups.</p>
+  </div>
+</div>
+<div class="tabs">
+  <a href="/settings?tab=roots" {{if or (eq .SettingsTab "roots") (eq .SettingsTab "")}}class="active"
+{{end}}>Library &amp; Roots</a>
+  <a href="/settings?tab=downloaders" {{if eq .SettingsTab "downloaders"}}class="active"{{end}}>Downloaders &amp; Integrations</a>
+  <a href="/settings?tab=upgrades" {{if eq .SettingsTab "upgrades"}}class="active"{{end}}>Quality &amp; Upgrades</a>
+  <a href="/settings?tab=schedule" {{if eq .SettingsTab "schedule"}}class="active"{{end}}>Schedule &amp; Hygiene</a>
+  <a href="/settings?tab=appearance" {{if eq .SettingsTab "appearance"}}class="active"{{end}}>Appearance</a>
+  <a href="/settings?tab=backup" {{if eq .SettingsTab "backup"}}class="active"{{end}}>Backup &amp; System</a>
+</div>
+
+{{if .Settings.Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Settings.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+{{if .Settings.Error}}<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">{{.Settings.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+
+{{if or (eq .SettingsTab "roots") (eq .SettingsTab "")}}
+{{template "settings_roots" .}}
+{{else if eq .SettingsTab "downloaders"}}
+{{template "settings_downloaders" .}}
+{{else if eq .SettingsTab "upgrades"}}
+{{template "settings_upgrades" .}}
+{{else if eq .SettingsTab "schedule"}}
+{{template "settings_schedule" .}}
+{{else if eq .SettingsTab "appearance"}}
+{{template "settings_appearance" .}}
+{{else if eq .SettingsTab "backup"}}
+{{template "settings_backup" .}}
+{{end}}
+<div id="fs-browse-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box" style="width:min(640px, 100%);">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
+      <strong>Browse Directories</strong>
+      <button type="button" onclick="document.getElementById('fs-browse-modal').classList.remove('open')">✕</button>
+    </div>
+    <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
+      <div class="actions">
+        <button type="button" id="fs-up-btn" onclick="loadFSBrowse(this.dataset.parent || '/')">↑ Up</button>
+        <code id="fs-current-path">/</code>
+        <span id="fs-current-badge" class="badge"></span>
+      </div>
+      <button type="button" onclick="selectFSBrowseCurrent()">Select This Folder</button>
+    </div>
+    <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:#111318;"></div>
+  </div>
+</div>
+<script>
+  var fsTargetInputId = fsTargetInputId || "";
+  var fsAppendComma = fsAppendComma || false;
+  var fsCurrentPath = fsCurrentPath || "/";
+  function openDirBrowser(inputId, appendComma) {
+    fsTargetInputId = inputId;
+    fsAppendComma = !!appendComma;
+    const inp = document.getElementById(inputId);
+    let start = inp ? inp.value.trim() : "/";
+    if (fsAppendComma && start.includes(",")) start = start.split(",")[0].trim();
+    if (!start.startsWith("/")) start = "/";
+    document.getElementById("fs-browse-modal").classList.add("open");
+    loadFSBrowse(start);
+  }
+  async function loadFSBrowse(path) {
+    const list = document.getElementById("fs-entries-list");
+    list.innerHTML = '<div class="muted" style="padding:0.5rem;">Loading...</div>';
+    try {
+      let res = await fetch("/api/fs/browse?path=" + encodeURIComponent(path || "/"));
+      if (!res.ok && path !== "/") {
+        res = await fetch("/api/fs/browse?path=%2F");
+      }
+      if (!res.ok) {
+        list.innerHTML = '<div class="badge badge-err">Failed to list directory</div>';
+        return;
+      }
+      const data = await res.json();
+      fsCurrentPath = data.path;
+      document.getElementById("fs-current-path").textContent = data.path;
+      document.getElementById("fs-up-btn").dataset.parent = data.parent || "/";
+      const curBadge = document.getElementById("fs-current-badge");
+      curBadge.textContent = data.writable ? "rw" : "ro";
+      curBadge.className = "badge " + (data.writable ? "badge-ok" : "badge-warn");
+
+      const jumps = document.getElementById("fs-quick-jumps");
+      jumps.innerHTML = "";
+      for (const j of (data.quick_jumps || [])) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = j.label + (j.writable ? " (rw)" : " (ro)");
+        b.onclick = () => loadFSBrowse(j.path);
+        jumps.appendChild(b);
+      }
+
+      list.innerHTML = "";
+      if (!data.entries || data.entries.length === 0) {
+        list.innerHTML = '<div class="muted" style="padding:0.5rem;">No subdirectories.</div>';
+        return;
+      }
+      for (const e of data.entries) {
+        const row = document.createElement("div");
+        row.className = "actions picker-row";
+    row.style.cssText = "padding:0.25rem 0.35rem;border-radius:var(--radius-sm);";
+        row.style.cssText = "justify-content:space-between;padding:0.3rem 0.45rem;border-bottom:1px solid var(--border);";
+        const left = document.createElement("button");
+        left.type = "button";
+        left.style.cssText = "background:transparent;border:none;text-align:left;flex:1;padding:0.15rem 0.25rem;";
+        left.textContent = "📁 " + e.name;
+        left.onclick = () => loadFSBrowse(e.path);
+        const right = document.createElement("div");
+        right.className = "actions";
+        const badge = document.createElement("span");
+        badge.className = "badge " + (e.writable ? "badge-ok" : "badge-warn");
+        badge.textContent = e.writable ? "rw" : "ro";
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.textContent = "Use";
+        pick.onclick = () => applyFSBrowseChoice(e.path);
+        right.appendChild(badge);
+        right.appendChild(pick);
+        row.appendChild(left);
+        row.appendChild(right);
+        list.appendChild(row);
+      }
+    } catch (err) {
+      list.innerHTML = '<div class="badge badge-err">Error browsing filesystem</div>';
+    }
+  }
+  function selectFSBrowseCurrent() {
+    applyFSBrowseChoice(fsCurrentPath);
+  }
+  function applyFSBrowseChoice(chosen) {
+    const inp = document.getElementById(fsTargetInputId);
+    if (inp && chosen) {
+      if (fsAppendComma) {
+        const existing = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+        if (!existing.includes(chosen)) existing.push(chosen);
+        inp.value = existing.join(", ");
+      } else {
+        inp.value = chosen;
+      }
+    }
+    document.getElementById("fs-browse-modal").classList.remove("open");
+  }
+</script>
+
+
+<div id="tier-editor-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+      <strong>Quality Tier Order Editor</strong>
+      <button type="button" onclick="document.getElementById('tier-editor-modal').classList.remove('open')">✕</button>
+    </div>
+    <div id="tier-editor-list" style="display:flex;flex-direction:column;gap:0.4rem;margin-bottom:0.75rem;"></div>
+    <div class="actions" style="justify-content:flex-end;">
+      <button type="button" onclick="document.getElementById('tier-editor-modal').classList.remove('open')">Cancel</button>
+      <button type="button" onclick="applyTierEditorModal()">Apply Tier Order</button>
+    </div>
+  </div>
+</div>
+
+<div id="alias-editor-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+      <strong>Genre Aliases Editor</strong>
+      <button type="button" onclick="document.getElementById('alias-editor-modal').classList.remove('open')">✕</button>
+    </div>
+    <div id="alias-editor-rows" style="display:flex;flex-direction:column;gap:0.4rem;max-height:50vh;overflow:auto;margin-bottom:0.65rem;"></div>
+    <button type="button" onclick="addAliasRow('','')">+ Add Alias</button>
+    <div class="actions" style="justify-content:flex-end;margin-top:0.75rem;">
+      <button type="button" onclick="document.getElementById('alias-editor-modal').classList.remove('open')">Cancel</button>
+      <button type="button" onclick="applyAliasEditorModal()">Apply Aliases</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var ALL_TIERS = ["flac-hires","flac-standard","other-lossless","opus","mp3-320","m4a-320","mp3-v0","mp3-192"];
+function openTierEditorModal() {
+  const inp = document.getElementById("tier-order-input");
+  const cur = (inp ? inp.value : "").split(",").map(s => s.trim()).filter(Boolean);
+  const active = new Set(cur.length ? cur : ALL_TIERS);
+  const ordered = cur.length ? [...cur, ...ALL_TIERS.filter(t => !active.has(t))] : [...ALL_TIERS];
+  const list = document.getElementById("tier-editor-list");
+  list.innerHTML = "";
+  ordered.forEach((tier) => {
+    const row = document.createElement("div");
+    row.className = "actions picker-row";
+    row.style.cssText = "padding:0.25rem 0.35rem;border-radius:var(--radius-sm);";
+    row.innerHTML = `<label style="flex:1;"><input type="checkbox" value="${tier}" ${active.has(tier) ? "checked" : ""}> <code>${tier}</code></label>
+      <button type="button" onclick="moveTierRow(this,-1)">↑</button>
+      <button type="button" onclick="moveTierRow(this,1)">↓</button>`;
+    list.appendChild(row);
+  });
+  document.getElementById("tier-editor-modal").classList.add("open");
+}
+function moveTierRow(btn, dir) {
+  const row = btn.parentElement;
+  const list = row.parentElement;
+  if (dir < 0 && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+  if (dir > 0 && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+}
+function applyTierEditorModal() {
+  const checked = Array.from(document.querySelectorAll("#tier-editor-list input[type=checkbox]:checked")).map(c => c.value);
+  document.getElementById("tier-order-input").value = checked.join(",");
+  document.getElementById("tier-editor-modal").classList.remove("open");
+}
+function addAliasRow(k, v) {
+  const rows = document.getElementById("alias-editor-rows");
+  const div = document.createElement("div");
+  div.className = "actions";
+  const kInp = document.createElement("input");
+  kInp.type = "text";
+  kInp.placeholder = "raw tag (e.g. dnb)";
+  kInp.style.flex = "1";
+  kInp.value = k || "";
+  const arrow = document.createElement("span");
+  arrow.textContent = "→";
+  const vInp = document.createElement("input");
+  vInp.type = "text";
+  vInp.placeholder = "canonical (e.g. Drum and Bass)";
+  vInp.style.flex = "1";
+  vInp.value = v || "";
+  const rmBtn = document.createElement("button");
+  rmBtn.type = "button";
+  rmBtn.textContent = "✕";
+  rmBtn.addEventListener("click", () => div.remove());
+  div.append(kInp, arrow, vInp, rmBtn);
+  rows.appendChild(div);
+}
+function openAliasEditorModal() {
+  const inp = document.getElementById("genre-aliases-input");
+  const rows = document.getElementById("alias-editor-rows");
+  rows.innerHTML = "";
+  (inp ? inp.value : "").split(",").map(s => s.trim()).filter(Boolean).forEach(pair => {
+    const idx = pair.indexOf("=");
+    if (idx > 0) addAliasRow(pair.slice(0, idx).trim(), pair.slice(idx + 1).trim());
+  });
+  if (!rows.children.length) addAliasRow("", "");
+  document.getElementById("alias-editor-modal").classList.add("open");
+}
+function applyAliasEditorModal() {
+  const pairs = [];
+  document.querySelectorAll("#alias-editor-rows > div").forEach(row => {
+    const inputs = row.querySelectorAll("input");
+    const k = (inputs[0].value || "").trim();
+    const v = (inputs[1].value || "").trim();
+    if (k && v) pairs.push(k + "=" + v);
+  });
+  document.getElementById("genre-aliases-input").value = pairs.join(", ");
+  document.getElementById("alias-editor-modal").classList.remove("open");
+}
+
+(function wireSettingsUXGuards() {
+  let dirty = false;
+  const forms = document.querySelectorAll('#main-content form[method="post"]');
+  forms.forEach((f) => {
+    f.addEventListener("input", () => { dirty = true; });
+    f.addEventListener("change", () => { dirty = true; });
+    f.addEventListener("submit", () => { dirty = false; });
+  });
+  window.addEventListener("beforeunload", (e) => {
+    if (dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
+  document.body.addEventListener("htmx:beforeRequest", (e) => {
+    if (dirty && e.detail && e.detail.elt && e.detail.elt.tagName === "A") {
+      if (!window.confirm("You have unsaved settings changes. Leave this page?")) {
+        e.preventDefault();
+      } else {
+        dirty = false;
+      }
+    }
+  });
+
+  const allowedPlaceholders = new Set(["AlbumArtist", "Artist", "Album", "Title", "Year", "Disc", "Track", "DiscTrack", "ReleaseType"]);
+  document.querySelectorAll('input[name="standard_template"], input[name="compilation_template"]').forEach((inp) => {
+    const warn = document.createElement("div");
+    warn.className = "muted";
+    warn.style.cssText = "font-size:0.78rem;color:var(--warn);margin-top:0.2rem;";
+    inp.parentNode && inp.parentNode.appendChild(warn);
+    const validate = () => {
+      const v = (inp.value || "").trim();
+      const errs = [];
+      if (v.startsWith("/")) errs.push("Do not start with '/'.");
+      if (/[<>:"|?*]/.test(v)) errs.push("Contains illegal filename characters (<>:\"|?*).");
+      const matches = v.match(/\{\{([^}]+)\}\}/g) || v.match(/\{([^}]+)\}/g) || [];
+      matches.forEach((m) => {
+        const key = m.replace(/[{}]/g, "").trim();
+        if (key && !allowedPlaceholders.has(key)) errs.push("Unknown placeholder: " + key);
+      });
+      warn.textContent = errs.join(" ");
+    };
+    inp.addEventListener("input", validate);
+    validate();
+  });
+
+  const parseHex = (c) => {
+    const m = /^#([0-9a-f]{6})$/i.exec((c || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const lum = (rgb) => {
+    const a = rgb.map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+  };
+  const contrastRatio = (c1, c2) => {
+    const r1 = parseHex(c1), r2 = parseHex(c2);
+    if (!r1 || !r2) return 21;
+    const l1 = lum(r1), l2 = lum(r2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const checkCustomThemeContrast = () => {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--bg"), card = cs.getPropertyValue("--card"), fg = cs.getPropertyValue("--fg");
+    const minRatio = Math.min(contrastRatio(bg, fg), contrastRatio(card, fg));
+    const el = document.getElementById("theme-contrast-warn");
+    if (el) {
+      el.textContent = minRatio < 4.5 ? ("Low WCAG text contrast (" + minRatio.toFixed(1) + ":1 < 4.5:1)") : "";
+    }
+  };
+  setTimeout(checkCustomThemeContrast, 100);
+})();
+</script>
+
+{{end}}

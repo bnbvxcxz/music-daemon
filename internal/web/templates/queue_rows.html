@@ -1,0 +1,63 @@
+{{define "queue_rows"}}
+{{range .}}
+<tr id="wanted-{{.ID}}">
+  <td>
+    <strong>{{.ArtistName}}</strong> — {{.Title}}
+    {{if .StagedPath}}<div class="muted"><code>{{.StagedPath}}</code></div>{{end}}
+  </td>
+  <td>
+    <span class="badge">{{.Kind}}</span>
+    <span class="badge {{if eq .Status "imported"}}badge-ok{{else if eq .Status "failed"}}badge-err{{end}}">{{.Status}}</span>
+  </td>
+  <td>
+    {{if .ActiveMBID}}
+      <div><code>{{.ActiveMBID}}</code> <button type="button" data-mbid="{{.ActiveMBID}}" onclick="copyMBID(this.dataset.mbid, this)">Copy MBID</button></div>
+      <div class="muted">
+        {{if eq .Kind "release"}}
+          <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a> ·
+          <a href="https://coverartarchive.org/release/{{.ActiveMBID}}/front-250" target="_blank" rel="noopener">CAA Cover</a>
+        {{else}}
+          <a href="https://musicbrainz.org/recording/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a>
+        {{end}}
+      </div>
+    {{end}}
+  </td>
+  <td>
+    {{if .SlskdUsername}}<div>Peer: <code>{{.SlskdUsername}}</code></div>{{end}}
+    {{if .ProgressLabel}}
+      <div style="margin-top:0.25rem;">
+        <div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden;max-width:220px;">
+          <div style="height:100%;width:{{.ProgressPct}}%;background:var(--accent,#4f8cff);"></div>
+        </div>
+        <div class="muted" style="font-size:0.78rem;">{{.ProgressLabel}}</div>
+      </div>
+    {{end}}
+    {{if .FailedPeers}}<div class="muted">Blocked: {{.FailedPeersJoined}}</div>{{end}}
+    {{if .LastError}}<div class="badge-err">{{.LastError}}</div>{{end}}
+  </td>
+  <td class="col-actions">
+    <div class="actions">
+      {{if eq .Kind "release"}}
+      <form method="post" action="/wanted/{{.ID}}/release-mbid" class="inline">
+        <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
+        <button type="submit">Set MBID</button>
+      </form>
+      {{end}}
+      <form method="post" action="/wanted/{{.ID}}/blacklist-retry" class="inline">
+        <button type="submit">Blacklist Peer &amp; Retry</button>
+      </form>
+      {{if eq .Kind "recording"}}
+      <form method="post" action="/wanted/{{.ID}}/ytdlp" class="inline">
+        <button type="submit">Grab via yt-dlp</button>
+      </form>
+      {{end}}
+      <form method="post" action="/queue/{{.ID}}/delete" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" class="inline">
+        <button type="submit" class="danger">Delete</button>
+      </form>
+    </div>
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="muted">No items in the wanted queue.</td></tr>
+{{end}}
+{{end}}

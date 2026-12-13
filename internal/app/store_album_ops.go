@@ -1,0 +1,914 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+func (b *StoreBackend) localAlbumPaths(ctx context.Context, trackID int64) ([]string, error) {
+	detail, err := b.GetLocalAlbumDetail(ctx, trackID)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, tr := range detail.Tracks {
+		if tr.Path != "" {
+			paths = append(paths, tr.Path)
+		}
+	}
+	return paths, nil
+}
+
+// UpdateLocalAlbumTags implements UpdateLocalAlbumTags.
+func (b *StoreBackend) UpdateLocalAlbumTags(ctx context.Context, trackID int64, upd AlbumTagUpdate) error {
+	paths, err := b.localAlbumPaths(ctx, trackID)
+	if err != nil {
+		return err
+	}
+	return b.UpdateAlbumTagsForPaths(ctx, paths, upd)
+}
+
+// UpdateAlbumTags implements UpdateAlbumTags.
+func (b *StoreBackend) UpdateAlbumTags(ctx context.Context, releaseMBID string, upd AlbumTagUpdate) error {
+	paths, err := b.releaseTrackPaths(ctx, releaseMBID)
+	if err != nil {
+		return err
+	}
+	return b.UpdateAlbumTagsForPaths(ctx, paths, upd)
+}
+
+// UpdateAlbumTagsForPaths updates tags across the specified album track paths.
+func (b *StoreBackend) UpdateAlbumTagsForPaths(ctx context.Context, paths []string, upd AlbumTagUpdate) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	patch := tagger.TagPatch{}
+	if upd.Title != "" {
+		patch.Album = &upd.Title
+	}
+	if upd.AlbumArtist != "" {
+		patch.AlbumArtist = &upd.AlbumArtist
+	}
+	if upd.Date != "" {
+		patch.Date = &upd.Date
+	}
+	if upd.OriginalDate != "" {
+		patch.OriginalDate = &upd.OriginalDate
+	}
+	if upd.Label != "" {
+		lbl := []string{upd.Label}
+		patch.Label = &lbl
+	}
+	if upd.CatalogNumber != "" {
+		cat := []string{upd.CatalogNumber}
+		patch.CatalogNumber = &cat
+	}
+	if upd.Barcode != "" {
+		patch.Barcode = &upd.Barcode
+	}
+	if upd.ReleaseType != "" {
+		patch.ReleaseType = &upd.ReleaseType
+	}
+	if upd.TotalDiscs > 0 {
+		patch.DiscTotal = &upd.TotalDiscs
+	}
+
+	if b.tagBackend == nil {
+		return fmt.Errorf("tag backend is not configured")
+	}
+	tgr := tagger.New(b.guard, b.tagBackend)
+	for _, p := range paths {
+		prev, _ := b.tagBackend.ReadTags(ctx, p)
+		diff, err := tgr.ApplyTags(ctx, p, patch, tagger.ApplyOptions{})
+		if err != nil {
+			return err
+		}
+		if !diff.IsEmpty() {
+			b.recordTagAudit(ctx, b.st, "tag_write", p, "album tag update", prev)
+		}
+	}
+	b.triggerSubsonicScan()
+	return nil
+}
+
+// MatchAlbum implements MatchAlbum.
+func (b *StoreBackend) MatchAlbum(ctx context.Context, currentReleaseMBID, newReleaseMBID string) error {
+	paths, err := b.releaseTrackPaths(ctx, currentReleaseMBID)
+	if err != nil {
+		return err
+	}
+	return b.matchAlbumPathsToRelease(ctx, paths, newReleaseMBID)
+}
+
+// MatchLocalAlbum matches an untagged local album and its individual tracks to a MusicBrainz release.
+func (b *StoreBackend) MatchLocalAlbum(ctx context.Context, firstTrackID int64, newReleaseMBID string) error {
+	paths, err := b.localAlbumPaths(ctx, firstTrackID)
+	if err != nil {
+		return err
+	}
+	return b.matchAlbumPathsToRelease(ctx, paths, newReleaseMBID)
+}
+
+func (b *StoreBackend) matchAlbumPathsToRelease(ctx context.Context, paths []string, newReleaseMBID string) error {
+	newReleaseMBID = domain.NormalizeMBID(newReleaseMBID)
+	var rel domain.Release
+	if b.catalog != nil {
+		rel, _ = b.catalog.GetRelease(ctx, newReleaseMBID)
+	}
+	if rel.MBID == "" {
+		rel.MBID = newReleaseMBID
+	}
+
+	if b.st != nil && b.st.HasDB() && len(paths) > 0 {
+		b.ensureReleaseRow(ctx, newReleaseMBID, rel.ReleaseGroupMBID, rel.Title, rel.ArtistCredit)
+	}
+
+	tgr := tagger.New(b.guard, b.tagBackend)
+	usedTracks := make(map[int]bool, len(rel.Tracks))
+	for _, p := range paths {
+		if err := b.matchAndSyncOneAlbumPath(ctx, tgr, p, newReleaseMBID, rel, usedTracks); err != nil {
+			return err
+		}
+	}
+	if len(paths) > 0 {
+		b.triggerSubsonicScan()
+	}
+	return nil
+}
+
+func (b *StoreBackend) matchAndSyncOneAlbumPath(ctx context.Context, tgr *tagger.Tagger, path, newReleaseMBID string, rel domain.Release, usedTracks map[int]bool) error {
+	var trRow store.LibraryTrackRow
+	var hasRow bool
+	if b.st != nil && b.st.HasDB() {
+		trRow, hasRow, _ = b.st.Tracks().GetTrackByPath(ctx, path)
+	}
+	matchedTrack, hasTrackMatch := matchLocalTrackToReleaseManifest(trRow, rel.Tracks, usedTracks)
+	ro, _ := b.guard.IsReadOnlyPath(path)
+	var prev tagger.AudioTags
+	hasTagDiff := false
+	if !ro && b.tagBackend != nil {
+		patch := buildAlbumMatchPatch(newReleaseMBID, rel, matchedTrack, hasTrackMatch)
+		prev, _ = b.tagBackend.ReadTags(ctx, path)
+		diff, err := tgr.ApplyTags(ctx, path, patch, tagger.ApplyOptions{})
+		if err != nil {
+			return err
+		}
+		hasTagDiff = !diff.IsEmpty()
+	}
+	return b.st.InTx(ctx, "match_album tx", func(txSt *store.Store) error {
+		if err := b.syncMatchedTrackDB(ctx, txSt, path, newReleaseMBID, rel, trRow, matchedTrack, hasRow && hasTrackMatch); err != nil {
+			return err
+		}
+		if hasTagDiff {
+			b.recordTagAudit(ctx, txSt, "tag_write", path, "album match to MusicBrainz", prev)
+		}
+		return nil
+	})
+}
+
+func (b *StoreBackend) syncMatchedTrackDB(ctx context.Context, txSt *store.Store, path, newReleaseMBID string, rel domain.Release, trRow store.LibraryTrackRow, matchedTrack domain.TrackManifest, matchTrack bool) error {
+	if txSt == nil || !txSt.HasDB() {
+		return nil
+	}
+	if err := txSt.Tracks().UpdateTrackReleaseMBIDByPath(ctx, path, newReleaseMBID); err != nil {
+		return err
+	}
+	if rel.Title != "" {
+		if err := txSt.Tracks().UpdateTrackAlbumTitleByPath(ctx, path, rel.Title); err != nil {
+			return err
+		}
+	}
+	if rel.ArtistCredit != "" {
+		if err := txSt.Tracks().UpsertTrackAlbumArtist(ctx, path, rel.ArtistCredit); err != nil {
+			return err
+		}
+	}
+	if matchTrack {
+		if err := txSt.Tracks().MatchTrackMBIDs(ctx, trRow.ID, matchedTrack.RecordingMBID, newReleaseMBID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func buildAlbumMatchPatch(relMBID string, rel domain.Release, matched domain.TrackManifest, hasTrack bool) tagger.TagPatch {
+	patch := tagger.TagPatch{ReleaseMBID: &relMBID}
+	if domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		patch.ReleaseGroupMBID = &rel.ReleaseGroupMBID
+	}
+	if rel.Title != "" {
+		patch.Album = &rel.Title
+	}
+	if rel.ArtistCredit != "" {
+		patch.AlbumArtist = &rel.ArtistCredit
+	}
+	if rel.ReleaseDate != "" {
+		patch.Date = &rel.ReleaseDate
+	}
+	if hasTrack {
+		if domain.IsValidMBID(matched.RecordingMBID) {
+			patch.RecordingMBID = &matched.RecordingMBID
+		}
+		if domain.IsValidMBID(matched.ReleaseTrackMBID) {
+			patch.ReleaseTrackMBID = &matched.ReleaseTrackMBID
+		}
+	}
+	return patch
+}
+
+func matchLocalTrackToReleaseManifest(tr store.LibraryTrackRow, candidates []domain.TrackManifest, used map[int]bool) (domain.TrackManifest, bool) {
+	if len(candidates) == 0 {
+		return domain.TrackManifest{}, false
+	}
+	for i, c := range candidates {
+		if used[i] || tr.TrackTitle == "" {
+			continue
+		}
+		if matcher.MatchEquivalent(tr.TrackTitle, c.Title) {
+			used[i] = true
+			return c, true
+		}
+	}
+	if tr.TrackNumber > 0 {
+		wantDisc := max(1, tr.DiscNumber)
+		for i, c := range candidates {
+			if used[i] {
+				continue
+			}
+			if max(1, c.DiscNumber) == wantDisc && c.Position == tr.TrackNumber {
+				used[i] = true
+				return c, true
+			}
+		}
+	}
+	return domain.TrackManifest{}, false
+}
+
+func (b *StoreBackend) releaseTrackPaths(ctx context.Context, releaseMBID string) ([]string, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return nil, nil
+	}
+	paths, err := b.st.Tracks().ListPathsByReleaseMBID(ctx, releaseMBID)
+	if err != nil || len(paths) > 0 {
+		return paths, err
+	}
+	return b.st.Tracks().ListPathsByReleaseGroupMBID(ctx, releaseMBID)
+}
+
+// GenerateReleaseSeed implements GenerateReleaseSeed.
+func (b *StoreBackend) GenerateReleaseSeed(ctx context.Context, releaseMBID string) (worker.TracklistSeed, error) {
+	paths, err := b.releaseTrackPaths(ctx, releaseMBID)
+	if err != nil {
+		return worker.TracklistSeed{}, err
+	}
+	return worker.GenerateTracklistSeed(ctx, paths, b.tagBackend)
+}
+
+// SwitchReleaseEdition implements SwitchReleaseEdition.
+func (b *StoreBackend) SwitchReleaseEdition(ctx context.Context, currentReleaseMBID, newReleaseMBID string) error {
+	return b.MatchAlbum(ctx, currentReleaseMBID, newReleaseMBID)
+}
+
+// DeleteRelease implements DeleteRelease.
+func (b *StoreBackend) DeleteRelease(ctx context.Context, releaseMBID string) (int, error) {
+	paths, err := b.releaseTrackPaths(ctx, releaseMBID)
+	if err != nil {
+		return 0, err
+	}
+	if len(paths) == 0 {
+		return 0, nil
+	}
+	resolved := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if b.guard != nil {
+			r, err := b.guard.AssertWritablePath(p)
+			if err != nil {
+				return 0, err
+			}
+			resolved = append(resolved, r)
+		} else {
+			resolved = append(resolved, p)
+		}
+	}
+	for _, r := range resolved {
+		if err := b.deleteTrackFileWithAudit(ctx, 0, r, "release_delete", "deleted release file"); err != nil {
+			return 0, fmt.Errorf("remove track file %s: %w", r, err)
+		}
+	}
+	b.dupMu.Lock()
+	b.dupHasCached = false
+	b.dupMu.Unlock()
+	if len(resolved) > 0 {
+		b.triggerSubsonicScan()
+	}
+	return len(resolved), nil
+}
+
+// BackfillReleaseLyrics implements BackfillReleaseLyrics.
+func (b *StoreBackend) BackfillReleaseLyrics(ctx context.Context, releaseMBID string) error {
+	if b.queue == nil {
+		return nil
+	}
+	paths, err := b.releaseTrackPaths(ctx, releaseMBID)
+	if err != nil || len(paths) == 0 {
+		return err
+	}
+	_, err = b.queue.Enqueue(ctx, worker.JobKindLyricsBackfill, worker.LyricsBackfillPayload{Paths: paths}, time.Now().UTC())
+	return err
+}
+
+// MergeAlbums implements MergeAlbums.
+func (b *StoreBackend) MergeAlbums(ctx context.Context, firstTrackIDs []int64, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	targetTitle = strings.TrimSpace(targetTitle)
+	targetAlbumArtist = strings.TrimSpace(targetAlbumArtist)
+	targetMBID := domain.NormalizeMBID(targetReleaseMBID)
+	if targetTitle == "" && !domain.IsValidMBID(targetMBID) {
+		return 0, fmt.Errorf("target album title or Release MBID is required")
+	}
+	pathSet := make(map[string]bool)
+	for _, id := range firstTrackIDs {
+		paths, err := b.localAlbumPaths(ctx, id)
+		if err != nil {
+			continue
+		}
+		for _, p := range paths {
+			pathSet[p] = true
+		}
+	}
+	if len(pathSet) == 0 {
+		return 0, fmt.Errorf("no tracks found for selected albums")
+	}
+	if domain.IsValidMBID(targetMBID) {
+		b.ensureReleaseRow(ctx, targetMBID, "", targetTitle, targetAlbumArtist)
+	}
+	tgr := tagger.New(b.guard, b.tagBackend)
+	updated := 0
+	for p := range pathSet {
+		if err := b.applyMergeOnePath(ctx, tgr, p, targetTitle, targetAlbumArtist, targetMBID); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	_, _ = b.audit.Record(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks into %s", updated, targetTitle), "", nil)
+	if updated > 0 {
+		b.triggerSubsonicScan()
+	}
+	return updated, nil
+}
+
+func (b *StoreBackend) applyMergeOnePath(ctx context.Context, tgr *tagger.Tagger, path, targetTitle, targetAlbumArtist, targetMBID string) error {
+	ro, _ := b.guard.IsReadOnlyPath(path)
+	var prev tagger.AudioTags
+	hasDiff := false
+	if !ro && b.tagBackend != nil {
+		patch := buildMergePatch(targetTitle, targetAlbumArtist, targetMBID)
+		prev, _ = b.tagBackend.ReadTags(ctx, path)
+		diff, err := tgr.ApplyTags(ctx, path, patch, tagger.ApplyOptions{})
+		if err != nil {
+			return err
+		}
+		hasDiff = !diff.IsEmpty()
+	}
+	return b.st.InTx(ctx, "merge_albums_track tx", func(txSt *store.Store) error {
+		if targetTitle != "" {
+			if err := txSt.Tracks().UpdateTrackAlbumTitleByPath(ctx, path, targetTitle); err != nil {
+				return err
+			}
+		}
+		if domain.IsValidMBID(targetMBID) {
+			if err := txSt.Tracks().UpdateTrackReleaseMBIDByPath(ctx, path, targetMBID); err != nil {
+				return err
+			}
+		}
+		if targetAlbumArtist != "" {
+			if err := txSt.Tracks().UpsertTrackAlbumArtist(ctx, path, targetAlbumArtist); err != nil {
+				return err
+			}
+		}
+		if hasDiff {
+			b.recordTagAudit(ctx, txSt, "tag_write", path, "merge album into "+targetTitle, prev)
+		}
+		return nil
+	})
+}
+
+func buildMergePatch(targetTitle, targetAlbumArtist, targetMBID string) tagger.TagPatch {
+	patch := tagger.TagPatch{}
+	if targetTitle != "" {
+		patch.Album = &targetTitle
+	}
+	if targetAlbumArtist != "" {
+		patch.AlbumArtist = &targetAlbumArtist
+	}
+	if domain.IsValidMBID(targetMBID) {
+		patch.ReleaseMBID = &targetMBID
+	}
+	return patch
+}
+
+// BatchAlbumAction implements BatchAlbumAction.
+func (b *StoreBackend) BatchAlbumAction(ctx context.Context, firstTrackIDs []int64, action string) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	seenMBID := make(map[string]bool)
+	seenPath := make(map[string]bool)
+	var mbids []string
+	var paths []string
+	for _, id := range firstTrackIDs {
+		var relMBIDStr string
+		if tr, ok, err := b.st.Tracks().GetTrackByID(ctx, id); err == nil && ok {
+			relMBIDStr = tr.ReleaseMBID
+		}
+		if m := domain.NormalizeMBID(relMBIDStr); domain.IsValidMBID(m) && !seenMBID[m] {
+			seenMBID[m] = true
+			mbids = append(mbids, m)
+		}
+		aps, _ := b.localAlbumPaths(ctx, id)
+		for _, p := range aps {
+			if !seenPath[p] {
+				seenPath[p] = true
+				paths = append(paths, p)
+			}
+		}
+	}
+	count := 0
+	switch action {
+	case "sync":
+		for _, m := range mbids {
+			if err := b.RefreshReleaseDetail(ctx, m); err == nil {
+				count++
+			}
+		}
+	case "lyrics":
+		for _, m := range mbids {
+			if err := b.BackfillReleaseLyrics(ctx, m); err == nil {
+				count++
+			}
+		}
+	case "organize":
+		return b.OrganizePaths(ctx, paths)
+	case "delete":
+		for p := range seenPath {
+			if tid, err := b.st.Tracks().GetTrackIDByPath(ctx, p); err == nil {
+				if err := b.DeleteTrack(ctx, tid); err == nil {
+					count++
+				}
+			}
+		}
+	default:
+		return 0, fmt.Errorf("unknown batch album action %q", action)
+	}
+	return count, nil
+}
+
+// MergePreview implements MergePreview.
+func (b *StoreBackend) MergePreview(ctx context.Context, firstTrackIDs []int64, compareMBID string) (MergePreview, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return MergePreview{}, fmt.Errorf("database unavailable")
+	}
+	var out MergePreview
+	seenPath := make(map[string]bool)
+	posMap := make(map[string][]string)
+
+	for _, id := range firstTrackIDs {
+		sum, ok := b.summarizeMergeAlbum(ctx, id, seenPath, posMap, &out)
+		if !ok {
+			continue
+		}
+		out.Albums = append(out.Albums, sum)
+		if out.SuggestedTitle == "" {
+			out.SuggestedTitle = sum.Title
+		}
+		if out.SuggestedArtist == "" {
+			out.SuggestedArtist = sum.AlbumArtist
+		}
+		if out.SuggestedMBID == "" && sum.ReleaseMBID != "" {
+			out.SuggestedMBID = sum.ReleaseMBID
+		}
+	}
+
+	out.Collisions = collectMergeCollisions(posMap)
+	b.populateMergeRemotePreview(ctx, compareMBID, &out)
+	return out, nil
+}
+
+func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int64, seenPath map[string]bool, posMap map[string][]string, out *MergePreview) (MergeAlbumSummary, bool) {
+	aps, err := b.localAlbumPaths(ctx, firstTrackID)
+	if err != nil || len(aps) == 0 {
+		return MergeAlbumSummary{}, false
+	}
+	sum := MergeAlbumSummary{FirstTrackID: firstTrackID}
+	minDisc, maxDisc := 999, 0
+	for _, p := range aps {
+		row, ok, err := b.st.Tracks().GetTrackByPath(ctx, p)
+		if err != nil || !ok {
+			continue
+		}
+		if sum.Title == "" {
+			sum.Title = row.AlbumTitle
+		}
+		if sum.AlbumArtist == "" {
+			sum.AlbumArtist = domain.FirstNonEmpty(row.AlbumArtist, row.ArtistCredit)
+		}
+		if sum.ReleaseMBID == "" && row.ReleaseMBID != "" {
+			sum.ReleaseMBID = row.ReleaseMBID
+		}
+		if sum.Year == 0 && row.Year > 0 {
+			sum.Year = row.Year
+		}
+		sum.TrackCount++
+		if row.ReadOnly {
+			sum.ReadOnlyCnt++
+		}
+		d := max(1, row.DiscNumber)
+		minDisc = min(minDisc, d)
+		maxDisc = max(maxDisc, d)
+		if !seenPath[p] {
+			seenPath[p] = true
+			out.TotalTracks++
+			if row.ReadOnly {
+				out.ReadOnlyTracks++
+			}
+			posKey := fmt.Sprintf("%d:%d", d, row.TrackNumber)
+			posMap[posKey] = append(posMap[posKey], row.TrackTitle)
+		}
+	}
+	if minDisc <= maxDisc {
+		if minDisc == maxDisc {
+			sum.DiscRange = fmt.Sprintf("Disc %d", minDisc)
+		} else {
+			sum.DiscRange = fmt.Sprintf("Discs %d-%d", minDisc, maxDisc)
+		}
+	}
+	return sum, sum.TrackCount > 0
+}
+
+func collectMergeCollisions(posMap map[string][]string) []MergeCollision {
+	var collisions []MergeCollision
+	for k, titles := range posMap {
+		if len(titles) <= 1 {
+			continue
+		}
+		var d, t int
+		_, _ = fmt.Sscanf(k, "%d:%d", &d, &t)
+		collisions = append(collisions, MergeCollision{Disc: d, Track: t, Titles: titles})
+	}
+	sort.Slice(collisions, func(i, j int) bool {
+		if collisions[i].Disc != collisions[j].Disc {
+			return collisions[i].Disc < collisions[j].Disc
+		}
+		return collisions[i].Track < collisions[j].Track
+	})
+	return collisions
+}
+
+func (b *StoreBackend) populateMergeRemotePreview(ctx context.Context, compareMBID string, out *MergePreview) {
+	cmpMBID := domain.NormalizeMBID(compareMBID)
+	if cmpMBID == "" {
+		cmpMBID = out.SuggestedMBID
+	}
+	if !domain.IsValidMBID(cmpMBID) {
+		return
+	}
+	var cached domain.Release
+	if ok, _ := b.getCachedStateJSON(ctx, "mb_release_cache:"+cmpMBID, 7*24*time.Hour, &cached); ok && cached.MBID != "" {
+		out.RemoteTitle = cached.Title
+		out.RemoteTracks = len(cached.Tracks)
+		return
+	}
+	if rTitle, rCnt, ok, err := b.st.Artists().GetReleaseWithTrackCount(ctx, cmpMBID); err == nil && ok && rTitle != "" {
+		out.RemoteTitle = rTitle
+		out.RemoteTracks = rCnt
+		return
+	}
+	if compareMBID != "" {
+		out.RemoteNote = "Sync this release from its detail page to cache full MusicBrainz tracklist."
+	}
+}
+
+// MergeAlbumsEx implements MergeAlbumsEx.
+func (b *StoreBackend) MergeAlbumsEx(ctx context.Context, firstTrackIDs []int64, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error) {
+	if !autoDiscs {
+		return b.MergeAlbums(ctx, firstTrackIDs, targetTitle, targetAlbumArtist, targetReleaseMBID)
+	}
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	targetTitle = strings.TrimSpace(targetTitle)
+	targetAlbumArtist = strings.TrimSpace(targetAlbumArtist)
+	targetMBID := domain.NormalizeMBID(targetReleaseMBID)
+	if targetTitle == "" && !domain.IsValidMBID(targetMBID) {
+		return 0, fmt.Errorf("target album title or Release MBID is required")
+	}
+	if domain.IsValidMBID(targetMBID) {
+		b.ensureReleaseRow(ctx, targetMBID, "", targetTitle, targetAlbumArtist)
+	}
+	tgr := tagger.New(b.guard, b.tagBackend)
+	updated := 0
+	seenPath := make(map[string]bool)
+	for discIdx, id := range firstTrackIDs {
+		paths, err := b.localAlbumPaths(ctx, id)
+		if err != nil {
+			continue
+		}
+		for _, p := range paths {
+			if seenPath[p] {
+				continue
+			}
+			seenPath[p] = true
+			if ro, _ := b.guard.IsReadOnlyPath(p); ro {
+				continue
+			}
+			if err := b.applyMergeTrackUpdate(ctx, tgr, p, discIdx+1, targetTitle, targetAlbumArtist, targetMBID); err != nil {
+				return updated, err
+			}
+			updated++
+		}
+	}
+	_, _ = b.audit.Record(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks (auto-discs) into %s", updated, targetTitle), "", nil)
+	if updated > 0 {
+		b.triggerSubsonicScan()
+	}
+	return updated, nil
+}
+
+func (b *StoreBackend) applyMergeTrackUpdate(ctx context.Context, tgr *tagger.Tagger, path string, discNum int, targetTitle, targetAlbumArtist, targetMBID string) error {
+	var prev tagger.AudioTags
+	hasDiff := false
+	if b.tagBackend != nil {
+		patch := tagger.TagPatch{DiscNumber: &discNum}
+		if targetTitle != "" {
+			patch.Album = &targetTitle
+		}
+		if targetAlbumArtist != "" {
+			patch.AlbumArtist = &targetAlbumArtist
+		}
+		if domain.IsValidMBID(targetMBID) {
+			patch.ReleaseMBID = &targetMBID
+		}
+		prev, _ = b.tagBackend.ReadTags(ctx, path)
+		diff, err := tgr.ApplyTags(ctx, path, patch, tagger.ApplyOptions{})
+		if err != nil {
+			return err
+		}
+		hasDiff = !diff.IsEmpty()
+	}
+	return b.st.InTx(ctx, "merge_auto_discs tx", func(txSt *store.Store) error {
+		if err := txSt.Tracks().UpdateTrackDiscNumberByPath(ctx, path, discNum); err != nil {
+			return err
+		}
+		if targetTitle != "" {
+			if err := txSt.Tracks().UpdateTrackAlbumTitleByPath(ctx, path, targetTitle); err != nil {
+				return err
+			}
+		}
+		if domain.IsValidMBID(targetMBID) {
+			if err := txSt.Tracks().UpdateTrackReleaseMBIDByPath(ctx, path, targetMBID); err != nil {
+				return err
+			}
+		}
+		if targetAlbumArtist != "" {
+			if err := txSt.Tracks().UpsertTrackAlbumArtist(ctx, path, targetAlbumArtist); err != nil {
+				return err
+			}
+		}
+		if hasDiff {
+			b.recordTagAudit(ctx, txSt, "tag_write", path, fmt.Sprintf("merge album (disc %d) into %s", discNum, targetTitle), prev)
+		}
+		return nil
+	})
+}
+
+// UnmatchAlbum implements UnmatchAlbum.
+func (b *StoreBackend) UnmatchAlbum(ctx context.Context, releaseMBID string) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	norm := domain.NormalizeMBID(releaseMBID)
+	if !domain.IsValidMBID(norm) {
+		return 0, fmt.Errorf("invalid release mbid")
+	}
+	rows, err := b.st.Tracks().ListTracksByReleaseMBID(ctx, norm)
+	if err != nil {
+		return 0, err
+	}
+	tgr := tagger.New(b.guard, b.tagBackend)
+	empty := ""
+	updated := 0
+	for _, it := range rows {
+		var prev tagger.AudioTags
+		hasDiff := false
+		if !it.ReadOnly && b.tagBackend != nil {
+			prev, _ = b.tagBackend.ReadTags(ctx, it.Path)
+			diff, tErr := tgr.ApplyTags(ctx, it.Path, tagger.TagPatch{ReleaseMBID: &empty}, tagger.ApplyOptions{})
+			if tErr == nil {
+				hasDiff = !diff.IsEmpty()
+			}
+		}
+		if txErr := b.st.InTx(ctx, "unmatch_album_track tx", func(txSt *store.Store) error {
+			if err := txSt.Tracks().ClearTrackReleaseMBID(ctx, it.ID); err != nil {
+				return err
+			}
+			if hasDiff {
+				b.recordTagAudit(ctx, txSt, "tag_write", it.Path, "unmatched release_mbid "+norm, prev)
+			}
+			return nil
+		}); txErr != nil {
+			return updated, txErr
+		}
+		updated++
+	}
+	_, _ = b.audit.Record(ctx, "unmatch_album", norm, fmt.Sprintf("cleared release_mbid on %d tracks", updated), "", nil)
+	if updated > 0 {
+		b.triggerSubsonicScan()
+	}
+	return updated, nil
+}
+
+// OrganizePaths reorganizes the specified track files according to path rules.
+func (b *StoreBackend) OrganizePaths(ctx context.Context, paths []string) (int, error) {
+	if len(paths) == 0 {
+		return 0, nil
+	}
+	plan, err := b.PreviewOrganize(ctx)
+	if err != nil {
+		return 0, err
+	}
+	wanted := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		wanted[filepath.Clean(p)] = true
+	}
+	var filtered tagger.OrganizePlan
+	for _, act := range plan.Actions {
+		if act.Status == "move" && wanted[filepath.Clean(act.Src)] {
+			filtered.Actions = append(filtered.Actions, act)
+		}
+	}
+	if len(filtered.Actions) == 0 {
+		return 0, nil
+	}
+	moved, err := tagger.ExecuteOrganize(ctx, filtered, b.guard)
+	if err != nil {
+		return moved, err
+	}
+	if b.st != nil && b.st.HasDB() {
+		for _, act := range filtered.Actions {
+			if _, statErr := os.Stat(act.Dst); statErr == nil {
+				_ = b.st.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst)
+				_ = b.st.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst)
+				if b.audit != nil {
+					hash, _ := worker.FileSHA256(act.Dst)
+					_, _ = b.audit.Record(ctx, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
+						CurrentPath:    act.Dst,
+						OriginalPath:   act.Src,
+						ExpectedSHA256: hash,
+					})
+				}
+			}
+		}
+	}
+	if moved > 0 {
+		b.triggerSubsonicScan()
+	}
+	return moved, nil
+}
+
+// GrabMissingReleaseTracks implements GrabMissingReleaseTracks.
+func (b *StoreBackend) GrabMissingReleaseTracks(ctx context.Context, releaseMBID string) (int, error) {
+	mbid := domain.NormalizeMBID(releaseMBID)
+	if !domain.IsValidMBID(mbid) {
+		return 0, fmt.Errorf("invalid release mbid")
+	}
+	detail, err := b.GetReleaseDetail(ctx, mbid)
+	if err != nil {
+		return 0, err
+	}
+	queued := 0
+	for _, tr := range detail.Tracks {
+		if tr.Owned || !domain.IsValidMBID(tr.RecordingMBID) {
+			continue
+		}
+		artist := domain.FirstNonEmpty(tr.ArtistCredit, detail.Release.ArtistCredit, "Unknown Artist")
+		if _, err := b.AddWanted(ctx, domain.WantedKindRecording, tr.RecordingMBID, artist, tr.Title); err == nil {
+			queued++
+		}
+	}
+	if queued == 0 {
+		hasMissing := false
+		for _, tr := range detail.Tracks {
+			if !tr.Owned {
+				hasMissing = true
+				break
+			}
+		}
+		if hasMissing || len(detail.Tracks) == 0 {
+			if _, err := b.AddWanted(ctx, domain.WantedKindRelease, mbid, domain.FirstNonEmpty(detail.Release.ArtistCredit, "Unknown Artist"), domain.FirstNonEmpty(detail.Release.Title, mbid)); err == nil {
+				queued = 1
+			}
+		}
+	}
+	return queued, nil
+}
+
+// ReassignReleaseTracks implements ReassignReleaseTracks.
+func (b *StoreBackend) ReassignReleaseTracks(ctx context.Context, releaseMBID string, assignments []TrackAssignment) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	relMBID := domain.NormalizeMBID(releaseMBID)
+	updated := 0
+	for _, a := range assignments {
+		didUpdate, err := b.reassignSingleTrack(ctx, relMBID, a)
+		if err != nil {
+			return updated, err
+		}
+		if didUpdate {
+			updated++
+		}
+	}
+	if updated > 0 {
+		b.triggerSubsonicScan()
+	}
+	return updated, nil
+}
+
+func (b *StoreBackend) reassignSingleTrack(ctx context.Context, relMBID string, a TrackAssignment) (bool, error) {
+	var p string
+	switch {
+	case a.TrackID > 0:
+		var err error
+		p, err = b.trackPathByID(ctx, a.TrackID)
+		if err != nil {
+			return false, err
+		}
+	case strings.TrimSpace(a.Path) != "":
+		p = filepath.Clean(strings.TrimSpace(a.Path))
+	default:
+		return false, nil
+	}
+	if b.guard != nil {
+		if _, gErr := b.guard.AssertWritablePath(p); gErr != nil {
+			return false, gErr
+		}
+	}
+	disc := max(1, a.DiscNumber)
+	if err := b.applyReassignTags(ctx, p, relMBID, disc, a); err != nil {
+		return false, err
+	}
+	var dbErr error
+	if a.TrackID > 0 {
+		dbErr = b.st.Tracks().ReassignTrackByID(ctx, a.TrackID, disc, a.TrackNumber, strings.TrimSpace(a.Title), a.RecordingMBID)
+	} else {
+		b.ensureReleaseRow(ctx, relMBID, "", "", "")
+		dbErr = b.st.Tracks().UpsertReassignedTrack(ctx, p, relMBID, a.RecordingMBID, strings.TrimSpace(a.Title), disc, a.TrackNumber)
+	}
+	if dbErr != nil {
+		return false, dbErr
+	}
+	if domain.IsValidMBID(a.ReleaseTrackMBID) {
+		_ = b.st.Tracks().UpsertTrackReleaseTrackMBID(ctx, p, a.ReleaseTrackMBID)
+	}
+	return true, nil
+}
+
+func (b *StoreBackend) applyReassignTags(ctx context.Context, path, relMBID string, disc int, a TrackAssignment) error {
+	if b.tagBackend == nil {
+		return nil
+	}
+	patch := tagger.TagPatch{
+		DiscNumber:  &disc,
+		TrackNumber: &a.TrackNumber,
+	}
+	if t := strings.TrimSpace(a.Title); t != "" {
+		patch.Title = &t
+	}
+	if domain.IsValidMBID(a.RecordingMBID) {
+		rec := domain.NormalizeMBID(a.RecordingMBID)
+		patch.RecordingMBID = &rec
+	}
+	if domain.IsValidMBID(a.ReleaseTrackMBID) {
+		rt := domain.NormalizeMBID(a.ReleaseTrackMBID)
+		patch.ReleaseTrackMBID = &rt
+	}
+	if domain.IsValidMBID(relMBID) {
+		patch.ReleaseMBID = &relMBID
+	}
+	tgr := tagger.New(b.guard, b.tagBackend)
+	_, err := tgr.ApplyTags(ctx, path, patch, tagger.ApplyOptions{})
+	return err
+}

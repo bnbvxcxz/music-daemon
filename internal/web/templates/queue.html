@@ -1,0 +1,140 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Activity &amp; Queue</h2>
+    <p class="page-subtitle">Monitor wanted items, acquisition history, missing releases, and quality upgrades.</p>
+  </div>
+  <div class="actions page-header-actions">
+    {{if .Paused}}
+      <span class="badge badge-err">Queue Paused</span>
+      <form method="post" action="/queue/resume" class="inline"><button type="submit">Resume Queue</button></form>
+    {{else}}
+      <span class="badge badge-ok">Queue Active</span>
+      <form method="post" action="/queue/pause" class="inline"><button type="submit">Pause Queue</button></form>
+    {{end}}
+  </div>
+</div>
+
+<div class="tabs">
+  <a href="/activity?tab=queue&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "queue"}}class="active"{{end}}>Queue ({{.Activity.QueueCount}})</a>
+  <a href="/activity?tab=history&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "history"}}class="active"{{end}}>History ({{.Activity.HistoryCount}})</a>
+  <a href="/activity?tab=missing&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "missing"}}class="active"{{end}}>Missing ({{.Activity.MissingCount}})</a>
+  <a href="/activity?tab=cutoff&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "cutoff"}}class="active"{{end}}>Cutoff Unmet ({{.Activity.CutoffCount}})</a>
+</div>
+
+<div class="card">
+  <form method="get" action="/activity" class="inline">
+    <input type="hidden" name="tab" value="{{.Activity.Tab}}">
+    <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24">
+    <button type="submit">Filter</button>
+  </form>
+  <div class="actions">
+    <form method="post" action="/queue/retry-failed" class="inline"><button type="submit">Retry Failed</button></form>
+    <form method="post" action="/queue/clear" class="inline" onsubmit="return confirm('Clear all imported and failed items from the wanted list?');"><button type="submit">Clear Completed</button></form>
+  </div>
+</div>
+
+{{if or (eq .Activity.Tab "queue") (eq .Activity.Tab "history")}}
+<div class="card">
+  <form method="post" action="/wanted" class="inline">
+    <select name="kind">
+      <option value="release">Release</option>
+      <option value="recording">Recording (Loosie)</option>
+    </select>
+    <input type="text" name="mbid" placeholder="MusicBrainz UUID" required size="36">
+    <input type="text" name="artist_name" placeholder="Artist" required>
+    <input type="text" name="title" placeholder="Title" required>
+    <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Queue</button>
+  </form>
+</div>
+
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th>Item</th>
+      <th>Kind / Status</th>
+      <th>MBID &amp; Links</th>
+      <th>Peer / Reason</th>
+      <th class="col-actions">Actions</th>
+    </tr>
+  </thead>
+  <tbody id="queue-rows" {{if eq .Activity.Tab "queue"}}hx-get="/queue/rows?filter={{.Activity.Filter | urlquery}}" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+    {{template "queue_rows" .Items}}
+  </tbody>
+</table></div>
+
+{{else if eq .Activity.Tab "missing"}}
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Artist</th><th>Release Group</th><th>Type / Year</th><th>Reason</th><th class="col-actions">Actions</th></tr>
+  </thead>
+  <tbody>
+    {{range .Activity.Missing}}
+    <tr>
+      <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}}</td>
+      <td><a href="/release-groups/mbz/{{.ReleaseGroupMBID}}"><strong>{{.Title}}</strong></a></td>
+      <td class="muted">{{.PrimaryType}}{{if .FirstReleaseDate}} · {{.FirstReleaseDate}}{{end}}</td>
+      <td class="muted">
+        {{if .Partial}}<span class="badge badge-warn">Partial {{.OwnedTracks}}/{{.TotalTracks}}</span> {{end}}{{.Reason}}
+      </td>
+      <td class="col-actions">
+        {{if and .Partial .ReleaseMBID}}
+        <form method="post" action="/releases/mbz/{{.ReleaseMBID}}/grab-missing" class="inline">
+          <input type="hidden" name="redirect" value="/activity?tab=queue">
+          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Missing Tracks</button>
+        </form>
+        {{else}}
+        <form method="post" action="/wanted" class="inline">
+          <input type="hidden" name="kind" value="release_group">
+          <input type="hidden" name="mbid" value="{{.ReleaseGroupMBID}}">
+          <input type="hidden" name="artist_name" value="{{.ArtistName}}">
+          <input type="hidden" name="title" value="{{.Title}}">
+          <input type="hidden" name="mode" value="grab_now">
+          <input type="hidden" name="redirect" value="/activity?tab=queue">
+          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Now</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="5" class="muted">No missing monitored release groups.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+
+{{else if eq .Activity.Tab "cutoff"}}
+<div class="card">
+  <div class="muted">Indexed tracks below the configured quality cutoff.</div>
+  <div class="actions">
+    <a hx-boost="false" href="/export/playlist.m3u?view=below_cutoff"><button type="button">Export M3U</button></a>
+    <form method="post" action="/stats/queue-upgrades" class="inline">
+      <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>
+    </form>
+  </div>
+</div>
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Track</th><th>Artist</th><th>Album</th><th>Current Quality</th><th>Reason</th><th class="col-actions">Actions</th></tr>
+  </thead>
+  <tbody>
+    {{range .Activity.CutoffUnmet}}
+    <tr>
+      <td>{{if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
+      <td class="muted">{{.ArtistCredit}}</td>
+      <td class="muted">{{.AlbumTitle}}</td>
+      <td><span class="badge badge-warn">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
+      <td class="muted">Below quality cutoff</td>
+      <td class="col-actions">
+        <form method="post" action="/tracks/{{.ID}}/toggle-cutoff-lock" class="inline">
+          <input type="hidden" name="redirect" value="/activity?tab=cutoff">
+          <button type="submit">Keep as-is</button>
+        </form>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="muted">All probed tracks meet your quality cutoff.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{end}}
+{{end}}

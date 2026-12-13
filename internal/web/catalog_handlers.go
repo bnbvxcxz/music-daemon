@@ -1,0 +1,929 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+)
+
+func (s *Server) handleQueuePage(w http.ResponseWriter, r *http.Request) {
+	act, err := s.backend.GetActivity(r.Context(), r.URL.Query().Get("tab"), r.URL.Query().Get("filter"))
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.renderPage(w, r, "queue", map[string]any{
+		"Title":    "Activity",
+		"Nav":      "queue",
+		"Activity": act,
+		"Items":    act.Items,
+		"Paused":   act.Paused,
+	})
+}
+
+func (s *Server) handleQueueRows(w http.ResponseWriter, r *http.Request) {
+	act, err := s.backend.GetActivity(r.Context(), "queue", r.URL.Query().Get("filter"))
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	renderPartialTemplate(w, s.rowsTmpl, "queue_rows", act.Items)
+}
+
+func (s *Server) handlePauseQueue(w http.ResponseWriter, r *http.Request) {
+	if err := s.backend.SetQueuePaused(r.Context(), true); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+}
+
+func (s *Server) handleResumeQueue(w http.ResponseWriter, r *http.Request) {
+	if err := s.backend.SetQueuePaused(r.Context(), false); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+}
+
+func (s *Server) handleDeleteWanted(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.DeleteWanted(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
+		setHXToastHeader(w, "Removed wanted item", false, nil)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "")
+}
+
+func (s *Server) handleClearWanted(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	_, err := s.backend.ClearWanted(r.Context(), r.FormValue("scope"))
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "")
+}
+
+func (s *Server) handleRetryFailedWanted(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.backend.RetryFailedWanted(r.Context()); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "")
+}
+
+func (s *Server) handleAddWanted(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	kind := domain.WantedKind(strings.TrimSpace(r.FormValue("kind")))
+	if kind != domain.WantedKindRelease && kind != domain.WantedKindReleaseGroup && kind != domain.WantedKindRecording {
+		http.Error(w, "kind must be release, release_group, or recording", http.StatusBadRequest)
+		return
+	}
+	mbid, ok := parseMBIDParam(w, r.FormValue("mbid"))
+	if !ok {
+		return
+	}
+	artist := strings.TrimSpace(r.FormValue("artist_name"))
+	title := strings.TrimSpace(r.FormValue("title"))
+	if artist == "" || title == "" {
+		http.Error(w, "artist_name and title are required", http.StatusBadRequest)
+		return
+	}
+	mode := strings.TrimSpace(r.FormValue("mode")) // grab_now | monitor_missing | ""
+	var err error
+	switch {
+	case kind == domain.WantedKindRelease && mode != "":
+		_, err = s.backend.AddReleaseWanted(r.Context(), mbid, artist, title, mode)
+	case kind == domain.WantedKindReleaseGroup:
+		if strings.EqualFold(mode, "monitor_missing") {
+			_, err = s.backend.AddReleaseWanted(r.Context(), mbid, artist, title, mode)
+		} else {
+			_, err = s.backend.AddWanted(r.Context(), domain.WantedKindReleaseGroup, mbid, artist, title)
+		}
+	default:
+		_, err = s.backend.AddWanted(r.Context(), kind, mbid, artist, title)
+	}
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Queued for download")
+}
+
+func (s *Server) handleAddWantedTracks(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	entries := r.Form["tracks"]
+	added := 0
+	for _, raw := range entries {
+		parts := strings.SplitN(raw, "|", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		mbid := domain.NormalizeMBID(parts[0])
+		if !domain.IsValidMBID(mbid) {
+			continue
+		}
+		if _, err := s.backend.AddWanted(r.Context(), domain.WantedKindRecording, mbid, strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])); err == nil {
+			added++
+		}
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), fmt.Sprintf("Queued %d track(s)", added))
+}
+
+func (s *Server) handleOverrideReleaseMBID(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	mbid, ok := parseMBIDParam(w, r.FormValue("release_mbid"))
+	if !ok {
+		return
+	}
+	if err := s.backend.OverrideReleaseMBID(r.Context(), id, mbid); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+}
+
+func (s *Server) handleBlacklistRetry(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.BlacklistPeerAndRetry(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+}
+
+func (s *Server) handleGrabYtdlp(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.GrabViaYtdlp(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+}
+
+func (s *Server) handleArtistsCalendarPage(w http.ResponseWriter, r *http.Request) {
+	cal, err := s.backend.GetReleaseCalendar(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	var ap artistsPrefs
+	readJSONCookie(r, cookieArtistsPrefs, &ap)
+	rtype := strings.TrimSpace(r.URL.Query().Get("type"))
+	if !r.URL.Query().Has("type") && ap.CalType != "" {
+		rtype = ap.CalType
+	} else if r.URL.Query().Has("type") {
+		ap.CalType = rtype
+		setJSONCookie(w, cookieArtistsPrefs, ap, prefsCookieMaxAge)
+	}
+	if rtype != "" {
+		filtered := make([]ReleaseCalendarItem, 0, len(cal))
+		for _, item := range cal {
+			if strings.EqualFold(item.PrimaryType, rtype) {
+				filtered = append(filtered, item)
+			}
+		}
+		cal = filtered
+	}
+	s.renderPage(w, r, "artists", map[string]any{
+		"Title":       "Release Calendar",
+		"Nav":         "artists",
+		"Tab":         "calendar",
+		"ReleaseType": rtype,
+		"Calendar":    cal,
+	})
+}
+
+func normalizeSearchScope(raw string) string {
+	switch strings.TrimSpace(strings.ToLower(raw)) {
+	case "local":
+		return "local"
+	case "remote":
+		return "remote"
+	default:
+		return "unified"
+	}
+}
+
+type searchMBIDResolver interface {
+	ResolveSearchMBIDRemote(ctx context.Context, raw string) (SearchView, bool)
+}
+
+func isDirectMBIDQuery(q string) bool {
+	if _, ok := domain.ParseTypedMBID(q); ok {
+		return true
+	}
+	return domain.IsValidMBID(q)
+}
+
+func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
+	ctx := httpclient.WithInteractivePriority(r.Context())
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	scope := normalizeSearchScope(r.URL.Query().Get("scope"))
+	view, err := s.backend.GetSearch(ctx, q)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if scope != "local" && q != "" && view.ExactTargetURL == "" && isDirectMBIDQuery(q) {
+		if res, ok := s.backend.(searchMBIDResolver); ok {
+			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
+				view = rv
+			}
+		}
+	}
+	if view.ExactTargetURL != "" {
+		if r.Header.Get("HX-Request") == "true" {
+			w.Header().Set("HX-Redirect", view.ExactTargetURL)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, view.ExactTargetURL, http.StatusSeeOther)
+		return
+	}
+	if scope != "local" && q != "" && view.Status == "idle" {
+		_ = s.backend.RefreshSearch(ctx, q)
+		view, _ = s.backend.GetSearch(ctx, q)
+	}
+	view.Scope = scope
+	roOK, _ := s.rootsWritable(ctx)
+	view.RootsReadOnlyMode = !roOK
+	MergeUnifiedSearch(&view)
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
+	}
+	s.renderPage(w, r, "search", map[string]any{
+		"Title":       "Search",
+		"Nav":         "search",
+		"Query":       q,
+		"SearchScope": scope,
+		"Search":      view,
+	})
+}
+
+func (s *Server) handleSearchResults(w http.ResponseWriter, r *http.Request) {
+	ctx := httpclient.WithInteractivePriority(r.Context())
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	scope := normalizeSearchScope(r.URL.Query().Get("scope"))
+	view, err := s.backend.GetSearch(ctx, q)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if scope != "local" && q != "" && view.ExactTargetURL == "" && isDirectMBIDQuery(q) {
+		if res, ok := s.backend.(searchMBIDResolver); ok {
+			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
+				view = rv
+			}
+		}
+	}
+	if scope != "local" && q != "" && view.Status == "idle" {
+		_ = s.backend.RefreshSearch(ctx, q)
+		view, _ = s.backend.GetSearch(ctx, q)
+	}
+	view.Scope = scope
+	roOK, _ := s.rootsWritable(ctx)
+	view.RootsReadOnlyMode = !roOK
+	MergeUnifiedSearch(&view)
+	t := s.templates["search"]
+	if t == nil {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	renderPartialTemplate(w, t, "search_results", view)
+}
+
+func (s *Server) handleSearchRefresh(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	q := strings.TrimSpace(r.FormValue("q"))
+	if err := s.backend.RefreshSearch(r.Context(), q); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/search?scope=remote&q="+url.QueryEscape(q), http.StatusSeeOther)
+}
+
+func resolveArtistsViewMode(w http.ResponseWriter, r *http.Request, ap *artistsPrefs) string {
+	viewMode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+	switch {
+	case viewMode == "grid" || viewMode == "list":
+		ap.View = viewMode
+		setJSONCookie(w, cookieArtistsPrefs, ap, prefsCookieMaxAge)
+		return viewMode
+	case ap.View == "grid" || ap.View == "list":
+		return ap.View
+	default:
+		return resolveViewMode(w, r)
+	}
+}
+
+func (s *Server) handleArtistsPage(w http.ResponseWriter, r *http.Request) {
+	var ap artistsPrefs
+	readJSONCookie(r, cookieArtistsPrefs, &ap)
+	viewMode := resolveArtistsViewMode(w, r, &ap)
+	artists, err := s.backend.ListArtists(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q != "" {
+		ql := strings.ToLower(q)
+		filtered := artists[:0]
+		for _, a := range artists {
+			if strings.Contains(strings.ToLower(a.Name), ql) || strings.Contains(strings.ToLower(a.MBID), ql) {
+				filtered = append(filtered, a)
+			}
+		}
+		artists = filtered
+	}
+	page, limit := parsePageParams(r, 48)
+	paged, pg := PaginateSlice(artists, page, limit, 48)
+	importNotice := ""
+	if imp, err1 := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("imported"))); err1 == nil {
+		que, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("queued")))
+		skip, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("skipped")))
+		if imp > 0 || que > 0 || skip > 0 {
+			importNotice = fmt.Sprintf("Artist list processed: %d added immediately, %d queued for MusicBrainz lookup, %d skipped.", imp, que, skip)
+		}
+	}
+	s.renderPage(w, r, "artists", map[string]any{
+		"Title":          "Artists",
+		"Nav":            "artists",
+		"View":           viewMode,
+		"Artists":        paged,
+		"Pagination":     pg,
+		"Query":          q,
+		"ImportNotice":   importNotice,
+		"PrimaryTypes":   domain.PrimaryReleaseTypes,
+		"SecondaryTypes": domain.SecondaryReleaseTypes,
+	})
+}
+
+func (s *Server) handleAddArtist(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	mbid, ok := parseMBIDParam(w, r.FormValue("mbid"))
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		http.Error(w, "name is required", http.StatusBadRequest)
+		return
+	}
+	if r.FormValue("scope") != "" || r.FormValue("quality_profile") != "" || len(r.Form["primary_types"]) > 0 || len(r.Form["secondary_types"]) > 0 {
+		rule := parseMonitoringRuleFromForm(r)
+		if err := s.backend.AddArtistWithRule(r.Context(), mbid, name, rule); err != nil {
+			writeUserError(w, http.StatusInternalServerError, err)
+			return
+		}
+	} else {
+		if err := s.backend.AddArtist(r.Context(), mbid, name); err != nil {
+			writeUserError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "")
+}
+
+func (s *Server) handleImportArtistList(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		if err := r.ParseMultipartForm(2 << 20); err != nil {
+			http.Error(w, "invalid upload form", http.StatusBadRequest)
+			return
+		}
+	} else if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	var chunks [][]byte
+	if f, _, err := r.FormFile("artist_file"); err == nil {
+		data, readErr := io.ReadAll(io.LimitReader(f, 2<<20))
+		_ = f.Close()
+		if readErr == nil && len(data) > 0 {
+			chunks = append(chunks, data)
+		}
+	}
+	if lines := strings.TrimSpace(r.FormValue("artist_lines")); lines != "" {
+		chunks = append(chunks, []byte(lines))
+	}
+	var entries []ArtistListEntry
+	for _, chunk := range chunks {
+		entries = append(entries, ParseArtistListInput(chunk)...)
+	}
+	entries = DedupeArtistEntries(entries)
+	if len(entries) == 0 {
+		http.Error(w, "no artist entries found in file or text", http.StatusBadRequest)
+		return
+	}
+	rule := parseMonitoringRuleFromForm(r)
+	if rule.Scope == "" {
+		rule = DefaultMonitoringRule()
+	}
+	res, err := s.backend.ImportArtistList(r.Context(), entries, rule)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/artists?imported=%d&queued=%d&skipped=%d", res.Added, res.QueuedResolve, res.Skipped), http.StatusSeeOther)
+}
+
+func (s *Server) handleBulkMonitoring(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	var mbids []string
+	for _, raw := range r.Form["mbids"] {
+		norm := domain.NormalizeMBID(raw)
+		if domain.IsValidMBID(norm) {
+			mbids = append(mbids, norm)
+		}
+	}
+	if len(mbids) > 0 {
+		rule := parseMonitoringRuleFromForm(r)
+		if err := s.backend.BulkUpdateArtistRules(r.Context(), mbids, rule); err != nil {
+			writeUserError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	http.Redirect(w, r, "/artists", http.StatusSeeOther)
+}
+
+func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	detail, err := s.backend.GetArtistDetail(r.Context(), mbid)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	title := detail.Artist.Name
+	if title == "" {
+		title = detail.Profile.Name
+	}
+	if title == "" {
+		title = "Artist Profile"
+	}
+	var ap artistsPrefs
+	readJSONCookie(r, cookieArtistsPrefs, &ap)
+	viewMode := resolveArtistsViewMode(w, r, &ap)
+	filter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter")))
+	if r.URL.Query().Has("filter") {
+		if filter != "owned" && filter != "monitored" {
+			filter = "all"
+		}
+		ap.Filter = filter
+		setJSONCookie(w, cookieArtistsPrefs, ap, prefsCookieMaxAge)
+	} else if ap.Filter == "owned" || ap.Filter == "monitored" || ap.Filter == "all" {
+		filter = ap.Filter
+	}
+	if filter == "owned" || filter == "monitored" {
+		filterCards := func(cards []DiscographyCard) []DiscographyCard {
+			var out []DiscographyCard
+			for _, c := range cards {
+				isOwned := c.OwnedTracks > 0 || c.StatusLabel == "Owned" || strings.HasPrefix(c.StatusLabel, "Partial")
+				if filter == "owned" && isOwned {
+					out = append(out, c)
+				} else if filter == "monitored" && c.ReleaseGroup.Monitored {
+					out = append(out, c)
+				}
+			}
+			return out
+		}
+		detail.Albums = filterCards(detail.Albums)
+		detail.SinglesEPs = filterCards(detail.SinglesEPs)
+		detail.Compilations = filterCards(detail.Compilations)
+		detail.LiveBootlegs = filterCards(detail.LiveBootlegs)
+		detail.AppearsOn = filterCards(detail.AppearsOn)
+	} else {
+		filter = "all"
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
+	}
+	if strings.TrimSpace(r.URL.Query().Get("show_mb")) == "0" {
+		detail.ShowRemoteMB = false
+	} else {
+		detail.ShowRemoteMB = true
+	}
+	nav := ""
+	if r.URL.Query().Get("from") == "monitored" {
+		nav = "artists"
+	}
+	s.renderPage(w, r, "artist_detail", map[string]any{
+		"Title":          title,
+		"Nav":            nav,
+		"View":           viewMode,
+		"Detail":         detail,
+		"Filter":         filter,
+		"PrimaryTypes":   domain.PrimaryReleaseTypes,
+		"SecondaryTypes": domain.SecondaryReleaseTypes,
+	})
+}
+
+func (s *Server) handleLocalArtistDetailPage(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		http.Redirect(w, r, "/library?tab=artists", http.StatusSeeOther)
+		return
+	}
+	showMB := r.URL.Query().Get("show_mb") == "1" || r.URL.Query().Get("remote") == "1"
+	detail, err := s.backend.GetLocalArtistDetail(r.Context(), name, showMB)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
+	}
+	title := domain.FirstNonEmpty(detail.Artist.Name, detail.Profile.Name, name, "Artist Profile")
+	s.renderPage(w, r, "artist_detail", map[string]any{
+		"Title":          title,
+		"Nav":            "",
+		"Detail":         detail,
+		"Filter":         "all",
+		"PrimaryTypes":   domain.PrimaryReleaseTypes,
+		"SecondaryTypes": domain.SecondaryReleaseTypes,
+	})
+}
+
+func (s *Server) handleUploadArtistCover(w http.ResponseWriter, r *http.Request) {
+	mbid := domain.NormalizeMBID(r.PathValue("mbid"))
+	data, ext, _, err := readCoverSubmission(r)
+	if err != nil {
+		writeUserError(w, http.StatusBadRequest, err)
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("artist_name"))
+	if err := s.backend.SaveArtistCover(r.Context(), mbid, name, data, ext); err != nil {
+		handlePathGuardError(w, err, false)
+		return
+	}
+	fallback := "/library?tab=artists"
+	if domain.IsValidMBID(mbid) {
+		fallback = "/artists/mbz/" + mbid
+	} else if name != "" {
+		fallback = "/artists/local?name=" + url.QueryEscape(name)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, fallback), "Artist photo updated")
+}
+
+func (s *Server) handleArtistLookup(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		http.Redirect(w, r, "/search", http.StatusSeeOther)
+		return
+	}
+	if artists, err := s.backend.ListArtists(r.Context()); err == nil {
+		for _, a := range artists {
+			if strings.EqualFold(strings.TrimSpace(a.Name), q) && domain.IsValidMBID(a.MBID) {
+				http.Redirect(w, r, "/artists/mbz/"+a.MBID, http.StatusSeeOther)
+				return
+			}
+		}
+	}
+	if view, err := s.backend.GetSearch(r.Context(), q); err == nil {
+		for _, a := range view.Result.Artists {
+			if strings.EqualFold(strings.TrimSpace(a.Name), q) && domain.IsValidMBID(a.MBID) {
+				http.Redirect(w, r, "/artists/mbz/"+a.MBID, http.StatusSeeOther)
+				return
+			}
+		}
+		MergeUnifiedSearch(&view)
+		for _, ua := range view.UnifiedArtists {
+			if strings.EqualFold(strings.TrimSpace(ua.Name), q) && domain.IsValidMBID(ua.MBID) {
+				http.Redirect(w, r, "/artists/mbz/"+ua.MBID, http.StatusSeeOther)
+				return
+			}
+		}
+		if view.Status == "ready" && len(view.Result.Artists) == 1 && domain.IsValidMBID(view.Result.Artists[0].MBID) {
+			http.Redirect(w, r, "/artists/mbz/"+view.Result.Artists[0].MBID, http.StatusSeeOther)
+			return
+		}
+		if view.Status == "idle" {
+			_ = s.backend.RefreshSearch(r.Context(), q)
+		}
+	}
+	http.Redirect(w, r, "/search?scope=remote&q="+url.QueryEscape(q), http.StatusSeeOther)
+}
+
+func (s *Server) handleDeleteArtist(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	if err := s.backend.DeleteArtist(r.Context(), mbid); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Stopped monitoring artist")
+}
+
+func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	detail, err := s.backend.GetArtistDetail(r.Context(), mbid)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	roOK, _ := s.rootsWritable(r.Context())
+	t := s.templates["artist_detail"]
+	if t == nil {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	renderPartialTemplate(w, t, "artist_discography", map[string]any{
+		"Detail":            detail,
+		"View":              resolveViewMode(w, r),
+		"RootsReadOnlyMode": !roOK,
+	})
+}
+
+func (s *Server) handleArtistRefresh(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	if err := s.backend.RefreshArtistDetail(r.Context(), mbid); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/artists/mbz/"+mbid, http.StatusSeeOther)
+}
+
+func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	rule := parseMonitoringRuleFromForm(r)
+	if err := s.backend.UpdateArtistRule(r.Context(), mbid, rule); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/artists/mbz/"+mbid, http.StatusSeeOther)
+}
+
+func (s *Server) handleToggleArtist(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	if err := s.backend.ToggleArtist(r.Context(), mbid); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Updated artist monitoring")
+}
+
+func (s *Server) handleCheckArtist(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	if err := s.backend.TriggerArtistCheck(r.Context(), mbid); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/artists", http.StatusSeeOther)
+}
+
+func (s *Server) handleReleaseGroupDetailPage(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	selected := domain.NormalizeMBID(r.URL.Query().Get("release"))
+	detail, err := s.backend.GetReleaseGroupDetail(r.Context(), mbid, selected)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	title := detail.Release.Title
+	if title == "" {
+		title = "Album Detail"
+	}
+	s.renderPage(w, r, "release_detail", map[string]any{
+		"Title":   title,
+		"Nav":     "library",
+		"Detail":  detail,
+		"Message": r.URL.Query().Get("msg"),
+	})
+}
+
+func (s *Server) handleReleaseDetailPage(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	detail, err := s.backend.GetReleaseDetail(r.Context(), mbid)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	title := detail.Release.Title
+	if title == "" {
+		title = "Release Detail"
+	}
+	s.renderPage(w, r, "release_detail", map[string]any{
+		"Title":   title,
+		"Nav":     "library",
+		"Detail":  detail,
+		"Message": r.URL.Query().Get("msg"),
+	})
+}
+
+func (s *Server) handleRefreshRelease(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	if err := s.backend.RefreshReleaseDetail(r.Context(), mbid); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+mbid), "Metadata sync queued")
+}
+
+func (s *Server) handleLegacyArtistRedirect(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	target := "/artists/mbz/" + mbid
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusMovedPermanently)
+}
+
+func (s *Server) handleMatchLocalArtist(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	currentName := strings.TrimSpace(r.FormValue("current_name"))
+	mbid := domain.NormalizeMBID(r.FormValue("artist_mbid"))
+	canonicalName := strings.TrimSpace(r.FormValue("canonical_name"))
+	if !domain.IsValidMBID(mbid) {
+		redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), "Valid MusicBrainz Artist MBID required")
+		return
+	}
+	if m, ok := s.backend.(interface {
+		MatchLocalArtist(context.Context, string, string, string) error
+	}); ok {
+		if err := m.MatchLocalArtist(r.Context(), currentName, mbid, canonicalName); err != nil {
+			redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
+			return
+		}
+	}
+	redirectWithFlash(w, r, "/artists/mbz/"+mbid, "Matched artist to MusicBrainz")
+}
+
+func (s *Server) handleMergeArtists(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	sources := r.Form["source_artists"]
+	targetName := strings.TrimSpace(r.FormValue("target_name"))
+	targetMBID := domain.NormalizeMBID(r.FormValue("target_mbid"))
+	fallback := "/library?tab=artists"
+	if domain.IsValidMBID(targetMBID) {
+		fallback = "/artists/mbz/" + targetMBID
+	} else if targetName != "" {
+		fallback = "/artists/local?name=" + url.QueryEscape(targetName)
+	}
+	if m, ok := s.backend.(interface {
+		MergeArtists(context.Context, []string, string, string) (int, int, error)
+	}); ok {
+		updated, skippedRO, err := m.MergeArtists(r.Context(), sources, targetName, targetMBID)
+		if err != nil {
+			redirectWithFlash(w, r, redirectTarget(r, fallback), FormatUserError(err))
+			return
+		}
+		msg := fmt.Sprintf("Merged %d track(s) under %s", updated, targetName)
+		if skippedRO > 0 {
+			msg += fmt.Sprintf(" (%d read-only linked in DB only)", skippedRO)
+		}
+		redirectWithFlash(w, r, fallback, msg)
+		return
+	}
+	http.Redirect(w, r, fallback, http.StatusSeeOther)
+}
+
+func (s *Server) handleLegacyReleaseRedirect(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	target := "/releases/mbz/" + mbid
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusMovedPermanently)
+}
+
+func (s *Server) handleLocalAlbumDetailPage(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusNotFound, err)
+		return
+	}
+	title := detail.Release.Title
+	if title == "" {
+		title = "Album Detail"
+	}
+	s.renderPage(w, r, "release_detail", map[string]any{
+		"Title":   title,
+		"Nav":     "library",
+		"Detail":  detail,
+		"Message": r.URL.Query().Get("msg"),
+	})
+}
+
+func (s *Server) handleHomePage(w http.ResponseWriter, r *http.Request) {
+	hv, err := s.backend.GetHome(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.renderPage(w, r, "home", map[string]any{
+		"Title": "Home",
+		"Nav":   "home",
+		"Home":  hv,
+	})
+}
+
+func renderPartialTemplate(w http.ResponseWriter, tmpl *template.Template, name string, data any) {
+	if tmpl == nil {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+		log.Printf("ERROR partial template %s: %v", name, err)
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = buf.WriteTo(w)
+}

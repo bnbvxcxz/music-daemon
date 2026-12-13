@@ -1,0 +1,32 @@
+{{define "settings_appearance"}}
+<div id="appearance-settings" class="card" style="flex-direction:column;align-items:stretch;gap:1rem;">
+  <div>
+    <h3 style="margin:0 0 0.35rem;">Appearance &amp; Theme</h3>
+    <div class="muted">Stored locally in your browser using CSS variables for zero-flash rendering across page loads.</div>
+  </div>
+  <div>
+    <label class="muted" style="display:block;margin-bottom:0.35rem;">Color Mode</label>
+    <div class="actions" id="theme-mode-group">
+      <button type="button" class="theme-mode-btn" data-mode="system">System</button>
+      <button type="button" class="theme-mode-btn" data-mode="dark">Dark</button>
+      <button type="button" class="theme-mode-btn" data-mode="light">Light</button>
+    </div>
+  </div>
+  <div>
+    <label class="muted" style="display:block;margin-bottom:0.35rem;">Built-in Preset</label>
+    <div class="actions" id="theme-preset-group">
+      <button type="button" class="theme-preset-btn" data-preset="default">Default</button>
+    </div>
+  </div>
+  <div>
+    <label class="muted" style="display:block;margin-bottom:0.35rem;">Custom JSON Theme (<code>--bg</code>, <code>--fg</code>, <code>--muted</code>, <code>--card</code>, <code>--sidebar</code>, <code>--border</code>, <code>--accent</code>, <code>--danger</code>, <code>--ok</code>, <code>--warn</code>)</label>
+    <div class="actions">
+      <input type="file" id="theme-json-file" accept=".json,application/json">
+      <button type="button" id="theme-export-btn">Export Current JSON</button>
+      <button type="button" id="theme-reset-btn">Reset to Default</button>
+    </div>
+    <div id="theme-status-msg" class="muted" style="margin-top:0.4rem;"></div>
+  </div>
+</div>
+
+{{end}}

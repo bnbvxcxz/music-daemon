@@ -1,0 +1,274 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+)
+
+// SetDownloaderConfig implements SetDownloaderConfig.
+func (b *StoreBackend) SetDownloaderConfig(cfg DownloaderConfig) {
+	b.mu.Lock()
+	b.downloaderCfg = cfg
+	b.mu.Unlock()
+}
+
+// SetDirectoryConfig implements SetDirectoryConfig.
+func (b *StoreBackend) SetDirectoryConfig(cfg DirectoryConfig) {
+	b.mu.Lock()
+	b.directoryCfg = cfg
+	b.mu.Unlock()
+}
+
+// SetOnDownloaderChange implements SetOnDownloaderChange.
+func (b *StoreBackend) SetOnDownloaderChange(fn func(DownloaderConfig)) {
+	b.mu.Lock()
+	b.onDownloaderChange = fn
+	b.mu.Unlock()
+}
+
+// SetOnDirectoryChange sets a callback invoked after directory configuration is saved.
+func (b *StoreBackend) SetOnDirectoryChange(fn func(DirectoryConfig)) {
+	b.mu.Lock()
+	b.onDirectoryChange = fn
+	b.mu.Unlock()
+}
+
+func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfig {
+	b.mu.RLock()
+	cfg := b.downloaderCfg
+	b.mu.RUnlock()
+	var saved DownloaderConfig
+	if ok, _ := b.getStateJSON(ctx, "downloader_config", &saved); !ok {
+		return NormalizeDownloaderConfig(cfg)
+	}
+	if saved.SlskdURL != "" {
+		cfg.SlskdURL = saved.SlskdURL
+	}
+	if saved.SlskdAPIKey != "" {
+		cfg.SlskdAPIKey = saved.SlskdAPIKey
+	}
+	if saved.SlskdDownloadRoot != "" {
+		cfg.SlskdDownloadRoot = saved.SlskdDownloadRoot
+	}
+	if saved.SlskdLocalDownloadRoot != "" {
+		cfg.SlskdLocalDownloadRoot = saved.SlskdLocalDownloadRoot
+	}
+	if saved.YtdlpBin != "" {
+		cfg.YtdlpBin = saved.YtdlpBin
+	}
+	if saved.YtdlpCookies != "" {
+		cfg.YtdlpCookies = saved.YtdlpCookies
+	}
+	if saved.SubsonicURL != "" {
+		cfg.SubsonicURL = saved.SubsonicURL
+	}
+	if saved.SubsonicUser != "" {
+		cfg.SubsonicUser = saved.SubsonicUser
+	}
+	if saved.SubsonicPass != "" {
+		cfg.SubsonicPass = saved.SubsonicPass
+	}
+	if saved.AcoustIDAPIKey != "" {
+		cfg.AcoustIDAPIKey = saved.AcoustIDAPIKey
+	}
+	if saved.ListenBrainzURL != "" {
+		cfg.ListenBrainzURL = saved.ListenBrainzURL
+	}
+	if len(saved.EnabledSources) > 0 {
+		cfg.EnabledSources = saved.EnabledSources
+	}
+	if len(saved.Priority) > 0 {
+		cfg.Priority = saved.Priority
+	}
+	return NormalizeDownloaderConfig(cfg)
+}
+
+// SaveDownloaderConfig implements SaveDownloaderConfig.
+func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderConfig) error {
+	if !cfg.IsSourceEnabled("slskd") && b.health != nil {
+		b.health.SetSlskd(domain.SlskdHealthSnapshot{Configured: false})
+	}
+	cfg = NormalizeDownloaderConfig(cfg)
+	b.mu.Lock()
+	b.downloaderCfg = cfg
+	cb := b.onDownloaderChange
+	b.mu.Unlock()
+	if err := b.setStateJSON(ctx, "downloader_config", cfg); err != nil {
+		return err
+	}
+	if cb != nil {
+		cb(cfg)
+	}
+	return nil
+}
+
+func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig {
+	b.mu.RLock()
+	cfg := b.directoryCfg
+	b.mu.RUnlock()
+	var saved DirectoryConfig
+	if ok, _ := b.getStateJSON(ctx, "directory_config", &saved); ok {
+		if strings.TrimSpace(saved.MusicRoot) != "" {
+			cfg.MusicRoot = saved.MusicRoot
+		}
+		if strings.TrimSpace(saved.StagingRoot) != "" {
+			cfg.StagingRoot = saved.StagingRoot
+		}
+		if len(saved.ReadOnlyRoots) > 0 {
+			cfg.ReadOnlyRoots = saved.ReadOnlyRoots
+		}
+	}
+	if b.guard != nil {
+		wRoots, rRoots := b.guard.Roots()
+		if cfg.MusicRoot == "" && len(wRoots) > 0 {
+			cfg.MusicRoot = wRoots[0]
+		}
+		if cfg.StagingRoot == "" && len(wRoots) > 1 {
+			cfg.StagingRoot = wRoots[1]
+		}
+		if len(cfg.ReadOnlyRoots) == 0 && len(rRoots) > 0 {
+			cfg.ReadOnlyRoots = append([]string(nil), rRoots...)
+		}
+	}
+	return cfg
+}
+
+// RootsWritableStatus implements RootsWritableStatus.
+func (b *StoreBackend) RootsWritableStatus(ctx context.Context) (bool, string) {
+	cfg := b.loadDirectoryConfig(ctx)
+	if err := ValidateDirectoryConfig(cfg); err != nil {
+		return false, strings.TrimPrefix(err.Error(), ErrInvalidDirectoryConfig.Error()+": ")
+	}
+	return true, ""
+}
+
+// SaveDirectoryConfig implements SaveDirectoryConfig.
+func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryConfig) error {
+	if err := ValidateDirectoryConfig(cfg); err != nil {
+		return err
+	}
+	var writable []string
+	if strings.TrimSpace(cfg.MusicRoot) != "" {
+		writable = append(writable, strings.TrimSpace(cfg.MusicRoot))
+	}
+	if strings.TrimSpace(cfg.StagingRoot) != "" {
+		writable = append(writable, strings.TrimSpace(cfg.StagingRoot))
+	}
+	b.mu.Lock()
+	b.directoryCfg = cfg
+	if b.guard != nil {
+		b.guard.SetRoots(writable, cfg.ReadOnlyRoots)
+	}
+	if b.scanner != nil && strings.TrimSpace(cfg.MusicRoot) != "" {
+		b.scanner.SetRoots(scanner.RootConfig{
+			WritableRoots: []string{strings.TrimSpace(cfg.MusicRoot)},
+			ReadOnlyRoots: cfg.ReadOnlyRoots,
+		})
+	}
+	cb := b.onDirectoryChange
+	b.mu.Unlock()
+	if err := b.setStateJSON(ctx, "directory_config", cfg); err != nil {
+		return err
+	}
+	if cb != nil {
+		cb(cfg)
+	}
+	return nil
+}
+
+// IsInitialSetupDone implements IsInitialSetupDone.
+func (b *StoreBackend) IsInitialSetupDone(ctx context.Context) bool {
+	var done bool
+	if ok, _ := b.getStateJSON(ctx, "initial_setup_done", &done); ok && done {
+		return true
+	}
+	return false
+}
+
+// MarkInitialSetupDone implements MarkInitialSetupDone.
+func (b *StoreBackend) MarkInitialSetupDone(ctx context.Context) error {
+	return b.setStateJSON(ctx, "initial_setup_done", true)
+}
+
+// TriggerLibraryScan implements TriggerLibraryScan.
+func (b *StoreBackend) TriggerLibraryScan(_ context.Context) error {
+	if b.scanner == nil {
+		return fmt.Errorf("library scanner is not configured")
+	}
+	b.scanMu.Lock()
+	if b.scanRunning {
+		b.scanMu.Unlock()
+		return nil
+	}
+	b.scanRunning = true
+	b.lastScanErr = ""
+	b.scanMu.Unlock()
+
+	log.Printf("library scan started")
+	b.goTracked(func(bgCtx context.Context) {
+		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
+		defer cancel()
+		if b.st.HasDB() {
+			if snaps, sErr := b.st.Tracks().ListTrackFileSnapshots(ctx); sErr == nil && len(snaps) > 0 {
+				b.scanner.WithExistingTracks(snaps)
+			}
+		}
+		res, err := b.scanner.Scan(ctx)
+		if err == nil && b.st.HasDB() {
+			err = b.persistLibraryScanResult(ctx, res)
+		}
+		b.dupMu.Lock()
+		if err == nil {
+			b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
+			b.dupCachedAt = time.Now()
+			b.dupHasCached = true
+		}
+		b.dupMu.Unlock()
+
+		b.scanMu.Lock()
+		b.scanRunning = false
+		b.lastScanAt = time.Now().UTC()
+		if err != nil {
+			b.lastScanErr = err.Error()
+			log.Printf("ERROR library scan failed: %v", err)
+		} else {
+			for i, se := range res.Errors {
+				if i < 10 {
+					log.Printf("WARN scan file %s: %v", se.Path, se.Err)
+				}
+			}
+			log.Printf("library scan finished: %d tracks indexed, %d duplicate groups, %d non-audio skipped, %d file errors",
+				len(res.Tracks), len(res.Duplicates), res.SkippedNonAudio, len(res.Errors))
+		}
+		b.scanMu.Unlock()
+	})
+	return nil
+}
+
+func (b *StoreBackend) persistLibraryScanResult(ctx context.Context, res scanner.ScanResult) error {
+	if err := scanner.PersistTracks(ctx, b.st, res.Tracks); err != nil {
+		return err
+	}
+	if len(res.Errors) == 0 {
+		rc := b.scanner.Roots()
+		allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
+		_, _ = scanner.PruneMissingTracksForRoots(ctx, b.st, allRoots, res.Tracks)
+	}
+	if mErr := scanner.PersistTrackMeta(ctx, b.st, res.Tracks); mErr != nil {
+		log.Printf("WARN persist scanned track meta: %v", mErr)
+	}
+	if len(res.Tracks) > 500 {
+		_ = b.st.Tracks().AnalyzeLibraryTables(ctx)
+	}
+	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(ctx)
+	if len(res.Tracks) > 0 {
+		b.triggerSubsonicScan()
+	}
+	return nil
+}

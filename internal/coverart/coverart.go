@@ -1,0 +1,783 @@
+// Package coverart implements a pluggable, priority-ordered album cover art
+// grabber across Cover Art Archive, iTunes, Fanart.tv, Deezer, and local sidecars.
+package coverart
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+)
+
+// Query describes the album or track being searched for cover artwork.
+type Query struct {
+	ReleaseMBID           string
+	ReleaseGroupMBID      string
+	PreferredReleaseMBIDs []string
+	Artist                string
+	Album                 string
+	TrackPath             string
+}
+
+// Candidate is a single cover art option returned by a provider.
+type Candidate struct {
+	URL      string `json:"url"`
+	Thumb    string `json:"thumb"`
+	Source   string `json:"source"`
+	Label    string `json:"label"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Provider string `json:"provider,omitempty"`
+}
+
+// Config controls enabled cover art providers, ordering, credentials, and filtering.
+type Config struct {
+	Priority           []string        `json:"priority"`
+	EnabledProviders   map[string]bool `json:"enabled_providers"`
+	FanartTVAPIKey     string          `json:"fanart_tv_api_key,omitempty"`
+	DeezerARL          string          `json:"deezer_arl,omitempty"`
+	MinResolution      int             `json:"min_resolution"`
+	MaxAspectRatioDiff float64         `json:"max_aspect_ratio_diff"`
+}
+
+// DefaultConfig returns the default pluggable cover art configuration.
+// Deezer is disabled by default unless explicitly enabled.
+func DefaultConfig() Config {
+	return Config{
+		Priority: []string{"caa", "itunes", "fanart", "local"},
+		EnabledProviders: map[string]bool{
+			"caa":    true,
+			"itunes": true,
+			"fanart": true,
+			"deezer": false,
+			"local":  true,
+		},
+		FanartTVAPIKey:     "",
+		DeezerARL:          "",
+		MinResolution:      1000,
+		MaxAspectRatioDiff: 1.15,
+	}
+}
+
+// NormalizeConfig fills missing defaults on a partial Config.
+func NormalizeConfig(cfg Config) Config {
+	def := DefaultConfig()
+	if len(cfg.Priority) == 0 {
+		cfg.Priority = def.Priority
+	}
+	if cfg.EnabledProviders == nil {
+		cfg.EnabledProviders = def.EnabledProviders
+	} else {
+		cloned := make(map[string]bool, len(def.EnabledProviders)+len(cfg.EnabledProviders))
+		for k, v := range def.EnabledProviders {
+			cloned[k] = v
+		}
+		for k, v := range cfg.EnabledProviders {
+			cloned[k] = v
+		}
+		cfg.EnabledProviders = cloned
+	}
+	if strings.TrimSpace(cfg.FanartTVAPIKey) == "" {
+		cfg.FanartTVAPIKey = def.FanartTVAPIKey
+	}
+	if strings.TrimSpace(cfg.DeezerARL) == "" {
+		cfg.DeezerARL = def.DeezerARL
+	}
+	if cfg.MinResolution <= 0 {
+		cfg.MinResolution = def.MinResolution
+	}
+	if cfg.MaxAspectRatioDiff <= 1.0 {
+		cfg.MaxAspectRatioDiff = def.MaxAspectRatioDiff
+	}
+	return cfg
+}
+
+// CoverProvider fetches cover art candidates from a single backend source.
+type CoverProvider interface {
+	ID() string
+	Name() string
+	Enabled(cfg Config) bool
+	Search(ctx context.Context, q Query, cfg Config) ([]Candidate, error)
+}
+
+type cacheEntry struct {
+	expiresAt time.Time
+	items     []Candidate
+}
+
+// Registry orchestrates concurrent cover art searches across registered providers.
+type Registry struct {
+	mu           sync.RWMutex
+	providers    map[string]CoverProvider
+	cache        map[string]cacheEntry
+	cacheTTL     time.Duration
+	budget       httpclient.ProviderBudget
+	limiters     map[string]*rate.Limiter
+	blockedUntil map[string]time.Time
+	now          func() time.Time
+}
+
+// NewRegistry creates an empty cover art registry.
+func NewRegistry() *Registry {
+	return &Registry{
+		providers:    make(map[string]CoverProvider),
+		cache:        make(map[string]cacheEntry),
+		cacheTTL:     15 * time.Minute,
+		limiters:     make(map[string]*rate.Limiter),
+		blockedUntil: make(map[string]time.Time),
+		now:          time.Now,
+	}
+}
+
+// SetProviderBudget attaches a persistent upstream rate-limit budget to the registry.
+func (r *Registry) SetProviderBudget(b httpclient.ProviderBudget) {
+	r.mu.Lock()
+	r.budget = b
+	if caa, ok := r.providers["caa"].(*CAAProvider); ok && caa != nil {
+		caa.Budget = b
+	}
+	r.mu.Unlock()
+}
+
+// NewDefaultRegistry creates a Registry pre-populated with CAA, iTunes, Fanart.tv, Deezer, and Local providers.
+func NewDefaultRegistry(client *http.Client) *Registry {
+	if client == nil {
+		client = httpclient.NewClient(8 * time.Second)
+	}
+	r := NewRegistry()
+	r.Register(&CAAProvider{Client: client, BaseURL: "https://coverartarchive.org"})
+	r.Register(&ITunesProvider{Client: client, BaseURL: "https://itunes.apple.com"})
+	r.Register(&FanartProvider{Client: client, BaseURL: "https://webservice.fanart.tv"})
+	r.Register(&DeezerProvider{Client: client, BaseURL: "https://api.deezer.com"})
+	r.Register(&LocalSidecarProvider{})
+	return r
+}
+
+// Register adds or replaces a CoverProvider in the registry.
+func (r *Registry) Register(p CoverProvider) {
+	if p == nil {
+		return
+	}
+	r.mu.Lock()
+	r.providers[p.ID()] = p
+	r.mu.Unlock()
+}
+
+// Search fans out concurrently to enabled providers in priority order, filters by
+// minimum resolution and near-square aspect ratio, and deduplicates by URL.
+func (r *Registry) Search(ctx context.Context, q Query, cfg Config) []Candidate {
+	cfg = NormalizeConfig(cfg)
+	cacheKey := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%v|%d",
+		q.ReleaseMBID, q.ReleaseGroupMBID, strings.Join(q.PreferredReleaseMBIDs, ","),
+		strings.ToLower(q.Artist), strings.ToLower(q.Album), q.TrackPath, cfg.Priority, cfg.MinResolution)
+	if cached, ok := r.lookupCache(cacheKey); ok {
+		return cached
+	}
+	ordered := r.orderedProviders(cfg)
+	if len(ordered) == 0 {
+		return nil
+	}
+	out := r.collectProviderCandidates(ctx, ordered, q, cfg)
+	if len(out) > 0 {
+		r.storeCache(cacheKey, out)
+	}
+	return out
+}
+
+func (r *Registry) allowProvider(ctx context.Context, id string) error {
+	if id == "local" {
+		return nil
+	}
+	r.mu.Lock()
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	until := r.blockedUntil[id]
+	lim := r.limiters[id]
+	if lim == nil {
+		lim = rate.NewLimiter(rate.Every(400*time.Millisecond), 1)
+		r.limiters[id] = lim
+	}
+	budget := r.budget
+	r.mu.Unlock()
+
+	if now.Before(until) {
+		return fmt.Errorf("cover provider %s in cooldown until %s", id, until.Format(time.RFC3339))
+	}
+	if budget != nil {
+		if err := budget.Wait(ctx, "coverart:"+id); err != nil {
+			return err
+		}
+	}
+	if err := lim.Wait(ctx); err != nil {
+		return fmt.Errorf("coverart %s rate limit: %w", id, err)
+	}
+	return nil
+}
+
+func (r *Registry) recordProviderError(ctx context.Context, id string, err error) {
+	if id == "local" || err == nil {
+		return
+	}
+	var se *httpclient.HTTPStatusError
+	if !errors.As(err, &se) {
+		return
+	}
+	if r.budget != nil {
+		ra := ""
+		if se.Header != nil {
+			ra = se.Header.Get("Retry-After")
+		}
+		r.budget.RecordResponse(ctx, "coverart:"+id, se.StatusCode, ra, 400*time.Millisecond)
+	}
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	var wait time.Duration
+	switch {
+	case se.IsForbidden():
+		wait = 15 * time.Minute
+	case se.IsRateLimited() || se.StatusCode == http.StatusServiceUnavailable:
+		if ra, ok := se.RetryAfter(); ok && ra > 0 {
+			wait = ra
+		} else {
+			wait = 30 * time.Second
+		}
+	default:
+		return
+	}
+	r.mu.Lock()
+	until := now.Add(wait)
+	if until.After(r.blockedUntil[id]) {
+		r.blockedUntil[id] = until
+	}
+	r.mu.Unlock()
+}
+
+func (r *Registry) lookupCache(cacheKey string) ([]Candidate, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ent, ok := r.cache[cacheKey]
+	if !ok || !time.Now().Before(ent.expiresAt) {
+		return nil, false
+	}
+	return ent.items, true
+}
+
+func (r *Registry) orderedProviders(cfg Config) []CoverProvider {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ordered := make([]CoverProvider, 0, len(r.providers))
+	seenID := make(map[string]bool)
+	for _, id := range cfg.Priority {
+		id = strings.TrimSpace(strings.ToLower(id))
+		if p, ok := r.providers[id]; ok && !seenID[id] && p.Enabled(cfg) {
+			ordered = append(ordered, p)
+			seenID[id] = true
+		}
+	}
+	for id, p := range r.providers {
+		if !seenID[id] && p.Enabled(cfg) {
+			ordered = append(ordered, p)
+		}
+	}
+	return ordered
+}
+
+func (r *Registry) collectProviderCandidates(ctx context.Context, ordered []CoverProvider, q Query, cfg Config) []Candidate {
+	results := make([][]Candidate, len(ordered))
+	var wg sync.WaitGroup
+	for i, p := range ordered {
+		wg.Add(1)
+		go func(idx int, prov CoverProvider) {
+			defer wg.Done()
+			pctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+			defer cancel()
+			if err := r.allowProvider(pctx, prov.ID()); err != nil {
+				return
+			}
+			cands, err := prov.Search(pctx, q, cfg)
+			if err != nil {
+				r.recordProviderError(pctx, prov.ID(), err)
+				return
+			}
+			if len(cands) > 0 {
+				results[idx] = cands
+			}
+		}(i, p)
+	}
+	wg.Wait()
+
+	var out []Candidate
+	seenURL := make(map[string]bool)
+	for _, list := range results {
+		for _, c := range list {
+			if c.URL == "" || seenURL[c.URL] || !passesQualityFilter(c, cfg) {
+				continue
+			}
+			seenURL[c.URL] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (r *Registry) storeCache(cacheKey string, out []Candidate) {
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.cache) >= 256 {
+		for k, ent := range r.cache {
+			if now.After(ent.expiresAt) {
+				delete(r.cache, k)
+			}
+		}
+		for len(r.cache) >= 256 {
+			for k := range r.cache {
+				delete(r.cache, k)
+				break
+			}
+		}
+	}
+	r.cache[cacheKey] = cacheEntry{expiresAt: now.Add(r.cacheTTL), items: out}
+}
+
+func passesQualityFilter(c Candidate, cfg Config) bool {
+	if c.Width <= 0 || c.Height <= 0 {
+		return true
+	}
+	if cfg.MinResolution > 0 && (c.Width < cfg.MinResolution || c.Height < cfg.MinResolution) {
+		return false
+	}
+	if cfg.MaxAspectRatioDiff <= 1.0 {
+		return true
+	}
+	ratio := float64(c.Width) / float64(c.Height)
+	if ratio < 1.0 {
+		ratio = float64(c.Height) / float64(c.Width)
+	}
+	return ratio <= cfg.MaxAspectRatioDiff
+}
+
+func doGetJSON(ctx context.Context, client *http.Client, endpoint, cookie string, dst any) error {
+	hdrs := map[string]string{
+		"User-Agent": httpclient.DefaultUserAgent,
+		"Accept":     "application/json",
+	}
+	if cookie != "" {
+		hdrs["Cookie"] = cookie
+	}
+	return httpclient.DoJSON(ctx, client, httpclient.JSONRequest{
+		URL:      endpoint,
+		Headers:  hdrs,
+		MaxBytes: 2 << 20,
+	}, dst)
+}
+
+// CAAProvider queries Cover Art Archive for release and release-group artwork.
+type CAAProvider struct {
+	Client  *http.Client
+	BaseURL string
+	Budget  httpclient.ProviderBudget
+}
+
+// ID implements ID.
+func (p *CAAProvider) ID() string { return "caa" }
+
+// Name implements Name.
+func (p *CAAProvider) Name() string { return "Cover Art Archive" }
+
+// Enabled implements Enabled.
+func (p *CAAProvider) Enabled(cfg Config) bool {
+	en, ok := cfg.EnabledProviders["caa"]
+	return !ok || en
+}
+
+// Search implements Search.
+func (p *CAAProvider) Search(ctx context.Context, q Query, _ Config) ([]Candidate, error) {
+	base := strings.TrimRight(p.BaseURL, "/")
+	if base == "" {
+		base = "https://coverartarchive.org"
+	}
+	var endpoints []struct {
+		url   string
+		label string
+	}
+	seenRel := make(map[string]bool)
+	prefCount := 0
+	for _, rawID := range q.PreferredReleaseMBIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" || seenRel[id] {
+			continue
+		}
+		seenRel[id] = true
+		endpoints = append(endpoints, struct {
+			url   string
+			label string
+		}{base + "/release/" + url.PathEscape(id), "CAA Release"})
+		prefCount++
+		if prefCount >= 5 {
+			break
+		}
+	}
+	if relID := strings.TrimSpace(q.ReleaseMBID); relID != "" && !seenRel[relID] {
+		endpoints = append(endpoints, struct {
+			url   string
+			label string
+		}{base + "/release/" + url.PathEscape(relID), "CAA Release"})
+	}
+	if rgID := strings.TrimSpace(q.ReleaseGroupMBID); rgID != "" {
+		endpoints = append(endpoints, struct {
+			url   string
+			label string
+		}{base + "/release-group/" + url.PathEscape(rgID), "CAA Release Group"})
+	}
+	for _, ep := range endpoints {
+		cands, err := p.fetchEndpoint(ctx, ep.url, ep.label)
+		if err != nil {
+			return nil, err
+		}
+		if len(cands) > 0 {
+			return cands, nil
+		}
+	}
+	return nil, nil
+}
+
+func (p *CAAProvider) fetchEndpoint(ctx context.Context, endpoint, label string) ([]Candidate, error) {
+	var parsed struct {
+		Images []struct {
+			Image      string            `json:"image"`
+			Front      bool              `json:"front"`
+			Types      []string          `json:"types"`
+			Thumbnails map[string]string `json:"thumbnails"`
+		} `json:"images"`
+	}
+	if err := httpclient.DoJSON(ctx, p.Client, httpclient.JSONRequest{
+		URL: endpoint,
+		Headers: map[string]string{
+			"User-Agent": httpclient.DefaultUserAgent,
+			"Accept":     "application/json",
+		},
+		MaxBytes: 2 << 20,
+		Budget:   p.Budget,
+		Provider: "caa",
+		Spacing:  350 * time.Millisecond,
+	}, &parsed); err != nil {
+		var se *httpclient.HTTPStatusError
+		if errors.As(err, &se) && se.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []Candidate
+	for _, img := range parsed.Images {
+		if img.Image == "" {
+			continue
+		}
+		thumb := img.Thumbnails["250"]
+		if thumb == "" {
+			thumb = img.Thumbnails["small"]
+		}
+		if thumb == "" {
+			thumb = img.Image
+		}
+		lbl := strings.Join(img.Types, ", ")
+		if img.Front && lbl == "" {
+			lbl = "Front"
+		}
+		if lbl == "" {
+			lbl = "Cover"
+		}
+		out = append(out, Candidate{
+			URL:      img.Image,
+			Thumb:    thumb,
+			Source:   label,
+			Label:    lbl,
+			Provider: "caa",
+		})
+		if len(out) >= 8 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// ITunesProvider searches Apple's public iTunes Search API for high-res square album covers.
+type ITunesProvider struct {
+	Client  *http.Client
+	BaseURL string
+}
+
+// ID implements ID.
+func (p *ITunesProvider) ID() string { return "itunes" }
+
+// Name implements Name.
+func (p *ITunesProvider) Name() string { return "iTunes Search" }
+
+// Enabled implements Enabled.
+func (p *ITunesProvider) Enabled(cfg Config) bool {
+	en, ok := cfg.EnabledProviders["itunes"]
+	return !ok || en
+}
+
+// Search implements Search.
+func (p *ITunesProvider) Search(ctx context.Context, q Query, _ Config) ([]Candidate, error) {
+	term := strings.TrimSpace(strings.TrimSpace(q.Artist) + " " + strings.TrimSpace(q.Album))
+	if term == "" {
+		return nil, nil
+	}
+	base := strings.TrimRight(p.BaseURL, "/")
+	if base == "" {
+		base = "https://itunes.apple.com"
+	}
+	endpoint := base + "/search?term=" + url.QueryEscape(term) + "&entity=album&limit=6"
+	var parsed struct {
+		Results []struct {
+			CollectionName string `json:"collectionName"`
+			ArtistName     string `json:"artistName"`
+			ArtworkURL100  string `json:"artworkUrl100"`
+		} `json:"results"`
+	}
+	if err := doGetJSON(ctx, p.Client, endpoint, "", &parsed); err != nil {
+		return nil, err
+	}
+	var out []Candidate
+	for _, res := range parsed.Results {
+		if res.ArtworkURL100 == "" {
+			continue
+		}
+		hi := strings.Replace(res.ArtworkURL100, "100x100bb", "1200x1200bb", 1)
+		thumb := strings.Replace(res.ArtworkURL100, "100x100bb", "300x300bb", 1)
+		out = append(out, Candidate{
+			URL:      hi,
+			Thumb:    thumb,
+			Source:   "iTunes",
+			Label:    res.CollectionName,
+			Width:    1200,
+			Height:   1200,
+			Provider: "itunes",
+		})
+	}
+	return out, nil
+}
+
+// FanartProvider queries Fanart.tv v3 music album covers using an API key.
+type FanartProvider struct {
+	Client  *http.Client
+	BaseURL string
+}
+
+// ID implements ID.
+func (p *FanartProvider) ID() string { return "fanart" }
+
+// Name implements Name.
+func (p *FanartProvider) Name() string { return "Fanart.tv" }
+
+// Enabled implements Enabled.
+func (p *FanartProvider) Enabled(cfg Config) bool {
+	return cfg.EnabledProviders["fanart"] && strings.TrimSpace(cfg.FanartTVAPIKey) != ""
+}
+
+// Search implements Search.
+func (p *FanartProvider) Search(ctx context.Context, q Query, cfg Config) ([]Candidate, error) {
+	if q.ReleaseGroupMBID == "" || strings.TrimSpace(cfg.FanartTVAPIKey) == "" {
+		return nil, nil
+	}
+	base := strings.TrimRight(p.BaseURL, "/")
+	if base == "" {
+		base = "https://webservice.fanart.tv"
+	}
+	endpoint := fmt.Sprintf("%s/v3/music/albums/%s?api_key=%s", base, url.PathEscape(q.ReleaseGroupMBID), url.QueryEscape(cfg.FanartTVAPIKey))
+	var parsed struct {
+		Albums map[string]struct {
+			AlbumCover []struct {
+				URL   string `json:"url"`
+				Likes string `json:"likes"`
+			} `json:"albumcover"`
+		} `json:"albums"`
+	}
+	if err := doGetJSON(ctx, p.Client, endpoint, "", &parsed); err != nil {
+		return nil, err
+	}
+	var out []Candidate
+	for _, alb := range parsed.Albums {
+		for _, c := range alb.AlbumCover {
+			if c.URL == "" {
+				continue
+			}
+			out = append(out, Candidate{
+				URL:      c.URL,
+				Thumb:    c.URL,
+				Source:   "Fanart.tv",
+				Label:    "Album Cover",
+				Width:    1000,
+				Height:   1000,
+				Provider: "fanart",
+			})
+		}
+	}
+	return out, nil
+}
+
+// DeezerProvider queries Deezer's album search API (disabled by default; optional ARL cookie).
+type DeezerProvider struct {
+	Client  *http.Client
+	BaseURL string
+}
+
+// ID implements ID.
+func (p *DeezerProvider) ID() string { return "deezer" }
+
+// Name implements Name.
+func (p *DeezerProvider) Name() string { return "Deezer" }
+
+// Enabled implements Enabled.
+func (p *DeezerProvider) Enabled(cfg Config) bool {
+	return cfg.EnabledProviders["deezer"]
+}
+
+// Search implements Search.
+func (p *DeezerProvider) Search(ctx context.Context, q Query, cfg Config) ([]Candidate, error) {
+	term := strings.TrimSpace(strings.TrimSpace(q.Artist) + " " + strings.TrimSpace(q.Album))
+	if term == "" {
+		return nil, nil
+	}
+	base := strings.TrimRight(p.BaseURL, "/")
+	if base == "" {
+		base = "https://api.deezer.com"
+	}
+	endpoint := base + "/search/album?q=" + url.QueryEscape(term) + "&limit=6"
+	var parsed struct {
+		Data []struct {
+			Title       string `json:"title"`
+			CoverXL     string `json:"cover_xl"`
+			CoverBig    string `json:"cover_big"`
+			CoverMedium string `json:"cover_medium"`
+		} `json:"data"`
+	}
+	cookie := ""
+	if arl := strings.TrimSpace(cfg.DeezerARL); arl != "" {
+		cookie = "arl=" + arl
+	}
+	if err := doGetJSON(ctx, p.Client, endpoint, cookie, &parsed); err != nil {
+		return nil, err
+	}
+	var out []Candidate
+	for _, d := range parsed.Data {
+		hi := d.CoverXL
+		if hi == "" {
+			hi = d.CoverBig
+		}
+		if hi == "" {
+			continue
+		}
+		thumb := d.CoverMedium
+		if thumb == "" {
+			thumb = hi
+		}
+		w := 1000
+		if d.CoverXL == "" {
+			w = 500
+		}
+		out = append(out, Candidate{
+			URL:      hi,
+			Thumb:    thumb,
+			Source:   "Deezer",
+			Label:    d.Title,
+			Width:    w,
+			Height:   w,
+			Provider: "deezer",
+		})
+	}
+	return out, nil
+}
+
+// LocalSidecarProvider inspects the track's directory for local cover art sidecars.
+type LocalSidecarProvider struct{}
+
+// ID implements ID.
+func (p *LocalSidecarProvider) ID() string { return "local" }
+
+// Name implements Name.
+func (p *LocalSidecarProvider) Name() string { return "Local Sidecar" }
+
+// Enabled implements Enabled.
+func (p *LocalSidecarProvider) Enabled(cfg Config) bool {
+	en, ok := cfg.EnabledProviders["local"]
+	return !ok || en
+}
+
+// Search implements Search.
+func (p *LocalSidecarProvider) Search(_ context.Context, q Query, _ Config) ([]Candidate, error) {
+	if q.TrackPath == "" {
+		return nil, nil
+	}
+	dir := filepath.Dir(q.TrackPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read local cover dir %s: %w", dir, err)
+	}
+	var files []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		low := strings.ToLower(e.Name())
+		ext := filepath.Ext(low)
+		if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+			continue
+		}
+		stem := strings.TrimSuffix(low, ext)
+		if stem == "cover" || stem == "folder" || stem == "front" || stem == "album" {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Strings(files)
+	var out []Candidate
+	for _, name := range files {
+		out = append(out, Candidate{
+			URL:      "file://" + filepath.Join(dir, name),
+			Thumb:    "file://" + filepath.Join(dir, name),
+			Source:   "Local Sidecar",
+			Label:    name,
+			Provider: "local",
+		})
+	}
+	return out, nil
+}
+
+// DetectImageExt returns .png, .webp, or .jpg based on magic bytes and Content-Type.
+func DetectImageExt(data []byte, contentType string) string {
+	if bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		return ".png"
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return ".webp"
+	}
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	switch {
+	case strings.Contains(ct, "png"):
+		return ".png"
+	case strings.Contains(ct, "webp"):
+		return ".webp"
+	default:
+		return ".jpg"
+	}
+}

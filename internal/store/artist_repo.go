@@ -1,0 +1,943 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/lib/pq"
+)
+
+// ArtistRow represents a row in the artists table.
+type ArtistRow struct {
+	MBID          string
+	Name          string
+	Monitored     bool
+	LastCheckedAt *time.Time
+}
+
+// ReleaseGroupRow represents a row in the release_groups table.
+type ReleaseGroupRow struct {
+	MBID             string
+	ArtistMBID       string
+	ArtistName       string
+	Title            string
+	PrimaryType      string
+	SecondaryTypes   []string
+	FirstReleaseDate string
+	Monitored        bool
+}
+
+// ReleaseRow represents a row in the releases table.
+type ReleaseRow struct {
+	MBID              string
+	ReleaseGroupMBID  string
+	Title             string
+	ArtistCredit      string
+	Country           string
+	Status            string
+	Format            string
+	ReleaseDate       string
+	CatalogNumber     string
+	Label             string
+	PseudoReleaseMBID string
+	TrackCount        int
+}
+
+// CalendarRow represents a dated release group joined with its artist.
+type CalendarRow struct {
+	ArtistMBID       string
+	ArtistName       string
+	ReleaseGroupMBID string
+	Title            string
+	PrimaryType      string
+	FirstReleaseDate string
+	Owned            bool
+}
+
+// ArtistRepo encapsulates artists, release_groups, and releases SQL operations.
+type ArtistRepo interface {
+	ListArtists(ctx context.Context, query string) ([]ArtistRow, error)
+	ListMonitoredArtists(ctx context.Context) ([]ArtistRow, error)
+	GetArtist(ctx context.Context, mbid string) (ArtistRow, bool, error)
+	UpsertArtist(ctx context.Context, mbid, name string, monitored bool) error
+	SetArtistMonitored(ctx context.Context, mbid string, monitored bool) error
+	SetArtistsMonitoredBulk(ctx context.Context, mbids []string, monitored bool) error
+	TouchArtistChecked(ctx context.Context, mbid string, at time.Time) error
+	DeleteArtist(ctx context.Context, mbid string) error
+	ReleaseExists(ctx context.Context, mbid string) (bool, error)
+	MonitorReleaseGroupByMBIDOrRelease(ctx context.Context, mbid string) error
+	ToggleArtistMonitoredAndCancel(ctx context.Context, mbid string) (bool, error)
+	CancelUnstartedForArtist(ctx context.Context, mbid string) error
+
+	ListReleaseGroupsByArtist(ctx context.Context, artistMBID string) ([]ReleaseGroupRow, error)
+	GetReleaseGroup(ctx context.Context, rgMBID string) (ReleaseGroupRow, bool, error)
+	UpsertReleaseGroup(ctx context.Context, rg domain.ReleaseGroup, artistMBID string, monitored bool) error
+	UpsertNewMonitoredReleaseGroup(ctx context.Context, rg domain.ReleaseGroup) (bool, error)
+	SetReleaseGroupMonitored(ctx context.Context, rgMBID string, monitored bool) error
+	SetReleaseGroupsMonitoredBulk(ctx context.Context, rgMBIDs []string, monitored bool) error
+	ListCalendarReleaseGroups(ctx context.Context, primaryType string) ([]CalendarRow, error)
+	ListMonitoredReleaseGroupsMissingOwned(ctx context.Context) ([]ReleaseGroupRow, error)
+	ListMonitoredReleaseGroupsWithCounts(ctx context.Context) ([]ReleaseGroupWithCounts, error)
+
+	EnsureRelease(ctx context.Context, releaseMBID, rgMBID, title, artistCredit string) error
+	UpsertRelease(ctx context.Context, rel domain.Release, rgMBID string) error
+	GetRelease(ctx context.Context, releaseMBID string) (ReleaseRow, bool, error)
+	ListEditionsByReleaseGroup(ctx context.Context, rgMBID string) ([]ReleaseRow, error)
+	ListReleasesByMBIDs(ctx context.Context, mbids []string) ([]ReleaseRow, error)
+	ListReleaseToRGMap(ctx context.Context) (map[string]string, error)
+	ListRGOwnedAndTotalCounts(ctx context.Context) (map[string]int, map[string]int, error)
+	CountCatalogEntities(ctx context.Context) (int, int, int, error)
+	GetReleaseWithTrackCount(ctx context.Context, mbid string) (string, int, bool, error)
+}
+
+// ReleaseGroupWithCounts holds a monitored release group alongside its expected and owned track counts.
+type ReleaseGroupWithCounts struct {
+	ReleaseGroupMBID string
+	ArtistMBID       string
+	ArtistName       string
+	Title            string
+	PrimaryType      string
+	FirstReleaseDate string
+	ReleaseMBID      string
+	ExpectedTracks   int
+	OwnedTracks      int
+}
+
+type pgArtistRepo struct{ db *sql.DB }
+
+func (r *pgArtistRepo) ListArtists(ctx context.Context, query string) ([]ArtistRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	q := strings.TrimSpace(query)
+	var rows *sql.Rows
+	var err error
+	if q != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT mbid::text, name, monitored, last_checked_at
+			FROM artists
+			WHERE name ILIKE $1 ESCAPE '\'
+			ORDER BY LOWER(name) ASC`, "%"+escaped+"%")
+	} else {
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT mbid::text, name, monitored, last_checked_at
+			FROM artists
+			ORDER BY LOWER(name) ASC`)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list artists: %w", err)
+	}
+	defer rows.Close()
+	return scanArtistRows(rows)
+}
+
+func (r *pgArtistRepo) ListMonitoredArtists(ctx context.Context) ([]ArtistRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid::text, name, monitored, last_checked_at
+		FROM artists
+		WHERE monitored = TRUE
+		ORDER BY COALESCE(last_checked_at, '1970-01-01'::timestamptz) ASC, mbid ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list monitored artists: %w", err)
+	}
+	defer rows.Close()
+	return scanArtistRows(rows)
+}
+
+func scanArtistRows(rows *sql.Rows) ([]ArtistRow, error) {
+	var out []ArtistRow
+	for rows.Next() {
+		var a ArtistRow
+		var checked sql.NullTime
+		if err := rows.Scan(&a.MBID, &a.Name, &a.Monitored, &checked); err != nil {
+			return nil, fmt.Errorf("scan artist: %w", err)
+		}
+		a.MBID = domain.NormalizeMBID(a.MBID)
+		if checked.Valid {
+			t := checked.Time
+			a.LastCheckedAt = &t
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate artists: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) GetArtist(ctx context.Context, mbid string) (ArtistRow, bool, error) {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return ArtistRow{}, false, nil
+	}
+	var a ArtistRow
+	var checked sql.NullTime
+	err := r.db.QueryRowContext(ctx, `
+		SELECT mbid::text, name, monitored, last_checked_at
+		FROM artists
+		WHERE mbid = $1::uuid`, domain.NormalizeMBID(mbid)).
+		Scan(&a.MBID, &a.Name, &a.Monitored, &checked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ArtistRow{}, false, nil
+	}
+	if err != nil {
+		return ArtistRow{}, false, fmt.Errorf("get artist: %w", err)
+	}
+	a.MBID = domain.NormalizeMBID(a.MBID)
+	if checked.Valid {
+		t := checked.Time
+		a.LastCheckedAt = &t
+	}
+	return a, true, nil
+}
+
+func (r *pgArtistRepo) UpsertArtist(ctx context.Context, mbid, name string, monitored bool) error {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO artists (mbid, name, monitored)
+		VALUES ($1::uuid, $2, $3)
+		ON CONFLICT (mbid) DO UPDATE SET
+			name = EXCLUDED.name,
+			monitored = EXCLUDED.monitored,
+			updated_at = NOW()`,
+		domain.NormalizeMBID(mbid), strings.TrimSpace(name), monitored)
+	if err != nil {
+		return fmt.Errorf("upsert artist: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) SetArtistMonitored(ctx context.Context, mbid string, monitored bool) error {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return nil
+	}
+	norm := domain.NormalizeMBID(mbid)
+	return withTx(ctx, r.db, "set artist monitored tx", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE artists SET monitored = $2, updated_at = NOW()
+			WHERE mbid = $1::uuid`, norm, monitored); err != nil {
+			return fmt.Errorf("set artist monitored: %w", err)
+		}
+		if monitored {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE release_groups rg
+				SET monitored = TRUE, updated_at = NOW()
+				WHERE rg.artist_mbid = $1::uuid
+				  AND rg.monitored = FALSE
+				  AND NOT EXISTS (
+				    SELECT 1 FROM daemon_state ds WHERE ds.key = 'rg_unmonitored:' || rg.mbid::text
+				  )`, norm); err != nil {
+				return fmt.Errorf("monitor artist release groups: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func (r *pgArtistRepo) SetArtistsMonitoredBulk(ctx context.Context, mbids []string, monitored bool) error {
+	if r.db == nil || len(mbids) == 0 {
+		return nil
+	}
+	clean := normalizeValidMBIDs(mbids)
+	if len(clean) == 0 {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE artists SET monitored = $2, updated_at = NOW()
+		WHERE mbid = ANY($1::uuid[])`, pq.Array(clean), monitored)
+	if err != nil {
+		return fmt.Errorf("bulk set artist monitored: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) TouchArtistChecked(ctx context.Context, mbid string, at time.Time) error {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE artists SET last_checked_at = $2, updated_at = NOW()
+		WHERE mbid = $1::uuid`, domain.NormalizeMBID(mbid), at)
+	if err != nil {
+		return fmt.Errorf("update artist last_checked_at: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) DeleteArtist(ctx context.Context, mbid string) error {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `DELETE FROM artists WHERE mbid = $1::uuid`, domain.NormalizeMBID(mbid))
+	if err != nil {
+		return fmt.Errorf("delete artist: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) ReleaseExists(ctx context.Context, mbid string) (bool, error) {
+	if r.db == nil {
+		return false, nil
+	}
+	var exists bool
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM releases WHERE mbid = $1)`, mbid).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check release exists: %w", err)
+	}
+	return exists, nil
+}
+
+func (r *pgArtistRepo) MonitorReleaseGroupByMBIDOrRelease(ctx context.Context, mbid string) error {
+	if r.db == nil {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE release_groups SET monitored = TRUE, updated_at = NOW()
+		WHERE mbid = $1 OR mbid IN (SELECT release_group_mbid FROM releases WHERE mbid = $1)`, mbid)
+	if err != nil {
+		return fmt.Errorf("set release group monitored: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) ToggleArtistMonitoredAndCancel(ctx context.Context, mbid string) (bool, error) {
+	if r.db == nil {
+		return false, fmt.Errorf("store is nil")
+	}
+	var monitored bool
+	err := withTx(ctx, r.db, "toggle artist tx", func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `
+			UPDATE artists
+			SET monitored = NOT monitored, updated_at = NOW()
+			WHERE mbid = $1
+			RETURNING monitored`, mbid).Scan(&monitored); err != nil {
+			return fmt.Errorf("toggle artist monitored: %w", err)
+		}
+		if monitored {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE release_groups rg
+				SET monitored = TRUE, updated_at = NOW()
+				WHERE rg.artist_mbid = $1::uuid
+				  AND rg.monitored = FALSE
+				  AND NOT EXISTS (
+				    SELECT 1 FROM daemon_state ds WHERE ds.key = 'rg_unmonitored:' || rg.mbid::text
+				  )`, mbid); err != nil {
+				return fmt.Errorf("monitor artist release groups: %w", err)
+			}
+		} else {
+			if err := cancelUnstartedForArtistExec(ctx, tx, mbid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return monitored, nil
+}
+
+func (r *pgArtistRepo) CancelUnstartedForArtist(ctx context.Context, mbid string) error {
+	if r.db == nil {
+		return nil
+	}
+	return cancelUnstartedForArtistExec(ctx, r.db, mbid)
+}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func cancelUnstartedForArtistExec(ctx context.Context, exec sqlExecer, mbid string) error {
+	if _, err := exec.ExecContext(ctx, `
+		UPDATE release_groups
+		SET monitored = FALSE, updated_at = NOW()
+		WHERE artist_mbid = $1`, mbid); err != nil {
+		return err
+	}
+	if _, err := exec.ExecContext(ctx, `
+		UPDATE wanted_items
+		SET status = 'failed', last_error = 'artist unmonitored', updated_at = NOW()
+		WHERE status IN ('pending', 'searching', 'downloading', 'staged')
+		  AND (
+			release_group_mbid IN (SELECT mbid FROM release_groups WHERE artist_mbid = $1)
+			OR release_mbid IN (
+				SELECT r.mbid FROM releases r
+				JOIN release_groups rg ON rg.mbid = r.release_group_mbid
+				WHERE rg.artist_mbid = $1
+			)
+		  )`, mbid); err != nil {
+		return fmt.Errorf("fail pending artist jobs: %w", err)
+	}
+	if _, err := exec.ExecContext(ctx, `
+		UPDATE jobs
+		SET status = 'failed', last_error = 'artist unmonitored', updated_at = NOW()
+		WHERE status IN ('pending', 'running')
+		  AND (
+			payload->>'artist_mbid' = $1
+			OR payload->>'release_group_mbid' IN (
+				SELECT mbid::text FROM release_groups WHERE artist_mbid = $1
+			)
+			OR payload->>'release_mbid' IN (
+				SELECT r.mbid::text FROM releases r
+				JOIN release_groups rg ON rg.mbid = r.release_group_mbid
+				WHERE rg.artist_mbid = $1
+			)
+		  )`, mbid); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) ListReleaseGroupsByArtist(ctx context.Context, artistMBID string) ([]ReleaseGroupRow, error) {
+	if r.db == nil || !domain.IsValidMBID(artistMBID) {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid::text, COALESCE(artist_mbid::text, ''), title, COALESCE(primary_type, ''),
+		       COALESCE(secondary_types, '{}'), COALESCE(first_release_date, ''), monitored
+		FROM release_groups
+		WHERE artist_mbid = $1::uuid
+		ORDER BY first_release_date DESC NULLS LAST, title ASC`, domain.NormalizeMBID(artistMBID))
+	if err != nil {
+		return nil, fmt.Errorf("list release groups: %w", err)
+	}
+	defer rows.Close()
+	var out []ReleaseGroupRow
+	for rows.Next() {
+		var rg ReleaseGroupRow
+		if err := rows.Scan(&rg.MBID, &rg.ArtistMBID, &rg.Title, &rg.PrimaryType, pq.Array(&rg.SecondaryTypes), &rg.FirstReleaseDate, &rg.Monitored); err != nil {
+			return nil, fmt.Errorf("scan release group: %w", err)
+		}
+		rg.MBID = domain.NormalizeMBID(rg.MBID)
+		rg.ArtistMBID = domain.NormalizeMBID(rg.ArtistMBID)
+		out = append(out, rg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate release groups: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) GetReleaseGroup(ctx context.Context, rgMBID string) (ReleaseGroupRow, bool, error) {
+	if r.db == nil || !domain.IsValidMBID(rgMBID) {
+		return ReleaseGroupRow{}, false, nil
+	}
+	var rg ReleaseGroupRow
+	err := r.db.QueryRowContext(ctx, `
+		SELECT mbid::text, COALESCE(artist_mbid::text, ''), title, COALESCE(primary_type, ''),
+		       COALESCE(secondary_types, '{}'), COALESCE(first_release_date, ''), monitored
+		FROM release_groups
+		WHERE mbid = $1::uuid`, domain.NormalizeMBID(rgMBID)).
+		Scan(&rg.MBID, &rg.ArtistMBID, &rg.Title, &rg.PrimaryType, pq.Array(&rg.SecondaryTypes), &rg.FirstReleaseDate, &rg.Monitored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReleaseGroupRow{}, false, nil
+	}
+	if err != nil {
+		return ReleaseGroupRow{}, false, fmt.Errorf("get release group: %w", err)
+	}
+	rg.MBID = domain.NormalizeMBID(rg.MBID)
+	rg.ArtistMBID = domain.NormalizeMBID(rg.ArtistMBID)
+	return rg, true, nil
+}
+
+func (r *pgArtistRepo) UpsertReleaseGroup(ctx context.Context, rg domain.ReleaseGroup, artistMBID string, monitored bool) error {
+	if r.db == nil || !domain.IsValidMBID(rg.MBID) {
+		return nil
+	}
+	sec := rg.SecondaryTypes
+	if sec == nil {
+		sec = []string{}
+	}
+	var artArg any
+	if domain.IsValidMBID(artistMBID) {
+		artArg = domain.NormalizeMBID(artistMBID)
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO release_groups (mbid, artist_mbid, title, primary_type, secondary_types, first_release_date, monitored)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
+		ON CONFLICT (mbid) DO UPDATE SET
+			artist_mbid = COALESCE(EXCLUDED.artist_mbid, release_groups.artist_mbid),
+			title = EXCLUDED.title,
+			primary_type = EXCLUDED.primary_type,
+			secondary_types = EXCLUDED.secondary_types,
+			first_release_date = EXCLUDED.first_release_date,
+			updated_at = NOW()`,
+		domain.NormalizeMBID(rg.MBID), artArg, rg.Title, rg.PrimaryType, pq.Array(sec), rg.FirstReleaseDate, monitored)
+	if err != nil {
+		return fmt.Errorf("upsert release group: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) UpsertNewMonitoredReleaseGroup(ctx context.Context, rg domain.ReleaseGroup) (bool, error) {
+	if r.db == nil || !domain.IsValidMBID(rg.MBID) {
+		return false, nil
+	}
+	rgMBID := domain.NormalizeMBID(rg.MBID)
+	var exists bool
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_groups WHERE mbid = $1)`, rgMBID).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check release group exists: %w", err)
+	}
+	if exists {
+		return false, nil
+	}
+	artistMBID := domain.NormalizeMBID(rg.ArtistMBID)
+	if domain.IsValidMBID(artistMBID) {
+		if _, err := r.db.ExecContext(ctx, `
+			INSERT INTO artists (mbid, name, monitored)
+			VALUES ($1::uuid, $1::text, FALSE)
+			ON CONFLICT (mbid) DO NOTHING`, artistMBID); err != nil {
+			return false, fmt.Errorf("seed artist %s for release group %s: %w", artistMBID, rgMBID, err)
+		}
+	}
+	var artArg any
+	if domain.IsValidMBID(artistMBID) {
+		artArg = artistMBID
+	}
+	secTypes := rg.SecondaryTypes
+	if secTypes == nil {
+		secTypes = []string{}
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO release_groups (mbid, artist_mbid, title, primary_type, secondary_types, first_release_date, monitored)
+		VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+		ON CONFLICT (mbid) DO NOTHING`,
+		rgMBID, artArg, rg.Title, rg.PrimaryType, pq.Array(secTypes), rg.FirstReleaseDate,
+	)
+	if err != nil {
+		return false, fmt.Errorf("upsert monitored release group: %w", err)
+	}
+	return true, nil
+}
+
+func (r *pgArtistRepo) SetReleaseGroupMonitored(ctx context.Context, rgMBID string, monitored bool) error {
+	if r.db == nil || !domain.IsValidMBID(rgMBID) {
+		return nil
+	}
+	norm := domain.NormalizeMBID(rgMBID)
+	return withTx(ctx, r.db, "set release group monitored tx", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE release_groups SET monitored = $2, updated_at = NOW()
+			WHERE mbid = $1::uuid`, norm, monitored); err != nil {
+			return fmt.Errorf("set release group monitored: %w", err)
+		}
+		key := "rg_unmonitored:" + norm
+		if monitored {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM daemon_state WHERE key = $1`, key); err != nil {
+				return fmt.Errorf("clear release group unmonitored flag: %w", err)
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO daemon_state (key, value_json, updated_at)
+				VALUES ($1, 'true', NOW())
+				ON CONFLICT (key) DO UPDATE SET value_json = 'true', updated_at = NOW()`, key); err != nil {
+				return fmt.Errorf("set release group unmonitored flag: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func (r *pgArtistRepo) SetReleaseGroupsMonitoredBulk(ctx context.Context, rgMBIDs []string, monitored bool) error {
+	if r.db == nil || len(rgMBIDs) == 0 {
+		return nil
+	}
+	clean := normalizeValidMBIDs(rgMBIDs)
+	if len(clean) == 0 {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE release_groups SET monitored = $2, updated_at = NOW()
+		WHERE mbid = ANY($1::uuid[])`, pq.Array(clean), monitored)
+	if err != nil {
+		return fmt.Errorf("bulk set release group monitored: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) ListCalendarReleaseGroups(ctx context.Context, primaryType string) ([]CalendarRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	pt := strings.TrimSpace(primaryType)
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT COALESCE(a.mbid::text, ''), COALESCE(a.name, ''), rg.mbid::text, rg.title,
+		       COALESCE(rg.primary_type, ''), COALESCE(rg.first_release_date, ''),
+		       EXISTS (
+		           SELECT 1 FROM releases rel
+		           JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+		           WHERE rel.release_group_mbid = rg.mbid
+		       ) AS owned
+		FROM release_groups rg
+		JOIN artists a ON a.mbid = rg.artist_mbid
+		WHERE a.monitored = TRUE
+		  AND COALESCE(rg.first_release_date, '') <> ''
+		  AND ($1 = '' OR LOWER(COALESCE(rg.primary_type, '')) = LOWER($1))
+		ORDER BY rg.first_release_date DESC
+		LIMIT 200`, pt)
+	if err != nil {
+		return nil, fmt.Errorf("list calendar release groups: %w", err)
+	}
+	defer rows.Close()
+	var out []CalendarRow
+	for rows.Next() {
+		var row CalendarRow
+		if err := rows.Scan(&row.ArtistMBID, &row.ArtistName, &row.ReleaseGroupMBID, &row.Title, &row.PrimaryType, &row.FirstReleaseDate, &row.Owned); err != nil {
+			return nil, fmt.Errorf("scan calendar release: %w", err)
+		}
+		row.ArtistMBID = domain.NormalizeMBID(row.ArtistMBID)
+		row.ReleaseGroupMBID = domain.NormalizeMBID(row.ReleaseGroupMBID)
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate calendar releases: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) ListMonitoredReleaseGroupsMissingOwned(ctx context.Context) ([]ReleaseGroupRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title, COALESCE(rg.primary_type, ''),
+		       COALESCE(rg.secondary_types, '{}'), COALESCE(rg.first_release_date, ''), rg.monitored
+		FROM release_groups rg
+		LEFT JOIN artists a ON a.mbid = rg.artist_mbid
+		WHERE rg.monitored = TRUE
+		  AND NOT EXISTS (
+		      SELECT 1 FROM releases rel
+		      JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+		      WHERE rel.release_group_mbid = rg.mbid
+		  )
+		ORDER BY rg.first_release_date DESC NULLS LAST, rg.title ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list missing monitored release groups: %w", err)
+	}
+	defer rows.Close()
+	var out []ReleaseGroupRow
+	for rows.Next() {
+		var rg ReleaseGroupRow
+		if err := rows.Scan(&rg.MBID, &rg.ArtistMBID, &rg.ArtistName, &rg.Title, &rg.PrimaryType, pq.Array(&rg.SecondaryTypes), &rg.FirstReleaseDate, &rg.Monitored); err != nil {
+			return nil, fmt.Errorf("scan missing release group: %w", err)
+		}
+		rg.MBID = domain.NormalizeMBID(rg.MBID)
+		rg.ArtistMBID = domain.NormalizeMBID(rg.ArtistMBID)
+		out = append(out, rg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate missing release groups: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) ListMonitoredReleaseGroupsWithCounts(ctx context.Context) ([]ReleaseGroupWithCounts, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title,
+		       COALESCE(rg.primary_type, ''), COALESCE(rg.first_release_date, ''),
+		       COALESCE(rel.mbid::text, ''), COALESCE(rel.track_count, 0),
+		       COUNT(lt.id) AS owned_count
+		FROM release_groups rg
+		LEFT JOIN artists a ON a.mbid = rg.artist_mbid
+		LEFT JOIN releases rel ON rel.release_group_mbid = rg.mbid
+		LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+		WHERE rg.monitored = TRUE
+		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.first_release_date, rel.mbid, rel.track_count
+		ORDER BY rg.title ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list monitored release groups with counts: %w", err)
+	}
+	defer rows.Close()
+	var out []ReleaseGroupWithCounts
+	for rows.Next() {
+		var item ReleaseGroupWithCounts
+		if err := rows.Scan(&item.ReleaseGroupMBID, &item.ArtistMBID, &item.ArtistName, &item.Title, &item.PrimaryType, &item.FirstReleaseDate, &item.ReleaseMBID, &item.ExpectedTracks, &item.OwnedTracks); err != nil {
+			return nil, fmt.Errorf("scan monitored release group counts: %w", err)
+		}
+		item.ReleaseGroupMBID = domain.NormalizeMBID(item.ReleaseGroupMBID)
+		item.ArtistMBID = domain.NormalizeMBID(item.ArtistMBID)
+		item.ReleaseMBID = domain.NormalizeMBID(item.ReleaseMBID)
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate monitored release group counts: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) EnsureRelease(ctx context.Context, releaseMBID, rgMBID, title, artistCredit string) error {
+	if r.db == nil || !domain.IsValidMBID(releaseMBID) {
+		return nil
+	}
+	relID := domain.NormalizeMBID(releaseMBID)
+	rg := domain.NormalizeMBID(rgMBID)
+	if !domain.IsValidMBID(rg) {
+		rg = relID
+	}
+	t := strings.TrimSpace(title)
+	if t == "" {
+		t = "Release " + relID[:8]
+	}
+	ac := strings.TrimSpace(artistCredit)
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO release_groups (mbid, title, monitored)
+		VALUES ($1::uuid, $2, FALSE)
+		ON CONFLICT (mbid) DO NOTHING`, rg, t); err != nil {
+		return fmt.Errorf("seed release group for release: %w", err)
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO releases (mbid, release_group_mbid, title, artist_credit, track_count)
+		VALUES ($1::uuid, $2::uuid, $3, $4, 0)
+		ON CONFLICT (mbid) DO NOTHING`, relID, rg, t, ac)
+	if err != nil {
+		return fmt.Errorf("ensure release: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) UpsertRelease(ctx context.Context, rel domain.Release, rgMBID string) error {
+	if r.db == nil || !domain.IsValidMBID(rel.MBID) {
+		return nil
+	}
+	relID := domain.NormalizeMBID(rel.MBID)
+	rg := domain.NormalizeMBID(rgMBID)
+	if !domain.IsValidMBID(rg) {
+		rg = domain.NormalizeMBID(rel.ReleaseGroupMBID)
+	}
+	if !domain.IsValidMBID(rg) {
+		rg = relID
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO release_groups (mbid, title, monitored)
+		VALUES ($1::uuid, $2, FALSE)
+		ON CONFLICT (mbid) DO NOTHING`, rg, rel.Title); err != nil {
+		return fmt.Errorf("seed release group: %w", err)
+	}
+	var pseudoArg any
+	if domain.IsValidMBID(rel.PseudoReleaseMBID) {
+		pseudoArg = domain.NormalizeMBID(rel.PseudoReleaseMBID)
+	}
+	tc := rel.TrackCount
+	if tc <= 0 {
+		tc = len(rel.Tracks)
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO releases (
+			mbid, release_group_mbid, title, artist_credit, country, status, format,
+			release_date, catalog_number, label, pseudo_release_mbid, track_count
+		)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid, $12)
+		ON CONFLICT (mbid) DO UPDATE SET
+			title = EXCLUDED.title,
+			artist_credit = EXCLUDED.artist_credit,
+			country = EXCLUDED.country,
+			status = EXCLUDED.status,
+			format = EXCLUDED.format,
+			release_date = EXCLUDED.release_date,
+			catalog_number = EXCLUDED.catalog_number,
+			label = EXCLUDED.label,
+			pseudo_release_mbid = EXCLUDED.pseudo_release_mbid,
+			track_count = GREATEST(EXCLUDED.track_count, releases.track_count),
+			updated_at = NOW()`,
+		relID, rg, rel.Title, rel.ArtistCredit, rel.Country, rel.Status, rel.Format,
+		rel.ReleaseDate, rel.CatalogNumber, rel.Label, pseudoArg, tc)
+	if err != nil {
+		return fmt.Errorf("upsert release: %w", err)
+	}
+	return nil
+}
+
+func (r *pgArtistRepo) GetRelease(ctx context.Context, releaseMBID string) (ReleaseRow, bool, error) {
+	if r.db == nil || !domain.IsValidMBID(releaseMBID) {
+		return ReleaseRow{}, false, nil
+	}
+	var rel ReleaseRow
+	err := r.db.QueryRowContext(ctx, `
+		SELECT mbid::text, release_group_mbid::text, title, artist_credit,
+		       COALESCE(country, ''), COALESCE(status, ''), COALESCE(format, ''),
+		       COALESCE(release_date, ''), COALESCE(catalog_number, ''), COALESCE(label, ''),
+		       COALESCE(pseudo_release_mbid::text, ''), track_count
+		FROM releases
+		WHERE mbid = $1::uuid`, domain.NormalizeMBID(releaseMBID)).
+		Scan(&rel.MBID, &rel.ReleaseGroupMBID, &rel.Title, &rel.ArtistCredit,
+			&rel.Country, &rel.Status, &rel.Format, &rel.ReleaseDate,
+			&rel.CatalogNumber, &rel.Label, &rel.PseudoReleaseMBID, &rel.TrackCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReleaseRow{}, false, nil
+	}
+	if err != nil {
+		return ReleaseRow{}, false, fmt.Errorf("get release: %w", err)
+	}
+	rel.MBID = domain.NormalizeMBID(rel.MBID)
+	rel.ReleaseGroupMBID = domain.NormalizeMBID(rel.ReleaseGroupMBID)
+	rel.PseudoReleaseMBID = domain.NormalizeMBID(rel.PseudoReleaseMBID)
+	return rel, true, nil
+}
+
+func (r *pgArtistRepo) ListEditionsByReleaseGroup(ctx context.Context, rgMBID string) ([]ReleaseRow, error) {
+	if r.db == nil || !domain.IsValidMBID(rgMBID) {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid::text, release_group_mbid::text, title, artist_credit,
+		       COALESCE(country, ''), COALESCE(status, ''), COALESCE(format, ''),
+		       COALESCE(release_date, ''), COALESCE(catalog_number, ''), COALESCE(label, ''),
+		       COALESCE(pseudo_release_mbid::text, ''), track_count
+		FROM releases
+		WHERE release_group_mbid = $1::uuid
+		ORDER BY release_date ASC NULLS LAST, title ASC`, domain.NormalizeMBID(rgMBID))
+	if err != nil {
+		return nil, fmt.Errorf("list editions by release group: %w", err)
+	}
+	defer rows.Close()
+	return scanReleaseRows(rows)
+}
+
+func (r *pgArtistRepo) ListReleasesByMBIDs(ctx context.Context, mbids []string) ([]ReleaseRow, error) {
+	if r.db == nil || len(mbids) == 0 {
+		return nil, nil
+	}
+	clean := normalizeValidMBIDs(mbids)
+	if len(clean) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid::text, release_group_mbid::text, title, artist_credit,
+		       COALESCE(country, ''), COALESCE(status, ''), COALESCE(format, ''),
+		       COALESCE(release_date, ''), COALESCE(catalog_number, ''), COALESCE(label, ''),
+		       COALESCE(pseudo_release_mbid::text, ''), track_count
+		FROM releases
+		WHERE mbid = ANY($1::uuid[])`, pq.Array(clean))
+	if err != nil {
+		return nil, fmt.Errorf("list releases by mbids: %w", err)
+	}
+	defer rows.Close()
+	return scanReleaseRows(rows)
+}
+
+func (r *pgArtistRepo) ListReleaseToRGMap(ctx context.Context) (map[string]string, error) {
+	out := make(map[string]string)
+	if r.db == nil {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT mbid::text, COALESCE(release_group_mbid::text, '') FROM releases WHERE release_group_mbid IS NOT NULL`)
+	if err != nil {
+		return out, fmt.Errorf("list release to rg map: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rmbid, rgmbid string
+		if rows.Scan(&rmbid, &rgmbid) == nil && rgmbid != "" {
+			out[domain.NormalizeMBID(rmbid)] = domain.NormalizeMBID(rgmbid)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("iterate release to rg map: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) ListRGOwnedAndTotalCounts(ctx context.Context) (map[string]int, map[string]int, error) {
+	owned := make(map[string]int)
+	total := make(map[string]int)
+	if r.db == nil {
+		return owned, total, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT r.release_group_mbid::text, COUNT(lt.id), COALESCE(MAX(r.track_count), 0)
+		FROM releases r
+		LEFT JOIN library_tracks lt ON lt.release_mbid = r.mbid
+		GROUP BY r.release_group_mbid`)
+	if err != nil {
+		return owned, total, fmt.Errorf("query rg total counts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rgID string
+		var o, t int
+		if rows.Scan(&rgID, &o, &t) == nil {
+			owned[rgID] = o
+			total[rgID] = t
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return owned, total, fmt.Errorf("iterate rg counts: %w", err)
+	}
+	return owned, total, nil
+}
+
+func (r *pgArtistRepo) CountCatalogEntities(ctx context.Context) (int, int, int, error) {
+	if r.db == nil {
+		return 0, 0, 0, nil
+	}
+	var a, rg, rel int
+	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM artists`).Scan(&a)
+	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM release_groups`).Scan(&rg)
+	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM releases`).Scan(&rel)
+	return a, rg, rel, nil
+}
+
+func scanReleaseRows(rows *sql.Rows) ([]ReleaseRow, error) {
+	var out []ReleaseRow
+	for rows.Next() {
+		var rel ReleaseRow
+		if err := rows.Scan(&rel.MBID, &rel.ReleaseGroupMBID, &rel.Title, &rel.ArtistCredit,
+			&rel.Country, &rel.Status, &rel.Format, &rel.ReleaseDate,
+			&rel.CatalogNumber, &rel.Label, &rel.PseudoReleaseMBID, &rel.TrackCount); err != nil {
+			return nil, fmt.Errorf("scan release row: %w", err)
+		}
+		rel.MBID = domain.NormalizeMBID(rel.MBID)
+		rel.ReleaseGroupMBID = domain.NormalizeMBID(rel.ReleaseGroupMBID)
+		rel.PseudoReleaseMBID = domain.NormalizeMBID(rel.PseudoReleaseMBID)
+		out = append(out, rel)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate release rows: %w", err)
+	}
+	return out, nil
+}
+
+func normalizeValidMBIDs(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		n := domain.NormalizeMBID(raw)
+		if domain.IsValidMBID(n) && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (r *pgArtistRepo) GetReleaseWithTrackCount(ctx context.Context, mbid string) (string, int, bool, error) {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return "", 0, false, nil
+	}
+	var title string
+	var cnt int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT title, track_count
+		FROM releases
+		WHERE mbid = $1::uuid`, domain.NormalizeMBID(mbid)).Scan(&title, &cnt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, fmt.Errorf("get release track count: %w", err)
+	}
+	return title, cnt, true, nil
+}

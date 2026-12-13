@@ -1,0 +1,413 @@
+package app
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+// RunUploadExtract implements RunUploadExtract.
+func (b *StoreBackend) RunUploadExtract(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	sessDir := filepath.Join(b.UploadRoot(ctx), id)
+	rawDir := filepath.Join(sessDir, "raw")
+	extDir := filepath.Join(sessDir, "extracted")
+	_ = os.MkdirAll(extDir, 0o755)
+
+	b.UpdateUploadSessionProgress(ctx, id, "extracting", "Extracting archive...", 0, 0)
+	// Extract any archives found in rawDir.
+	if extractErr := extractUploadArchives(rawDir, extDir); extractErr != nil {
+		log.Printf("ERROR upload[%s] stage=extract: %v", id, extractErr)
+		UploadMu.Lock()
+		if sess, err := b.LoadUploadSession(ctx, id); err == nil {
+			sess.Status = "error"
+			sess.Message = "Extract failed"
+			sess.Error = fmt.Sprintf("Extract failed: %v", extractErr)
+			_ = b.SaveUploadSession(ctx, sess)
+		}
+		UploadMu.Unlock()
+		return
+	}
+
+	// Collect all audio files from rawDir and extDir first so progress reports exact counts.
+	type audioCandidate struct {
+		path string
+		root string
+		rel  string
+	}
+	var candidates []audioCandidate
+	for _, root := range []string{rawDir, extDir} {
+		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr == nil && !d.IsDir() && matcher.IsAudioFile(p) {
+				rel, _ := filepath.Rel(root, p)
+				candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
+			}
+			return nil
+		})
+	}
+	tracks := make([]UploadTrackPreview, 0, len(candidates))
+	totalCand := len(candidates)
+	for i, c := range candidates {
+		if totalCand <= 50 || i == 0 || (i+1)%5 == 0 || i+1 == totalCand {
+			b.UpdateUploadSessionProgress(ctx, id, "extracting", fmt.Sprintf("Probing tags (%d/%d)...", i+1, totalCand), 0, totalCand)
+		}
+		tracks = append(tracks, b.InspectUploadedAudio(ctx, c.path, c.root, c.rel))
+	}
+	sort.Slice(tracks, func(i, j int) bool {
+		if tracks[i].Disc != tracks[j].Disc {
+			return tracks[i].Disc < tracks[j].Disc
+		}
+		if tracks[i].Track != tracks[j].Track {
+			return tracks[i].Track < tracks[j].Track
+		}
+		return tracks[i].RelPath < tracks[j].RelPath
+	})
+
+	UploadMu.Lock()
+	if sess, err := b.LoadUploadSession(ctx, id); err == nil {
+		sess.Tracks = tracks
+		sess.TotalTracks = len(tracks)
+		if len(tracks) == 0 {
+			log.Printf("ERROR upload[%s] stage=probe: no supported audio files found", id)
+			sess.Status = "error"
+			sess.Message = "Probe failed"
+			sess.Error = "No supported audio files (.flac, .mp3, .opus, .ogg, .m4a, .wav) found."
+		} else {
+			sess.AlbumGroups = GroupUploadTracksByAlbum(tracks)
+			sess.Status = "ready"
+			sess.Message = fmt.Sprintf("Uploaded — ready for review (%d track(s) across %d album(s))", len(tracks), len(sess.AlbumGroups))
+			domain.Debugf("upload[%s] stage=ready: %s", id, sess.Message)
+		}
+		_ = b.SaveUploadSession(ctx, sess)
+	}
+	UploadMu.Unlock()
+}
+
+// InspectUploadedAudio inspects an uploaded audio file and builds an UploadTrackPreview.
+func (b *StoreBackend) InspectUploadedAudio(ctx context.Context, fullPath, _, rel string) UploadTrackPreview {
+	var tags tagger.AudioTags
+	if b.tagBackend != nil {
+		tags, _ = b.tagBackend.ReadTags(ctx, fullPath)
+	}
+	title := strings.TrimSpace(tags.Title)
+	artist := strings.TrimSpace(tags.Artist)
+	album := strings.TrimSpace(tags.Album)
+	albumArtist := strings.TrimSpace(tags.AlbumArtist)
+	trkNum := tags.TrackNumber
+	pTrk, pArt, pTit := tagger.ParseAudioFilename(filepath.Base(fullPath))
+	pRelArt, pRelAlb, pRelYr, pRelDisc := inferMetadataFromUploadRelPath(rel)
+	if trkNum <= 0 && pTrk > 0 {
+		trkNum = pTrk
+	}
+	if title == "" {
+		if pTit != "" {
+			title = pTit
+		} else {
+			title = strings.TrimSuffix(filepath.Base(fullPath), filepath.Ext(fullPath))
+		}
+	}
+	if artist == "" && pArt != "" {
+		artist = pArt
+	}
+	if artist == "" && pRelArt != "" {
+		artist = pRelArt
+	}
+	if artist == "" {
+		artist = albumArtist
+	}
+	if albumArtist == "" {
+		albumArtist = pRelArt
+	}
+	if albumArtist == "" {
+		albumArtist = artist
+	}
+	if album == "" {
+		if pRelAlb != "" {
+			album = pRelAlb
+		} else {
+			album = "Uploaded Album"
+		}
+	}
+	if artist == "" {
+		artist = "Unknown Artist"
+	}
+	if albumArtist == "" {
+		albumArtist = artist
+	}
+	disc := max(1, tags.DiscNumber)
+	if tags.DiscNumber <= 0 && pRelDisc > 0 {
+		disc = pRelDisc
+	}
+	yr := tags.Year
+	if yr == 0 && len(tags.Date) >= 4 {
+		_, _ = fmt.Sscanf(tags.Date[:4], "%d", &yr)
+	}
+	if yr == 0 && pRelYr > 0 {
+		yr = pRelYr
+	}
+	qual := string(judge.ClassifyAdvertisedQuality(fullPath, tags.BitrateKbps, tags.BitDepth, tags.SampleRate))
+	return UploadTrackPreview{
+		RelPath:          rel,
+		Title:            title,
+		Artist:           artist,
+		Album:            album,
+		AlbumArtist:      albumArtist,
+		Disc:             disc,
+		Track:            trkNum,
+		Year:             yr,
+		Genres:           strings.Join(tags.Genres, "; "),
+		DurationMS:       tags.DurationMS,
+		Quality:          qual,
+		ReleaseMBID:      domain.NormalizeMBID(tags.ReleaseMBID),
+		RecordingMBID:    domain.NormalizeMBID(tags.RecordingMBID),
+		ReleaseGroupMBID: domain.NormalizeMBID(tags.ReleaseGroupMBID),
+		ReleaseTrackMBID: domain.NormalizeMBID(tags.ReleaseTrackMBID),
+		ArtistMBIDs:      normalizeMBIDSlice(tags.ArtistMBIDs),
+		AlbumArtistMBIDs: normalizeMBIDSlice(tags.AlbumArtistMBIDs),
+		FullPath:         fullPath,
+		BitrateKbps:      tags.BitrateKbps,
+		BitDepth:         tags.BitDepth,
+		SampleRate:       tags.SampleRate,
+	}
+}
+
+func normalizeMBIDSlice(vals []string) []string {
+	var out []string
+	for _, raw := range vals {
+		if norm := domain.NormalizeMBID(raw); domain.IsValidMBID(norm) {
+			out = append(out, norm)
+		}
+	}
+	return out
+}
+
+func extractZipSafe(zipPath, dstDir string) error {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("open zip: %w", err)
+	}
+	defer r.Close()
+	const maxTotal = int64(4 << 30)
+	const maxEntries = 2000
+	var written int64
+	cleanDst := filepath.Clean(dstDir) + string(os.PathSeparator)
+	for i, f := range r.File {
+		if i+1 > maxEntries {
+			return fmt.Errorf("archive exceeds max entry count (%d)", maxEntries)
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		target := filepath.Join(dstDir, filepath.FromSlash(f.Name))
+		if !strings.HasPrefix(filepath.Clean(target)+string(os.PathSeparator), cleanDst) && filepath.Clean(target) != filepath.Clean(dstDir) {
+			return fmt.Errorf("illegal zip entry path: %s", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			_ = os.MkdirAll(target, 0o755)
+			continue
+		}
+		if f.UncompressedSize64 > uint64(maxTotal-written) {
+			return fmt.Errorf("archive exceeds max extracted size")
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return fmt.Errorf("mkdir zip target: %w", err)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return fmt.Errorf("open zip entry: %w", err)
+		}
+		out, err := os.Create(target)
+		if err != nil {
+			_ = rc.Close()
+			return fmt.Errorf("create extracted file: %w", err)
+		}
+		if written >= maxTotal {
+			_ = out.Close()
+			_ = rc.Close()
+			return fmt.Errorf("archive exceeds max extracted size")
+		}
+		n, err := io.Copy(out, io.LimitReader(rc, maxTotal-written+1))
+		_ = out.Close()
+		_ = rc.Close()
+		if err != nil {
+			return fmt.Errorf("extract zip entry: %w", err)
+		}
+		if written+n > maxTotal {
+			_ = os.Remove(target)
+			return fmt.Errorf("archive exceeds max extracted size")
+		}
+		written += n
+	}
+	return nil
+}
+
+// ExtractTarSafe safely extracts a tar or tar.gz archive into dstDir.
+func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return fmt.Errorf("open tar archive: %w", err)
+	}
+	defer f.Close()
+	var rd io.Reader = f
+	if gz {
+		gr, err := gzip.NewReader(f)
+		if err != nil {
+			return fmt.Errorf("open gzip reader: %w", err)
+		}
+		defer gr.Close()
+		rd = gr
+	}
+	tr := tar.NewReader(rd)
+	cleanDst := filepath.Clean(dstDir) + string(os.PathSeparator)
+	const maxTotal int64 = 4 << 30
+	const maxEntries = 2000
+	var written int64
+	entries := 0
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read tar header: %w", err)
+		}
+		entries++
+		if entries > maxEntries {
+			return fmt.Errorf("archive exceeds max entry count (%d)", maxEntries)
+		}
+		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
+			continue
+		}
+		target := filepath.Join(dstDir, filepath.FromSlash(hdr.Name))
+		if !strings.HasPrefix(filepath.Clean(target)+string(os.PathSeparator), cleanDst) && filepath.Clean(target) != filepath.Clean(dstDir) {
+			return fmt.Errorf("illegal tar entry path: %s", hdr.Name)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			_ = os.MkdirAll(target, 0o755)
+		case tar.TypeReg:
+			if written >= maxTotal {
+				return fmt.Errorf("archive exceeds max extracted size")
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return fmt.Errorf("mkdir tar target: %w", err)
+			}
+			out, err := os.Create(target)
+			if err != nil {
+				return fmt.Errorf("create extracted tar file: %w", err)
+			}
+			n, err := io.Copy(out, io.LimitReader(tr, maxTotal-written+1))
+			_ = out.Close()
+			if err != nil {
+				return fmt.Errorf("extract tar entry: %w", err)
+			}
+			if written+n > maxTotal {
+				_ = os.Remove(target)
+				return fmt.Errorf("archive exceeds max extracted size")
+			}
+			written += n
+		}
+	}
+	return nil
+}
+
+func extractUploadArchives(rawDir, extDir string) error {
+	var extractErr error
+	_ = filepath.WalkDir(rawDir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr == nil && !d.IsDir() {
+			low := strings.ToLower(p)
+			switch {
+			case strings.HasSuffix(low, ".zip"):
+				if e := extractZipSafe(p, extDir); e != nil {
+					extractErr = e
+				}
+			case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
+				if e := ExtractTarSafe(p, extDir, true); e != nil {
+					extractErr = e
+				}
+			case strings.HasSuffix(low, ".tar"):
+				if e := ExtractTarSafe(p, extDir, false); e != nil {
+					extractErr = e
+				}
+			case strings.HasSuffix(low, ".rar") || strings.HasSuffix(low, ".7z"):
+				extractErr = fmt.Errorf("unsupported archive %s: .rar and .7z are not supported directly; please extract locally or re-pack as .zip, .tar, or .tar.gz", filepath.Base(p))
+			}
+		}
+		return nil
+	})
+	return extractErr
+}
+
+var (
+	reUploadDiscFolder = regexp.MustCompile(`(?i)^(?:disc|cd|disk)[\s._-]*(\d{1,2})$`)
+	reUploadYearToken  = regexp.MustCompile(`(?:^|[\s._-])[\(\[]?((?:19|20)\d{2})[\)\]]?(?:$|[\s._-])`)
+)
+
+func inferMetadataFromUploadRelPath(rel string) (artist, album string, year, disc int) {
+	dir := filepath.ToSlash(filepath.Dir(filepath.ToSlash(strings.TrimSpace(rel))))
+	if dir == "" || dir == "." {
+		return "", "", 0, 0
+	}
+	var segs []string
+	for _, seg := range strings.Split(dir, "/") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" || seg == "." || seg == "raw" || seg == "extracted" {
+			continue
+		}
+		segs = append(segs, seg)
+	}
+	if len(segs) == 0 {
+		return "", "", 0, 0
+	}
+	if m := reUploadDiscFolder.FindStringSubmatch(segs[len(segs)-1]); len(m) == 2 {
+		if d, err := strconv.Atoi(m[1]); err == nil && d > 0 {
+			disc = d
+		}
+		segs = segs[:len(segs)-1]
+	}
+	if len(segs) == 0 {
+		return "", "", 0, disc
+	}
+	alb := segs[len(segs)-1]
+	if len(segs) >= 2 {
+		artist = segs[len(segs)-2]
+	}
+	if m := reUploadYearToken.FindStringSubmatchIndex(alb); len(m) >= 4 {
+		if y, err := strconv.Atoi(alb[m[2]:m[3]]); err == nil && y >= 1900 && y <= 2099 {
+			year = y
+			cleaned := strings.TrimSpace(alb[:m[0]] + " " + alb[m[1]:])
+			cleaned = strings.Trim(cleaned, " -._[]()")
+			if cleaned != "" {
+				alb = cleaned
+			}
+		}
+	}
+	if artist == "" {
+		if parts := strings.SplitN(alb, " - ", 2); len(parts) == 2 {
+			a, b := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+			if a != "" && b != "" {
+				artist = a
+				alb = b
+			}
+		}
+	}
+	return artist, alb, year, disc
+}

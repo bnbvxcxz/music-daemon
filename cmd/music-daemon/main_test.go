@@ -1,0 +1,251 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/web"
+)
+
+func TestLoadConfigAndRunGracefulShutdown(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL":    "postgres://user:pass@localhost/music",
+		"HTTP_ADDR":       "127.0.0.1:0",
+		"MUSIC_ROOT":      t.TempDir(),
+		"READ_ONLY_ROOTS": t.TempDir(),
+		"STAGING_ROOT":    t.TempDir(),
+	}
+	cfg, err := loadConfig([]string{"--monitor-interval=1h"}, func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.DatabaseURL != env["DATABASE_URL"] || cfg.MonitorInterval != time.Hour {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+
+	db := openDaemonStubDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	readyCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run(ctx, cfg, db, func(addr string) {
+			readyCh <- addr
+		})
+	}()
+
+	var addr string
+	select {
+	case addr = <-readyCh:
+	case err := <-errCh:
+		t.Fatalf("run exited early: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for server ready")
+	}
+
+	resp, err := http.Get("http://" + addr + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz status = %d", resp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("expected clean shutdown, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown")
+	}
+}
+
+var daemonStubOnce sync.Once
+
+func openDaemonStubDB(t *testing.T) *sql.DB {
+	t.Helper()
+	daemonStubOnce.Do(func() { sql.Register("daemon-stub", &daemonStubDriver{}) })
+	db, err := sql.Open("daemon-stub", t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+type daemonStubDriver struct{}
+
+func (d *daemonStubDriver) Open(string) (driver.Conn, error) { return &daemonStubConn{}, nil }
+
+type daemonStubConn struct{}
+
+func (c *daemonStubConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+func (c *daemonStubConn) Close() error              { return nil }
+func (c *daemonStubConn) Begin() (driver.Tx, error) { return &daemonStubTx{}, nil }
+
+func (c *daemonStubConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.RowsAffected(0), nil
+}
+
+func (c *daemonStubConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "SELECT version FROM schema_migrations") {
+		return &daemonStubRows{cols: []string{"version"}}, nil
+	}
+	if strings.Contains(query, "FROM daemon_state") {
+		return &daemonStubRows{cols: []string{"value"}}, nil
+	}
+	if strings.Contains(query, "FOR UPDATE SKIP LOCKED") {
+		return &daemonStubRows{cols: []string{"id", "kind", "payload", "status", "attempts", "max_attempts", "run_at"}}, nil
+	}
+	return &daemonStubRows{}, nil
+}
+
+type daemonStubTx struct{}
+
+func (t *daemonStubTx) Commit() error   { return nil }
+func (t *daemonStubTx) Rollback() error { return nil }
+
+type daemonStubRows struct{ cols []string }
+
+func (r *daemonStubRows) Columns() []string         { return r.cols }
+func (r *daemonStubRows) Close() error              { return nil }
+func (r *daemonStubRows) Next([]driver.Value) error { return io.EOF }
+
+func TestRunSubcommandsStatusAndBackup(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL":    "postgres://user:pass@localhost/music",
+		"MUSIC_ROOT":      t.TempDir(),
+		"READ_ONLY_ROOTS": t.TempDir(),
+		"STAGING_ROOT":    t.TempDir(),
+	}
+	for _, sub := range []string{"status", "backup"} {
+		cfg, err := loadConfig([]string{sub}, func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatalf("loadConfig(%s): %v", sub, err)
+		}
+		if cfg.Subcommand != sub {
+			t.Fatalf("expected subcommand %s, got %q", sub, cfg.Subcommand)
+		}
+		db := openDaemonStubDB(t)
+		var buf bytes.Buffer
+		if err := runSubcommand(context.Background(), cfg.Subcommand, cfg, db, &buf); err != nil {
+			t.Fatalf("runSubcommand(%s): %v", sub, err)
+		}
+		if !strings.Contains(buf.String(), "{") {
+			t.Fatalf("expected JSON output for %s, got %q", sub, buf.String())
+		}
+	}
+}
+
+func TestInitStoreFailFastValidation(t *testing.T) {
+	if _, err := initStore(context.Background(), appConfig{MusicRoot: ""}, openDaemonStubDB(t)); err == nil {
+		t.Fatal("expected error for empty MUSIC_ROOT")
+	}
+	if _, err := initStore(context.Background(), appConfig{MusicRoot: t.TempDir()}, nil); err == nil {
+		t.Fatal("expected error for nil db")
+	}
+}
+
+func TestApplySavedRuntimeConfig(t *testing.T) {
+	savedDirs, _ := json.Marshal(web.DirectoryConfig{
+		MusicRoot:     "/persisted/music",
+		StagingRoot:   "/persisted/staging",
+		ReadOnlyRoots: []string{"/persisted/ro"},
+	})
+	savedDL, _ := json.Marshal(web.DownloaderConfig{
+		SlskdURL:    "http://persisted-slskd:5030",
+		YtdlpBin:    "/usr/local/bin/yt-dlp",
+		SubsonicURL: "http://persisted-subsonic:4533",
+	})
+	sql.Register("daemon-saved-cfg-stub", &savedCfgDriver{
+		values: map[string]string{
+			store.StateKeyDirectoryConfig:  string(savedDirs),
+			store.StateKeyDownloaderConfig: string(savedDL),
+		},
+	})
+	db, err := sql.Open("daemon-saved-cfg-stub", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cfg := applySavedRuntimeConfig(context.Background(), appConfig{
+		MusicRoot:     "/env/music",
+		StagingRoot:   "/env/staging",
+		QuarantineDir: "/env/staging/quarantine",
+	}, store.New(db))
+	if cfg.MusicRoot != "/persisted/music" || cfg.StagingRoot != "/persisted/staging" || cfg.QuarantineDir != "/persisted/staging/quarantine" {
+		t.Fatalf("directory_config not applied: %+v", cfg)
+	}
+	if len(cfg.ReadOnlyRoots) != 1 || cfg.ReadOnlyRoots[0] != "/persisted/ro" {
+		t.Fatalf("read_only_roots not applied: %+v", cfg.ReadOnlyRoots)
+	}
+	if cfg.SlskdURL != "http://persisted-slskd:5030" || cfg.YtdlpBin != "/usr/local/bin/yt-dlp" || cfg.SubsonicURL != "http://persisted-subsonic:4533" {
+		t.Fatalf("downloader_config not applied: %+v", cfg)
+	}
+}
+
+type savedCfgDriver struct{ values map[string]string }
+
+func (d *savedCfgDriver) Open(string) (driver.Conn, error) {
+	return &savedCfgConn{values: d.values}, nil
+}
+
+type savedCfgConn struct{ values map[string]string }
+
+func (c *savedCfgConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (c *savedCfgConn) Close() error              { return nil }
+func (c *savedCfgConn) Begin() (driver.Tx, error) { return &daemonStubTx{}, nil }
+
+func (c *savedCfgConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.RowsAffected(0), nil
+}
+
+func (c *savedCfgConn) QueryContext(_ context.Context, _ string, args []driver.NamedValue) (driver.Rows, error) {
+	if len(args) > 0 {
+		if k, ok := args[0].Value.(string); ok {
+			if v, found := c.values[k]; found {
+				return &savedCfgRows{val: v}, nil
+			}
+		}
+	}
+	return &daemonStubRows{cols: []string{"value", "updated_at"}}, nil
+}
+
+type savedCfgRows struct {
+	val  string
+	done bool
+}
+
+func (r *savedCfgRows) Columns() []string { return []string{"value", "updated_at"} }
+func (r *savedCfgRows) Close() error      { return nil }
+
+func (r *savedCfgRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = r.val
+	dest[1] = time.Now().UTC()
+	return nil
+}

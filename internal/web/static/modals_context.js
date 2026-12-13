@@ -1,0 +1,571 @@
+function submitAlbumBatch(action, confirmDel) {
+  const bar = document.getElementById("album-bulk-bar");
+  const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
+  if (!ids.length) return;
+  if (confirmDel && !window.confirm("Delete writable files for " + ids.length + " selected album(s)?")) return;
+  const f = document.createElement("form");
+  f.method = "post"; f.action = "/library/albums/batch";
+  const act = document.createElement("input"); act.type = "hidden"; act.name = "action"; act.value = action; f.appendChild(act);
+  const red = document.createElement("input"); red.type = "hidden"; red.name = "redirect"; red.value = window.location.pathname + window.location.search; f.appendChild(red);
+  for (const id of ids) {
+    const inp = document.createElement("input"); inp.type = "hidden"; inp.name = "album_ids"; inp.value = id; f.appendChild(inp);
+  }
+  window.mdSubmitBoostedForm(f);
+}
+
+function exportAlbumBatchM3U() {
+  const ids = (document.getElementById("album-bulk-bar")?.dataset.selectedIds || "");
+  if (ids) window.location.href = "/export/playlist.m3u?album_ids=" + encodeURIComponent(ids);
+}
+
+function submitTrackBatch(action, confirmDel) {
+  const bar = document.getElementById("track-bulk-bar");
+  const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
+  if (!ids.length) return;
+  if (confirmDel && !window.confirm("Delete writable files for " + ids.length + " selected track(s)?")) return;
+  const f = document.createElement("form");
+  f.method = "post"; f.action = "/library/tracks/batch";
+  const act = document.createElement("input"); act.type = "hidden"; act.name = "action"; act.value = action; f.appendChild(act);
+  const red = document.createElement("input"); red.type = "hidden"; red.name = "redirect"; red.value = window.location.pathname + window.location.search; f.appendChild(red);
+  for (const id of ids) {
+    const inp = document.createElement("input"); inp.type = "hidden"; inp.name = "track_ids"; inp.value = id; f.appendChild(inp);
+  }
+  window.mdSubmitBoostedForm(f);
+}
+
+function pushBatchToNavidrome(kind) {
+  const bar = document.getElementById(kind === "album" ? "album-bulk-bar" : "track-bulk-bar");
+  const ids = (bar?.dataset.selectedIds || "");
+  if (!ids) return;
+  const name = window.prompt("Navidrome playlist name:", "music-daemon " + new Date().toISOString().slice(0, 10));
+  if (name === null) return;
+  const f = document.createElement("form");
+  f.method = "post"; f.action = "/library/push-playlist";
+  const nm = document.createElement("input"); nm.type = "hidden"; nm.name = "name"; nm.value = name; f.appendChild(nm);
+  const fld = document.createElement("input"); fld.type = "hidden"; fld.name = (kind === "album" ? "album_ids" : "track_ids"); fld.value = ids; f.appendChild(fld);
+  const red = document.createElement("input"); red.type = "hidden"; red.name = "redirect"; red.value = window.location.pathname + window.location.search; f.appendChild(red);
+  window.mdSubmitBoostedForm(f);
+}
+
+function exportTrackBatchM3U() {
+  const ids = (document.getElementById("track-bulk-bar")?.dataset.selectedIds || "");
+  if (ids) window.location.href = "/export/playlist.m3u?track_ids=" + encodeURIComponent(ids);
+}
+
+window.submitAlbumBatch = submitAlbumBatch;
+window.exportAlbumBatchM3U = exportAlbumBatchM3U;
+window.submitTrackBatch = submitTrackBatch;
+window.pushBatchToNavidrome = pushBatchToNavidrome;
+window.exportTrackBatchM3U = exportTrackBatchM3U;
+
+document.addEventListener("DOMContentLoaded", () => {
+  const ctxMenu = document.getElementById("album-ctx-menu");
+  const positionCtxMenu = (x, y) => {
+    if (!ctxMenu) return;
+    ctxMenu.classList.remove("flip-left");
+    ctxMenu.style.left = "0px";
+    ctxMenu.style.top = "0px";
+    ctxMenu.classList.add("open");
+    const r = ctxMenu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8));
+    ctxMenu.style.left = left + "px";
+    ctxMenu.style.top = top + "px";
+    const placed = ctxMenu.getBoundingClientRect();
+    if (placed.right + 200 > window.innerWidth) {
+      ctxMenu.classList.add("flip-left");
+    }
+  };
+  const buildSubmenu = (parent, label) => {
+    const wrap = document.createElement("div");
+    wrap.className = "ctx-subwrap";
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.style.display = "flex";
+    trigger.style.justifyContent = "space-between";
+    trigger.innerHTML = "<span>" + label + "</span><span>▸</span>";
+    trigger.addEventListener("click", (ev) => { ev.stopPropagation(); wrap.classList.toggle("open"); });
+    const sub = document.createElement("div");
+    sub.className = "ctx-submenu";
+    wrap.appendChild(trigger);
+    wrap.appendChild(sub);
+    parent.appendChild(wrap);
+    return sub;
+  };
+  const addCtxLink = (container, label, url) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.textContent = label;
+    if (/^https?:\/\//i.test(url)) {
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.addEventListener("click", () => closeCtx());
+    } else if (url.startsWith("/") && !url.startsWith("/export/")) {
+      a.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        closeCtx();
+        window.mdNavigate(url, false);
+      });
+    } else {
+      a.addEventListener("click", () => closeCtx());
+    }
+    container.appendChild(a);
+  };
+  const addCtxBtn = (container, label, fn, danger) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    if (danger) btn.className = "danger";
+    btn.textContent = label;
+    btn.addEventListener("click", () => { closeCtx(); fn(); });
+    container.appendChild(btn);
+  };
+  const addCtxPost = (container, label, action, danger, confirmMsg, hiddenFields) => {
+    addCtxBtn(container, label, () => {
+      if (confirmMsg && !window.confirm(confirmMsg)) return;
+      const f = document.createElement("form");
+      f.method = "post";
+      f.action = action;
+      if (hiddenFields) {
+        for (const [k, v] of Object.entries(hiddenFields)) {
+          const inp = document.createElement("input");
+          inp.type = "hidden"; inp.name = k; inp.value = v;
+          f.appendChild(inp);
+        }
+      }
+      window.mdSubmitBoostedForm(f);
+    }, danger);
+  };
+
+  const openCtx = (card, x, y) => {
+    if (!ctxMenu || !card) return;
+    const href = card.dataset.href || "";
+    const title = card.dataset.title || "Album";
+    const artist = card.dataset.artist || "";
+    const artistMbid = card.dataset.artistMbid || "";
+    const mbid = card.dataset.mbid || "";
+    const rgMbid = card.dataset.ctxRgMbid || card.dataset.rgMbid || "";
+    const trackId = card.dataset.trackId || "";
+    const coverUrl = card.dataset.cover || "";
+    const ro = card.dataset.ro === "true";
+    const curLoc = window.location.pathname + window.location.search;
+
+    ctxMenu.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = "ctx-menu-title";
+    hdr.textContent = title;
+    ctxMenu.appendChild(hdr);
+
+    if (trackId) {
+      addCtxBtn(ctxMenu, "Play Preview", () => playAudioPreview("/stream/track/" + encodeURIComponent(trackId), title));
+    }
+    if (href) {
+      addCtxLink(ctxMenu, rgMbid && !mbid ? "Open Release Group" : "Open Album", href);
+    } else if (rgMbid) {
+      addCtxLink(ctxMenu, "Open Release Group", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
+    }
+    if (artistMbid) {
+      addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
+    } else if (artist) {
+      addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    }
+    if (trackId) {
+      addCtxBtn(ctxMenu, "Play Album", () => {
+        if (typeof playAudioQueue === "function") {
+          playAudioQueue([{ trackId: trackId, url: "/stream/track/" + encodeURIComponent(trackId), title: title, artist: artist, album: title, albumUrl: href, coverUrl: coverUrl }], 0);
+        }
+      });
+      addCtxBtn(ctxMenu, card.classList.contains("selected") ? "Deselect" : "Select", () => {
+        card.classList.toggle("selected");
+        window.syncAlbumSelection();
+      });
+    }
+    const sub = buildSubmenu(ctxMenu, "Manage");
+    const coverAction = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid) + "/cover") : (trackId ? ("/albums/local/" + encodeURIComponent(trackId) + "/cover") : "");
+    if (!ro && coverAction) {
+      addCtxBtn(sub, "Change Artwork", () => openCoverModal(coverAction, coverUrl, mbid, trackId, title));
+    }
+    if (!ro && (mbid || trackId)) {
+      const tagAction = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid) + "/tags") : ("/albums/local/" + encodeURIComponent(trackId) + "/tags");
+      addCtxBtn(sub, "Edit Tags / Match", () => openEditAlbumModal({ action: tagAction, title: title, artist: artist }));
+    }
+    if (!ro && (mbid || trackId)) {
+      addCtxBtn(sub, "Replace / Upgrade Album...", () => openReplaceAlbumModal(mbid, trackId, title, artist));
+    }
+    if (mbid) {
+      addCtxPost(sub, "Sync MusicBrainz", "/releases/mbz/" + encodeURIComponent(mbid) + "/refresh", false, "", { redirect: curLoc });
+      addCtxPost(sub, "Grab Missing", "/wanted", false, "", { kind: "release", mbid: mbid, artist_name: artist, title: title, mode: "grab_now", redirect: curLoc });
+      if (!ro) {
+        addCtxPost(sub, "Backfill Lyrics", "/releases/mbz/" + encodeURIComponent(mbid) + "/lyrics", false, "", { redirect: curLoc });
+      }
+      addCtxLink(sub, "Export M3U", "/export/playlist.m3u?release_mbid=" + encodeURIComponent(mbid));
+    } else if (rgMbid) {
+      addCtxPost(sub, "Add to Library / Grab Release", "/wanted", false, "", { kind: "release_group", mbid: rgMbid, artist_name: artist, title: title, mode: "grab_now", redirect: curLoc });
+      addCtxPost(sub, "Monitor Missing", "/wanted", false, "", { kind: "release_group", mbid: rgMbid, artist_name: artist, title: title, mode: "monitor_missing", redirect: curLoc });
+    } else if (trackId) {
+      addCtxLink(sub, "Export M3U", "/export/playlist.m3u?track_id=" + encodeURIComponent(trackId));
+    }
+    if (mbid && !ro) {
+      const div = document.createElement("div"); div.className = "ctx-divider"; ctxMenu.appendChild(div);
+      addCtxPost(ctxMenu, "Delete Album Files...", "/releases/mbz/" + encodeURIComponent(mbid) + "/delete", true, "Delete writable files for \"" + title + "\"?", { redirect: curLoc });
+    }
+    positionCtxMenu(x, y);
+  };
+
+  const openTrackCtx = (row, x, y) => {
+    if (!ctxMenu || !row) return;
+    const tid = row.dataset.trackId || "";
+    const title = row.dataset.title || "Track";
+    const artist = row.dataset.artist || "";
+    const artistMbid = row.dataset.artistMbid || "";
+    const mbid = row.dataset.mbid || "";
+    const recMbid = row.dataset.recMbid || "";
+    const ro = row.dataset.ro === "true";
+    const curLoc = window.location.pathname + window.location.search;
+    ctxMenu.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = "ctx-menu-title";
+    hdr.textContent = title;
+    ctxMenu.appendChild(hdr);
+
+    if (tid) {
+      addCtxBtn(ctxMenu, "Play Preview", () => playAudioPreview("/stream/track/" + encodeURIComponent(tid), title));
+    } else if (recMbid) {
+      addCtxPost(ctxMenu, "Grab Track", "/wanted", false, "", { kind: "recording", mbid: recMbid, artist_name: artist, title: title, redirect: curLoc });
+    }
+    const rgMbid = (row.dataset.ctxRgMbid || row.dataset.rgMbid || "").trim();
+    if (rgMbid && mbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid) + "?release=" + encodeURIComponent(mbid));
+    else if (rgMbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
+    else if (mbid) addCtxLink(ctxMenu, "Open Album", "/releases/mbz/" + encodeURIComponent(mbid));
+    else if (tid) addCtxLink(ctxMenu, "Open Album", "/albums/local/" + encodeURIComponent(tid));
+    if (artistMbid) addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
+    else if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    if (recMbid) addCtxLink(ctxMenu, "Open Recording on MusicBrainz ↗", "https://musicbrainz.org/recording/" + encodeURIComponent(recMbid));
+
+    if (tid) {
+      const sub = buildSubmenu(ctxMenu, "Manage");
+      const coverAction = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid) + "/cover") : ("/albums/local/" + encodeURIComponent(tid) + "/cover");
+      const coverSrc = mbid ? ("/covers/" + encodeURIComponent(mbid)) : ("/covers/track/" + encodeURIComponent(tid));
+      if (!ro) {
+        addCtxBtn(sub, "Change Artwork", () => openCoverModal(coverAction, coverSrc, mbid, tid, title));
+        addCtxBtn(sub, "Edit Tags / Match", () => openEditTrackModal(tid));
+        addCtxBtn(sub, "Replace Track File...", () => openReplaceTrackModal(tid, title));
+      }
+      addCtxPost(sub, "Toggle Cutoff Lock (Keep As-Is)", "/tracks/" + encodeURIComponent(tid) + "/toggle-cutoff-lock", false, "", { redirect: curLoc });
+      addCtxPost(sub, "Toggle Ignore MB Matching", "/tracks/" + encodeURIComponent(tid) + "/toggle-ignore-mb", false, "", { redirect: curLoc });
+      addCtxBtn(sub, "Inspect File Info", () => openInspectModal(tid));
+      addCtxBtn(sub, "Check Transcode / Spectrogram", () => openTranscodeModal(tid, title));
+      if (mbid && !ro) {
+        addCtxPost(sub, "Backfill Lyrics", "/releases/mbz/" + encodeURIComponent(mbid) + "/lyrics", false, "", { redirect: curLoc });
+      }
+      addCtxLink(sub, "Export M3U", "/export/playlist.m3u?track_id=" + encodeURIComponent(tid));
+      if (!ro) {
+        const div = document.createElement("div"); div.className = "ctx-divider"; ctxMenu.appendChild(div);
+        addCtxPost(ctxMenu, "Delete Track File...", "/tracks/" + encodeURIComponent(tid) + "/delete", true, "Delete track file \"" + title + "\"?", { redirect: curLoc });
+      }
+    }
+    positionCtxMenu(x, y);
+  };
+
+  const openArtistCtx = (el, x, y) => {
+    if (!ctxMenu || !el) return;
+    const name = el.dataset.ctxArtist || el.dataset.artist || el.dataset.title || "Artist";
+    const mbid = el.dataset.ctxArtistMbid || el.dataset.artistMbid || el.dataset.mbid || "";
+    const href = el.dataset.href || (mbid ? ("/artists/mbz/" + encodeURIComponent(mbid)) : ("/artists/local?name=" + encodeURIComponent(name)));
+    const curLoc = window.location.pathname + window.location.search;
+    ctxMenu.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = "ctx-menu-title";
+    hdr.textContent = name;
+    ctxMenu.appendChild(hdr);
+    addCtxLink(ctxMenu, "Open Artist Profile", href);
+    if (mbid) {
+      addCtxLink(ctxMenu, "Open on MusicBrainz ↗", "https://musicbrainz.org/artist/" + encodeURIComponent(mbid));
+      const sub = buildSubmenu(ctxMenu, "Manage");
+      addCtxPost(sub, "Check / Refresh Releases", "/artists/mbz/" + encodeURIComponent(mbid) + "/refresh", false, "", { redirect: curLoc });
+      addCtxPost(sub, "Toggle Monitoring", "/artists/mbz/" + encodeURIComponent(mbid) + "/toggle", false, "", { redirect: curLoc });
+    }
+    positionCtxMenu(x, y);
+  };
+
+  let lastAlbumIdx = -1;
+  let lastTrackIdx = -1;
+  let lastWantedTrackIdx = -1;
+
+  window.syncAlbumSelection = () => {
+    const albumBar = document.getElementById("album-bulk-bar");
+    const cards = Array.from(document.querySelectorAll(".album-card[data-track-id], .album-select"));
+    const selectedIds = new Set();
+    let firstMeta = null;
+    for (const el of cards) {
+      const isCard = el.classList.contains("album-card");
+      const checked = isCard ? el.classList.contains("selected") : el.checked;
+      const id = isCard ? el.dataset.trackId : el.value;
+      if (checked && id) {
+        selectedIds.add(id);
+        if (!firstMeta) {
+          firstMeta = { title: el.dataset.title || "", artist: el.dataset.artist || "", mbid: el.dataset.mbid || "" };
+        }
+      }
+    }
+    document.body.classList.toggle("selecting-albums", selectedIds.size > 0);
+    if (albumBar) {
+      albumBar.classList.toggle("open", selectedIds.size > 0);
+      const cnt = document.getElementById("album-selected-count");
+      if (cnt) cnt.textContent = selectedIds.size + " selected";
+      albumBar.dataset.selectedIds = Array.from(selectedIds).join(",");
+      if (firstMeta) {
+        albumBar.dataset.firstTitle = firstMeta.title;
+        albumBar.dataset.firstArtist = firstMeta.artist;
+        albumBar.dataset.firstMbid = firstMeta.mbid;
+      }
+    }
+  };
+
+  window.clearAlbumSelection = () => {
+    lastAlbumIdx = -1;
+    for (const c of document.querySelectorAll(".album-card.selected")) c.classList.remove("selected");
+    for (const cb of document.querySelectorAll(".album-select")) cb.checked = false;
+    window.syncAlbumSelection();
+  };
+
+  window.selectAllAlbums = () => {
+    for (const c of document.querySelectorAll(".album-card[data-track-id]")) c.classList.add("selected");
+    for (const cb of document.querySelectorAll(".album-select")) cb.checked = true;
+    window.syncAlbumSelection();
+  };
+
+  window.syncTrackSelection = () => {
+    const trackBar = document.getElementById("track-bulk-bar");
+    const checks = Array.from(document.querySelectorAll(".track-select"));
+    const ids = [];
+    for (const cb of checks) {
+      const row = cb.closest("tr.track-row");
+      if (row) row.classList.toggle("selected", cb.checked);
+      if (cb.checked && cb.value) ids.push(cb.value);
+    }
+    if (trackBar) {
+      trackBar.classList.toggle("open", ids.length > 0);
+      const cnt = document.getElementById("track-selected-count");
+      if (cnt) cnt.textContent = ids.length + " tracks selected";
+      trackBar.dataset.selectedIds = ids.join(",");
+    }
+    const selAll = document.getElementById("select-all-tracks");
+    if (selAll && checks.length > 0) selAll.checked = checks.every(c => c.checked);
+  };
+
+  window.clearTrackSelection = () => {
+    lastTrackIdx = -1;
+    for (const cb of document.querySelectorAll(".track-select")) cb.checked = false;
+    window.syncTrackSelection();
+  };
+
+  window.syncWantedTrackSelection = () => {
+    const bar = document.getElementById("wanted-tracks-bar");
+    const checks = Array.from(document.querySelectorAll(".wanted-track-select"));
+    const vals = [];
+    for (const cb of checks) {
+      const row = cb.closest("tr.track-row");
+      if (row) row.classList.toggle("selected", cb.checked);
+      if (cb.checked && cb.value) vals.push(cb.value);
+    }
+    if (bar) {
+      bar.style.display = vals.length > 0 ? "flex" : "none";
+      const cnt = document.getElementById("wanted-tracks-count");
+      if (cnt) cnt.textContent = vals.length + " remote track(s) selected";
+    }
+  };
+
+  window.clearWantedTrackSelection = () => {
+    for (const cb of document.querySelectorAll(".wanted-track-select")) cb.checked = false;
+    window.syncWantedTrackSelection();
+  };
+
+  window.submitWantedSelectedTracks = () => {
+    const vals = Array.from(document.querySelectorAll(".wanted-track-select:checked")).map(cb => cb.value).filter(Boolean);
+    if (!vals.length) return;
+    const f = document.createElement("form");
+    f.method = "post";
+    f.action = "/wanted/tracks";
+    const red = document.createElement("input");
+    red.type = "hidden"; red.name = "redirect"; red.value = window.location.pathname + window.location.search;
+    f.appendChild(red);
+    for (const v of vals) {
+      const inp = document.createElement("input");
+      inp.type = "hidden"; inp.name = "tracks"; inp.value = v;
+      f.appendChild(inp);
+    }
+    window.mdSubmitBoostedForm(f);
+  };
+
+  document.addEventListener("click", (e) => {
+    const mergeRmBtn = e.target.closest("[data-merge-remove]");
+    if (mergeRmBtn) { removeFromMerge(Number(mergeRmBtn.dataset.mergeRemove)); return; }
+    const editTrkBtn = e.target.closest("[data-edit-track]");
+    if (editTrkBtn) { openEditTrackModal(editTrkBtn.dataset.editTrack); return; }
+    const inspectTrkBtn = e.target.closest("[data-inspect-track]");
+    if (inspectTrkBtn) { openInspectModal(inspectTrkBtn.dataset.inspectTrack); return; }
+
+    const moreBtn = e.target.closest(".card-more");
+    if (moreBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const r = moreBtn.getBoundingClientRect();
+      openCtx(moreBtn.closest(".album-card"), r.left, r.bottom + 4);
+      return;
+    }
+    const tMoreBtn = e.target.closest(".track-more");
+    if (tMoreBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const r = tMoreBtn.getBoundingClientRect();
+      openTrackCtx(tMoreBtn.closest("tr.track-row"), r.left, r.bottom + 4);
+      return;
+    }
+
+    const pill = e.target.closest(".select-pill");
+    if (pill) {
+      e.preventDefault();
+      e.stopPropagation();
+      const card = pill.closest(".album-card");
+      const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
+      const idx = cards.indexOf(card);
+      const next = !card.classList.contains("selected");
+      if (e.shiftKey && lastAlbumIdx !== -1 && idx !== -1) {
+        const [lo, hi] = lastAlbumIdx < idx ? [lastAlbumIdx, idx] : [idx, lastAlbumIdx];
+        for (let i = lo; i <= hi; i++) cards[i].classList.toggle("selected", next);
+      } else {
+        card.classList.toggle("selected", next);
+      }
+      lastAlbumIdx = idx;
+      window.syncAlbumSelection();
+      return;
+    }
+
+    if (e.target.classList && e.target.classList.contains("album-select")) {
+      window.syncAlbumSelection();
+      return;
+    }
+    if (e.target.id === "select-all-tracks") {
+      for (const cb of document.querySelectorAll(".track-select")) cb.checked = e.target.checked;
+      for (const cb of document.querySelectorAll(".wanted-track-select")) cb.checked = e.target.checked;
+      window.syncTrackSelection();
+      window.syncWantedTrackSelection();
+      return;
+    }
+    if (e.target.classList && e.target.classList.contains("wanted-track-select")) {
+      const checks = Array.from(document.querySelectorAll(".wanted-track-select"));
+      const idx = checks.indexOf(e.target);
+      if (e.shiftKey && lastWantedTrackIdx !== -1 && idx !== -1) {
+        const [lo, hi] = lastWantedTrackIdx < idx ? [lastWantedTrackIdx, idx] : [idx, lastWantedTrackIdx];
+        for (let i = lo; i <= hi; i++) checks[i].checked = e.target.checked;
+      }
+      lastWantedTrackIdx = idx;
+      window.syncWantedTrackSelection();
+      return;
+    }
+    if (e.target.classList && e.target.classList.contains("track-select")) {
+      const checks = Array.from(document.querySelectorAll(".track-select"));
+      const idx = checks.indexOf(e.target);
+      if (e.shiftKey && lastTrackIdx !== -1 && idx !== -1) {
+        const [lo, hi] = lastTrackIdx < idx ? [lastTrackIdx, idx] : [idx, lastTrackIdx];
+        for (let i = lo; i <= hi; i++) checks[i].checked = e.target.checked;
+      }
+      lastTrackIdx = idx;
+      window.syncTrackSelection();
+      return;
+    }
+
+    const trow = e.target.closest("tr.track-row");
+    if (trow && e.altKey && !e.target.closest("input, button, select, a")) {
+      e.preventDefault();
+      const cb = trow.querySelector(".track-select");
+      if (cb) {
+        const checks = Array.from(document.querySelectorAll(".track-select"));
+        const idx = checks.indexOf(cb);
+        const next = !cb.checked;
+        if (e.shiftKey && lastTrackIdx !== -1 && idx !== -1) {
+          const [lo, hi] = lastTrackIdx < idx ? [lastTrackIdx, idx] : [idx, lastTrackIdx];
+          for (let i = lo; i <= hi; i++) checks[i].checked = next;
+        } else {
+          cb.checked = next;
+        }
+        lastTrackIdx = idx;
+        window.syncTrackSelection();
+      }
+      return;
+    }
+
+    const card = e.target.closest(".album-card");
+    if (card && !e.target.closest("button, input, select, form, details")) {
+      if (e.altKey || document.body.classList.contains("selecting-albums")) {
+        e.preventDefault();
+        const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
+        const idx = cards.indexOf(card);
+        const next = !card.classList.contains("selected");
+        if (e.shiftKey && lastAlbumIdx !== -1 && idx !== -1) {
+          const [lo, hi] = lastAlbumIdx < idx ? [lastAlbumIdx, idx] : [idx, lastAlbumIdx];
+          for (let i = lo; i <= hi; i++) cards[i].classList.toggle("selected", next);
+        } else {
+          card.classList.toggle("selected", next);
+        }
+        lastAlbumIdx = idx;
+        window.syncAlbumSelection();
+        return;
+      }
+      if (!e.target.closest("a")) {
+        const href = card.dataset.href;
+        if (href) window.mdNavigate(href, false);
+      }
+    }
+  });
+
+  document.addEventListener("contextmenu", (e) => {
+    const typed = e.target.closest("[data-ctx-type]");
+    if (typed) {
+      const kind = typed.dataset.ctxType;
+      if (kind === "album") { e.preventDefault(); openCtx(typed, e.clientX, e.clientY); return; }
+      if (kind === "track") { e.preventDefault(); openTrackCtx(typed, e.clientX, e.clientY); return; }
+      if (kind === "artist") { e.preventDefault(); openArtistCtx(typed, e.clientX, e.clientY); return; }
+    }
+    const card = e.target.closest(".album-card");
+    if (card) { e.preventDefault(); openCtx(card, e.clientX, e.clientY); return; }
+    const trow = e.target.closest("tr.track-row");
+    if (trow) { e.preventDefault(); openTrackCtx(trow, e.clientX, e.clientY); }
+  });
+
+  window.openAlbumTagsIfHash = function() {
+    const h = window.__mdPendingHash || window.location.hash;
+    if (h !== "#album-tags") return;
+    window.__mdPendingHash = "";
+    const modal = document.getElementById("edit-album-modal");
+    if (modal) { modal.classList.add("open"); return; }
+    const d = document.querySelector("#album-tags details.drawer");
+    if (d) d.setAttribute("open", "");
+  };
+  window.openAlbumTagsIfHash();
+
+  document.addEventListener("keydown", (e) => {
+    const openModals = document.querySelectorAll(".modal-backdrop.open");
+    if (!openModals.length) return;
+    const top = openModals[openModals.length - 1];
+    if (e.key === "Tab") {
+      const focusable = Array.from(top.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(el => el.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    } else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT" && e.target.type !== "file" && e.target.type !== "button" && e.target.type !== "submit") {
+      const form = e.target.closest("form");
+      if (form) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    }
+  });
+});

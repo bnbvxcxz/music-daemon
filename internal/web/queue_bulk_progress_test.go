@@ -1,0 +1,119 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+)
+
+type stubQueueBulkBackend struct {
+	*StoreBackend
+	deletedID    int64
+	clearedScope string
+	retried      bool
+}
+
+func (b *stubQueueBulkBackend) DeleteWanted(_ context.Context, id int64) error {
+	b.deletedID = id
+	return nil
+}
+
+func (b *stubQueueBulkBackend) ClearWanted(_ context.Context, scope string) (int, error) {
+	b.clearedScope = scope
+	return 3, nil
+}
+
+func (b *stubQueueBulkBackend) RetryFailedWanted(context.Context) (int, error) {
+	b.retried = true
+	return 2, nil
+}
+
+func TestQueueBulkHandlers(t *testing.T) {
+	be := &stubQueueBulkBackend{StoreBackend: NewStoreBackend(nil, nil, nil, nil)}
+	srv, err := NewServer(be, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// Delete single wanted item
+	req := httptest.NewRequest(http.MethodPost, "/queue/17/delete", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || be.deletedID != 17 {
+		t.Fatalf("POST /queue/17/delete failed: code=%d id=%d", rec.Code, be.deletedID)
+	}
+
+	// Delete single wanted item via HTMX returns 200 empty body + HX-Trigger toast
+	hxReq := httptest.NewRequest(http.MethodPost, "/queue/18/delete", nil)
+	hxReq.Header.Set("HX-Request", "true")
+	hxRec := httptest.NewRecorder()
+	h.ServeHTTP(hxRec, hxReq)
+	if hxRec.Code != http.StatusOK || be.deletedID != 18 || strings.TrimSpace(hxRec.Body.String()) != "" {
+		t.Fatalf("HTMX POST /queue/18/delete = (%d, id=%d, body=%q)", hxRec.Code, be.deletedID, hxRec.Body.String())
+	}
+	if !strings.Contains(hxRec.Header().Get("HX-Trigger"), "showToast") {
+		t.Fatalf("HTMX POST /queue/18/delete missing HX-Trigger showToast: %q", hxRec.Header().Get("HX-Trigger"))
+	}
+
+	// Clear completed
+	form := url.Values{"scope": {"imported"}}
+	req = httptest.NewRequest(http.MethodPost, "/queue/clear", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || be.clearedScope != "imported" {
+		t.Fatalf("POST /queue/clear failed: code=%d scope=%q", rec.Code, be.clearedScope)
+	}
+
+	// Retry failed
+	req = httptest.NewRequest(http.MethodPost, "/queue/retry-failed", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || !be.retried {
+		t.Fatalf("POST /queue/retry-failed failed: code=%d retried=%v", rec.Code, be.retried)
+	}
+}
+
+func TestAttachSlskdProgress(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v0/transfers/downloads" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"directories": []map[string]any{
+					{
+						"files": []slskd.Transfer{
+							{ID: "t1", Username: "PeerOne", BytesTransferred: 5 * 1024 * 1024, Size: 10 * 1024 * 1024, State: "InProgress"},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer ts.Close()
+
+	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb.SetDownloaderConfig(DownloaderConfig{SlskdURL: ts.URL})
+
+	items := []WantedRow{
+		{ID: 1, Status: domain.WantedStatusDownloading, SlskdUsername: "peerone"},
+		{ID: 2, Status: domain.WantedStatusPending, SlskdUsername: ""},
+	}
+	sb.AttachSlskdProgress(context.Background(), items)
+	if items[0].ProgressPct != 50 || !strings.Contains(items[0].ProgressLabel, "50%") {
+		t.Fatalf("expected 50%% progress, got pct=%d label=%q", items[0].ProgressPct, items[0].ProgressLabel)
+	}
+	if items[1].ProgressPct != 0 || items[1].ProgressLabel != "" {
+		t.Fatalf("unexpected progress on pending item: %+v", items[1])
+	}
+}

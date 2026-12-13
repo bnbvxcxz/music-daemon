@@ -1,0 +1,199 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Monitored Artists</h2>
+    <p class="page-subtitle">Track MusicBrainz artists, release calendars, and acquisition rules.</p>
+  </div>
+</div>
+<div class="tabs">
+  <a href="/artists" {{if ne .Tab "calendar"}}class="active"{{end}}>Tracked Artists</a>
+  <a href="/artists/calendar" {{if eq .Tab "calendar"}}class="active"{{end}}>Release Calendar</a>
+</div>
+{{if eq .Tab "calendar"}}
+<div class="card">
+  <form method="get" action="/artists/calendar" class="inline">
+    <label class="muted">Release Type:</label>
+    <select name="type" onchange="saveArtistCalPref(this.value);this.form.requestSubmit()">
+      <option value="" {{if eq .ReleaseType ""}}selected{{end}}>All Types</option>
+      <option value="Album" {{if eq .ReleaseType "Album"}}selected{{end}}>Album</option>
+      <option value="EP" {{if eq .ReleaseType "EP"}}selected{{end}}>EP</option>
+      <option value="Single" {{if eq .ReleaseType "Single"}}selected{{end}}>Single</option>
+      <option value="Compilation" {{if eq .ReleaseType "Compilation"}}selected{{end}}>Compilation</option>
+    </select>
+  </form>
+</div>
+<div class="card">
+  <div class="table-wrap" style="width:100%;">
+    <div class="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Artist</th><th>Release</th><th>Type</th><th>Status</th></tr></thead>
+      <tbody>
+        {{range .Calendar}}
+        <tr class="artist-row" data-ctx-type="artist" data-ctx-artist="{{.ArtistName}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-artist="{{.ArtistName}}" data-mbid="{{.ArtistMBID}}" data-href="/artists/mbz/{{.ArtistMBID}}">
+          <td class="muted">{{.FirstReleaseDate}}</td>
+          <td><a href="/artists/mbz/{{.ArtistMBID}}"><strong>{{.ArtistName}}</strong></a></td>
+          <td>{{.Title}}</td>
+          <td><span class="badge">{{.PrimaryType}}</span></td>
+          <td>{{if .Owned}}<span class="badge badge-ok">Owned</span>{{else}}<span class="badge badge-warn">Upcoming / Missing</span>{{end}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" class="muted">No dated releases cached for monitored artists yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table></div>
+  </div>
+</div>
+<script>
+function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_artists_prefs=([^;]*)/);const p=m?JSON.parse(decodeURIComponent(m[1])):{} ;p.cal_type=v;document.cookie="md_artists_prefs="+encodeURIComponent(JSON.stringify(p))+"; path=/; max-age=2592000; SameSite=Lax";}catch(e){}}
+</script>
+{{else}}
+<div class="card">
+  <form method="post" action="/artists" class="inline">
+    <input type="text" name="mbid" placeholder="Artist MusicBrainz UUID" required size="36">
+    <input type="text" name="name" placeholder="Artist Name" required>
+    <select name="scope" title="Monitoring Scope">
+      <option value="selected">Selected Categories</option>
+      <option value="all">All Releases</option>
+      <option value="future">Future Releases Only</option>
+      <option value="albums">Albums Only</option>
+      <option value="none">Unmonitored / Catalog Only</option>
+    </select>
+    <select name="quality_profile" title="Quality Profile">
+      <option value="lossless_preferred">Lossless Preferred</option>
+      <option value="flac_only">FLAC Only</option>
+      <option value="320_or_better">320kbps or Better</option>
+      <option value="any_acceptable">Any Acceptable</option>
+    </select>
+    <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Track Artist</button>
+  </form>
+  <div class="actions">
+    <form method="get" action="/artists" class="inline">
+      <input type="hidden" name="view" value="{{.View}}">
+      <input type="search" name="q" value="{{.Query}}" placeholder="Filter artists..." size="18">
+      <button type="submit">Filter</button>
+    </form>
+    <a href="/artists?view=list{{if .Query}}&q={{urlquery .Query}}{{end}}"><button type="button">List</button></a>
+    <a href="/artists?view=grid{{if .Query}}&q={{urlquery .Query}}{{end}}"><button type="button">Grid</button></a>
+  </div>
+  {{if .ImportNotice}}<div class="badge badge-ok" style="margin-top:0.5rem;">{{.ImportNotice}}</div>{{end}}
+  <details class="drawer" style="margin-top:0.75rem;">
+    <summary class="muted">Import Formatted Artist List (.txt / .csv / .json)</summary>
+    <form method="post" action="/artists/import-file" enctype="multipart/form-data" style="margin-top:0.5rem;display:flex;flex-direction:column;gap:0.5rem;">
+      <div class="muted" style="font-size:0.8rem;">One entry per line (<code>Artist Name</code> or <code>Artist Name,MBID</code>, lines starting with <code>#</code> ignored) or JSON array of artist names/objects.</div>
+      <div class="actions">
+        <input type="file" name="artist_file" accept=".txt,.csv,.tsv,.json,.list">
+        <select name="scope" title="Monitoring Scope">
+          <option value="selected">Selected Categories</option>
+          <option value="all">All Releases</option>
+          <option value="future">Future Releases Only</option>
+          <option value="albums">Albums Only</option>
+          <option value="none">Unmonitored / Catalog Only</option>
+        </select>
+        <select name="quality_profile" title="Quality Profile">
+          <option value="lossless_preferred">Lossless Preferred</option>
+          <option value="flac_only">FLAC Only</option>
+          <option value="320_or_better">320kbps or Better</option>
+          <option value="any_acceptable">Any Acceptable</option>
+        </select>
+      </div>
+      <textarea name="artist_lines" rows="3" placeholder="# Optional pasted list&#10;Advantage Lucy&#10;Boards of Canada,69158f97-4c07-4c4e-baf8-4e4ab1ed666e"></textarea>
+      <div class="actions">
+        <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor Artist List</button>
+      </div>
+    </form>
+  </details>
+</div>
+
+<form method="post" action="/artists/bulk-monitoring">
+{{if eq .View "grid"}}
+<div class="grid">
+  {{range .Artists}}
+  <div class="grid-card artist-card" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="/artists/mbz/{{.MBID}}?from=monitored">
+    <label><input type="checkbox" class="artist-check" name="mbids" value="{{.MBID}}"> <strong>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "From" "monitored")}}</strong></label>
+    <div>{{if .Monitored}}<span class="badge badge-ok">Monitored</span>{{else}}<span class="badge">Paused</span>{{end}} <span class="badge">{{.Rule.Scope}}</span></div>
+    <div class="muted">Profile: {{.Rule.QualityProfile}}</div>
+    <div class="actions">
+      <a href="/artists/mbz/{{.MBID}}?from=monitored"><button type="button">Profile</button></a>
+      <button type="submit" formaction="/artists/mbz/{{.MBID}}/toggle" formmethod="post">{{if .Monitored}}Pause{{else}}Monitor{{end}}</button>
+    </div>
+  </div>
+  {{else}}
+  <p class="muted">No tracked artists yet.</p>
+  {{end}}
+</div>
+{{else}}
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th class="col-check"><input type="checkbox" id="select-all-artists" title="Select all"></th>
+      <th>Artist</th>
+      <th>Scope / Quality</th>
+      <th>Monitored</th>
+      <th>Last Checked</th>
+      <th class="col-actions">Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Artists}}
+    <tr class="artist-row" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="/artists/mbz/{{.MBID}}?from=monitored">
+      <td class="col-check"><input type="checkbox" class="artist-check" name="mbids" value="{{.MBID}}"></td>
+      <td>
+        <strong>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "From" "monitored")}}</strong>
+        <div class="muted"><code>{{.MBID}}</code> <a href="https://musicbrainz.org/artist/{{.MBID}}" target="_blank" rel="noopener">MB</a></div>
+      </td>
+      <td><span class="badge">{{.Rule.Scope}}</span> <span class="badge">{{.Rule.QualityProfile}}</span></td>
+      <td>{{if .Monitored}}<span class="badge badge-ok">Yes</span>{{else}}<span class="badge">No</span>{{end}}</td>
+      <td class="muted">{{if .LastCheckedAt}}{{.LastCheckedAt}}{{else}}Never{{end}}</td>
+      <td class="col-actions">
+        <div class="actions">
+          <a href="/artists/mbz/{{.MBID}}?from=monitored"><button type="button">Profile</button></a>
+          <details class="menu">
+            <summary title="More artist actions">⋯</summary>
+            <div class="menu-pop">
+              <button type="submit" formaction="/artists/mbz/{{.MBID}}/toggle" formmethod="post">{{if .Monitored}}Pause{{else}}Monitor{{end}}</button>
+              <button type="submit" formaction="/artists/mbz/{{.MBID}}/check" formmethod="post">Check Now</button>
+            </div>
+          </details>
+        </div>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="muted">No tracked artists yet.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{end}}
+
+{{if .Artists}}
+<div class="bulk-toolbar">
+  <span id="artist-selected-count" class="muted">0 selected</span>
+  <div class="actions">
+    <select name="scope">
+      <option value="selected">Selected Categories</option>
+      <option value="all">All Releases</option>
+      <option value="future">Future Releases Only</option>
+      <option value="albums">Albums Only</option>
+      <option value="none">Unmonitored / Catalog Only</option>
+    </select>
+    <select name="quality_profile">
+      <option value="lossless_preferred">Lossless Preferred</option>
+      <option value="flac_only">FLAC Only</option>
+      <option value="320_or_better">320kbps or Better</option>
+      <option value="any_acceptable">Any Acceptable</option>
+    </select>
+    <button type="submit">Apply Bulk Monitoring</button>
+  </div>
+</div>
+{{end}}
+</form>
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} artists)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/artists?view={{.View}}{{if .Query}}&q={{urlquery .Query}}{{end}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/artists?view={{.View}}{{if .Query}}&q={{urlquery .Query}}{{end}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{end}}

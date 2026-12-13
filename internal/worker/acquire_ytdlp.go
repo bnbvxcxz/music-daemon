@@ -1,0 +1,180 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
+)
+
+func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquirePayload) error {
+	if ok, reason := w.rootsWritable(); !ok {
+		return fmt.Errorf("worker paused: %s", reason)
+	}
+	if w.tagger == nil {
+		return fmt.Errorf("tagger is nil")
+	}
+	if err := w.enrichRecordingPayloadFromMB(ctx, &p); err != nil {
+		w.markWantedFailed(ctx, p.WantedID, "", err)
+		return err
+	}
+	if !p.ForceReplace && domain.IsValidMBID(p.RecordingMBID) {
+		profile := w.liveQualityProfile(ctx)
+		prefs := w.liveReleasePrefs(ctx)
+		if existingPath, ok := w.findExistingTrackMeetingCutoff(ctx, p.RecordingMBID, profile); ok && (!prefs.PerReleaseDedupe || p.AlbumName == "") {
+			w.finalizeImported(ctx, p.WantedID, existingPath, nil)
+			return nil
+		} else if ok && prefs.CrossReleaseCopy {
+			copyRel := domain.Release{Title: domain.FirstNonEmpty(p.AlbumName, "Singles"), ArtistCredit: p.ArtistName}
+			copyTr := domain.TrackManifest{Position: 1, DiscNumber: 1, RecordingMBID: p.RecordingMBID, Title: p.Title, ArtistCredit: p.ArtistName}
+			if copied, cErr := w.copyExistingTracksIntoRelease(ctx, domain.Release{MBID: copyRel.MBID, Title: copyRel.Title, ArtistCredit: copyRel.ArtistCredit, Tracks: []domain.TrackManifest{copyTr}}, []string{existingPath}, w.loadHygieneConfig(ctx)); cErr == nil && len(copied) == 1 {
+				w.finalizeImported(ctx, p.WantedID, copied[0], nil)
+				return nil
+			}
+		}
+	}
+	req := matcher.TrackRequest{
+		Title:         p.Title,
+		AlbumName:     p.AlbumName,
+		Artists:       []string{p.ArtistName},
+		ArtistAliases: p.ArtistAliases,
+		DurationMS:    p.DurationMS,
+		RecordingMBID: p.RecordingMBID,
+	}
+
+	rel := domain.Release{
+		Title:        domain.FirstNonEmpty(p.AlbumName, p.Title),
+		ArtistCredit: p.ArtistName,
+	}
+	tr := domain.TrackManifest{
+		DiscNumber:    1,
+		Position:      1,
+		RecordingMBID: p.RecordingMBID,
+		Title:         p.Title,
+		ArtistCredit:  p.ArtistName,
+	}
+
+	slskdCli, ytdlpCli, _ := w.liveClients()
+	var peerUsed string
+	if !p.PreferYtdlp && slskdCli != nil {
+		var dstPath string
+		var slskdErr error
+		dstPath, peerUsed, slskdErr = w.trySlskdRecordingAndPromote(ctx, p, req, rel, tr)
+		if dstPath != "" {
+			w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})
+			return nil
+		}
+		if slskdErr != nil && isTransientSlskdErr(slskdErr) {
+			return slskdErr
+		}
+	}
+
+	if ytdlpCli == nil {
+		err := fmt.Errorf("no slskd match and ytdlp client is nil for %s - %s", p.ArtistName, p.Title)
+		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		return err
+	}
+	_, stagingRoot, quarantineDir := w.dirs()
+	outDir, mkErr := os.MkdirTemp(stagingRoot, "ytdlp-*")
+	if mkErr != nil {
+		outDir = filepath.Join(stagingRoot, fmt.Sprintf("ytdlp-%d", time.Now().UnixNano()))
+	} else {
+		defer os.RemoveAll(outDir)
+	}
+	outcome, err := ytdlpCli.DownloadRecording(ctx, req, ytdlp.QueryContext{
+		TrackName:     p.Title,
+		ArtistName:    p.ArtistName,
+		ArtistAliases: p.ArtistAliases,
+	}, outDir)
+	if err != nil {
+		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		return err
+	}
+	if err := w.verifyYtdlpAcoustID(ctx, outcome.FilePath, p, quarantineDir); err != nil {
+		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		return err
+	}
+	dstPath, _, err := w.promoteStagedTrackInternal(ctx, outcome.FilePath, rel, tr, domain.FirstNonEmpty(p.AlbumName, "Singles"), false, nil, HygieneOptions{SkipReplayGain: true}, p.ForceReplace, nil)
+	if err != nil {
+		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		return err
+	}
+	w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})
+	return nil
+}
+
+func (w *Worker) acoustIDClient(ctx context.Context) *AcoustIDClient {
+	w.mu.RLock()
+	custom := w.acoustid
+	key := strings.TrimSpace(w.cfg.AcoustIDAPIKey)
+	fpcalc := strings.TrimSpace(w.cfg.FpcalcBin)
+	w.mu.RUnlock()
+	if custom != nil {
+		return custom
+	}
+	if w.st != nil && w.st.HasDB() {
+		var saved struct {
+			AcoustIDAPIKey string `json:"acoustid_api_key"`
+		}
+		if ok, _ := w.st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &saved); ok && strings.TrimSpace(saved.AcoustIDAPIKey) != "" {
+			key = strings.TrimSpace(saved.AcoustIDAPIKey)
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	return NewAcoustIDClient(key, fpcalc)
+}
+
+func (w *Worker) verifyYtdlpAcoustID(ctx context.Context, path string, p RecordingAcquirePayload, quarantineDir string) error {
+	cli := w.acoustIDClient(ctx)
+	if cli == nil {
+		return nil
+	}
+	matches, err := cli.LookupFile(ctx, path)
+	if err == nil && len(matches) > 0 {
+		wantRec := domain.NormalizeMBID(p.RecordingMBID)
+		artists := make([]string, 0, 1+len(p.ArtistAliases))
+		if strings.TrimSpace(p.ArtistName) != "" {
+			artists = append(artists, p.ArtistName)
+		}
+		artists = append(artists, p.ArtistAliases...)
+		for _, m := range matches {
+			if m.Score < 0.60 {
+				continue
+			}
+			if wantRec != "" && domain.NormalizeMBID(m.RecordingMBID) == wantRec {
+				return nil
+			}
+			if namesCompatible(m.Title, p.Title) && acArtistCompatible(m.Artist, artists) {
+				return nil
+			}
+		}
+		top := matches[0]
+		if top.Score >= 0.80 && (strings.TrimSpace(top.Artist) != "" || strings.TrimSpace(top.Title) != "") {
+			_, _ = QuarantineArtifact(path, quarantineDir)
+			return fmt.Errorf("%w: AcoustID identified %s - %s (score %.2f), expected %s - %s",
+				ErrIdentityConflict, domain.FirstNonEmpty(top.Artist, "Unknown"), domain.FirstNonEmpty(top.Title, "Unknown"), top.Score, p.ArtistName, p.Title)
+		}
+	}
+	return nil
+}
+
+func acArtistCompatible(candidate string, targets []string) bool {
+	if strings.TrimSpace(candidate) == "" || len(targets) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if namesCompatible(candidate, t) {
+			return true
+		}
+	}
+	return false
+}

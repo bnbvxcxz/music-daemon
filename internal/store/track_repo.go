@@ -1,0 +1,1010 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/lib/pq"
+)
+
+// LibraryTrackRow represents a joined library_tracks + library_track_meta record.
+type LibraryTrackRow struct {
+	ID               int64
+	Path             string
+	ReleaseMBID      string
+	RecordingMBID    string
+	ArtistCredit     string
+	AlbumTitle       string
+	TrackTitle       string
+	DiscNumber       int
+	TrackNumber      int
+	DurationMS       int
+	ReadOnly         bool
+	IgnoreCutoff     bool
+	IgnoreMBMatching bool
+	Starred          bool
+	LyricStatus      string
+	LyricCheckedAt   *time.Time
+	SearchNorm       string
+	CreatedAt        time.Time
+
+	// From library_track_meta
+	Format           string
+	BitrateKbps      int
+	BitDepth         int
+	SampleRate       int
+	SizeBytes        int64
+	Genres           string
+	ReleaseGroupMBID string
+	ReleaseTrackMBID string
+	AlbumArtist      string
+	Year             int
+	Ctime            time.Time
+}
+
+// TrackMetaRow represents a row in library_track_meta.
+type TrackMetaRow struct {
+	Path             string
+	Format           string
+	BitrateKbps      int
+	BitDepth         int
+	SampleRate       int
+	SizeBytes        int64
+	Genres           string
+	ReleaseGroupMBID string
+	ReleaseTrackMBID string
+	AlbumArtist      string
+	Year             int
+	Ctime            time.Time
+}
+
+// StatsSummaryRow holds aggregate library statistics computed in SQL.
+type StatsSummaryRow struct {
+	TotalTracks    int
+	TotalAlbums    int
+	TotalArtists   int
+	TotalBytes     int64
+	TotalDuration  int64
+	LosslessTracks int
+	LossyTracks    int
+	SyncedLyrics   int
+	PlainLyrics    int
+	StarredTracks  int
+}
+
+// QualityCountRow holds grouped audio format and quality parameters with track counts.
+type QualityCountRow struct {
+	Format      string
+	BitrateKbps int
+	BitDepth    int
+	SampleRate  int
+	Count       int
+}
+
+// TrackQualityRow represents quality metadata for a tracked library file.
+type TrackQualityRow struct {
+	Path         string
+	BitrateKbps  int
+	BitDepth     int
+	SampleRate   int
+	IgnoreCutoff bool
+}
+
+// ScannedTrackInput carries filesystem-scanned track metadata for batch persistence.
+type ScannedTrackInput struct {
+	Path             string
+	ReleaseMBID      string
+	RecordingMBID    string
+	ArtistCredit     string
+	AlbumArtist      string
+	AlbumTitle       string
+	TrackTitle       string
+	DiscNumber       int
+	TrackNumber      int
+	DurationMS       int
+	ReadOnly         bool
+	Format           string
+	BitrateKbps      int
+	BitDepth         int
+	SampleRate       int
+	SizeBytes        int64
+	MtimeNs          int64
+	Genres           string
+	ReleaseGroupMBID string
+	ReleaseTrackMBID string
+	Year             int
+}
+
+// TrackFileSnapshot holds cached file size/mtime and indexed metadata for fast incremental scans.
+type TrackFileSnapshot struct {
+	Path             string
+	SizeBytes        int64
+	MtimeNs          int64
+	ReleaseMBID      string
+	RecordingMBID    string
+	ArtistCredit     string
+	AlbumArtist      string
+	AlbumTitle       string
+	TrackTitle       string
+	DiscNumber       int
+	TrackNumber      int
+	DurationMS       int
+	ReadOnly         bool
+	BitrateKbps      int
+	BitDepth         int
+	SampleRate       int
+	Genres           string
+	Year             int
+	ReleaseGroupMBID string
+	ReleaseTrackMBID string
+}
+
+// TrackPageQuery defines SQL-pushed filtering, sorting, and pagination for the flat Tracks tab.
+type TrackPageQuery struct {
+	Query         string
+	Root          string
+	Genre         string
+	MatchStatus   string
+	QualityFilter string
+	Sort          string
+	Dir           string
+	Limit         int
+	Offset        int
+}
+
+// LibraryStatsSummary holds quick aggregate counts for library tab badges.
+type LibraryStatsSummary struct {
+	TrackCount  int
+	ReadOnlyCnt int
+	WritableCnt int
+	AlbumCount  int
+	ArtistCount int
+	GenreCount  int
+}
+
+// TrackRepo represents TrackRepo data.
+type TrackRepo interface {
+	CountTracks(ctx context.Context) (int, error)
+	PersistScannedTracks(ctx context.Context, tracks []ScannedTrackInput) error
+	PersistScannedTrackMeta(ctx context.Context, tracks []ScannedTrackInput) error
+	PruneMissingTracks(ctx context.Context, paths []string) (int64, error)
+	PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error)
+	ListTracks(ctx context.Context) ([]LibraryTrackRow, error)
+	ListRecentTracks(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error)
+	ListTracksByFolderPrefix(ctx context.Context, prefix string) ([]LibraryTrackRow, error)
+	ListTracksByReleaseMBID(ctx context.Context, releaseMBID string) ([]LibraryTrackRow, error)
+	ListTracksByReleaseMBIDs(ctx context.Context, releaseMBIDs []string) ([]LibraryTrackRow, error)
+	ListTracksByIDs(ctx context.Context, ids []int64) ([]LibraryTrackRow, error)
+	ListTracksByPaths(ctx context.Context, paths []string) ([]LibraryTrackRow, error)
+	ListTrackQualityByRecording(ctx context.Context, recordingMBID string) ([]TrackQualityRow, error)
+	GetTrackByID(ctx context.Context, id int64) (LibraryTrackRow, bool, error)
+	GetTrackByPath(ctx context.Context, path string) (LibraryTrackRow, bool, error)
+	GetTrackPathByID(ctx context.Context, id int64) (string, error)
+	ListPathsByReleaseMBID(ctx context.Context, releaseMBID string) ([]string, error)
+	ListPathsByReleaseGroupMBID(ctx context.Context, releaseGroupMBID string) ([]string, error)
+	ListPathsByRecordingMBID(ctx context.Context, recordingMBID string) ([]string, error)
+	ListAllOwnedReleaseMBIDs(ctx context.Context) ([]string, error)
+	FindOwnedByRecording(ctx context.Context, recordingMBID string) (LibraryTrackRow, bool, error)
+
+	UpdateTrackPath(ctx context.Context, id int64, newPath string) error
+	UpdateTrackPathByOldPath(ctx context.Context, oldPath, newPath string) error
+	UpdateTrackMetadata(ctx context.Context, id int64, artist, album, title string, disc, track int, releaseMBID, recordingMBID, searchNorm string) error
+	UpdateTrackTagsByPath(ctx context.Context, path, title, artist, album string, disc, track int, releaseMBID, recordingMBID string) error
+	UpdateTrackPartialTags(ctx context.Context, trackID int64, title, artist, recordingMBID string, trackNum, discNum int) error
+	MatchTrackMBIDs(ctx context.Context, trackID int64, recordingMBID, releaseMBID string) error
+	UpdateTrackReleaseMBIDByPath(ctx context.Context, path, releaseMBID string) error
+	HasTrackByRecordingOrName(ctx context.Context, recMBID, artist, title string) (bool, error)
+	ClearReleaseMBID(ctx context.Context, releaseMBID string) error
+	SetTrackCutoffLock(ctx context.Context, id int64, locked bool) error
+	SetTrackStarred(ctx context.Context, id int64, starred bool) error
+	ReplaceStarredTracks(ctx context.Context, starredIDs []int64) error
+	UpdateTrackLyrics(ctx context.Context, path, status string, checkedAt time.Time) error
+	ListTracksNeedingLyrics(ctx context.Context, retryAfter time.Duration, limit int) ([]LibraryTrackRow, error)
+
+	DeleteTrackByID(ctx context.Context, id int64) error
+	DeleteTrackByPath(ctx context.Context, path string) error
+	DeleteTracksByPaths(ctx context.Context, paths []string) error
+	DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID string) error
+
+	UpsertTrackMeta(ctx context.Context, meta TrackMetaRow) error
+	UpdateTrackMetaPath(ctx context.Context, oldPath, newPath string) error
+	DeleteTrackMetaByPaths(ctx context.Context, paths []string) error
+	DeleteTrackMetaByReleaseMBID(ctx context.Context, releaseMBID string) error
+
+	CountMissingMBID(ctx context.Context) (int, error)
+	GetStatsSummary(ctx context.Context) (StatsSummaryRow, error)
+	ListGenreCounts(ctx context.Context) (map[string]int, error)
+	ListFormatCounts(ctx context.Context) (map[string]int, error)
+	ListQualityCounts(ctx context.Context) ([]QualityCountRow, error)
+	ListRootCounts(ctx context.Context, roots []string) (map[string]int, error)
+	ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	ListTracksWithZeroDuration(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	ListTracksMissingReleaseMBID(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+
+	GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (gainDB, peak string, ok bool)
+	PutLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64, gainDB, peak string) error
+
+	GetTrackIDByPath(ctx context.Context, path string) (int64, error)
+	UpdateTrackAlbumTitleByPath(ctx context.Context, path, albumTitle string) error
+	UpdateTrackDiscNumberByPath(ctx context.Context, path string, discNumber int) error
+	UpsertTrackAlbumArtist(ctx context.Context, path, albumArtist string) error
+	UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error
+	UpsertTrackMetaAudio(ctx context.Context, path string, bps, depth, sr int) error
+	UpsertTrackReleaseTrackMBID(ctx context.Context, path, releaseTrackMBID string) error
+	UpdateTrackBatchEdit(ctx context.Context, id int64, title, artist, album, releaseMBID string) error
+	ClearTrackReleaseMBID(ctx context.Context, id int64) error
+	ToggleTrackCutoffLock(ctx context.Context, id int64) (bool, error)
+	ToggleTrackIgnoreMBMatching(ctx context.Context, id int64) (bool, error)
+	SetTracksIgnoreMBMatching(ctx context.Context, ids []int64, ignore bool) error
+	UpdateTrackReplaced(ctx context.Context, id int64, newPath string, durationMS int) error
+	ReassignTrackByID(ctx context.Context, id int64, disc, track int, title, recMBID string) error
+	UpsertReassignedTrack(ctx context.Context, path, releaseMBID, recMBID, title string, disc, track int) error
+	ListTrackFileSnapshots(ctx context.Context) (map[string]TrackFileSnapshot, error)
+	ListTracksPage(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, error)
+	GetLibraryStatsSummary(ctx context.Context) (LibraryStatsSummary, error)
+	AnalyzeLibraryTables(ctx context.Context) error
+}
+
+type pgTrackRepo struct {
+	db    dbConn
+	rawDB *sql.DB
+	inTx  *sql.Tx
+}
+
+func (r *pgTrackRepo) runTx(ctx context.Context, op string, fn func(tx dbConn) error) error {
+	if r.inTx != nil {
+		return fn(r.inTx)
+	}
+	return withTx(ctx, r.rawDB, op, func(tx *sql.Tx) error {
+		return fn(tx)
+	})
+}
+
+const trackSelectCols = `
+	lt.id, lt.path, COALESCE(lt.release_mbid::text, ''), COALESCE(lt.recording_mbid::text, ''),
+	COALESCE(lt.artist_credit, ''), COALESCE(lt.album_title, ''), COALESCE(lt.track_title, ''),
+	lt.disc_number, lt.track_number, COALESCE(lt.duration_ms, 0),
+	lt.read_only, lt.ignore_cutoff, lt.starred, COALESCE(lt.lyric_status, ''), lt.lyric_checked_at,
+	COALESCE(lt.search_norm, ''), lt.created_at,
+	COALESCE(m.format, ''), COALESCE(m.bitrate_kbps, 0), COALESCE(m.bit_depth, 0),
+	COALESCE(m.sample_rate, 0), COALESCE(m.size_bytes, 0), COALESCE(m.genres, ''),
+	COALESCE(m.release_group_mbid, ''), COALESCE(m.release_track_mbid, ''),
+	COALESCE(m.album_artist, ''), COALESCE(m.year, 0), COALESCE(m.ctime, lt.created_at), COALESCE(lt.ignore_mb_matching, FALSE)`
+
+const trackFromJoin = `
+	FROM library_tracks lt
+	LEFT JOIN library_track_meta m ON m.path = lt.path`
+
+func scanTrackRows(rows *sql.Rows) ([]LibraryTrackRow, error) {
+	var out []LibraryTrackRow
+	for rows.Next() {
+		tr, err := scanOneTrack(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate library tracks: %w", err)
+	}
+	return out, nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanOneTrack(s rowScanner) (LibraryTrackRow, error) {
+	var tr LibraryTrackRow
+	var lca sql.NullTime
+	err := s.Scan(
+		&tr.ID, &tr.Path, &tr.ReleaseMBID, &tr.RecordingMBID,
+		&tr.ArtistCredit, &tr.AlbumTitle, &tr.TrackTitle,
+		&tr.DiscNumber, &tr.TrackNumber, &tr.DurationMS,
+		&tr.ReadOnly, &tr.IgnoreCutoff, &tr.Starred, &tr.LyricStatus, &lca,
+		&tr.SearchNorm, &tr.CreatedAt,
+		&tr.Format, &tr.BitrateKbps, &tr.BitDepth,
+		&tr.SampleRate, &tr.SizeBytes, &tr.Genres,
+		&tr.ReleaseGroupMBID, &tr.ReleaseTrackMBID,
+		&tr.AlbumArtist, &tr.Year, &tr.Ctime, &tr.IgnoreMBMatching,
+	)
+	if err != nil {
+		return LibraryTrackRow{}, err
+	}
+	if lca.Valid {
+		t := lca.Time
+		tr.LyricCheckedAt = &t
+	}
+	tr.ReleaseMBID = domain.NormalizeMBID(tr.ReleaseMBID)
+	tr.RecordingMBID = domain.NormalizeMBID(tr.RecordingMBID)
+	tr.ReleaseGroupMBID = domain.NormalizeMBID(tr.ReleaseGroupMBID)
+	tr.ReleaseTrackMBID = domain.NormalizeMBID(tr.ReleaseTrackMBID)
+	return tr, nil
+}
+
+func (r *pgTrackRepo) queryTracks(ctx context.Context, op, tail string, args ...any) ([]LibraryTrackRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT `+trackSelectCols+trackFromJoin+` `+tail, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	defer rows.Close()
+	return scanTrackRows(rows)
+}
+
+func (r *pgTrackRepo) ListTracks(ctx context.Context) ([]LibraryTrackRow, error) {
+	return r.queryTracks(ctx, "list track meta", `ORDER BY lt.id ASC`)
+}
+
+func (r *pgTrackRepo) SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error) {
+	q := strings.TrimSpace(normQuery)
+	if q == "" {
+		return r.ListTracks(ctx)
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))
+	pat := "%" + escaped + "%"
+	return r.queryTracks(ctx, "list track paths", `
+		WHERE lt.search_norm LIKE $1 ESCAPE '\'
+		   OR LOWER(COALESCE(lt.artist_credit, '')) LIKE $1 ESCAPE '\'
+		   OR LOWER(COALESCE(lt.album_title, '')) LIKE $1 ESCAPE '\'
+		   OR LOWER(COALESCE(lt.track_title, '')) LIKE $1 ESCAPE '\'
+		   OR LOWER(COALESCE(m.album_artist, '')) LIKE $1 ESCAPE '\'
+		ORDER BY lt.id ASC`, pat)
+}
+
+func (r *pgTrackRepo) ListTracksByFolderPrefix(ctx context.Context, prefix string) ([]LibraryTrackRow, error) {
+	if strings.TrimSpace(prefix) == "" {
+		return nil, nil
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix)
+	return r.queryTracks(ctx, "list tracks by id", `
+		WHERE lt.path LIKE $1 ESCAPE '\'
+		ORDER BY lt.path ASC`, escaped+"%")
+}
+
+func (r *pgTrackRepo) ListTracksByReleaseMBID(ctx context.Context, releaseMBID string) ([]LibraryTrackRow, error) {
+	if !domain.IsValidMBID(releaseMBID) {
+		return nil, nil
+	}
+	return r.queryTracks(ctx, "list tracks by release", `
+		WHERE lt.release_mbid = $1::uuid
+		ORDER BY lt.disc_number ASC, lt.track_number ASC, lt.id ASC`, domain.NormalizeMBID(releaseMBID))
+}
+
+func (r *pgTrackRepo) ListTracksByReleaseMBIDs(ctx context.Context, releaseMBIDs []string) ([]LibraryTrackRow, error) {
+	if len(releaseMBIDs) == 0 {
+		return nil, nil
+	}
+	clean := normalizeValidMBIDs(releaseMBIDs)
+	if len(clean) == 0 {
+		return nil, nil
+	}
+	return r.queryTracks(ctx, "list tracks by recording", `
+		WHERE lt.release_mbid = ANY($1::uuid[])
+		ORDER BY lt.disc_number ASC, lt.track_number ASC, lt.id ASC`, pq.Array(clean))
+}
+
+func (r *pgTrackRepo) ListTracksByIDs(ctx context.Context, ids []int64) ([]LibraryTrackRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return r.queryTracks(ctx, "list tracks by artist", `
+		WHERE lt.id = ANY($1)
+		ORDER BY lt.id ASC`, pq.Array(ids))
+}
+
+func (r *pgTrackRepo) ListTracksByPaths(ctx context.Context, paths []string) ([]LibraryTrackRow, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	return r.queryTracks(ctx, "search tracks", `WHERE lt.path = ANY($1)`, pq.Array(paths))
+}
+
+func (r *pgTrackRepo) ListTrackQualityByRecording(ctx context.Context, recordingMBID string) ([]TrackQualityRow, error) {
+	if r.db == nil || !domain.IsValidMBID(recordingMBID) {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT lt.path, COALESCE(m.bitrate_kbps, 0), COALESCE(m.bit_depth, 0), COALESCE(m.sample_rate, 0), lt.ignore_cutoff
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		WHERE lt.recording_mbid = $1::uuid`, domain.NormalizeMBID(recordingMBID))
+	if err != nil {
+		return nil, fmt.Errorf("ListTrackQualityByRecording: %w", err)
+	}
+	defer rows.Close()
+	var out []TrackQualityRow
+	for rows.Next() {
+		var row TrackQualityRow
+		if rows.Scan(&row.Path, &row.BitrateKbps, &row.BitDepth, &row.SampleRate, &row.IgnoreCutoff) == nil && row.Path != "" {
+			out = append(out, row)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tracks by release: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) GetTrackByID(ctx context.Context, id int64) (LibraryTrackRow, bool, error) {
+	if r.db == nil || id <= 0 {
+		return LibraryTrackRow{}, false, nil
+	}
+	tr, err := scanOneTrack(r.db.QueryRowContext(ctx, `SELECT `+trackSelectCols+trackFromJoin+` WHERE lt.id = $1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return LibraryTrackRow{}, false, nil
+	}
+	if err != nil {
+		return LibraryTrackRow{}, false, err
+	}
+	return tr, true, nil
+}
+
+func (r *pgTrackRepo) GetTrackByPath(ctx context.Context, path string) (LibraryTrackRow, bool, error) {
+	if r.db == nil || strings.TrimSpace(path) == "" {
+		return LibraryTrackRow{}, false, nil
+	}
+	tr, err := scanOneTrack(r.db.QueryRowContext(ctx, `SELECT `+trackSelectCols+trackFromJoin+` WHERE lt.path = $1`, path))
+	if errors.Is(err, sql.ErrNoRows) {
+		return LibraryTrackRow{}, false, nil
+	}
+	if err != nil {
+		return LibraryTrackRow{}, false, err
+	}
+	return tr, true, nil
+}
+
+func (r *pgTrackRepo) GetTrackPathByID(ctx context.Context, id int64) (string, error) {
+	if r.db == nil {
+		return "", sql.ErrConnDone
+	}
+	var p string
+	err := r.db.QueryRowContext(ctx, `SELECT path FROM library_tracks WHERE id = $1`, id).Scan(&p)
+	if err != nil {
+		return p, fmt.Errorf("get track quality: %w", err)
+	}
+	return p, nil
+}
+
+func (r *pgTrackRepo) queryStringCol(ctx context.Context, op, query string, normMBID bool, args ...any) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var val string
+		if rows.Scan(&val) == nil && val != "" {
+			if normMBID {
+				val = domain.NormalizeMBID(val)
+			}
+			out = append(out, val)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate %s: %w", op, err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListPathsByReleaseMBID(ctx context.Context, releaseMBID string) ([]string, error) {
+	if r.db == nil || !domain.IsValidMBID(releaseMBID) {
+		return nil, nil
+	}
+	return r.queryStringCol(ctx, "ListPathsByReleaseMBID", `SELECT path FROM library_tracks WHERE release_mbid = $1::uuid`, false, domain.NormalizeMBID(releaseMBID))
+}
+
+func (r *pgTrackRepo) ListPathsByReleaseGroupMBID(ctx context.Context, releaseGroupMBID string) ([]string, error) {
+	if r.db == nil || !domain.IsValidMBID(releaseGroupMBID) {
+		return nil, nil
+	}
+	norm := domain.NormalizeMBID(releaseGroupMBID)
+	return r.queryStringCol(ctx, "ListPathsByReleaseGroupMBID", `
+		SELECT lt.path
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		LEFT JOIN releases rel ON rel.mbid = lt.release_mbid
+		WHERE m.release_group_mbid = $1 OR rel.release_group_mbid = $1::uuid`, false, norm)
+}
+
+func (r *pgTrackRepo) ListPathsByRecordingMBID(ctx context.Context, recordingMBID string) ([]string, error) {
+	if r.db == nil || !domain.IsValidMBID(recordingMBID) {
+		return nil, nil
+	}
+	return r.queryStringCol(ctx, "ListPathsByRecordingMBID", `SELECT path FROM library_tracks WHERE recording_mbid = $1::uuid`, false, domain.NormalizeMBID(recordingMBID))
+}
+
+func (r *pgTrackRepo) ListAllOwnedReleaseMBIDs(ctx context.Context) ([]string, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	return r.queryStringCol(ctx, "ListAllOwnedReleaseMBIDs", `SELECT DISTINCT release_mbid::text FROM library_tracks WHERE release_mbid IS NOT NULL`, true)
+}
+
+func (r *pgTrackRepo) FindOwnedByRecording(ctx context.Context, recordingMBID string) (LibraryTrackRow, bool, error) {
+	if r.db == nil || !domain.IsValidMBID(recordingMBID) {
+		return LibraryTrackRow{}, false, nil
+	}
+	tr, err := scanOneTrack(r.db.QueryRowContext(ctx, `
+		SELECT `+trackSelectCols+trackFromJoin+`
+		WHERE lt.recording_mbid = $1::uuid
+		ORDER BY lt.id ASC
+		LIMIT 1`, domain.NormalizeMBID(recordingMBID)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return LibraryTrackRow{}, false, nil
+	}
+	if err != nil {
+		return LibraryTrackRow{}, false, err
+	}
+	return tr, true, nil
+}
+
+func (r *pgTrackRepo) HasTrackByRecordingOrName(ctx context.Context, recMBID, artist, title string) (bool, error) {
+	if r.db == nil {
+		return false, nil
+	}
+	var exists bool
+	if recMBID != "" {
+		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library_tracks WHERE recording_mbid = $1::uuid)`, recMBID).Scan(&exists); err == nil && exists {
+			return true, nil
+		}
+	}
+	if artist != "" && title != "" {
+		if err := r.db.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM library_tracks
+				WHERE LOWER(COALESCE(artist_credit, '')) = LOWER($1)
+				  AND LOWER(COALESCE(track_title, '')) = LOWER($2)
+			)`, artist, title).Scan(&exists); err == nil && exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *pgTrackRepo) ListRecentTracks(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	return r.queryTracks(ctx, "ListRecentTracks", `ORDER BY lt.id DESC LIMIT $1`, limit)
+}
+
+func (r *pgTrackRepo) ListTracksNeedingLyrics(ctx context.Context, retryAfter time.Duration, limit int) ([]LibraryTrackRow, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	cutoff := time.Now().UTC().Add(-retryAfter)
+	return r.queryTracks(ctx, "ListTracksNeedingLyrics", `
+		WHERE lt.read_only = FALSE
+		  AND (lt.lyric_status IS NULL OR (lt.lyric_status = 'not_found' AND (lt.lyric_checked_at IS NULL OR lt.lyric_checked_at < $1)))
+		ORDER BY lt.id ASC
+		LIMIT $2`, cutoff, limit)
+}
+
+func (r *pgTrackRepo) CountMissingMBID(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var n int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks WHERE (release_mbid IS NULL OR recording_mbid IS NULL) AND COALESCE(ignore_mb_matching, FALSE) = FALSE`).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count tracks: %w", err)
+	}
+	return n, nil
+}
+
+func (r *pgTrackRepo) GetStatsSummary(ctx context.Context) (StatsSummaryRow, error) {
+	if r.db == nil {
+		return StatsSummaryRow{}, nil
+	}
+	var out StatsSummaryRow
+	err := r.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*) AS total_tracks,
+			COUNT(DISTINCT COALESCE(lt.release_mbid::text, COALESCE(NULLIF(lt.album_title, ''), lt.path))) AS total_albums,
+			COUNT(DISTINCT LOWER(COALESCE(NULLIF(m.album_artist, ''), COALESCE(NULLIF(lt.artist_credit, ''), 'Unknown Artist')))) AS total_artists,
+			COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0) AS total_bytes,
+			COALESCE(SUM(COALESCE(lt.duration_ms, 0)), 0) AS total_duration_ms,
+			COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac')) AS lossless_tracks,
+			COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) NOT IN ('', 'flac', 'wav', 'alac')) AS lossy_tracks,
+			COUNT(*) FILTER (WHERE lt.lyric_status = 'synced') AS synced_lyrics,
+			COUNT(*) FILTER (WHERE lt.lyric_status = 'plain') AS plain_lyrics,
+			COUNT(*) FILTER (WHERE lt.starred = TRUE) AS starred_tracks
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path`).
+		Scan(&out.TotalTracks, &out.TotalAlbums, &out.TotalArtists, &out.TotalBytes, &out.TotalDuration,
+			&out.LosslessTracks, &out.LossyTracks, &out.SyncedLyrics, &out.PlainLyrics, &out.StarredTracks)
+	if err != nil {
+		return out, fmt.Errorf("get stats summary: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListGenreCounts(ctx context.Context) (map[string]int, error) {
+	out := make(map[string]int)
+	if r.db == nil {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT TRIM(g) AS genre, COUNT(*)
+		FROM library_track_meta,
+		     LATERAL regexp_split_to_table(genres, '\s*[;,]\s*') AS g
+		WHERE genres <> '' AND TRIM(g) <> ''
+		GROUP BY TRIM(g)`)
+	if err != nil {
+		return out, fmt.Errorf("ListGenreCounts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var genre string
+		var cnt int
+		if rows.Scan(&genre, &cnt) == nil && genre != "" {
+			out[genre] += cnt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate track rows: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListFormatCounts(ctx context.Context) (map[string]int, error) {
+	out := make(map[string]int)
+	if r.db == nil {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT LOWER(COALESCE(NULLIF(m.format, ''), 'unknown')), COUNT(*)
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		GROUP BY 1`)
+	if err != nil {
+		return out, fmt.Errorf("ListFormatCounts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f string
+		var cnt int
+		if rows.Scan(&f, &cnt) == nil && f != "" {
+			out[f] = cnt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate quality rows: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListQualityCounts(ctx context.Context) ([]QualityCountRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT LOWER(COALESCE(NULLIF(m.format, ''), '')),
+		       COALESCE(m.bitrate_kbps, 0),
+		       COALESCE(m.bit_depth, 0),
+		       COALESCE(m.sample_rate, 0),
+		       COUNT(*)
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		GROUP BY 1, 2, 3, 4`)
+	if err != nil {
+		return nil, fmt.Errorf("ListQualityCounts: %w", err)
+	}
+	defer rows.Close()
+	var out []QualityCountRow
+	for rows.Next() {
+		var row QualityCountRow
+		if rows.Scan(&row.Format, &row.BitrateKbps, &row.BitDepth, &row.SampleRate, &row.Count) == nil {
+			out = append(out, row)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate quality counts: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListRootCounts(ctx context.Context, roots []string) (map[string]int, error) {
+	out := make(map[string]int)
+	if r.db == nil {
+		return out, nil
+	}
+	var clean []string
+	for _, root := range roots {
+		if trimmed := strings.TrimSpace(root); trimmed != "" {
+			clean = append(clean, filepath.Clean(trimmed))
+		}
+	}
+	if len(clean) == 0 {
+		var total int
+		if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks`).Scan(&total); err != nil {
+			return out, fmt.Errorf("ListRootCounts: %w", err)
+		}
+		if total > 0 {
+			out["other"] = total
+		}
+		return out, nil
+	}
+	sort.Slice(clean, func(i, j int) bool { return len(clean[i]) > len(clean[j]) })
+	var cases strings.Builder
+	args := make([]any, 0, len(clean))
+	cases.WriteString("CASE")
+	for i, root := range clean {
+		n := i + 1
+		fmt.Fprintf(&cases, " WHEN lt.path = $%d::text OR starts_with(lt.path, $%d::text || '/') THEN $%d::text", n, n, n)
+		args = append(args, root)
+	}
+	cases.WriteString(" ELSE 'other' END")
+	q := fmt.Sprintf("SELECT %s AS root_label, COUNT(*) FROM library_tracks lt GROUP BY 1", cases.String())
+	rows, err := r.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return out, fmt.Errorf("ListRootCounts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var label string
+		var cnt int
+		if rows.Scan(&label, &cnt) == nil && label != "" {
+			out[label] = cnt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate root counts: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	return r.queryTracks(ctx, "ListTracksWithMissingTags", `
+		WHERE COALESCE(lt.artist_credit, '') IN ('', 'Unknown Artist')
+		   OR COALESCE(lt.album_title, '') IN ('', 'Unknown Album')
+		   OR lt.track_number <= 0
+		ORDER BY lt.id ASC
+		LIMIT $1`, limit)
+}
+
+func (r *pgTrackRepo) ListTracksWithZeroDuration(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	return r.queryTracks(ctx, "ListTracksWithZeroDuration", `
+		WHERE COALESCE(lt.duration_ms, 0) <= 0
+		ORDER BY lt.id ASC
+		LIMIT $1`, limit)
+}
+
+func (r *pgTrackRepo) ListTracksMissingReleaseMBID(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	return r.queryTracks(ctx, "ListTracksMissingReleaseMBID", `
+		WHERE lt.release_mbid IS NULL
+		  AND COALESCE(lt.ignore_mb_matching, FALSE) = FALSE
+		ORDER BY lt.id ASC
+		LIMIT $1`, limit)
+}
+
+func (r *pgTrackRepo) GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (string, string, bool) {
+	if r.db == nil || strings.TrimSpace(path) == "" {
+		return "", "", false
+	}
+	var gainDB, peak string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT gain_db, peak FROM loudness_cache
+		WHERE path = $1 AND size_bytes = $2 AND mtime_ns = $3`,
+		path, sizeBytes, mtimeNs).Scan(&gainDB, &peak)
+	if err != nil {
+		return "", "", false
+	}
+	return gainDB, peak, gainDB != ""
+}
+
+func (r *pgTrackRepo) GetTrackIDByPath(ctx context.Context, path string) (int64, error) {
+	if r.db == nil {
+		return 0, fmt.Errorf("store is nil")
+	}
+	var id int64
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM library_tracks WHERE path = $1`, path).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("upsert track: %w", err)
+	}
+	return id, nil
+}
+
+func (r *pgTrackRepo) CountTracks(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var count int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks`).Scan(&count)
+	if err != nil {
+		return count, fmt.Errorf("CountTracks: %w", err)
+	}
+	return count, nil
+}
+
+func (r *pgTrackRepo) ListTrackFileSnapshots(ctx context.Context) (map[string]TrackFileSnapshot, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT lt.path, COALESCE(m.size_bytes, 0), COALESCE(m.mtime_ns, 0),
+		       COALESCE(lt.release_mbid::text, ''), COALESCE(lt.recording_mbid::text, ''),
+		       COALESCE(lt.artist_credit, ''), COALESCE(m.album_artist, ''),
+		       COALESCE(lt.album_title, ''), COALESCE(lt.track_title, ''),
+		       lt.disc_number, lt.track_number, COALESCE(lt.duration_ms, 0), lt.read_only,
+		       COALESCE(m.bitrate_kbps, 0), COALESCE(m.bit_depth, 0), COALESCE(m.sample_rate, 0),
+		       COALESCE(m.genres, ''), COALESCE(m.year, 0),
+		       COALESCE(m.release_group_mbid, ''), COALESCE(m.release_track_mbid, '')
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path`)
+	if err != nil {
+		return nil, fmt.Errorf("ListTrackFileSnapshots: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]TrackFileSnapshot)
+	for rows.Next() {
+		var s TrackFileSnapshot
+		if err := rows.Scan(
+			&s.Path, &s.SizeBytes, &s.MtimeNs,
+			&s.ReleaseMBID, &s.RecordingMBID,
+			&s.ArtistCredit, &s.AlbumArtist,
+			&s.AlbumTitle, &s.TrackTitle,
+			&s.DiscNumber, &s.TrackNumber, &s.DurationMS, &s.ReadOnly,
+			&s.BitrateKbps, &s.BitDepth, &s.SampleRate,
+			&s.Genres, &s.Year, &s.ReleaseGroupMBID, &s.ReleaseTrackMBID,
+		); err != nil {
+			return nil, fmt.Errorf("scan track file snapshot: %w", err)
+		}
+		s.ReleaseMBID = domain.NormalizeMBID(s.ReleaseMBID)
+		s.RecordingMBID = domain.NormalizeMBID(s.RecordingMBID)
+		s.ReleaseGroupMBID = domain.NormalizeMBID(s.ReleaseGroupMBID)
+		s.ReleaseTrackMBID = domain.NormalizeMBID(s.ReleaseTrackMBID)
+		out[s.Path] = s
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate track file snapshots: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) GetLibraryStatsSummary(ctx context.Context) (LibraryStatsSummary, error) {
+	if r.db == nil {
+		return LibraryStatsSummary{}, nil
+	}
+	var s LibraryStatsSummary
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*),
+		       COUNT(*) FILTER (WHERE lt.read_only),
+		       COUNT(*) FILTER (WHERE NOT lt.read_only),
+		       COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title)),
+		       COUNT(DISTINCT LOWER(COALESCE(NULLIF(m.album_artist, ''), lt.artist_credit)))
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path`).Scan(
+		&s.TrackCount, &s.ReadOnlyCnt, &s.WritableCnt, &s.AlbumCount, &s.ArtistCount,
+	)
+	if err != nil {
+		return s, fmt.Errorf("GetLibraryStatsSummary: %w", err)
+	}
+	if genres, gErr := r.ListGenreCounts(ctx); gErr == nil {
+		s.GenreCount = len(genres)
+	}
+	return s, nil
+}
+
+func buildTrackPageWhere(q TrackPageQuery) (string, []any) {
+	var conds []string
+	var args []any
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	if trimmed := strings.TrimSpace(q.Query); trimmed != "" {
+		pat := "%" + esc.Replace(strings.ToLower(trimmed)) + "%"
+		args = append(args, pat)
+		p := fmt.Sprintf("$%d", len(args))
+		conds = append(conds, fmt.Sprintf(`(lt.search_norm LIKE %s ESCAPE '\' OR LOWER(COALESCE(lt.artist_credit, '')) LIKE %s ESCAPE '\' OR LOWER(COALESCE(lt.album_title, '')) LIKE %s ESCAPE '\' OR LOWER(COALESCE(lt.track_title, '')) LIKE %s ESCAPE '\' OR LOWER(COALESCE(m.album_artist, '')) LIKE %s ESCAPE '\')`, p, p, p, p, p))
+	}
+	switch q.Root {
+	case "readonly":
+		conds = append(conds, `lt.read_only = TRUE`)
+	case "writable":
+		conds = append(conds, `lt.read_only = FALSE`)
+	}
+	if g := strings.TrimSpace(q.Genre); g != "" {
+		pat := "%" + esc.Replace(strings.ToLower(g)) + "%"
+		args = append(args, pat)
+		conds = append(conds, fmt.Sprintf(`LOWER(COALESCE(m.genres, '')) LIKE $%d ESCAPE '\'`, len(args)))
+	}
+	switch q.MatchStatus {
+	case "matched":
+		conds = append(conds, `lt.release_mbid IS NOT NULL`)
+	case "unmatched":
+		conds = append(conds, `lt.release_mbid IS NULL`)
+	}
+	switch q.QualityFilter {
+	case "lossless":
+		conds = append(conds, `LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac', 'aiff', 'wv')`)
+	case "lossy":
+		conds = append(conds, `LOWER(COALESCE(m.format, '')) NOT IN ('flac', 'wav', 'alac', 'aiff', 'wv', '')`)
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return "WHERE " + strings.Join(conds, " AND "), args
+}
+
+func trackPageOrderBy(sortCol, dir string) string {
+	d := "ASC"
+	if strings.EqualFold(dir, "desc") {
+		d = "DESC"
+	}
+	switch sortCol {
+	case "title":
+		return fmt.Sprintf("ORDER BY LOWER(lt.track_title) %s, lt.id %s", d, d)
+	case "artist":
+		return fmt.Sprintf("ORDER BY LOWER(lt.artist_credit) %s, LOWER(lt.album_title) ASC, lt.disc_number ASC, lt.track_number ASC, lt.id ASC", d)
+	case "album":
+		return fmt.Sprintf("ORDER BY LOWER(lt.album_title) %s, lt.disc_number ASC, lt.track_number ASC, lt.id ASC", d)
+	case "year":
+		return fmt.Sprintf("ORDER BY COALESCE(m.year, 0) %s, LOWER(lt.album_title) ASC, lt.track_number ASC", d)
+	case "quality":
+		return fmt.Sprintf("ORDER BY COALESCE(m.bit_depth, 0) %s, COALESCE(m.sample_rate, 0) %s, COALESCE(m.bitrate_kbps, 0) %s, LOWER(lt.track_title) ASC", d, d, d)
+	case "ctime":
+		return fmt.Sprintf("ORDER BY COALESCE(m.ctime, lt.created_at) %s, lt.id %s", d, d)
+	case "last_added":
+		return fmt.Sprintf("ORDER BY lt.created_at %s, lt.id %s", d, d)
+	default:
+		return fmt.Sprintf("ORDER BY LOWER(lt.track_title) %s, lt.id %s", d, d)
+	}
+}
+
+func (r *pgTrackRepo) ListTracksPage(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, error) {
+	if r.db == nil {
+		return nil, 0, nil
+	}
+	whereSQL, args := buildTrackPageWhere(q)
+	var total int
+	countSQL := `SELECT COUNT(*) ` + trackFromJoin + ` ` + whereSQL
+	if err := r.db.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("ListTracksPage count: %w", err)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := max(0, q.Offset)
+	orderSQL := trackPageOrderBy(q.Sort, q.Dir)
+	args = append(args, limit, offset)
+	tail := fmt.Sprintf("%s %s LIMIT $%d OFFSET $%d", whereSQL, orderSQL, len(args)-1, len(args))
+	rows, err := r.queryTracks(ctx, "ListTracksPage", tail, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+func (r *pgTrackRepo) AnalyzeLibraryTables(ctx context.Context) error {
+	if r.db == nil {
+		return nil
+	}
+	if _, err := r.db.ExecContext(ctx, `ANALYZE library_tracks`); err != nil {
+		return fmt.Errorf("analyze library_tracks: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `ANALYZE library_track_meta`); err != nil {
+		return fmt.Errorf("analyze library_track_meta: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,68 @@
+{{define "content"}}
+<div class="card">
+  <div>
+    <h2 style="margin:0;">{{if .Label.Name}}{{.Label.Name}}{{else}}Label {{.Label.MBID}}{{end}}</h2>
+    <div class="muted">
+      {{if .Label.Type}}{{.Label.Type}}{{end}}
+      {{if .Label.Country}} · {{.Label.Country}}{{end}}
+      {{if .Label.Disambiguation}} · {{.Label.Disambiguation}}{{end}}
+    </div>
+    <div class="actions" style="margin-top:0.4rem;font-size:0.84rem;">
+      <a href="https://musicbrainz.org/label/{{.Label.MBID}}" target="_blank" rel="noopener">MusicBrainz ↗</a>
+      {{range .Label.Links}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}
+    </div>
+  </div>
+  <div class="actions">
+    <form method="get" action="/labels/{{.Label.MBID}}" class="inline">
+      <select name="type" onchange="this.form.requestSubmit()">
+        <option value="" {{if eq .ReleaseType ""}}selected{{end}}>All Types</option>
+        <option value="Album" {{if eq .ReleaseType "Album"}}selected{{end}}>Album</option>
+        <option value="EP" {{if eq .ReleaseType "EP"}}selected{{end}}>EP</option>
+        <option value="Single" {{if eq .ReleaseType "Single"}}selected{{end}}>Single</option>
+      </select>
+      <select name="sort" onchange="this.form.requestSubmit()">
+        <option value="date" {{if ne .Sort "title"}}selected{{end}}>Newest First</option>
+        <option value="title" {{if eq .Sort "title"}}selected{{end}}>Title A–Z</option>
+      </select>
+    </form>
+    <form method="post" action="/labels/{{.Label.MBID}}/refresh" class="inline">
+      <button type="submit">Refresh</button>
+    </form>
+  </div>
+</div>
+
+{{template "label_results" .}}
+{{end}}
+
+{{define "label_results"}}
+<div id="label-results" {{if eq .Label.Status "loading"}}hx-get="/labels/{{.Label.MBID}}/results?type={{urlquery .ReleaseType}}&sort={{urlquery .Sort}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+  <div class="card">
+    <div class="actions" style="width:100%;justify-content:space-between;">
+      <span class="badge {{if eq .Label.Status "loading"}}badge-warn{{end}}">{{if eq .Label.Status "loading"}}<span class="md-spinner"></span>Fetching label catalog...{{else}}{{.Label.Status}}{{end}}</span>
+      {{if .Label.Error}}<span class="badge badge-err">{{.Label.Error}}</span>{{end}}
+    </div>
+    <div class="table-wrap" style="width:100%;">
+      <table>
+        <thead><tr><th>Date</th><th>Artist</th><th>Release</th><th>Type</th><th>Status</th></tr></thead>
+        <tbody>
+          {{range .Label.Releases}}
+          <tr>
+            <td class="muted">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}-{{end}}</td>
+            <td>{{.ArtistCredit}}</td>
+            <td><a href="/releases/mbz/{{.MBID}}"><strong>{{.Title}}</strong></a></td>
+            <td><span class="badge">{{.PrimaryType}}</span></td>
+            <td>
+              {{if eq .StatusLabel "Owned"}}<span class="badge badge-ok">Owned</span>
+              {{else if eq .StatusLabel "Wanted"}}<span class="badge badge-warn">Wanted</span>
+              {{else}}<span class="badge">Missing</span>{{end}}
+            </td>
+          </tr>
+          {{else}}
+          <tr><td colspan="5" class="muted">{{if eq .Label.Status "loading"}}Fetching label catalog from MusicBrainz...{{else}}No releases found for this label.{{end}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{{end}}

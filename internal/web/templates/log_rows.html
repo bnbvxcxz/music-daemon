@@ -1,0 +1,15 @@
+{{define "log_rows"}}
+{{range .}}
+<tr>
+  <td class="muted"><code>{{.Timestamp}}</code></td>
+  <td>
+    {{if eq .Level "ERROR"}}<span class="badge badge-err">ERROR</span>
+    {{else if eq .Level "WARN"}}<span class="badge badge-warn">WARN</span>
+    {{else}}<span class="badge badge-ok">INFO</span>{{end}}
+  </td>
+  <td><code>{{.Message}}</code></td>
+</tr>
+{{else}}
+<tr><td colspan="3" class="muted">No log entries match the current filter.</td></tr>
+{{end}}
+{{end}}

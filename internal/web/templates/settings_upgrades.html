@@ -1,0 +1,66 @@
+{{define "settings_upgrades"}}
+<div class="card" style="margin-bottom:1rem;">
+  <div class="actions" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+    <div>
+      <h3 style="margin:0 0 0.25rem 0;">Quality Upgrade Overview &amp; Anti-Leech Protection</h3>
+      <div class="actions" style="gap:0.5rem;flex-wrap:wrap;align-items:center;">
+        <span class="badge {{if gt .Settings.BelowCutoffCount 0}}badge-warn{{else}}badge-ok{{end}}">Below Cutoff Tracks: {{.Settings.BelowCutoffCount}}</span>
+        {{if .Settings.SlskdConfigured}}
+          {{if .Settings.SlskdNotSharing}}
+          <span class="badge badge-warn">Anti-Leech Guard Active: slskd reports 0 shared files</span>
+          {{else if .Settings.SlskdReachable}}
+          <span class="badge badge-ok">slskd Sharing Active ({{.Settings.SlskdSharedFiles}} files)</span>
+          {{else}}
+          <span class="badge badge-err">slskd Offline</span>
+          {{end}}
+        {{else}}
+        <span class="badge">slskd Not Configured</span>
+        {{end}}
+      </div>
+      <div class="muted" style="font-size:0.8rem;margin-top:0.35rem;">Upgrades automatically skip recordings already on disk meeting cutoff (or marked Ignore Cutoff), skip active/existing wanted items, enforce strict cooldowns, and refuse Soulseek upgrades if slskd shares 0 files.</div>
+    </div>
+    <div class="actions" style="gap:0.45rem;">
+      <a href="/stats?view=below_cutoff"><button type="button">Inspect Below-Cutoff Tracks</button></a>
+      <form method="post" action="/stats/queue-upgrades" class="inline">
+        <input type="hidden" name="redirect" value="/settings?tab=upgrades">
+        <button type="submit" {{if or $.RootsReadOnlyMode .Settings.SlskdNotSharing}}disabled title="Requires writable roots and active slskd sharing"{{end}}>Run Upgrade Pass Now</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <form method="post" action="/settings/upgrades" style="width:100%;">
+    <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+      <h3 style="margin:0;">Auto-Upgrade Policy</h3>
+      <button type="submit">Save Upgrade Policy</button>
+    </div>
+    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.85rem;">
+      <div>
+        <label><input type="checkbox" name="upgrade_enabled" value="1" {{if .Settings.UpgradePolicy.Enabled}}checked{{end}}> <strong>Enable Scheduled Auto-Upgrades</strong></label>
+        <div class="muted" style="font-size:0.78rem;">Off by default to prevent unconsented overwrites of existing files.</div>
+      </div>
+      <div>
+        <label class="muted">Min Track Age (days)</label>
+        <input type="number" name="min_age_days" value="{{.Settings.UpgradePolicy.MinAgeDays}}" min="0">
+        <div class="muted" style="font-size:0.75rem;">Wait before attempting to upgrade newly imported files.</div>
+      </div>
+      <div>
+        <label class="muted">Retry Cooldown (hours)</label>
+        <input type="number" name="cooldown_hours" value="{{.Settings.UpgradePolicy.CooldownHours}}" min="1">
+        <div class="muted" style="font-size:0.75rem;">Minimum wait between upgrade attempts per release.</div>
+      </div>
+      <div>
+        <label class="muted">Max Releases Per Pass (1–25)</label>
+        <input type="number" name="max_per_run" value="{{.Settings.UpgradePolicy.MaxPerRun}}" min="1" max="25">
+        <div class="muted" style="font-size:0.75rem;">Hard cap per pass to stay polite on P2P queues.</div>
+      </div>
+      <div style="grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:1.25rem;padding-top:0.25rem;">
+        <label><input type="checkbox" name="skip_read_only" value="1" {{if .Settings.UpgradePolicy.SkipReadOnly}}checked{{end}}> Skip Read-Only Mounts</label>
+        <label><input type="checkbox" name="require_release_mbid" value="1" {{if .Settings.UpgradePolicy.RequireReleaseMBID}}checked{{end}}> Require Valid Release MBID</label>
+      </div>
+    </div>
+  </form>
+</div>
+
+{{end}}

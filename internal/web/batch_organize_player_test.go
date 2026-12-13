@@ -1,0 +1,144 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+type stubBatchOrganizeBackend struct {
+	*StoreBackend
+	albumAction string
+	albumIDs    []int64
+	trackAction string
+	trackIDs    []int64
+}
+
+func (b *stubBatchOrganizeBackend) BatchAlbumAction(_ context.Context, firstTrackIDs []int64, action string) (int, error) {
+	b.albumAction = action
+	b.albumIDs = firstTrackIDs
+	return len(firstTrackIDs), nil
+}
+
+func (b *stubBatchOrganizeBackend) BatchTrackAction(_ context.Context, trackIDs []int64, action string, _ BatchTrackPatch) (int, error) {
+	b.trackAction = action
+	b.trackIDs = trackIDs
+	return len(trackIDs), nil
+}
+
+type staticTagBackend struct {
+	tags map[string]tagger.AudioTags
+}
+
+func (s *staticTagBackend) ReadTags(_ context.Context, path string) (tagger.AudioTags, error) {
+	return s.tags[path], nil
+}
+
+func (s *staticTagBackend) WriteTags(context.Context, string, tagger.TagPatch) error {
+	return nil
+}
+
+func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
+	tmp := t.TempDir()
+	guard := tagger.NewPathGuard([]string{tmp, tmp}, nil)
+	be := &stubBatchOrganizeBackend{StoreBackend: NewStoreBackend(nil, nil, nil, guard)}
+	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// Album batch organize
+	form := url.Values{
+		"action":    {"organize"},
+		"album_ids": {"10", "20"},
+		"redirect":  {"/library?tab=albums"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/library/albums/batch", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || be.albumAction != "organize" || len(be.albumIDs) != 2 {
+		t.Fatalf("album batch organize failed: code=%d action=%q ids=%v", rec.Code, be.albumAction, be.albumIDs)
+	}
+
+	// Track batch organize
+	tform := url.Values{
+		"action":    {"organize"},
+		"track_ids": {"3", "4"},
+		"redirect":  {"/library?tab=tracks"},
+	}
+	req = httptest.NewRequest(http.MethodPost, "/library/tracks/batch", strings.NewReader(tform.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || be.trackAction != "organize" || len(be.trackIDs) != 2 {
+		t.Fatalf("track batch organize failed: code=%d action=%q ids=%v", rec.Code, be.trackAction, be.trackIDs)
+	}
+
+	// Verify persistent mini-player & Auto-Organize controls render in layout
+	req = httptest.NewRequest(http.MethodGet, "/library", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /library status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"/static/player.js", "prevAudioTrack", "nextAudioTrack", "playSelectedTracks", "submitAlbumBatch('organize'", "submitTrackBatch('organize'"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("layout missing %q", want)
+		}
+	}
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/static/player.js", nil))
+	if jsRec.Code != http.StatusOK || !strings.Contains(jsRec.Body.String(), "PLAYER_STORAGE_KEY") {
+		t.Fatalf("/static/player.js missing PLAYER_STORAGE_KEY: status=%d", jsRec.Code)
+	}
+}
+
+func TestOrganizePathsSelectiveMove(t *testing.T) {
+	root := t.TempDir()
+	src1 := filepath.Join(root, "unsorted", "a.flac")
+	src2 := filepath.Join(root, "unsorted", "b.flac")
+	if err := os.MkdirAll(filepath.Dir(src1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src1, []byte("flac1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src2, []byte("flac2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	guard := tagger.NewPathGuard([]string{root}, nil)
+	tb := &staticTagBackend{
+		tags: map[string]tagger.AudioTags{
+			src1: {Artist: "Boris", AlbumArtist: "Boris", Album: "Pink", Title: "Farewell", TrackNumber: 1},
+			src2: {Artist: "Boris", AlbumArtist: "Boris", Album: "Pink", Title: "Pink", TrackNumber: 2},
+		},
+	}
+	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb.SetTagBackend(tb)
+	moved, err := sb.OrganizePaths(context.Background(), []string{src1})
+	if err != nil {
+		t.Fatalf("OrganizePaths: %v", err)
+	}
+	if moved != 1 {
+		t.Fatalf("expected 1 moved file, got %d", moved)
+	}
+	// src2 should remain untouched because only src1 was selected
+	if _, err := os.Stat(src2); err != nil {
+		t.Fatalf("unselected file src2 should not have moved: %v", err)
+	}
+	if _, err := os.Stat(src1); !os.IsNotExist(err) {
+		t.Fatalf("selected file src1 should have moved")
+	}
+}

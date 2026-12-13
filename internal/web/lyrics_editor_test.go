@@ -1,0 +1,92 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+type lyricsEditorBackend struct {
+	*StoreBackend
+	lastTrackID int64
+	lastLyrics  string
+	lastMode    string
+	inspectInfo FileInspectInfo
+}
+
+func (b *lyricsEditorBackend) SaveTrackLyrics(_ context.Context, trackID int64, lyrics, mode string) error {
+	b.lastTrackID = trackID
+	b.lastLyrics = lyrics
+	b.lastMode = mode
+	return nil
+}
+
+func (b *lyricsEditorBackend) InspectTrack(_ context.Context, trackID int64) (FileInspectInfo, error) {
+	info := b.inspectInfo
+	info.TrackID = trackID
+	return info, nil
+}
+
+func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
+	be := &lyricsEditorBackend{
+		StoreBackend: NewStoreBackend(nil, nil, nil, nil),
+		inspectInfo: FileInspectInfo{
+			Title:        "Test Track",
+			TrackNumber:  3,
+			DiscNumber:   2,
+			ISRC:         "USRC17607839",
+			Lyrics:       "[00:05.00] Hello world",
+			LyricsSource: "sidecar",
+		},
+	}
+	srv, err := NewServer(be, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// 1. Inspect returns lyrics, lyrics_source, track_number, disc_number, isrc
+	req := httptest.NewRequest(http.MethodGet, "/tracks/42/inspect", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("inspect status = %d", rec.Code)
+	}
+	var got FileInspectInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode inspect: %v", err)
+	}
+	if got.Lyrics != "[00:05.00] Hello world" || got.LyricsSource != "sidecar" || got.TrackNumber != 3 || got.DiscNumber != 2 || got.ISRC != "USRC17607839" {
+		t.Fatalf("unexpected inspect info: %+v", got)
+	}
+
+	// 2. SaveTrackLyrics via JSON
+	form := url.Values{}
+	form.Set("lyrics", "[00:01.00] Updated")
+	form.Set("lyrics_mode", "sidecar")
+	req = httptest.NewRequest(http.MethodPost, "/tracks/42/lyrics", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save lyrics status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if be.lastTrackID != 42 || be.lastLyrics != "[00:01.00] Updated" || be.lastMode != "sidecar" {
+		t.Fatalf("unexpected saved lyrics call: id=%d lyrics=%q mode=%q", be.lastTrackID, be.lastLyrics, be.lastMode)
+	}
+
+	// 3. SaveTrackLyrics via redirect
+	form.Set("redirect", "/releases/12345678-1234-1234-1234-1234567890ab")
+	req = httptest.NewRequest(http.MethodPost, "/tracks/42/lyrics", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("save lyrics redirect status = %d", rec.Code)
+	}
+}

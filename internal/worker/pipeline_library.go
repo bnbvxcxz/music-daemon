@@ -1,0 +1,989 @@
+package worker
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+type cadenceTracker struct {
+	LastScanAt       time.Time `json:"last_scan_at"`
+	LastMissingAt    time.Time `json:"last_missing_at"`
+	LastCleanupAt    time.Time `json:"last_cleanup_at"`
+	LastImportSyncAt time.Time `json:"last_import_sync_at"`
+	lastScanAt       time.Time
+	lastMissingAt    time.Time
+	lastCleanupAt    time.Time
+	lastImportSyncAt time.Time
+}
+
+const cadenceStateKey = "cadence_tracker"
+
+func (w *Worker) loadCadenceTracker(ctx context.Context, now time.Time) cadenceTracker {
+	st := cadenceTracker{
+		lastScanAt:       now,
+		lastMissingAt:    now,
+		lastCleanupAt:    now,
+		lastImportSyncAt: now,
+	}
+	if w.st == nil || !w.st.HasDB() {
+		return st
+	}
+	var saved cadenceTracker
+	if ok, _ := w.st.State().GetJSON(ctx, cadenceStateKey, &saved); ok {
+		if !saved.LastScanAt.IsZero() {
+			st.lastScanAt = saved.LastScanAt
+		}
+		if !saved.LastMissingAt.IsZero() {
+			st.lastMissingAt = saved.LastMissingAt
+		}
+		if !saved.LastCleanupAt.IsZero() {
+			st.lastCleanupAt = saved.LastCleanupAt
+		}
+		if !saved.LastImportSyncAt.IsZero() {
+			st.lastImportSyncAt = saved.LastImportSyncAt
+		}
+	}
+	return st
+}
+
+func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
+	if w.st == nil || !w.st.HasDB() || st == nil {
+		return
+	}
+	st.LastScanAt = st.lastScanAt
+	st.LastMissingAt = st.lastMissingAt
+	st.LastCleanupAt = st.lastCleanupAt
+	st.LastImportSyncAt = st.lastImportSyncAt
+	_ = w.st.State().SetJSON(ctx, cadenceStateKey, st)
+}
+
+func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cadenceTracker) {
+	w.mu.RLock()
+	sched := w.scheduler
+	w.mu.RUnlock()
+	if sched == nil || w.queue == nil {
+		return
+	}
+	cfg := sched.Config()
+	if cfg.ScanMinutes > 0 && now.Sub(st.lastScanAt) >= time.Duration(cfg.ScanMinutes)*time.Minute {
+		_, _ = w.queue.Enqueue(ctx, JobKindLibraryScan, map[string]any{"source": "cadence"}, now)
+		st.lastScanAt = now
+	}
+	if !sched.ShouldRunHeavyJob(now, false) {
+		return
+	}
+	if cfg.MissingHours > 0 && now.Sub(st.lastMissingAt) >= time.Duration(cfg.MissingHours)*time.Hour {
+		_, _ = w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Limit: 100}, now)
+		st.lastMissingAt = now
+	}
+	if cfg.MissingHours > 0 && now.Sub(st.lastImportSyncAt) >= time.Duration(cfg.MissingHours)*time.Hour {
+		_ = w.SyncAllImportLists(ctx)
+		st.lastImportSyncAt = now
+	}
+	if cfg.CleanupHours > 0 && now.Sub(st.lastCleanupAt) >= time.Duration(cfg.CleanupHours)*time.Hour {
+		_, _ = w.queue.SweepExpiredLeases(ctx)
+		_ = w.SweepOrphanedStaging(ctx, time.Duration(cfg.CleanupHours)*time.Hour)
+		_, _ = w.SweepAuditTrashAndUploads(ctx, now)
+		_ = w.RunDailyMaintenanceAndBackup(ctx, now)
+		st.lastCleanupAt = now
+	}
+	w.saveCadenceTracker(ctx, st)
+}
+
+// ArtistCheckCadence returns a shorter refresh interval for recently active artists
+// and a longer interval for legacy/inactive artists.
+func ArtistCheckCadence(lastReleaseDate string, now time.Time) time.Duration {
+	if len(lastReleaseDate) >= 4 {
+		if y, err := strconv.Atoi(lastReleaseDate[:4]); err == nil && y >= now.Year()-2 {
+			return 24 * time.Hour
+		}
+	}
+	return 7 * 24 * time.Hour
+}
+
+// IsDefaultMonitoredReleaseGroup matches studio Albums and EPs with no secondary types.
+func IsDefaultMonitoredReleaseGroup(rg domain.ReleaseGroup) bool {
+	pt := strings.TrimSpace(rg.PrimaryType)
+	return (strings.EqualFold(pt, "Album") || strings.EqualFold(pt, "EP")) && len(rg.SecondaryTypes) == 0
+}
+
+type workerMonitoringRule struct {
+	Scope          string   `json:"scope"`
+	PrimaryTypes   []string `json:"primary_types"`
+	SecondaryTypes []string `json:"secondary_types"`
+}
+
+func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (workerMonitoringRule, bool) {
+	if !w.st.HasDB() {
+		return workerMonitoringRule{}, false
+	}
+	normArtist := domain.NormalizeMBID(artistMBID)
+	if domain.IsValidMBID(normArtist) {
+		var r workerMonitoringRule
+		if raw, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+normArtist); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &r) == nil {
+			return r, true
+		}
+	}
+	if raw, _, ok, err := w.st.State().Get(ctx, store.StateKeyArtistRules); err == nil && ok && raw != "" {
+		var rules map[string]workerMonitoringRule
+		if json.Unmarshal([]byte(raw), &rules) == nil {
+			if r, ok := rules[normArtist]; ok {
+				return r, true
+			}
+		}
+	}
+	var defRule workerMonitoringRule
+	if raw, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &defRule) == nil {
+		return defRule, true
+	}
+	return workerMonitoringRule{}, false
+}
+
+func (w *Worker) shouldMonitorRG(ctx context.Context, artistMBID string, rg domain.ReleaseGroup) bool {
+	r, found := w.lookupMonitoringRule(ctx, artistMBID)
+	if !found {
+		return IsDefaultMonitoredReleaseGroup(rg)
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Scope)) {
+	case "none", "unmonitored":
+		return false
+	case "all":
+		return true
+	case "albums":
+		return IsDefaultMonitoredReleaseGroup(rg)
+	case "future":
+		return isFutureReleaseDate(rg.FirstReleaseDate, time.Now().UTC())
+	case "selected":
+		return matchSelectedMonitoringRule(r, rg)
+	default:
+		return IsDefaultMonitoredReleaseGroup(rg)
+	}
+}
+
+func isFutureReleaseDate(rawDate string, now time.Time) bool {
+	d := strings.TrimSpace(rawDate)
+	if d == "" {
+		return false
+	}
+	today := now.UTC().Format("2006-01-02")
+	if len(d) < len(today) {
+		return d >= today[:len(d)]
+	}
+	return d >= today
+}
+
+func matchSelectedMonitoringRule(r workerMonitoringRule, rg domain.ReleaseGroup) bool {
+	if len(r.PrimaryTypes) > 0 && !containsFoldTrim(r.PrimaryTypes, rg.PrimaryType) {
+		return false
+	}
+	for _, sec := range rg.SecondaryTypes {
+		if !containsFoldTrim(r.SecondaryTypes, sec) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsFoldTrim(items []string, target string) bool {
+	for _, item := range items {
+		if strings.EqualFold(strings.TrimSpace(item), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Worker) rootsWritable() (bool, string) {
+	var roots []string
+	if w.guard != nil {
+		roots = append(roots, w.guard.WritableRoots...)
+	}
+	if len(roots) == 0 {
+		musicRoot, stagingRoot, _ := w.dirs()
+		if strings.TrimSpace(musicRoot) == "" || strings.TrimSpace(stagingRoot) == "" {
+			return false, "music_root and staging_root must be configured"
+		}
+		roots = []string{musicRoot, stagingRoot}
+	}
+	for _, r := range roots {
+		info, err := os.Stat(r)
+		if err != nil || !info.IsDir() {
+			return false, fmt.Sprintf("root %q is missing or not a directory", r)
+		}
+		f, err := os.CreateTemp(r, ".md-perm-*")
+		if err != nil {
+			return false, fmt.Sprintf("root %q is not writable: %v", r, err)
+		}
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+	}
+	return true, ""
+}
+
+func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload) error {
+	if ok, reason := w.rootsWritable(); !ok {
+		return fmt.Errorf("worker paused: %s", reason)
+	}
+	if w.mb == nil {
+		return fmt.Errorf("musicbrainz client is nil")
+	}
+	rgs, err := w.mb.ListArtistReleaseGroups(ctx, p.ArtistMBID)
+	if err != nil {
+		return err
+	}
+
+	domain.Debugf("artist_monitor: mbid=%s artist=%q release_groups=%d", p.ArtistMBID, p.ArtistName, len(rgs))
+	ownedRGs, ownedTitles := w.loadOwnedRGAndTitles(ctx, p.ArtistName)
+
+	for _, rg := range rgs {
+		if rg.ArtistMBID == "" {
+			rg.ArtistMBID = domain.NormalizeMBID(p.ArtistMBID)
+		}
+		if !w.shouldMonitorRG(ctx, p.ArtistMBID, rg) {
+			continue
+		}
+		if w.st.HasDB() {
+			inserted, err := w.upsertMonitoredReleaseGroup(ctx, rg)
+			if err != nil {
+				return err
+			}
+			if !inserted {
+				continue
+			}
+			if ownedRGs[domain.NormalizeMBID(rg.MBID)] || ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))] {
+				continue
+			}
+			wantedID, err := w.st.Wanted().InsertWanted(ctx, store.WantedInsert{
+				Kind:       "release",
+				ArtistName: p.ArtistName,
+				Title:      rg.Title,
+				Status:     "pending",
+			})
+			if err != nil {
+				return fmt.Errorf("insert wanted_item for rg %s: %w", rg.MBID, err)
+			}
+			_, err = w.queue.EnqueueIdempotent(ctx, JobKindReleaseAcquire, ReleaseAcquirePayload{
+				WantedID:         wantedID,
+				ReleaseGroupMBID: rg.MBID,
+				ArtistName:       p.ArtistName,
+				Title:            rg.Title,
+			}, "release_group_mbid", rg.MBID, time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			domain.Debugf("artist_monitor: queued wanted=%d rg=%s title=%q", wantedID, rg.MBID, rg.Title)
+		}
+	}
+
+	if w.st.HasDB() {
+		_ = w.st.Artists().TouchArtistChecked(ctx, domain.NormalizeMBID(p.ArtistMBID), time.Now().UTC())
+	}
+	return nil
+}
+
+// NeedsCanonicalTracklist reports whether rel is a pseudo-release or has
+// missing/unindexed track metadata that should be hydrated from an official pressing.
+func NeedsCanonicalTracklist(rel domain.Release) bool {
+	if !domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(rel.Status), "Pseudo-Release") || len(rel.Tracks) == 0 {
+		return true
+	}
+	for _, tr := range rel.Tracks {
+		if tr.RecordingMBID == "" || tr.DurationMS == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// MergeCanonicalTracklist enriches a pseudo-release or sparse release with
+// canonical track MBIDs, durations, and title aliases from an official pressing
+// while preserving the selected release's metadata and disc/track numbering.
+func mergeTrackAliases(dst *domain.TrackManifest, ot domain.TrackManifest) {
+	for _, alias := range append([]string{ot.Title}, ot.Aliases...) {
+		alias = strings.TrimSpace(alias)
+		if alias == "" || strings.EqualFold(alias, dst.Title) || containsFoldTrim(dst.Aliases, alias) {
+			continue
+		}
+		dst.Aliases = append(dst.Aliases, alias)
+	}
+}
+
+// MergeCanonicalTracklist performs MergeCanonicalTracklist.
+func MergeCanonicalTracklist(rel, official domain.Release) domain.Release {
+	if len(official.Tracks) == 0 || (official.MBID != "" && official.MBID == rel.MBID) {
+		return rel
+	}
+	if len(rel.Tracks) == 0 {
+		rel.Tracks = append([]domain.TrackManifest(nil), official.Tracks...)
+		return rel
+	}
+	bySlot := make(map[string]domain.TrackManifest, len(official.Tracks))
+	for _, ot := range official.Tracks {
+		d := ot.DiscNumber
+		if d <= 0 {
+			d = 1
+		}
+		bySlot[fmt.Sprintf("%d:%d", d, ot.Position)] = ot
+	}
+	for i := range rel.Tracks {
+		d := rel.Tracks[i].DiscNumber
+		if d <= 0 {
+			d = 1
+		}
+		ot, ok := bySlot[fmt.Sprintf("%d:%d", d, rel.Tracks[i].Position)]
+		if !ok && len(official.Tracks) == len(rel.Tracks) {
+			ot = official.Tracks[i]
+			ok = true
+		}
+		if !ok {
+			continue
+		}
+		if rel.Tracks[i].RecordingMBID == "" {
+			rel.Tracks[i].RecordingMBID = ot.RecordingMBID
+		}
+		if rel.Tracks[i].DurationMS == 0 {
+			rel.Tracks[i].DurationMS = ot.DurationMS
+		}
+		if rel.Tracks[i].ArtistCredit == "" {
+			rel.Tracks[i].ArtistCredit = ot.ArtistCredit
+		}
+		mergeTrackAliases(&rel.Tracks[i], ot)
+	}
+	return rel
+}
+
+func (w *Worker) handleLibraryScan(ctx context.Context) error {
+	if ok, reason := w.rootsWritable(); !ok {
+		return fmt.Errorf("worker paused: %s", reason)
+	}
+	if w.scanner == nil {
+		return fmt.Errorf("scanner is nil")
+	}
+	log.Printf("worker library_scan started")
+	w.cleanupOrphanedTempRoots(ctx, 10*time.Minute)
+	if w.st.HasDB() {
+		if snaps, sErr := w.st.Tracks().ListTrackFileSnapshots(ctx); sErr == nil && len(snaps) > 0 {
+			w.scanner.WithExistingTracks(snaps)
+		}
+	}
+	res, err := w.scanner.Scan(ctx)
+	if err != nil {
+		return err
+	}
+	for i, se := range res.Errors {
+		if i < 10 {
+			log.Printf("WARN scan file %s: %v", se.Path, se.Err)
+		}
+	}
+	if w.st.HasDB() {
+		if err := w.persistWorkerScanResult(ctx, res); err != nil {
+			return err
+		}
+	}
+	log.Printf("worker library_scan indexed %d tracks (%d duplicates, %d file errors)", len(res.Tracks), len(res.Duplicates), len(res.Errors))
+	return nil
+}
+
+func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult) error {
+	if err := scanner.PersistTracks(ctx, w.st, res.Tracks); err != nil {
+		return err
+	}
+	if len(res.Errors) == 0 {
+		rc := w.scanner.Roots()
+		allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
+		if _, pErr := scanner.PruneMissingTracksForRoots(ctx, w.st, allRoots, res.Tracks); pErr != nil {
+			log.Printf("WARN prune missing tracks: %v", pErr)
+		}
+	}
+	if mErr := scanner.PersistTrackMeta(ctx, w.st, res.Tracks); mErr != nil {
+		log.Printf("WARN persist scanned track meta: %v", mErr)
+	}
+	if len(res.Tracks) > 500 {
+		if aErr := w.st.Tracks().AnalyzeLibraryTables(ctx); aErr != nil {
+			log.Printf("WARN analyze library tables: %v", aErr)
+		}
+	}
+	if reconciled, rErr := w.st.Wanted().ReconcileWantedWithLibrary(ctx); rErr != nil {
+		log.Printf("WARN reconcile wanted items: %v", rErr)
+	} else if reconciled > 0 {
+		log.Printf("worker library_scan reconciled %d wanted item(s) to imported", reconciled)
+	}
+	return nil
+}
+
+func (w *Worker) cleanupOrphanedTempRoots(ctx context.Context, maxAge time.Duration) {
+	if w.guard == nil {
+		return
+	}
+	writable, _ := w.guard.Roots()
+	candidates := append([]string(nil), writable...)
+	if qd := strings.TrimSpace(w.cfg.QuarantineDir); qd != "" {
+		candidates = append(candidates, qd)
+	}
+	seen := make(map[string]bool)
+	for _, root := range candidates {
+		cleaned := filepath.Clean(strings.TrimSpace(root))
+		if cleaned == "" || seen[cleaned] {
+			continue
+		}
+		seen[cleaned] = true
+		if n, err := tagger.CleanupOrphanedTempFiles(ctx, cleaned, maxAge, w.guard); err != nil {
+			log.Printf("WARN temp cleanup %s: %v", cleaned, err)
+		} else if n > 0 {
+			log.Printf("worker cleaned/reconciled %d orphaned temp artifact(s) under %s", n, cleaned)
+		}
+	}
+}
+
+func (w *Worker) handleLyricsBackfill(ctx context.Context, p LyricsBackfillPayload) error {
+	if ok, reason := w.rootsWritable(); !ok {
+		return fmt.Errorf("worker paused: %s", reason)
+	}
+	if w.lyrics == nil {
+		return fmt.Errorf("lyrics service is nil")
+	}
+	if !w.st.HasDB() {
+		return nil
+	}
+
+	hyg := w.loadHygieneConfig(ctx)
+	mode := strings.ToLower(strings.TrimSpace(hyg.LyricsMode))
+	if mode == "" {
+		mode = "sidecar"
+	}
+	if w.st.HasDB() {
+		var lyrCfg lyrics.Config
+		if ok, _ := w.st.State().GetJSON(ctx, store.StateKeyLyricsConfig, &lyrCfg); ok {
+			w.lyrics.SetProviderConfig(lyrCfg)
+		}
+	}
+
+	tracks, err := w.loadTracksForLyrics(ctx, p)
+	if err != nil {
+		return err
+	}
+	modified := false
+	for _, tr := range tracks {
+		res, err := w.lyrics.ProcessTrack(ctx, tr)
+		if err != nil {
+			var se *httpclient.HTTPStatusError
+			if (errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited())) || strings.Contains(err.Error(), "cooldown") {
+				log.Printf("WARN lyrics_backfill paused early: %v", err)
+				break
+			}
+			continue
+		}
+		if w.maybeEmbedTrackLyrics(ctx, mode, tr, &res) {
+			modified = true
+		}
+		if res.WroteSidecar {
+			modified = true
+		}
+		_ = lyrics.RecordStatus(ctx, w.st, res)
+	}
+	if modified {
+		_, _, sub := w.liveClients()
+		if sub != nil {
+			sub.TriggerScan()
+		}
+	}
+	return nil
+}
+
+func (w *Worker) maybeEmbedTrackLyrics(ctx context.Context, mode string, tr lyrics.TrackInput, res *lyrics.BackfillResult) bool {
+	if (mode != "embed" && mode != "both") || tr.ReadOnly || w.tagger == nil {
+		return false
+	}
+	if res.Status != domain.LyricStatusSynced && res.Status != domain.LyricStatusPlain {
+		return false
+	}
+	raw, rErr := os.ReadFile(res.SidecarPath)
+	if rErr != nil || len(raw) == 0 {
+		return false
+	}
+	lyrText := string(raw)
+	if _, tagErr := w.tagger.ApplyTags(ctx, tr.Path, tagger.TagPatch{Lyrics: &lyrText}, tagger.ApplyOptions{}); tagErr != nil {
+		return false
+	}
+	if mode == "embed" && res.WroteSidecar && w.guard != nil {
+		if resolvedSidecar, gErr := w.guard.AssertWritablePath(res.SidecarPath); gErr == nil {
+			_ = os.Remove(resolvedSidecar)
+			res.WroteSidecar = false
+		}
+	}
+	return true
+}
+
+func (w *Worker) loadTracksForLyrics(ctx context.Context, p LyricsBackfillPayload) ([]lyrics.TrackInput, error) {
+	limit := p.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	var rows []store.LibraryTrackRow
+	var err error
+	if len(p.Paths) > 0 {
+		rows, err = w.st.Tracks().ListTracksByPaths(ctx, p.Paths)
+	} else {
+		rows, err = w.st.Tracks().ListTracksNeedingLyrics(ctx, 7*24*time.Hour, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]lyrics.TrackInput, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, lyrics.TrackInput{
+			Path:           r.Path,
+			Artist:         r.ArtistCredit,
+			Title:          r.TrackTitle,
+			Album:          r.AlbumTitle,
+			DurationMS:     r.DurationMS,
+			ReadOnly:       r.ReadOnly,
+			LyricStatus:    domain.LyricStatus(r.LyricStatus),
+			LyricCheckedAt: r.LyricCheckedAt,
+		})
+	}
+	return out, nil
+}
+
+func (w *Worker) upsertMonitoredReleaseGroup(ctx context.Context, rg domain.ReleaseGroup) (bool, error) {
+	return w.st.Artists().UpsertNewMonitoredReleaseGroup(ctx, rg)
+}
+
+func (w *Worker) persistResolvedRelease(ctx context.Context, rel domain.Release) error {
+	return w.st.Artists().UpsertRelease(ctx, rel, rel.ReleaseGroupMBID)
+}
+
+const (
+	auditTrashRetention = 30 * 24 * time.Hour
+	uploadTempRetention = 48 * time.Hour
+)
+
+// SweepAuditTrashAndUploads prunes .md_audit_trash backups older than 30 days or already
+// reverted, and removes completed/abandoned upload session temp folders older than 48 hours.
+func (w *Worker) SweepAuditTrashAndUploads(ctx context.Context, now time.Time) (int, int) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if ok, _ := w.rootsWritable(); !ok {
+		return 0, 0
+	}
+	_, stagingRoot, _ := w.dirs()
+	reverted := w.loadRevertedBackupSet(ctx)
+	trashRemoved := w.sweepAuditTrashDir(now, AuditTrashDir(stagingRoot, w.guard), reverted)
+	uploadsRemoved := 0
+	if trimmed := strings.TrimSpace(stagingRoot); trimmed != "" {
+		cleanStage := filepath.Clean(trimmed)
+		uploadsRemoved = w.sweepUploadTempsDir(now, filepath.Join(cleanStage, ".uploads"))
+		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".cover-cache"), 14*24*time.Hour, 256<<20)
+		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".spectrogram-cache"), 14*24*time.Hour, 128<<20)
+	}
+	if w.st.HasDB() {
+		_, _ = w.st.Audit().PruneOld(ctx, 90*24*time.Hour, 500)
+		_, _ = w.st.Jobs().PruneCompleted(ctx, 14*24*time.Hour)
+		_, _ = w.st.Wanted().PruneExpiredRejectedSources(ctx, now)
+		_, _ = w.st.Wanted().PruneExpiredPeerCooldowns(ctx, now)
+		_, _ = w.st.EntityCache().Prune(ctx, map[string]time.Duration{
+			"artist":        7 * 24 * time.Hour,
+			"release_group": 7 * 24 * time.Hour,
+			"release":       30 * 24 * time.Hour,
+		}, 48*time.Hour)
+	}
+	return trashRemoved, uploadsRemoved
+}
+
+// DailyBackupConfig controls automated compressed DB/config snapshots.
+type DailyBackupConfig struct {
+	Enabled     bool `json:"enabled"`
+	RetainCount int  `json:"retain_count"`
+}
+
+// RunDailyMaintenanceAndBackup runs once every 24h to ANALYZE library tables
+// and optionally write a compressed .json.gz snapshot in <staging>/.backups.
+func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time) error {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if !w.st.HasDB() {
+		return nil
+	}
+	var lastMaint time.Time
+	if raw, _, ok, err := w.st.State().Get(ctx, "last_daily_maint_at"); err == nil && ok && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &lastMaint)
+	}
+	if lastMaint.IsZero() || now.Sub(lastMaint) >= 24*time.Hour {
+		if err := w.st.Tracks().AnalyzeLibraryTables(ctx); err != nil {
+			domain.Debugf("worker: daily ANALYZE err=%v", err)
+		}
+		if enc, err := json.Marshal(now); err == nil {
+			_ = w.st.State().Set(ctx, "last_daily_maint_at", string(enc))
+		}
+	}
+	w.runOvernightReplayGainPass(ctx, now)
+
+	cfg := DailyBackupConfig{Enabled: true, RetainCount: 7}
+	if raw, _, ok, err := w.st.State().Get(ctx, "daily_backup_config"); err == nil && ok && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &cfg)
+	}
+	if !cfg.Enabled {
+		return nil
+	}
+	var lastBackup time.Time
+	if raw, _, ok, err := w.st.State().Get(ctx, "last_daily_backup_at"); err == nil && ok && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &lastBackup)
+	}
+	if !lastBackup.IsZero() && now.Sub(lastBackup) < 24*time.Hour {
+		return nil
+	}
+	_, stagingRoot, _ := w.dirs()
+	if strings.TrimSpace(stagingRoot) == "" {
+		return nil
+	}
+	if ok, _ := w.rootsWritable(); !ok {
+		return nil
+	}
+	artists, _ := w.st.Artists().ListArtists(ctx, "")
+	wanted, _ := w.st.Wanted().ListWanted(ctx, "")
+	snap := map[string]any{
+		"version":     1,
+		"exported_at": now.Format(time.RFC3339),
+		"artists":     artists,
+		"wanted":      wanted,
+	}
+	rawJSON, err := json.Marshal(snap)
+	if err != nil {
+		return fmt.Errorf("marshal daily backup: %w", err)
+	}
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	if _, err := gz.Write(rawJSON); err != nil {
+		_ = gz.Close()
+		return fmt.Errorf("compress daily backup: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("close daily backup gzip: %w", err)
+	}
+	backupDir := filepath.Join(filepath.Clean(stagingRoot), ".backups")
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return fmt.Errorf("create daily backup dir: %w", err)
+	}
+	name := fmt.Sprintf("music-daemon-%s.json.gz", now.Format("20060102-150405"))
+	dst := filepath.Join(backupDir, name)
+	if w.guard != nil {
+		if _, gErr := w.guard.AssertWritablePath(dst); gErr != nil {
+			return gErr
+		}
+	}
+	if err := tagger.AtomicWriteFile(ctx, dst, gzBuf.Bytes(), 0o644, w.guard); err != nil {
+		return err
+	}
+	retain := max(cfg.RetainCount, 1)
+	pruneBackupDir(backupDir, retain)
+	if enc, err := json.Marshal(now); err == nil {
+		_ = w.st.State().Set(ctx, "last_daily_backup_at", string(enc))
+	}
+	domain.Debugf("worker: wrote daily compressed backup %s (retain=%d)", dst, retain)
+	return nil
+}
+
+func pruneBackupDir(dir string, retain int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		mod  time.Time
+	}
+	var items []item
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json.gz") {
+			continue
+		}
+		if info, iErr := ent.Info(); iErr == nil {
+			items = append(items, item{path: filepath.Join(dir, ent.Name()), mod: info.ModTime()})
+		}
+	}
+	if len(items) <= retain {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].mod.After(items[j].mod)
+	})
+	for _, old := range items[retain:] {
+		_ = os.Remove(old.path)
+	}
+}
+
+func sweepCacheDirByAgeAndBytes(now time.Time, dir string, maxAge time.Duration, maxBytes int64) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	type cacheFile struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	cutoff := now.Add(-maxAge)
+	removed := 0
+	var kept []cacheFile
+	var total int64
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		info, iErr := ent.Info()
+		if iErr != nil {
+			continue
+		}
+		full := filepath.Join(dir, ent.Name())
+		if maxAge > 0 && info.ModTime().Before(cutoff) {
+			if os.Remove(full) == nil {
+				removed++
+			}
+			continue
+		}
+		kept = append(kept, cacheFile{path: full, size: info.Size(), mod: info.ModTime()})
+		total += info.Size()
+	}
+	if maxBytes > 0 && total > maxBytes {
+		sort.Slice(kept, func(i, j int) bool {
+			return kept[i].mod.Before(kept[j].mod)
+		})
+		for _, f := range kept {
+			if total <= maxBytes {
+				break
+			}
+			if os.Remove(f.path) == nil {
+				total -= f.size
+				removed++
+			}
+		}
+	}
+	return removed
+}
+
+func (w *Worker) loadRevertedBackupSet(ctx context.Context) map[string]bool {
+	out := make(map[string]bool)
+	if !w.st.HasDB() {
+		return out
+	}
+	paths, err := w.st.Audit().ListRevertedBackupPaths(ctx, 2000)
+	if err != nil {
+		return out
+	}
+	for _, p := range paths {
+		out[filepath.Clean(p)] = true
+	}
+	return out
+}
+
+func (w *Worker) sweepAuditTrashDir(now time.Time, trashDir string, reverted map[string]bool) int {
+	if strings.TrimSpace(trashDir) == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(trashDir)
+	if err != nil {
+		return 0
+	}
+	cutoff := now.Add(-auditTrashRetention)
+	removed := 0
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		full := filepath.Join(trashDir, ent.Name())
+		if w.guard != nil {
+			resolved, gErr := w.guard.AssertWritablePath(full)
+			if gErr != nil {
+				continue
+			}
+			full = resolved
+		}
+		isReverted := reverted[filepath.Clean(full)]
+		if !isReverted {
+			info, iErr := ent.Info()
+			if iErr != nil || !info.ModTime().Before(cutoff) {
+				continue
+			}
+		}
+		if os.Remove(full) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func (w *Worker) sweepUploadTempsDir(now time.Time, uploadsDir string) int {
+	entries, err := os.ReadDir(uploadsDir)
+	if err != nil {
+		return 0
+	}
+	cutoff := now.Add(-uploadTempRetention)
+	removed := 0
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		dir := filepath.Join(uploadsDir, ent.Name())
+		if w.guard != nil {
+			resolved, gErr := w.guard.AssertWritablePath(dir)
+			if gErr != nil {
+				continue
+			}
+			dir = resolved
+		}
+		ts := uploadSessionDirTimestamp(dir, ent)
+		if ts.IsZero() || !ts.Before(cutoff) {
+			continue
+		}
+		if os.RemoveAll(dir) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func uploadSessionDirTimestamp(dir string, ent os.DirEntry) time.Time {
+	if raw, err := os.ReadFile(filepath.Join(dir, "session.json")); err == nil {
+		var meta struct {
+			UpdatedAt time.Time `json:"updated_at"`
+			CreatedAt time.Time `json:"created_at"`
+		}
+		if json.Unmarshal(raw, &meta) == nil {
+			if !meta.UpdatedAt.IsZero() {
+				return meta.UpdatedAt
+			}
+			if !meta.CreatedAt.IsZero() {
+				return meta.CreatedAt
+			}
+		}
+	}
+	if info, err := ent.Info(); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
+}
+
+func (w *Worker) runOvernightReplayGainPass(ctx context.Context, now time.Time) {
+	if w.st == nil || !w.st.HasDB() || w.tagger == nil {
+		return
+	}
+	hyg := w.loadHygieneConfig(ctx)
+	if !hyg.EnableReplayGain {
+		return
+	}
+	var lastRG time.Time
+	if raw, _, ok, err := w.st.State().Get(ctx, "last_replaygain_pass_at"); err == nil && ok && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &lastRG)
+	}
+	if !lastRG.IsZero() && now.Sub(lastRG) < 24*time.Hour {
+		return
+	}
+	if _, err := RunReplayGainPass(ctx, w.st, w.tagger.Backend(), w.guard); err != nil {
+		domain.Debugf("worker: overnight replaygain pass err=%v", err)
+	}
+	if enc, err := json.Marshal(now); err == nil {
+		_ = w.st.State().Set(ctx, "last_replaygain_pass_at", string(enc))
+	}
+}
+
+// RunReplayGainPass computes and writes album/track ReplayGain tags for writable
+// album directories that do not yet have cached loudness metadata.
+func RunReplayGainPass(ctx context.Context, st *store.Store, tb tagger.TagBackend, guard *tagger.PathGuard) (int, error) {
+	if st == nil || !st.HasDB() || tb == nil {
+		return 0, nil
+	}
+	rows, err := st.Tracks().ListTracks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	ffmpegBin := "ffmpeg"
+	if fb, ok := tb.(*FFmpegTagBackend); ok && fb.FFmpegBin != "" {
+		ffmpegBin = fb.FFmpegBin
+	}
+	byDir := make(map[string][]string)
+	var dirs []string
+	for _, r := range rows {
+		if r.ReadOnly || strings.TrimSpace(r.Path) == "" {
+			continue
+		}
+		dir := filepath.Dir(r.Path)
+		if _, seen := byDir[dir]; !seen {
+			dirs = append(dirs, dir)
+		}
+		byDir[dir] = append(byDir[dir], r.Path)
+	}
+	processed := 0
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return processed, err
+		}
+		paths := byDir[dir]
+		needsRG := false
+		for _, p := range paths {
+			info, sErr := os.Stat(p)
+			if sErr != nil {
+				continue
+			}
+			if _, _, ok := st.Tracks().GetLoudnessCache(ctx, p, info.Size(), info.ModTime().UnixNano()); !ok {
+				needsRG = true
+				break
+			}
+		}
+		if !needsRG {
+			continue
+		}
+		if rgErr := ApplyAlbumReplayGainWithTracks(ctx, st.Tracks(), ffmpegBin, paths, guard); rgErr != nil {
+			domain.Debugf("worker: replaygain pass dir=%s err=%v", dir, rgErr)
+			continue
+		}
+		processed++
+	}
+	return processed, nil
+}
+
+func (w *Worker) loadOwnedRGAndTitles(ctx context.Context, artistName string) (map[string]bool, map[string]bool) {
+	ownedRGs := make(map[string]bool)
+	ownedTitles := make(map[string]bool)
+	if !w.st.HasDB() {
+		return ownedRGs, ownedTitles
+	}
+	tracks, err := w.st.Tracks().ListTracks(ctx)
+	if err != nil {
+		return ownedRGs, ownedTitles
+	}
+	normArt := strings.ToLower(strings.TrimSpace(artistName))
+	for _, tr := range tracks {
+		if rgID := domain.NormalizeMBID(tr.ReleaseGroupMBID); rgID != "" {
+			ownedRGs[rgID] = true
+		}
+		trArt := strings.ToLower(strings.TrimSpace(domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit)))
+		if normArt != "" && trArt == normArt && strings.TrimSpace(tr.AlbumTitle) != "" {
+			ownedTitles[strings.ToLower(strings.TrimSpace(tr.AlbumTitle))] = true
+		}
+	}
+	return ownedRGs, ownedTitles
+}

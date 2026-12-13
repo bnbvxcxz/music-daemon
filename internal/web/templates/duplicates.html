@@ -1,0 +1,91 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Duplicate Tracks</h2>
+    <p id="dup-scan-status" class="page-subtitle">
+      {{if .DupView.Scanning}}
+        <span class="badge badge-warn" hx-get="/duplicates" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#dup-scan-status" hx-target="#dup-scan-status" hx-swap="outerHTML">Scanning in background...</span>
+      {{else if .DupView.LastScanAt}}
+        Last duplicate scan: {{.DupView.LastScanAt}}
+      {{else}}
+        Compare within-release and cross-release duplicates without deleting files automatically.
+      {{end}}
+      {{if .DupView.LastError}} · <span class="badge badge-err">{{.DupView.LastError}}</span>{{end}}
+      {{if .Message}}<div class="flash-toast" role="status"><span>{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+      {{if .Error}}<div class="flash-toast flash-toast-err" role="status"><span>{{.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+    </p>
+  </div>
+  <div class="actions page-header-actions">
+    <form method="post" action="/duplicates/rescan" class="inline">
+      <button type="submit" class="btn-primary">Rescan Library</button>
+    </form>
+  </div>
+</div>
+
+<div class="tabs" style="margin-bottom:0.75rem;">
+  <a href="/duplicates"><button type="button" {{if ne .DupTab "cross"}}class="active"{{end}}>Within-Release Duplicates ({{len .DupView.Groups}})</button></a>
+  <a href="/duplicates?tab=cross"><button type="button" {{if eq .DupTab "cross"}}class="active"{{end}}>Cross-Release Shared Recordings ({{len .DupView.CrossReleaseGroups}})</button></a>
+</div>
+{{if eq .DupTab "cross"}}
+<div class="card" style="border-color:var(--border);margin-bottom:0.75rem;">
+  <div class="muted" style="font-size:0.84rem;">Shared recordings appearing on two or more different albums/releases. Only delete copies here if you want to remove tracks belonging to other releases.</div>
+</div>
+{{end}}
+
+<form id="bulk-delete-form" method="post" action="/duplicates/bulk-delete">
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th class="col-check"><input type="checkbox" id="select-all-dups" title="Select all removable"></th>
+      <th style="width:12rem;">Group Key</th>
+      <th>Keep (Best Quality)</th>
+      <th>Duplicate Copies</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Duplicates}}
+    <tr>
+      <td class="col-check"></td>
+      <td><code>{{.Key}}</code></td>
+      <td>
+        <div class="actions" style="justify-content:space-between;">
+          <div><strong>{{.Keep.TrackTitle}}</strong> <span class="badge badge-ok">{{.KeepTier}}</span></div>
+          <button type="button" onclick="openInspectInline(this)" data-title="{{.Keep.TrackTitle}}" data-artist="{{.Keep.ArtistCredit}}" data-album="{{.Keep.AlbumTitle}}" data-path="{{.Keep.Path}}" data-bit-depth="{{.Keep.BitDepth}}" data-sample-rate="{{.Keep.SampleRate}}" data-bitrate="{{.Keep.BitrateKbps}}" data-duration="{{.Keep.DurationMS}}" data-tier="{{.KeepTier}}" data-mbid="{{.Keep.ReleaseMBID}}" data-ro="{{.Keep.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
+        </div>
+        <div class="track-path">{{.Keep.Path}}{{if .Keep.ReadOnly}} <span class="badge">read-only</span>{{end}}</div>
+      </td>
+      <td>
+        {{range .Duplicates}}
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.65rem;padding:0.35rem 0;border-bottom:1px solid var(--border);">
+          <div style="min-width:0;">
+            {{if .Removable}}
+              <label><input type="checkbox" class="dup-check" name="paths" value="{{.Track.Path}}"> <span class="badge">{{.Tier}}</span> <span class="track-path">{{.Track.Path}}</span></label>
+            {{else}}
+              <span class="badge">{{.Tier}}</span> <span class="track-path">{{.Track.Path}}</span> <span class="badge">Protected</span>
+            {{end}}
+            <div class="muted">{{.Reason}}</div>
+          </div>
+          <div class="actions" style="flex-shrink:0;">
+            <button type="button" onclick="openInspectInline(this)" data-title="{{.Track.TrackTitle}}" data-artist="{{.Track.ArtistCredit}}" data-album="{{.Track.AlbumTitle}}" data-path="{{.Track.Path}}" data-bit-depth="{{.Track.BitDepth}}" data-sample-rate="{{.Track.SampleRate}}" data-bitrate="{{.Track.BitrateKbps}}" data-duration="{{.Track.DurationMS}}" data-tier="{{.Tier}}" data-mbid="{{.Track.ReleaseMBID}}" data-ro="{{.Track.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
+            {{if .Removable}}
+            <button type="submit" formaction="/duplicates/delete" formmethod="post" name="path" value="{{.Track.Path}}" class="danger" style="min-height:0;padding:0.15rem 0.45rem;" onclick="return confirm('Delete duplicate file?');">Delete</button>
+            {{else}}
+            <span class="badge">Read-Only</span>
+            {{end}}
+          </div>
+        </div>
+        {{end}}
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">{{if .DupView.Scanning}}Scanning library for duplicates...{{else}}No duplicate tracks detected.{{end}}</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+
+<div class="bulk-toolbar">
+  <span id="bulk-selected-count" class="muted">0 selected</span>
+  <button type="submit" class="danger">Delete Selected</button>
+</div>
+</form>
+{{end}}

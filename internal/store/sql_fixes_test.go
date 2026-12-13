@@ -1,0 +1,97 @@
+// Package store contains SQL regression tests for Postgres parameter casts and stats queries.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+)
+
+func TestUpsertNewMonitoredReleaseGroupUsesExplicitCasts(t *testing.T) {
+	var mu sync.Mutex
+	var execQueries []string
+
+	drv := &fnDriver{
+		execFn: func(q string, _ []driver.NamedValue) (driver.Result, error) {
+			mu.Lock()
+			execQueries = append(execQueries, q)
+			mu.Unlock()
+			return driver.RowsAffected(1), nil
+		},
+		queryFn: func(q string, _ []driver.NamedValue) (driver.Rows, error) {
+			if strings.Contains(q, "SELECT EXISTS") {
+				return &fnRows{cols: []string{"exists"}, rows: [][]driver.Value{{false}}}, nil
+			}
+			return &fnRows{}, nil
+		},
+	}
+
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	created, err := st.Artists().UpsertNewMonitoredReleaseGroup(context.Background(), domain.ReleaseGroup{
+		MBID:             "11111111-1111-4111-8111-111111111111",
+		ArtistMBID:       "22222222-2222-4222-8222-222222222222",
+		Title:            "Test Album",
+		PrimaryType:      "Album",
+		FirstReleaseDate: "2025-01-01",
+	})
+	if err != nil {
+		t.Fatalf("UpsertNewMonitoredReleaseGroup error: %v", err)
+	}
+	if !created {
+		t.Fatal("expected created=true")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	joined := strings.Join(execQueries, "\n")
+	if !strings.Contains(joined, "VALUES ($1::uuid, $1::text, FALSE)") {
+		t.Fatalf("expected explicit ::uuid / ::text casts in seed artist query, got:\n%s", joined)
+	}
+}
+
+func TestListQualityAndRootCountsSQL(t *testing.T) {
+	var queries []string
+	drv := &fnDriver{
+		queryFn: func(q string, _ []driver.NamedValue) (driver.Rows, error) {
+			queries = append(queries, q)
+			if strings.Contains(q, "GROUP BY 1, 2, 3, 4") {
+				return &fnRows{
+					cols: []string{"format", "bitrate", "depth", "sr", "count"},
+					rows: [][]driver.Value{{"flac", int64(0), int64(16), int64(44100), int64(12)}},
+				}, nil
+			}
+			if strings.Contains(q, "root_label") {
+				return &fnRows{
+					cols: []string{"root_label", "count"},
+					rows: [][]driver.Value{{"/music", int64(10)}, {"/music-ro", int64(2)}},
+				}, nil
+			}
+			return &fnRows{}, nil
+		},
+	}
+
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	qRows, err := st.Tracks().ListQualityCounts(context.Background())
+	if err != nil || len(qRows) != 1 || qRows[0].Format != "flac" || qRows[0].Count != 12 {
+		t.Fatalf("ListQualityCounts = (%+v, %v)", qRows, err)
+	}
+
+	roots, err := st.Tracks().ListRootCounts(context.Background(), []string{"/music", "/music-ro"})
+	if err != nil || roots["/music"] != 10 || roots["/music-ro"] != 2 {
+		t.Fatalf("ListRootCounts = (%+v, %v)", roots, err)
+	}
+	if len(queries) < 2 || !strings.Contains(queries[1], "starts_with(lt.path") {
+		t.Fatalf("expected starts_with root grouping query, got: %v", queries)
+	}
+}

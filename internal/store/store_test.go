@@ -1,0 +1,447 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+)
+
+func TestLoadMigrationsAndRootSchemaParity(t *testing.T) {
+	migs, err := LoadMigrations()
+	if err != nil {
+		t.Fatalf("LoadMigrations() error: %v", err)
+	}
+	if len(migs) == 0 {
+		t.Fatal("LoadMigrations() returned 0 migrations")
+	}
+	if migs[0].Version != 1 || migs[0].Name != "init" {
+		t.Fatalf("first migration = (%d, %q), want (1, \"init\")", migs[0].Version, migs[0].Name)
+	}
+
+	rootSchema, err := os.ReadFile(filepath.Join("..", "..", "schema.sql"))
+	if err != nil {
+		t.Fatalf("read root schema.sql: %v", err)
+	}
+	var combined strings.Builder
+	for i, m := range migs {
+		if i > 0 {
+			combined.WriteString("\n")
+		}
+		combined.WriteString(strings.TrimSpace(m.SQL))
+	}
+	if !bytes.Equal(bytes.TrimSpace(rootSchema), bytes.TrimSpace([]byte(combined.String()))) {
+		t.Fatal("internal/store/migrations/*.sql has drifted from root schema.sql")
+	}
+}
+
+func TestMigrateIdempotentAndRollback(t *testing.T) {
+	state := &stubState{}
+	db := openStubDB(t, state)
+	st := New(db)
+	ctx := context.Background()
+
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("first Migrate() error: %v", err)
+	}
+	migs, _ := LoadMigrations()
+	if len(state.applied) != len(migs) {
+		t.Fatalf("applied versions = %v, want %d migrations", state.applied, len(migs))
+	}
+	execCountAfterFirst := len(state.execLog)
+
+	// Second run must skip already-applied migration 1 and only ensure/query schema_migrations.
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("second Migrate() error: %v", err)
+	}
+	if len(state.execLog) != execCountAfterFirst+1 {
+		t.Fatalf("second Migrate() executed %d statements, want 1 (ensure table only)", len(state.execLog)-execCountAfterFirst)
+	}
+
+	// Simulate an upstream SQL failure mid-migration and verify rollback prevents recording version 1.
+	failState := &stubState{failOnSubstring: "CREATE TABLE IF NOT EXISTS wanted_items"}
+	failDB := openStubDB(t, failState)
+	if err := New(failDB).Migrate(ctx); err == nil {
+		t.Fatal("expected Migrate() error on failing DDL, got nil")
+	}
+	if failState.applied[1] {
+		t.Fatal("migration version 1 recorded despite transaction rollback")
+	}
+	if failState.rollbacks != 1 || failState.commits != 0 {
+		t.Fatalf("tx rollbacks=%d commits=%d, want 1 and 0", failState.rollbacks, failState.commits)
+	}
+}
+
+type stubState struct {
+	mu              sync.Mutex
+	applied         map[int]bool
+	pendingApplied  map[int]bool
+	execLog         []string
+	failOnSubstring string
+	commits         int
+	rollbacks       int
+}
+
+var (
+	stubDriverOnce sync.Once
+	stubDriversMu  sync.Mutex
+	stubStates     = map[string]*stubState{}
+)
+
+func openStubDB(t *testing.T, state *stubState) *sql.DB {
+	t.Helper()
+	stubDriverOnce.Do(func() {
+		sql.Register("store-stub", &stubDriver{})
+	})
+	dsn := t.Name()
+	stubDriversMu.Lock()
+	stubStates[dsn] = state
+	stubDriversMu.Unlock()
+
+	db, err := sql.Open("store-stub", dsn)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+		stubDriversMu.Lock()
+		delete(stubStates, dsn)
+		stubDriversMu.Unlock()
+	})
+	return db
+}
+
+type stubDriver struct{}
+
+func (d *stubDriver) Open(name string) (driver.Conn, error) {
+	stubDriversMu.Lock()
+	state := stubStates[name]
+	stubDriversMu.Unlock()
+	if state == nil {
+		return nil, errors.New("missing stub state")
+	}
+	return &stubConn{state: state}, nil
+}
+
+type stubConn struct {
+	state *stubState
+	inTx  bool
+}
+
+func (c *stubConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not implemented") }
+func (c *stubConn) Close() error                        { return nil }
+
+func (c *stubConn) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
+
+func (c *stubConn) BeginTx(_ context.Context, _ driver.TxOptions) (driver.Tx, error) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	c.inTx = true
+	c.state.pendingApplied = make(map[int]bool, len(c.state.applied))
+	for k, v := range c.state.applied {
+		c.state.pendingApplied[k] = v
+	}
+	return &stubTx{conn: c}, nil
+}
+
+func (c *stubConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+
+	if c.state.failOnSubstring != "" && strings.Contains(query, c.state.failOnSubstring) {
+		return nil, errors.New("injected SQL failure")
+	}
+	c.state.execLog = append(c.state.execLog, query)
+
+	if strings.Contains(query, "INSERT INTO schema_migrations") && len(args) >= 1 {
+		if ver, ok := args[0].Value.(int64); ok {
+			if c.inTx {
+				c.state.pendingApplied[int(ver)] = true
+			} else {
+				if c.state.applied == nil {
+					c.state.applied = map[int]bool{}
+				}
+				c.state.applied[int(ver)] = true
+			}
+		}
+	}
+	return driver.RowsAffected(1), nil
+}
+
+func (c *stubConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+
+	if strings.Contains(query, "pg_advisory_lock") || strings.Contains(query, "pg_advisory_unlock") {
+		return &stubRows{}, nil
+	}
+	if !strings.Contains(query, "SELECT version FROM schema_migrations") {
+		return nil, errors.New("unexpected query")
+	}
+	versions := make([]int, 0, len(c.state.applied))
+	for ver, ok := range c.state.applied {
+		if ok {
+			versions = append(versions, ver)
+		}
+	}
+	return &stubRows{versions: versions}, nil
+}
+
+type stubTx struct {
+	conn *stubConn
+}
+
+func (tx *stubTx) Commit() error {
+	tx.conn.state.mu.Lock()
+	defer tx.conn.state.mu.Unlock()
+	tx.conn.state.applied = tx.conn.state.pendingApplied
+	tx.conn.state.pendingApplied = nil
+	tx.conn.inTx = false
+	tx.conn.state.commits++
+	return nil
+}
+
+func (tx *stubTx) Rollback() error {
+	tx.conn.state.mu.Lock()
+	defer tx.conn.state.mu.Unlock()
+	tx.conn.state.pendingApplied = nil
+	tx.conn.inTx = false
+	tx.conn.state.rollbacks++
+	return nil
+}
+
+type stubRows struct {
+	versions []int
+	idx      int
+}
+
+func (r *stubRows) Columns() []string { return []string{"version"} }
+func (r *stubRows) Close() error      { return nil }
+
+func (r *stubRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.versions) {
+		return io.EOF
+	}
+	dest[0] = int64(r.versions[r.idx])
+	r.idx++
+	return nil
+}
+
+func TestStoreSQLFixesAndNilGuards(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Nil DB guards on pgTrackRepo methods must not panic.
+	nilStore := New(nil)
+	if cnt, err := nilStore.Tracks().CountTracks(ctx); err != nil || cnt != 0 {
+		t.Fatalf("CountTracks(nil) = (%d, %v)", cnt, err)
+	}
+	if err := nilStore.Tracks().PersistScannedTracks(ctx, []ScannedTrackInput{{Path: "/a.flac"}}); err != nil {
+		t.Fatalf("PersistScannedTracks(nil): %v", err)
+	}
+	if err := nilStore.Tracks().PersistScannedTrackMeta(ctx, []ScannedTrackInput{{Path: "/a.flac"}}); err != nil {
+		t.Fatalf("PersistScannedTrackMeta(nil): %v", err)
+	}
+	if n, err := nilStore.Tracks().PruneMissingTracks(ctx, []string{"/a.flac"}); err != nil || n != 0 {
+		t.Fatalf("PruneMissingTracks(nil) = (%d, %v)", n, err)
+	}
+	if n, err := nilStore.Tracks().PruneMissingTracksForRoot(ctx, "/m", []string{"/m/a.flac"}); err != nil || n != 0 {
+		t.Fatalf("PruneMissingTracksForRoot(nil) = (%d, %v)", n, err)
+	}
+
+	// 2. Capture SQL statements and args to verify fixed queries.
+	type capturedCall struct {
+		query string
+		args  []driver.Value
+	}
+	var mu sync.Mutex
+	var calls []capturedCall
+	var boolResult bool
+	var int1, int2 int
+	var strResult string
+
+	sql.Register("store-batch1-verify", &fnDriver{
+		execFn: func(query string, args []driver.NamedValue) (driver.Result, error) {
+			mu.Lock()
+			vals := make([]driver.Value, len(args))
+			for i, a := range args {
+				vals[i] = a.Value
+			}
+			calls = append(calls, capturedCall{query: query, args: vals})
+			mu.Unlock()
+			return driver.RowsAffected(1), nil
+		},
+		queryFn: func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			mu.Lock()
+			vals := make([]driver.Value, len(args))
+			for i, a := range args {
+				vals[i] = a.Value
+			}
+			calls = append(calls, capturedCall{query: query, args: vals})
+			mu.Unlock()
+			switch {
+			case strings.Contains(query, "SELECT attempts, max_attempts FROM jobs"):
+				return &fnRows{cols: []string{"attempts", "max_attempts"}, rows: [][]driver.Value{{int64(int1), int64(int2)}}}, nil
+			case strings.Contains(query, "SELECT EXISTS"):
+				return &fnRows{cols: []string{"exists"}, rows: [][]driver.Value{{boolResult}}}, nil
+			case strings.Contains(query, "FROM releases"):
+				return &fnRows{cols: []string{"title", "track_count"}, rows: [][]driver.Value{{strResult, int64(int1)}}}, nil
+			default:
+				return &fnRows{cols: []string{"id"}}, nil
+			}
+		},
+	})
+
+	db, err := sql.Open("store-batch1-verify", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := New(db)
+
+	// UpsertNewMonitoredReleaseGroup: no sort_name, non-nil array for nil SecondaryTypes.
+	boolResult = false
+	created, err := st.Artists().UpsertNewMonitoredReleaseGroup(ctx, domain.ReleaseGroup{
+		MBID:       "11111111-1111-4111-8111-111111111111",
+		ArtistMBID: "22222222-2222-4222-8222-222222222222",
+		Title:      "Test LP",
+	})
+	if err != nil || !created {
+		t.Fatalf("UpsertNewMonitoredReleaseGroup = (%v, %v)", created, err)
+	}
+
+	// GetReleaseWithTrackCount: queries releases.track_count (not release_tracks).
+	strResult, int1 = "Edition", 12
+	title, cnt, ok, err := st.Artists().GetReleaseWithTrackCount(ctx, "33333333-3333-4333-8333-333333333333")
+	if err != nil || !ok || title != "Edition" || cnt != 12 {
+		t.Fatalf("GetReleaseWithTrackCount = (%q, %d, %v, %v)", title, cnt, ok, err)
+	}
+
+	// ListTracksByPaths: includes FROM library_tracks lt and LEFT JOIN library_track_meta m.
+	if _, err := st.Tracks().ListTracksByPaths(ctx, []string{"/music/01.flac"}); err != nil {
+		t.Fatalf("ListTracksByPaths: %v", err)
+	}
+
+	// UpsertTrackMetaBatchEdit: empty strings passed directly (not NULLIF).
+	if err := st.Tracks().UpsertTrackMetaBatchEdit(ctx, "/music/01.flac", "", "", 2024); err != nil {
+		t.Fatalf("UpsertTrackMetaBatchEdit: %v", err)
+	}
+
+	// pgJobRepo.Fail when attempts >= maxAttempts returns nil on UPDATE success.
+	int1, int2 = 3, 3
+	if err := st.Jobs().Fail(ctx, 42, "boom", time.Now()); err != nil {
+		t.Fatalf("Jobs().Fail returned unexpected error: %v", err)
+	}
+
+	// HasActiveWantedForRecording returns (true, nil) when recording_mbid exists, and uses kind = 'recording'.
+	boolResult = true
+	if has, err := st.Wanted().HasActiveWantedForRecording(ctx, "44444444-4444-4444-8444-444444444444", "A", "T"); err != nil || !has {
+		t.Fatalf("HasActiveWantedForRecording(hit) = (%v, %v)", has, err)
+	}
+	boolResult = false
+	if has, err := st.Wanted().HasActiveWantedForRecording(ctx, "", "Artist", "Title"); err != nil || has {
+		t.Fatalf("HasActiveWantedForRecording(miss) = (%v, %v)", has, err)
+	}
+	if has, err := st.Wanted().HasAnyWantedForRecording(ctx, "", "Artist", "Title"); err != nil || has {
+		t.Fatalf("HasAnyWantedForRecording(miss) = (%v, %v)", has, err)
+	}
+	if has, err := st.Wanted().HasNonFailedWantedForRecording(ctx, "", "Artist", "Title"); err != nil || has {
+		t.Fatalf("HasNonFailedWantedForRecording(miss) = (%v, %v)", has, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec int
+	for _, c := range calls {
+		switch {
+		case strings.Contains(c.query, "INSERT INTO artists"):
+			if strings.Contains(c.query, "sort_name") {
+				t.Fatalf("artists insert still references sort_name: %s", c.query)
+			}
+			sawArtistsNoSort++
+		case strings.Contains(c.query, "INSERT INTO release_groups"):
+			if len(c.args) < 5 || c.args[4] == nil || c.args[4] == "" {
+				t.Fatalf("expected non-nil empty array for secondary_types, got %#v", c.args)
+			}
+			sawRGArray++
+		case strings.Contains(c.query, "FROM releases"):
+			if strings.Contains(c.query, "release_tracks") {
+				t.Fatalf("GetReleaseWithTrackCount still joins non-existent release_tracks: %s", c.query)
+			}
+			sawReleasesTrackCount++
+		case strings.Contains(c.query, "WHERE lt.path = ANY($1)"):
+			if !strings.Contains(c.query, "FROM library_tracks lt") || !strings.Contains(c.query, "LEFT JOIN library_track_meta m") {
+				t.Fatalf("ListTracksByPaths missing lt alias or meta join: %s", c.query)
+			}
+			sawJoinMeta++
+		case strings.Contains(c.query, "INSERT INTO library_track_meta"):
+			if strings.Contains(c.query, "VALUES ($1, NULLIF") {
+				t.Fatalf("UpsertTrackMetaBatchEdit still uses NULLIF in VALUES: %s", c.query)
+			}
+			sawBatchMeta++
+		case strings.Contains(c.query, "FROM wanted_items") && strings.Contains(c.query, "LOWER("):
+			if !strings.Contains(c.query, "kind = 'recording'") {
+				t.Fatalf("recording fallback query missing kind = 'recording': %s", c.query)
+			}
+			sawKindRec++
+		}
+	}
+	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 {
+		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d",
+			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec)
+	}
+}
+
+type fnDriver struct {
+	execFn  func(string, []driver.NamedValue) (driver.Result, error)
+	queryFn func(string, []driver.NamedValue) (driver.Rows, error)
+}
+
+func (d *fnDriver) Open(string) (driver.Conn, error) { return &fnConn{d: d}, nil }
+
+type fnConn struct{ d *fnDriver }
+
+func (c *fnConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not implemented") }
+func (c *fnConn) Close() error                        { return nil }
+func (c *fnConn) Begin() (driver.Tx, error)           { return &fnTx{}, nil }
+func (c *fnConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	return c.d.execFn(q, args)
+}
+
+func (c *fnConn) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.d.queryFn(q, args)
+}
+
+type fnTx struct{}
+
+func (t *fnTx) Commit() error   { return nil }
+func (t *fnTx) Rollback() error { return nil }
+
+type fnRows struct {
+	cols []string
+	rows [][]driver.Value
+	idx  int
+}
+
+func (r *fnRows) Columns() []string { return r.cols }
+func (r *fnRows) Close() error      { return nil }
+
+func (r *fnRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}

@@ -1,0 +1,93 @@
+version: "2"
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+
+linters:
+  enable:
+    - errcheck
+    - wrapcheck
+    - revive
+    - gocritic
+    - depguard
+    - forbidigo
+    - gocognit
+    - nestif
+    - funlen
+    - bodyclose
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+    - errorlint
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*database/sql.DB).Close
+        - (*database/sql.Conn).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*compress/gzip.Reader).Close
+        - (*archive/zip.ReadCloser).Close
+        - (io.ReadCloser).Close
+        - os.Remove
+        - os.RemoveAll
+    wrapcheck:
+      ignore-package-globs:
+        - "github.com/bnbvxcxz/music-daemon/internal/*"
+      ignore-sigs:
+        - ".Errorf("
+        - "errors.New("
+        - "errors.Unwrap("
+        - "errors.Join("
+        - "(context.Context).Err("
+    depguard:
+      rules:
+        domain-purity:
+          files:
+            - "**/internal/domain/**/*.go"
+          deny:
+            - pkg: "database/sql"
+              desc: "internal/domain must stay pure and free of database/sql"
+            - pkg: "net/http"
+              desc: "internal/domain must stay pure and free of net/http"
+            - pkg: "os"
+              desc: "internal/domain must stay pure and free of os"
+        web-no-raw-sql:
+          files:
+            - "**/internal/web/**/*.go"
+          deny:
+            - pkg: "database/sql"
+              desc: "internal/web must use internal/store repositories instead of database/sql"
+    forbidigo:
+      forbid:
+        - pattern: '^os\.(Getenv|LookupEnv)$'
+          msg: "Read environment variables only in cmd/music-daemon/ config loading"
+        - pattern: '^http\.(Get|Post|DefaultClient)$'
+          msg: "Use internal/httpclient instead of raw net/http package-level helpers"
+    gocognit:
+      min-complexity: 35
+    nestif:
+      min-complexity: 6
+    funlen:
+      lines: 140
+      statements: 80
+  exclusions:
+    rules:
+      - path: "^cmd/music-daemon/"
+        linters:
+          - forbidigo
+      - path: "^internal/httpclient/"
+        linters:
+          - forbidigo
+      - path: "_test\\.go$"
+        linters:
+          - errcheck
+          - wrapcheck
+          - funlen
+          - gocognit
+          - nestif
+          - forbidigo

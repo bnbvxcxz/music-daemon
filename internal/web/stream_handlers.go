@@ -1,0 +1,757 @@
+package web
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"html"
+	"image"
+	"image/jpeg"
+	_ "image/png" // Register PNG decoder for cover thumbnail generation.
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+func (s *Server) readCoverSubmissionForTarget(r *http.Request, releaseMBID string, trackID int64) ([]byte, string, bool, error) {
+	data, ext, embed, err := readCoverSubmission(r)
+	if err == nil {
+		return data, ext, embed, nil
+	}
+	embed = isFormChecked(r.FormValue("embed"))
+	localName := strings.TrimSpace(r.FormValue("local_cover_file"))
+	rawURL := strings.TrimSpace(r.FormValue("cover_url"))
+	if localName == "" && strings.HasPrefix(rawURL, "/covers/local-file?") {
+		if parsed, pErr := url.Parse(rawURL); pErr == nil {
+			localName = strings.TrimSpace(parsed.Query().Get("name"))
+		}
+	}
+	if localName != "" {
+		return s.readLocalDirectoryCoverBytes(r, releaseMBID, trackID, localName, embed)
+	}
+	if !strings.HasPrefix(rawURL, "/covers/") {
+		return nil, "", embed, err
+	}
+	var lp string
+	var raw []byte
+	var resolvedExt string
+	if trackID > 0 {
+		lp, raw, resolvedExt = s.backend.ResolveTrackCover(r.Context(), trackID)
+	} else if domain.IsValidMBID(releaseMBID) {
+		lp, raw, resolvedExt = s.backend.ResolveCover(r.Context(), releaseMBID)
+	}
+	if lp != "" && len(raw) == 0 {
+		if fileBytes, rErr := os.ReadFile(lp); rErr == nil {
+			raw = fileBytes
+		}
+	}
+	if len(raw) > 0 {
+		vExt, vErr := validateCoverImageBytes(raw, resolvedExt)
+		return raw, vExt, embed, vErr
+	}
+	return nil, "", embed, err
+}
+
+func (s *Server) readLocalDirectoryCoverBytes(r *http.Request, releaseMBID string, trackID int64, name string, embed bool) ([]byte, string, bool, error) {
+	lp, lErr := s.backend.ResolveLocalDirectoryImage(r.Context(), releaseMBID, trackID, name)
+	if lErr != nil || lp == "" {
+		return nil, "", embed, fmt.Errorf("local cover file unavailable")
+	}
+	fileBytes, rErr := os.ReadFile(lp)
+	if rErr != nil {
+		return nil, "", embed, fmt.Errorf("read local cover file: %w", rErr)
+	}
+	vExt, vErr := validateCoverImageBytes(fileBytes, filepath.Ext(lp))
+	return fileBytes, vExt, embed, vErr
+}
+
+func readCoverSubmission(r *http.Request) ([]byte, string, bool, error) {
+	ct := r.Header.Get("Content-Type")
+	if !strings.HasPrefix(ct, "multipart/form-data") {
+		if err := r.ParseForm(); err != nil {
+			return nil, "", false, fmt.Errorf("invalid form")
+		}
+		embed := isFormChecked(r.FormValue("embed"))
+		rawURL := strings.TrimSpace(r.FormValue("cover_url"))
+		if rawURL == "" {
+			return nil, "", embed, fmt.Errorf("cover_url is required")
+		}
+		data, ext, err := fetchCoverURL(rawURL)
+		return data, ext, embed, err
+	}
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		return nil, "", false, fmt.Errorf("invalid multipart form")
+	}
+	embed := isFormChecked(r.FormValue("embed"))
+	if f, hdr, err := r.FormFile("cover_file"); err == nil {
+		defer f.Close()
+		data, readErr := io.ReadAll(io.LimitReader(f, 10<<20))
+		if readErr != nil {
+			return nil, "", embed, fmt.Errorf("read cover upload: %w", readErr)
+		}
+		ext, vErr := validateCoverImageBytes(data, filepath.Ext(hdr.Filename))
+		return data, ext, embed, vErr
+	}
+	if rawURL := strings.TrimSpace(r.FormValue("cover_url")); rawURL != "" {
+		data, ext, err := fetchCoverURL(rawURL)
+		return data, ext, embed, err
+	}
+	return nil, "", embed, fmt.Errorf("cover_file or cover_url is required")
+}
+
+func isFormChecked(v string) bool {
+	return v == "1" || v == "true" || v == "on"
+}
+
+func validateCoverImageBytes(data []byte, fallbackExt string) (string, error) {
+	if len(data) == 0 {
+		return "", fmt.Errorf("empty cover image")
+	}
+	ct := http.DetectContentType(data)
+	switch ct {
+	case "image/jpeg":
+		return ".jpg", nil
+	case "image/png":
+		return ".png", nil
+	case "image/webp":
+		return ".webp", nil
+	case "image/gif":
+		return ".gif", nil
+	default:
+		_ = fallbackExt
+		return "", fmt.Errorf("unsupported cover image type %q (must be JPEG, PNG, WebP, or GIF)", ct)
+	}
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		h = parsedHost
+	}
+	h = strings.TrimSuffix(strings.Trim(h, "[]"), ".")
+	low := strings.ToLower(h)
+	if h == "" || low == "localhost" || strings.HasSuffix(low, ".localhost") || strings.HasSuffix(low, ".local") || strings.HasSuffix(low, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return httpclient.IsBlockedIP(ip)
+	}
+	ips, err := net.LookupIP(h)
+	if err != nil {
+		return false
+	}
+	for _, ip := range ips {
+		if httpclient.IsBlockedIP(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func fetchCoverURL(rawURL string) ([]byte, string, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, "", fmt.Errorf("invalid cover URL")
+	}
+	if isPrivateOrLocalHost(parsed.Host) {
+		return nil, "", fmt.Errorf("cover URL host is not allowed")
+	}
+	client := httpclient.NewSafeClient(5 * time.Second)
+	resp, err := client.Get(rawURL)
+	if err != nil {
+		return nil, "", fmt.Errorf("fetch cover url: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("cover fetch returned HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	if err != nil {
+		return nil, "", fmt.Errorf("read cover url body: %w", err)
+	}
+	ext, err := validateCoverImageBytes(data, "")
+	if err != nil {
+		return nil, "", err
+	}
+	return data, ext, nil
+}
+
+func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	localPath, raw, _ := s.backend.ResolveCover(r.Context(), mbid)
+	if localPath != "" {
+		serveCoverFileWithCache(w, r, localPath)
+		return
+	}
+	if len(raw) > 0 {
+		serveRawCoverBytes(w, r, raw)
+		return
+	}
+	if remoteRaw, ct := s.backend.FetchRemoteCover(r.Context(), mbid); len(remoteRaw) > 0 {
+		if ct != "" {
+			serveRawCoverBytesWithCT(w, r, remoteRaw, ct)
+			return
+		}
+		serveRawCoverBytes(w, r, remoteRaw)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func serveCoverFileWithCache(w http.ResponseWriter, r *http.Request, localPath string) {
+	wantThumb := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb")
+	if info, err := os.Stat(localPath); err == nil {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%v", localPath, info.Size(), info.ModTime().UnixNano(), wantThumb)))
+		etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if wantThumb {
+			if thumb := getOrBuildCoverThumb(etag, func() ([]byte, error) { return os.ReadFile(localPath) }); len(thumb) > 0 {
+				w.Header().Set("Content-Type", "image/jpeg")
+				_, _ = w.Write(thumb)
+				return
+			}
+		}
+	}
+	http.ServeFile(w, r, localPath)
+}
+
+func serveRawCoverBytes(w http.ResponseWriter, r *http.Request, raw []byte) {
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb") && len(raw) > 32<<10 {
+		sum := sha256.Sum256(raw)
+		etag := `"` + hex.EncodeToString(sum[:8]) + `-thumb"`
+		if thumb := getOrBuildCoverThumb(etag, func() ([]byte, error) { return raw, nil }); len(thumb) > 0 {
+			serveRawCoverBytesWithCT(w, r, thumb, "image/jpeg")
+			return
+		}
+	}
+	ct := http.DetectContentType(raw)
+	if strings.HasPrefix(strings.TrimSpace(string(raw)), "<svg") {
+		ct = "image/svg+xml; charset=utf-8"
+	}
+	serveRawCoverBytesWithCT(w, r, raw, ct)
+}
+
+func serveRawCoverBytesWithCT(w http.ResponseWriter, r *http.Request, raw []byte, ct string) {
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	_, _ = w.Write(raw)
+}
+
+type thumbCacheEntry struct {
+	data []byte
+	at   time.Time
+}
+
+var (
+	coverThumbMu    sync.Mutex
+	coverThumbMap   = make(map[string]thumbCacheEntry)
+	coverThumbBytes int
+)
+
+func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
+	coverThumbMu.Lock()
+	if ent, ok := coverThumbMap[key]; ok {
+		coverThumbMu.Unlock()
+		return ent.data
+	}
+	coverThumbMu.Unlock()
+
+	raw, err := load()
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	const maxDim = 300
+	if w <= maxDim && h <= maxDim {
+		return nil
+	}
+	nw, nh := maxDim, max(1, h*maxDim/w)
+	if h > w {
+		nh, nw = maxDim, max(1, w*maxDim/h)
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	for y := 0; y < nh; y++ {
+		sy := b.Min.Y + y*h/nh
+		for x := 0; x < nw; x++ {
+			sx := b.Min.X + x*w/nw
+			dst.Set(x, y, img.At(sx, sy))
+		}
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil || out.Len() == 0 {
+		return nil
+	}
+	thumb := out.Bytes()
+
+	coverThumbMu.Lock()
+	const maxCacheBytes = 16 << 20
+	for coverThumbBytes+len(thumb) > maxCacheBytes && len(coverThumbMap) > 0 {
+		var oldestK string
+		var oldestT time.Time
+		for k, v := range coverThumbMap {
+			if oldestK == "" || v.at.Before(oldestT) {
+				oldestK, oldestT = k, v.at
+			}
+		}
+		if oldestK == "" {
+			break
+		}
+		coverThumbBytes -= len(coverThumbMap[oldestK].data)
+		delete(coverThumbMap, oldestK)
+	}
+	coverThumbMap[key] = thumbCacheEntry{data: thumb, at: time.Now()}
+	coverThumbBytes += len(thumb)
+	coverThumbMu.Unlock()
+	return thumb
+}
+
+func (s *Server) handleServeTrackCover(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	localPath, raw, _ := s.backend.ResolveTrackCover(r.Context(), id)
+	if localPath != "" {
+		serveCoverFileWithCache(w, r, localPath)
+		return
+	}
+	if len(raw) > 0 {
+		serveRawCoverBytes(w, r, raw)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (s *Server) renderAuthPage(w http.ResponseWriter, name string, status int, data map[string]any) {
+	t := s.authTmpls[name]
+	if t == nil {
+		http.Error(w, "auth template not found", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = t.ExecuteTemplate(w, "auth_layout", data)
+}
+
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil && s.auth.Enabled() && !s.auth.IsSetupComplete() {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	if s.auth != nil && s.auth.IsAuthenticated(r) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.renderAuthPage(w, "login", http.StatusOK, map[string]any{"Title": "Sign In"})
+}
+
+func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.auth == nil || !s.auth.Enabled() {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if !s.auth.AllowLoginAttempt(s.clientIP(r), time.Now()) {
+		s.renderAuthPage(w, "login", http.StatusTooManyRequests, map[string]any{
+			"Title": "Sign In",
+			"Error": "Too many login attempts. Try again in a minute.",
+		})
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.renderAuthPage(w, "login", http.StatusBadRequest, map[string]any{"Title": "Sign In", "Error": "Invalid form"})
+		return
+	}
+	user := strings.TrimSpace(r.FormValue("username"))
+	pass := r.FormValue("password")
+	role := "admin"
+	validCred := s.auth.VerifyCredentials(user, pass)
+	if !validCred {
+		var matchedRole string
+		matchedRole, validCred = s.backend.VerifyUserPassword(r.Context(), user, pass)
+		if validCred {
+			role = matchedRole
+		}
+	}
+	if !validCred {
+		s.renderAuthPage(w, "login", http.StatusUnauthorized, map[string]any{
+			"Title":    "Sign In",
+			"Username": user,
+			"Error":    "Invalid username or password.",
+		})
+		return
+	}
+	if err := s.auth.issueSessionCookieForUser(w, r, user, role, s.isTrustedProxy(r.RemoteAddr)); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil {
+		s.auth.ClearSessionCookie(w)
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Server) setupDirsData(r *http.Request) DirectoryConfig {
+	st, _ := s.backend.GetSettings(r.Context())
+	return st.Directories
+}
+
+func (s *Server) handleSetupPage(w http.ResponseWriter, r *http.Request) {
+	authEnabled := s.auth != nil && s.auth.Enabled()
+	if (authEnabled && s.auth.IsSetupComplete()) || (!authEnabled && s.backend.IsInitialSetupDone(r.Context())) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.renderAuthPage(w, "setup", http.StatusOK, map[string]any{
+		"Title":       "Initial Setup",
+		"AuthEnabled": authEnabled,
+		"Directories": s.setupDirsData(r),
+		"PathRules":   tagger.DefaultPathRulesConfig(),
+	})
+}
+
+func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
+	authEnabled := s.auth != nil && s.auth.Enabled()
+	if (authEnabled && s.auth.IsSetupComplete()) || (!authEnabled && s.backend.IsInitialSetupDone(r.Context())) {
+		http.Error(w, "setup already completed", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+			"Title":       "Initial Setup",
+			"AuthEnabled": authEnabled,
+			"Directories": s.setupDirsData(r),
+			"PathRules":   tagger.DefaultPathRulesConfig(),
+			"Error":       "Invalid form submission.",
+		})
+		return
+	}
+	var roRoots []string
+	for _, raw := range strings.Split(r.FormValue("read_only_roots"), ",") {
+		if t := strings.TrimSpace(raw); t != "" {
+			roRoots = append(roRoots, t)
+		}
+	}
+	dirCfg := DirectoryConfig{
+		MusicRoot:     strings.TrimSpace(r.FormValue("music_root")),
+		StagingRoot:   strings.TrimSpace(r.FormValue("staging_root")),
+		ReadOnlyRoots: roRoots,
+	}
+	if err := validateDirectoryConfig(dirCfg); err != nil {
+		s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+			"Title":       "Initial Setup",
+			"AuthEnabled": authEnabled,
+			"Username":    r.FormValue("username"),
+			"Directories": dirCfg,
+			"PathRules":   tagger.DefaultPathRulesConfig(),
+			"Error":       err.Error(),
+		})
+		return
+	}
+	if authEnabled {
+		user := r.FormValue("username")
+		pass := r.FormValue("password")
+		confirm := r.FormValue("confirm_password")
+		if pass != confirm {
+			s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+				"Title":       "Initial Setup",
+				"AuthEnabled": authEnabled,
+				"Username":    user,
+				"Directories": s.setupDirsData(r),
+				"PathRules":   tagger.DefaultPathRulesConfig(),
+				"Error":       "Passwords do not match.",
+			})
+			return
+		}
+		rec, err := s.auth.CompleteSetup(user, pass)
+		if err != nil {
+			s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+				"Title":       "Initial Setup",
+				"AuthEnabled": authEnabled,
+				"Username":    user,
+				"Directories": s.setupDirsData(r),
+				"PathRules":   tagger.DefaultPathRulesConfig(),
+				"Error":       err.Error(),
+			})
+			return
+		}
+		if err := s.backend.SaveAuth(r.Context(), rec); err != nil {
+			writeUserError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+
+	if err := s.backend.SaveDirectoryConfig(r.Context(), dirCfg); err != nil {
+		s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+			"Title":       "Initial Setup",
+			"AuthEnabled": authEnabled,
+			"Username":    r.FormValue("username"),
+			"Directories": dirCfg,
+			"PathRules":   tagger.DefaultPathRulesConfig(),
+			"Error":       err.Error(),
+		})
+		return
+	}
+
+	rules := tagger.DefaultPathRulesConfig()
+	if st := strings.TrimSpace(r.FormValue("standard_template")); st != "" {
+		rules.StandardTemplate = st
+	}
+	if ct := strings.TrimSpace(r.FormValue("compilation_template")); ct != "" {
+		rules.CompilationTemplate = ct
+	}
+	defRule := parseMonitoringRuleFromForm(r)
+	_ = s.backend.SavePathRules(r.Context(), rules, defRule)
+
+	sleepCfg := worker.DefaultSleepConfig()
+	sleepCfg.Enabled = r.FormValue("sleep_enabled") == "1" || r.FormValue("sleep_enabled") == "on"
+	hygCfg := worker.DefaultHygieneConfig()
+	hygCfg.EnableReplayGain = r.FormValue("enable_replaygain") == "1" || r.FormValue("enable_replaygain") == "on"
+	var countries, media []string
+	for _, c := range strings.Split(r.FormValue("preferred_countries"), ",") {
+		if t := strings.TrimSpace(c); t != "" {
+			countries = append(countries, t)
+		}
+	}
+	for _, m := range strings.Split(r.FormValue("preferred_media"), ",") {
+		if t := strings.TrimSpace(m); t != "" {
+			media = append(media, t)
+		}
+	}
+	_ = s.backend.SaveExtendedSettings(r.Context(), sleepCfg, hygCfg, worker.ReleasePreferences{
+		PreferredCountries: countries,
+		PreferredMedia:     media,
+	})
+	_ = s.backend.MarkInitialSetupDone(r.Context())
+
+	if authEnabled {
+		if err := s.auth.IssueSessionCookie(w, r); err != nil {
+			writeUserError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	localPath, dc, title, err := s.backend.TrackStreamPath(r.Context(), id)
+	if localPath != "" {
+		s.backend.SetNowPlaying(true)
+		defer s.backend.SetNowPlaying(false)
+		serveAudioFile(w, r, localPath)
+		return
+	}
+	if proxySubsonicTrackStream(w, r, dc, title) {
+		return
+	}
+	if err != nil {
+		writeUserError(w, http.StatusNotFound, err)
+		return
+	}
+	http.Error(w, "track audio unavailable", http.StatusNotFound)
+}
+
+func proxySubsonicTrackStream(w http.ResponseWriter, r *http.Request, dc DownloaderConfig, title string) bool {
+	if strings.TrimSpace(dc.SubsonicURL) == "" || strings.TrimSpace(title) == "" {
+		return false
+	}
+	sc := subsonic.NewClient(dc.SubsonicURL, dc.SubsonicUser, dc.SubsonicPass)
+	songs, err := sc.Search3(r.Context(), title, 1)
+	if err != nil || len(songs) == 0 {
+		return false
+	}
+	streamURL, err := sc.BuildStreamURL(songs[0].ID)
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, streamURL, nil)
+	if err != nil {
+		return false
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	sResp, err := httpclient.NewClient(30 * time.Second).Do(req)
+	if err != nil {
+		return false
+	}
+	defer sResp.Body.Close()
+	for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+		if v := sResp.Header.Get(hdr); v != "" {
+			w.Header().Set(hdr, v)
+		}
+	}
+	if sResp.StatusCode >= 200 && sResp.StatusCode < 400 {
+		w.WriteHeader(sResp.StatusCode)
+	}
+	_, _ = io.Copy(w, sResp.Body)
+	return true
+}
+
+func (s *Server) handleStreamQuarantine(w http.ResponseWriter, r *http.Request) {
+	resolved, err := s.backend.QuarantineStreamPath(r.URL.Query().Get("path"))
+	if err != nil {
+		handlePathGuardError(w, err, true)
+		return
+	}
+	serveAudioFile(w, r, resolved)
+}
+
+func needsBrowserTranscode(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".alac", ".ape", ".wv", ".wma", ".dsf", ".dff":
+		return true
+	default:
+		return false
+	}
+}
+
+func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
+	if !needsBrowserTranscode(path) && r.URL.Query().Get("transcode") != "1" {
+		http.ServeFile(w, r, path)
+		return
+	}
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		http.ServeFile(w, r, path)
+		return
+	}
+	cmd := exec.CommandContext(r.Context(), ffmpegBin,
+		"-v", "error", "-threads", "2", "-i", path, "-vn",
+		"-c:a", "libopus", "-b:a", "192k", "-flush_packets", "1", "-f", "ogg", "pipe:1",
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		http.ServeFile(w, r, path)
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		http.ServeFile(w, r, path)
+		return
+	}
+	buf := make([]byte, 512)
+	n, readErr := io.ReadAtLeast(stdout, buf, 1)
+	if n == 0 || (readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF) {
+		_ = cmd.Wait()
+		http.Error(w, "audio transcode produced no output", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/ogg")
+	w.Header().Set("Accept-Ranges", "none")
+	w.Header().Set("Cache-Control", "no-store")
+	if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+		_ = cmd.Wait()
+		return
+	}
+	_, copyErr := io.Copy(w, stdout)
+	waitErr := cmd.Wait()
+	if copyErr != nil || waitErr != nil {
+		return
+	}
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+	role := strings.TrimSpace(r.FormValue("role"))
+	if err := s.backend.CreateUser(r.Context(), username, password, role); err != nil {
+		http.Redirect(w, r, "/settings?tab=backup&err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?tab=backup&msg="+url.QueryEscape("User "+username+" created"), http.StatusSeeOther)
+}
+
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id, okID := parsePathID(w, r, "id")
+	if !okID {
+		return
+	}
+	if err := s.backend.DeleteUser(r.Context(), id); err != nil {
+		http.Redirect(w, r, "/settings?tab=backup&err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?tab=backup&msg="+url.QueryEscape("User deleted"), http.StatusSeeOther)
+}
+
+func (s *Server) handleTrackSpectrogram(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	png, err := s.backend.TrackSpectrogramPNG(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(png)
+}
+
+func (s *Server) handleTrackTranscodeCheck(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	res, err := s.backend.CheckTrackTranscode(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	cls := "badge-ok"
+	if res.Status == "suspect_transcode" {
+		cls = "badge-warn"
+	}
+	if res.Status == "unknown" {
+		_, _ = fmt.Fprintf(w, `<div class="actions" style="flex-direction:column;align-items:flex-start;"><div><span class="badge badge-err">%s</span> %s</div></div>`,
+			html.EscapeString(res.Status), html.EscapeString(res.Note))
+		return
+	}
+	_, _ = fmt.Fprintf(w, `<div class="actions" style="flex-direction:column;align-items:flex-start;"><div><span class="badge %s">%s</span> %s</div><img src="/tracks/%d/spectrogram.png" alt="Spectrogram" style="max-width:100%%;border-radius:var(--radius);border:1px solid var(--border);margin-top:0.35rem;"></div>`,
+		cls, html.EscapeString(res.Status), html.EscapeString(res.Note), id)
+}

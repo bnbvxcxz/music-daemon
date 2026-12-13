@@ -1,0 +1,314 @@
+-- PostgreSQL schema for music-daemon: MusicBrainz entities, unified wanted queue,
+-- lease-based job queue, and indexed library tracks.
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS artists (
+    mbid            UUID PRIMARY KEY,
+    name            TEXT NOT NULL,
+    monitored       BOOLEAN NOT NULL DEFAULT TRUE,
+    last_checked_at TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Release groups are tracked separately from specific pressings so artist monitoring
+-- deduplicates at the album/EP/single level without pinning a single release early.
+CREATE TABLE IF NOT EXISTS release_groups (
+    mbid               UUID PRIMARY KEY,
+    artist_mbid        UUID REFERENCES artists(mbid) ON DELETE SET NULL,
+    title              TEXT NOT NULL,
+    primary_type       TEXT,
+    secondary_types    TEXT[] NOT NULL DEFAULT '{}',
+    first_release_date TEXT,
+    monitored          BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_groups_artist_mbid
+    ON release_groups (artist_mbid);
+
+CREATE TABLE IF NOT EXISTS releases (
+    mbid                UUID PRIMARY KEY,
+    release_group_mbid  UUID NOT NULL REFERENCES release_groups(mbid) ON DELETE CASCADE,
+    title               TEXT NOT NULL,
+    artist_credit       TEXT NOT NULL,
+    country             TEXT,
+    status              TEXT,
+    format              TEXT,
+    release_date        TEXT,
+    catalog_number      TEXT,
+    label               TEXT,
+    pseudo_release_mbid UUID,
+    track_count         INTEGER NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_releases_release_group_mbid
+    ON releases (release_group_mbid);
+
+-- Unified wanted queue for both full releases and standalone recordings (loosies).
+CREATE TABLE IF NOT EXISTS wanted_items (
+    id              BIGSERIAL PRIMARY KEY,
+    kind            TEXT NOT NULL CHECK (kind IN ('release', 'recording')),
+    release_mbid    UUID NULL REFERENCES releases(mbid) ON DELETE SET NULL,
+    recording_mbid  UUID NULL,
+    artist_name     TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'searching', 'downloading', 'staged', 'imported', 'failed')),
+    slskd_search_id TEXT,
+    slskd_username  TEXT,
+    staged_path     TEXT,
+    failed_peers    TEXT[] NOT NULL DEFAULT '{}',
+    last_error      TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wanted_items_status
+    ON wanted_items (status);
+
+CREATE INDEX IF NOT EXISTS idx_wanted_items_release_mbid
+    ON wanted_items (release_mbid)
+    WHERE release_mbid IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_wanted_items_recording_mbid
+    ON wanted_items (recording_mbid)
+    WHERE recording_mbid IS NOT NULL;
+
+-- Background jobs claimed via FOR UPDATE SKIP LOCKED and protected by lease_expires_at.
+CREATE TABLE IF NOT EXISTS jobs (
+    id               BIGSERIAL PRIMARY KEY,
+    kind             TEXT NOT NULL,
+    payload          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status           TEXT NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending', 'running', 'completed', 'failed')),
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    max_attempts     INTEGER NOT NULL DEFAULT 3,
+    run_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    lease_expires_at TIMESTAMPTZ,
+    last_error       TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_claimable
+    ON jobs (run_at, id)
+    WHERE status = 'pending';
+
+CREATE INDEX IF NOT EXISTS idx_jobs_running_lease
+    ON jobs (lease_expires_at)
+    WHERE status = 'running';
+
+-- Indexed local audio files across writable /music and read-only /vg-ost trees.
+CREATE TABLE IF NOT EXISTS library_tracks (
+    id               BIGSERIAL PRIMARY KEY,
+    path             TEXT NOT NULL UNIQUE,
+    release_mbid     UUID REFERENCES releases(mbid) ON DELETE SET NULL,
+    recording_mbid   UUID,
+    artist_credit    TEXT,
+    album_title      TEXT,
+    track_title      TEXT,
+    disc_number      INTEGER NOT NULL DEFAULT 1,
+    track_number     INTEGER NOT NULL DEFAULT 0,
+    duration_ms      INTEGER,
+    read_only        BOOLEAN NOT NULL DEFAULT FALSE,
+    lyric_status     TEXT CHECK (lyric_status IN ('synced', 'plain', 'instrumental', 'not_found')),
+    lyric_checked_at TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_library_tracks_release_mbid
+    ON library_tracks (release_mbid)
+    WHERE release_mbid IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_library_tracks_lyric_backfill
+    ON library_tracks (lyric_status, lyric_checked_at);
+
+CREATE TABLE IF NOT EXISTS daemon_state (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS library_track_meta (
+    path               TEXT PRIMARY KEY,
+    format             TEXT NOT NULL DEFAULT '',
+    bitrate_kbps       INTEGER NOT NULL DEFAULT 0,
+    bit_depth          INTEGER NOT NULL DEFAULT 0,
+    sample_rate        INTEGER NOT NULL DEFAULT 0,
+    size_bytes         BIGINT NOT NULL DEFAULT 0,
+    genres             TEXT NOT NULL DEFAULT '',
+    release_group_mbid TEXT NOT NULL DEFAULT '',
+    release_track_mbid TEXT NOT NULL DEFAULT '',
+    album_artist       TEXT NOT NULL DEFAULT '',
+    year               INTEGER NOT NULL DEFAULT 0,
+    ctime              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id           BIGSERIAL PRIMARY KEY,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    action       TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    detail       TEXT NOT NULL DEFAULT '',
+    undo_kind    TEXT NOT NULL DEFAULT '',
+    undo_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    actor        TEXT NOT NULL DEFAULT '',
+    reverted     BOOLEAN NOT NULL DEFAULT FALSE
+);
+-- Additive migration 002: persistent rejected_sources cooldown and slskd_peer_reputation.
+
+CREATE TABLE IF NOT EXISTS rejected_sources (
+    source_key     TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,
+    reason         TEXT NOT NULL,
+    cooldown_until TIMESTAMPTZ NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rejected_sources_cooldown
+    ON rejected_sources (cooldown_until);
+
+CREATE TABLE IF NOT EXISTS slskd_peer_reputation (
+    username         TEXT PRIMARY KEY,
+    success_count    INTEGER NOT NULL DEFAULT 0,
+    failure_count    INTEGER NOT NULL DEFAULT 0,
+    quarantine_count INTEGER NOT NULL DEFAULT 0,
+    last_error       TEXT,
+    cooldown_until   TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- Add per-track cutoff upgrade lock (ignore_cutoff) on library_tracks.
+ALTER TABLE library_tracks ADD COLUMN IF NOT EXISTS ignore_cutoff BOOLEAN NOT NULL DEFAULT FALSE;
+-- Stat-keyed loudness cache for ReplayGain measurements.
+CREATE TABLE IF NOT EXISTS loudness_cache (
+    path       TEXT PRIMARY KEY,
+    size_bytes BIGINT NOT NULL,
+    mtime_ns   BIGINT NOT NULL,
+    gain_db    TEXT NOT NULL,
+    peak       TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- Add starred flag on library_tracks and scheduled import_lists table.
+ALTER TABLE library_tracks ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS import_lists (
+    id             BIGSERIAL PRIMARY KEY,
+    name           TEXT NOT NULL,
+    kind           TEXT NOT NULL CHECK (kind IN ('listenbrainz', 'lastfm', 'm3u')),
+    source         TEXT NOT NULL,
+    enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+    last_synced_at TIMESTAMPTZ,
+    last_error     TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- Persistent upstream provider rate-limit budget, external link cache, user accounts, actor attribution, and folded search index.
+CREATE TABLE IF NOT EXISTS metadata_provider_budget (
+    provider           TEXT PRIMARY KEY,
+    next_request_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    rate_limited_until TIMESTAMPTZ,
+    forbidden_until    TIMESTAMPTZ,
+    last_status        INT NOT NULL DEFAULT 0,
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS external_link_cache (
+    url_hash    TEXT PRIMARY KEY,
+    source_url  TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    mbid        TEXT NOT NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    artist_name TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id            BIGSERIAL PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL DEFAULT '',
+    role          TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE wanted_items ADD COLUMN IF NOT EXISTS requested_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor TEXT NOT NULL DEFAULT '';
+ALTER TABLE library_tracks ADD COLUMN IF NOT EXISTS search_norm TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_library_tracks_search_norm ON library_tracks (search_norm);
+-- Smart persistent MusicBrainz entity cache + typed release_group support on wanted_items.
+CREATE TABLE IF NOT EXISTS mb_entity_cache (
+    kind             TEXT NOT NULL,
+    mbid             TEXT NOT NULL,
+    payload_json     TEXT NOT NULL,
+    cached_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_accessed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    hit_count        INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (kind, mbid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mb_entity_cache_prune
+    ON mb_entity_cache (cached_at, hit_count);
+
+ALTER TABLE wanted_items DROP CONSTRAINT IF EXISTS wanted_items_kind_check;
+ALTER TABLE wanted_items ADD CONSTRAINT wanted_items_kind_check
+    CHECK (kind IN ('release', 'release_group', 'recording'));
+ALTER TABLE wanted_items ADD COLUMN IF NOT EXISTS release_group_mbid UUID NULL;
+CREATE INDEX IF NOT EXISTS idx_wanted_items_rg_mbid
+    ON wanted_items (release_group_mbid)
+    WHERE release_group_mbid IS NOT NULL;
+-- Accelerate case-insensitive substring searches on tracks and artists.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE INDEX IF NOT EXISTS idx_library_tracks_search_norm_trgm
+    ON library_tracks USING gin (search_norm gin_trgm_ops);
+
+CREATE INDEX IF NOT EXISTS idx_artists_name_trgm
+    ON artists USING gin (name gin_trgm_ops);
+ALTER TABLE library_track_meta ADD COLUMN IF NOT EXISTS mtime_ns BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE wanted_items ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE wanted_items ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ NULL;
+-- Scale indexes for 250k+ track libraries.
+CREATE INDEX IF NOT EXISTS idx_library_tracks_recording_mbid
+    ON library_tracks (recording_mbid)
+    WHERE recording_mbid IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_library_tracks_created_at_id
+    ON library_tracks (created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_library_tracks_unmatched
+    ON library_tracks (id)
+    WHERE release_mbid IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_library_track_meta_rg_mbid
+    ON library_track_meta (release_group_mbid)
+    WHERE release_group_mbid <> '';
+
+CREATE INDEX IF NOT EXISTS idx_library_track_meta_genres_trgm
+    ON library_track_meta USING gin (LOWER(genres) gin_trgm_ops);
+
+CREATE INDEX IF NOT EXISTS idx_library_track_meta_ctime
+    ON library_track_meta (ctime DESC);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_wanted_id
+    ON jobs (((payload->>'wanted_id')::bigint))
+    WHERE status IN ('pending', 'running') AND payload ? 'wanted_id';
+ALTER TABLE slskd_peer_reputation
+    ADD COLUMN IF NOT EXISTS cooldown_step INTEGER NOT NULL DEFAULT 0;
+
+CREATE INDEX IF NOT EXISTS idx_slskd_peer_reputation_cooldown
+    ON slskd_peer_reputation (cooldown_until)
+    WHERE cooldown_until IS NOT NULL;
+-- Add per-track MusicBrainz matching opt-out flag (ignore_mb_matching) on library_tracks.
+ALTER TABLE library_tracks ADD COLUMN IF NOT EXISTS ignore_mb_matching BOOLEAN NOT NULL DEFAULT FALSE;

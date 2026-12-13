@@ -1,0 +1,396 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+)
+
+func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePayload) error {
+	if ok, reason := w.rootsWritable(); !ok {
+		return fmt.Errorf("worker paused: %s", reason)
+	}
+	_, stagingRoot, _ := w.dirs()
+	if err := checkStagingFreeSpace(stagingRoot, 256<<20); err != nil {
+		return err
+	}
+	slskdCli, _, _ := w.liveClients()
+	if w.mb == nil || slskdCli == nil || w.tagger == nil {
+		return fmt.Errorf("release_acquire dependencies not configured")
+	}
+	profile := w.liveQualityProfile(ctx)
+	domain.Debugf("acquire: start wanted=%d release_mbid=%s rg_mbid=%s artist=%q title=%q force_replace=%t", p.WantedID, p.ReleaseMBID, p.ReleaseGroupMBID, p.ArtistName, p.Title, p.ForceReplace)
+
+	rel, officialTitle, err := w.resolveReleaseForAcquire(ctx, p)
+	if err != nil {
+		w.markWantedFailed(ctx, p.WantedID, "", err)
+		return err
+	}
+
+	prefs := w.liveReleasePrefs(ctx)
+	hyg := w.loadHygieneConfig(ctx)
+	if !p.ForceReplace {
+		if reusedPaths, ok := w.reuseExistingReleaseTracks(ctx, rel, profile, prefs, hyg); ok {
+			domain.Debugf("acquire: reused %d existing track(s) for release=%s", len(reusedPaths), rel.MBID)
+			w.postProcessRelease(ctx, rel, reusedPaths, hyg)
+			w.finalizeImported(ctx, p.WantedID, "", reusedPaths)
+			return nil
+		}
+	}
+
+	failedPeers := w.loadFailedPeers(ctx, p.WantedID)
+	searchCache := make(map[string]slskd.Search)
+
+	importedPaths, matchedAny, lastPeer, lastErr := w.tryAcquireRelease(ctx, p, rel, officialTitle, slskdCli, profile, &failedPeers, searchCache, hyg)
+	if len(importedPaths) > 0 {
+		w.postProcessRelease(ctx, rel, importedPaths, hyg)
+		w.finalizeImported(ctx, p.WantedID, "", importedPaths)
+		return nil
+	}
+
+	if !matchedAny && domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		altRel, altPaths, altMatched, altPeer, altErr := w.tryFallbackEditions(ctx, p, rel, officialTitle, slskdCli, profile, &failedPeers, searchCache, hyg)
+		if altMatched {
+			matchedAny = true
+		}
+		if altPeer != "" {
+			lastPeer = altPeer
+		}
+		if altErr != nil {
+			lastErr = altErr
+		}
+		if len(altPaths) > 0 {
+			w.persistFallbackRelease(ctx, p.WantedID, altRel)
+			w.postProcessRelease(ctx, altRel, altPaths, hyg)
+			w.finalizeImported(ctx, p.WantedID, "", altPaths)
+			return nil
+		}
+	}
+
+	if !matchedAny && lastErr == nil {
+		lastErr = fmt.Errorf("no matching release found on slskd for %s - %s", rel.ArtistCredit, rel.Title)
+	} else if lastErr == nil {
+		lastErr = fmt.Errorf("all matched peers failed for %s - %s", rel.ArtistCredit, rel.Title)
+	}
+	if isTransientSlskdErr(lastErr) {
+		return lastErr
+	}
+	w.markWantedFailed(ctx, p.WantedID, lastPeer, lastErr)
+	return lastErr
+}
+
+func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquirePayload) (domain.Release, string, error) {
+	var rel domain.Release
+	var err error
+	switch {
+	case domain.IsValidMBID(p.ReleaseMBID):
+		rel, err = w.mb.GetRelease(ctx, p.ReleaseMBID)
+		if err != nil && isMBNotFoundErr(err) && !domain.IsValidMBID(p.ReleaseGroupMBID) {
+			if rgRel, rgErr := w.mb.ResolveBestRelease(ctx, p.ReleaseMBID); rgErr == nil {
+				rel, err = rgRel, nil
+			}
+		}
+	case domain.IsValidMBID(p.ReleaseGroupMBID):
+		rel, err = w.mb.ResolveBestRelease(ctx, p.ReleaseGroupMBID)
+	case len(p.FallbackTracks) > 0 && strings.TrimSpace(p.Title) != "":
+		rel = domain.Release{
+			ArtistCredit: domain.FirstNonEmpty(p.ArtistName, "Unknown Artist"),
+			Title:        p.Title,
+			Tracks:       p.FallbackTracks,
+		}
+	default:
+		return domain.Release{}, "", fmt.Errorf("release_mbid or release_group_mbid required")
+	}
+	if err != nil {
+		return domain.Release{}, "", err
+	}
+
+	var officialTitle string
+	if NeedsCanonicalTracklist(rel) {
+		if officialRel, oErr := w.mb.ResolveBestRelease(ctx, rel.ReleaseGroupMBID); oErr == nil && len(officialRel.Tracks) > 0 {
+			officialTitle = officialRel.Title
+			rel = MergeCanonicalTracklist(rel, officialRel)
+		}
+	}
+
+	if w.st.HasDB() {
+		if err := w.persistResolvedRelease(ctx, rel); err != nil {
+			return domain.Release{}, "", err
+		}
+		if p.WantedID > 0 {
+			_ = w.st.Wanted().UpdateWantedReleaseMBID(ctx, p.WantedID, rel.MBID)
+			_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, "searching", "")
+		}
+	}
+	domain.Debugf("acquire: resolved release=%s rg=%s title=%q tracks=%d official_title=%q", rel.MBID, rel.ReleaseGroupMBID, rel.Title, len(rel.Tracks), officialTitle)
+	return rel, officialTitle, nil
+}
+
+func isMBNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *mb.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return true
+	}
+	if strings.Contains(err.Error(), "status=404") || strings.Contains(err.Error(), "status 404") || strings.Contains(err.Error(), "http 404") {
+		return true
+	}
+	return false
+}
+
+func (w *Worker) liveReleasePrefs(ctx context.Context) ReleasePreferences {
+	if !w.st.HasDB() {
+		return ReleasePreferences{}
+	}
+	var prefs ReleasePreferences
+	_, _ = w.st.State().GetJSON(ctx, store.StateKeyReleasePrefs, &prefs)
+	return prefs
+}
+
+func (w *Worker) postProcessRelease(ctx context.Context, rel domain.Release, importedPaths []string, hyg HygieneConfig) {
+	w.applyReleaseCoverArt(ctx, rel, importedPaths, hyg)
+}
+
+func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPath string, importedPaths []string) {
+	domain.Debugf("acquire: finalized wanted=%d imported=%d", wantedID, len(importedPaths))
+	if w.st.HasDB() && wantedID > 0 {
+		_ = w.st.Wanted().UpdateWantedStaged(ctx, wantedID, stagedPath)
+		_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, "imported", "")
+	}
+	w.indexImportedTracks(ctx, importedPaths)
+	_, _, sub := w.liveClients()
+	if sub != nil {
+		sub.TriggerScan()
+	}
+	w.mu.RLock()
+	sched := w.scheduler
+	w.mu.RUnlock()
+	if sched != nil {
+		_ = sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths})
+	}
+	if len(importedPaths) > 0 && w.queue != nil {
+		_, _ = w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC())
+	}
+}
+
+func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string) {
+	if len(importedPaths) == 0 || !w.st.HasDB() || w.tagger == nil {
+		return
+	}
+	indexed := make([]scanner.ScannedTrack, 0, len(importedPaths))
+	for _, p := range importedPaths {
+		tags, err := w.tagger.ReadTags(ctx, p)
+		if err != nil {
+			continue
+		}
+		ro := false
+		if w.guard != nil {
+			ro, _ = w.guard.IsReadOnlyPath(p)
+		}
+		yr := tags.Year
+		if yr == 0 && len(tags.Date) >= 4 {
+			_, _ = fmt.Sscanf(tags.Date[:4], "%d", &yr)
+		}
+		indexed = append(indexed, scanner.ScannedTrack{
+			Path:             p,
+			Filename:         filepath.Base(p),
+			ReleaseMBID:      domain.NormalizeMBID(tags.ReleaseMBID),
+			RecordingMBID:    domain.NormalizeMBID(tags.RecordingMBID),
+			ReleaseGroupMBID: domain.NormalizeMBID(tags.ReleaseGroupMBID),
+			ReleaseTrackMBID: domain.NormalizeMBID(tags.ReleaseTrackMBID),
+			ArtistCredit:     tags.Artist,
+			AlbumArtist:      tags.AlbumArtist,
+			AlbumTitle:       tags.Album,
+			TrackTitle:       tags.Title,
+			DiscNumber:       tags.DiscNumber,
+			TrackNumber:      tags.TrackNumber,
+			DurationMS:       tags.DurationMS,
+			ReadOnly:         ro,
+			Tier:             judge.ClassifyAdvertisedQuality(p, tags.BitrateKbps, tags.BitDepth, tags.SampleRate),
+			BitrateKbps:      tags.BitrateKbps,
+			BitDepth:         tags.BitDepth,
+			SampleRate:       tags.SampleRate,
+			Genres:           tags.Genres,
+			Year:             yr,
+		})
+	}
+	if len(indexed) == 0 {
+		return
+	}
+	if err := scanner.PersistTracks(ctx, w.st, indexed); err != nil {
+		log.Printf("WARN persist imported tracks: %v", err)
+		return
+	}
+	if metaErr := scanner.PersistTrackMeta(ctx, w.st, indexed); metaErr != nil {
+		log.Printf("WARN persist imported track meta: %v", metaErr)
+	}
+}
+
+func (w *Worker) loadFailedPeers(ctx context.Context, wantedID int64) []string {
+	if !w.st.HasDB() || wantedID <= 0 {
+		return nil
+	}
+	peers, _ := w.st.Wanted().ListWantedFailedPeers(ctx, wantedID)
+	return peers
+}
+
+func (w *Worker) blacklistPeer(ctx context.Context, wantedID int64, peer string, err error) {
+	if !w.st.HasDB() || strings.TrimSpace(peer) == "" {
+		return
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if wantedID > 0 {
+		_ = w.st.Wanted().AppendWantedFailedPeer(ctx, wantedID, peer)
+		if msg != "" {
+			_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, "", msg)
+		}
+	}
+	w.RecordPeerOutcome(ctx, peer, false, false, msg)
+}
+
+func (w *Worker) markWantedFailed(ctx context.Context, wantedID int64, peer string, err error) {
+	log.Printf("ERROR wanted #%d failed (peer=%s): %v", wantedID, peer, err)
+	if !w.st.HasDB() || wantedID <= 0 {
+		return
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if strings.TrimSpace(peer) != "" {
+		w.blacklistPeer(ctx, wantedID, peer, err)
+	}
+	_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, "failed", msg)
+}
+
+// SweepOrphanedStaging implements SweepOrphanedStaging.
+func (w *Worker) SweepOrphanedStaging(ctx context.Context, maxAge time.Duration) int {
+	_, stagingRoot, _ := w.dirs()
+	root := strings.TrimSpace(stagingRoot)
+	if root == "" {
+		return 0
+	}
+	if maxAge <= 0 {
+		maxAge = 24 * time.Hour
+	}
+	if ok, _ := w.rootsWritable(); !ok {
+		return 0
+	}
+	activePaths := make(map[string]bool)
+	if w.st.HasDB() {
+		if paths, err := w.st.Wanted().ListActiveStagedPaths(ctx); err == nil {
+			for _, sp := range paths {
+				activePaths[filepath.Clean(sp)] = true
+			}
+		}
+	}
+	cutoff := time.Now().Add(-maxAge)
+	removed := 0
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	for _, ent := range entries {
+		if w.sweepStagingRootEntry(ent, root, cutoff, activePaths) {
+			removed++
+		}
+	}
+	removed += w.sweepSlskdStageDir(filepath.Join(root, "slskd-stage"), cutoff, activePaths)
+	return removed
+}
+
+func (w *Worker) sweepStagingRootEntry(ent os.DirEntry, root string, cutoff time.Time, activePaths map[string]bool) bool {
+	full := filepath.Join(root, ent.Name())
+	if activePaths[filepath.Clean(full)] {
+		return false
+	}
+	info, iErr := ent.Info()
+	if iErr != nil || info.ModTime().After(cutoff) {
+		return false
+	}
+	if w.guard != nil {
+		if _, gErr := w.guard.AssertWritablePath(full); gErr != nil {
+			return false
+		}
+	}
+	if ent.IsDir() {
+		name := ent.Name()
+		if strings.HasPrefix(name, "cue-split-") || strings.HasPrefix(name, "ytdlp-") || strings.HasPrefix(name, ".ytdlp-attempt-") || strings.HasPrefix(name, "md-") || strings.HasPrefix(name, "tmp-") {
+			return os.RemoveAll(full) == nil
+		}
+		return false
+	}
+	if strings.HasPrefix(ent.Name(), ".music-daemon-") || strings.HasPrefix(ent.Name(), ".__mdtmp_") {
+		return os.Remove(full) == nil
+	}
+	return false
+}
+
+func (w *Worker) sweepSlskdStageDir(slskdStageDir string, cutoff time.Time, activePaths map[string]bool) int {
+	stageEntries, err := os.ReadDir(slskdStageDir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, ent := range stageEntries {
+		if ent.IsDir() {
+			continue
+		}
+		full := filepath.Join(slskdStageDir, ent.Name())
+		if activePaths[filepath.Clean(full)] {
+			continue
+		}
+		info, iErr := ent.Info()
+		if iErr != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if w.guard != nil {
+			if _, gErr := w.guard.AssertWritablePath(full); gErr != nil {
+				continue
+			}
+		}
+		if os.Remove(full) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func checkStagingFreeSpace(dir string, minBytes uint64) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err == nil {
+		avail := st.Bavail * uint64(st.Bsize)
+		if avail < minBytes {
+			return fmt.Errorf("insufficient free disk space in staging root %s (%d MiB free, need %d MiB)", dir, avail>>20, minBytes>>20)
+		}
+	}
+	return nil
+}
+
+func isTransientSlskdErr(err error) bool {
+	return errors.Is(err, slskd.ErrTransientOutage) ||
+		errors.Is(err, slskd.ErrRateLimited) ||
+		slskd.IsBanOrLogoutError(err)
+}

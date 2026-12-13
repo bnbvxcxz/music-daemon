@@ -1,0 +1,30 @@
+{{define "import_sessions_rows"}}
+{{if .Sessions}}
+<h3>Recent Upload Sessions</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Session</th><th>Status</th><th>Progress</th><th>Updated</th><th>Action</th></tr></thead>
+  <tbody>
+    {{range .Sessions}}
+    <tr data-session-id="{{.ID}}" data-session-status="{{.Status}}">
+      <td><code>{{.ID}}</code></td>
+      <td class="session-status-cell">
+        <span class="badge {{if or (eq .Status "done") (eq .Status "ready")}}badge-ok{{else if eq .Status "error"}}badge-err{{else}}badge-warn{{end}}">{{.Status}}</span>
+        <span class="session-status-text">{{.Message}}</span>
+        {{if .Error}}<span class="muted">{{.Error}}</span>{{end}}
+      </td>
+      <td>{{formatBytes .ReceivedBytes}} / {{formatBytes .TotalBytes}} ({{.TotalTracks}} tracks)</td>
+      <td class="muted">{{.UpdatedAt.Format "2006-01-02 15:04:05"}}</td>
+      <td>
+        <div class="actions">
+          {{if and (eq .Status "done") .ResultURL}}<a href="{{.ResultURL}}"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;">View</button></a>{{else}}<a href="/import/sessions/{{.ID}}"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;">Open</button></a>{{end}}
+          <form method="post" action="/upload/session/{{.ID}}/delete" class="inline" data-confirm="Discard upload session {{.ID}}?">
+            <button type="submit" class="danger" style="min-height:0;padding:0.15rem 0.45rem;">Discard</button>
+          </form>
+        </div>
+      </td>
+    </tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{end}}
+{{end}}

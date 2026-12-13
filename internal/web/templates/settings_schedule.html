@@ -1,0 +1,98 @@
+{{define "settings_schedule"}}
+<div class="card">
+  <form method="post" action="/settings/extended" style="width:100%;">
+    <h3 style="margin-top:0;">Sleep Schedule, Cadence, Hooks &amp; Hygiene</h3>
+    <div class="form-grid">
+      <div>
+        <label><input type="checkbox" name="sleep_enabled" value="1" {{if .Settings.SleepConfig.Enabled}}checked{{end}}> Sleep Window Enabled</label>
+        <div class="actions" style="margin-top:0.25rem;">
+          <input type="text" name="window_start" value="{{.Settings.SleepConfig.WindowStart}}" style="width:5.5rem;"> to
+          <input type="text" name="window_end" value="{{.Settings.SleepConfig.WindowEnd}}" style="width:5.5rem;">
+        </div>
+        <div class="muted" style="margin-top:0.25rem;">Mode: <span class="badge">{{.Settings.ScheduleMode}}</span></div>
+      </div>
+      <div><label class="muted">Idle Grace (min)</label><input type="number" name="idle_grace_minutes" value="{{.Settings.SleepConfig.IdleGraceMinutes}}"></div>
+      <div>
+        <label class="muted">Webhook URL</label>
+        <div class="actions" style="flex-wrap:nowrap;">
+          <input type="text" name="webhook_url" value="{{.Settings.SleepConfig.WebhookURL}}" placeholder="https://webhook.example/hook" style="flex:1;">
+          <button type="submit" formaction="/settings/test-webhook" formmethod="post">Test</button>
+        </div>
+      </div>
+      <div>
+        <label class="muted">Cadence (scan min / disco h / miss h / clean h)</label>
+        <div class="actions">
+          <input type="number" name="scan_minutes" value="{{.Settings.SleepConfig.ScanMinutes}}" style="width:4.5rem;">
+          <input type="number" name="discography_hours" value="{{.Settings.SleepConfig.DiscoHours}}" style="width:4.5rem;">
+          <input type="number" name="missing_hours" value="{{.Settings.SleepConfig.MissingHours}}" style="width:4.5rem;">
+          <input type="number" name="cleanup_hours" value="{{.Settings.SleepConfig.CleanupHours}}" style="width:4.5rem;">
+        </div>
+      </div>
+      <div><label class="muted">Preferred Countries</label><input type="text" name="preferred_countries" value="{{join .Settings.ReleasePrefs.PreferredCountries ", "}}" placeholder="JP, US, GB"></div>
+      <div><label class="muted">Preferred Media</label><input type="text" name="preferred_media" value="{{join .Settings.ReleasePrefs.PreferredMedia ", "}}" placeholder="Digital Media, CD"></div>
+      <div><label class="muted">Genre Max</label><input type="number" name="max_genres" value="{{.Settings.HygieneConfig.MaxGenres}}"></div>
+      <div><label class="muted">Genre Aliases (k=v, ...)</label><div class="actions"><input id="genre-aliases-input" type="text" name="genre_aliases" value="{{formatGenreAliases .Settings.HygieneConfig.GenreAliases}}" placeholder="hip hop=Hip-Hop, dnb=Drum and Bass" style="flex:1;"><button type="button" onclick="openAliasEditorModal()">Edit Aliases...</button></div></div>
+      <div>
+        <label class="muted">Lyrics Mode</label>
+        <select name="lyrics_mode">
+          <option value="sidecar" {{if or (eq .Settings.HygieneConfig.LyricsMode "sidecar") (eq .Settings.HygieneConfig.LyricsMode "")}}selected{{end}}>Sidecar (.lrc)</option>
+          <option value="embed" {{if eq .Settings.HygieneConfig.LyricsMode "embed"}}selected{{end}}>Embed in Tags</option>
+          <option value="both" {{if eq .Settings.HygieneConfig.LyricsMode "both"}}selected{{end}}>Both (.lrc + Embed)</option>
+        </select>
+      </div>
+      <div><label class="muted">Junk Tag Keys (comma-separated)</label><input type="text" name="junk_tag_keys" value="{{join .Settings.HygieneConfig.JunkTagKeys ", "}}" placeholder="comment, encoded_by, encoder"></div>
+      <div>
+        <label><input type="checkbox" name="fetch_cover_art" value="1" {{if .Settings.HygieneConfig.FetchCoverArt}}checked{{end}}> Fetch Cover Art (CAA)</label><br>
+        <label><input type="checkbox" name="embed_cover_art" value="1" {{if .Settings.HygieneConfig.EmbedCoverArt}}checked{{end}}> Embed Cover Art in Tracks</label><br>
+        <label><input type="checkbox" name="enable_replaygain" value="1" {{if .Settings.HygieneConfig.EnableReplayGain}}checked{{end}}> Enable EBU R128 ReplayGain (runs overnight during sleep window)</label> <button type="submit" formaction="/settings/replaygain/run" formmethod="post" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.78rem;margin-left:0.35rem;">Run Now</button>
+        <details style="margin-top:0.5rem;">
+          <summary class="muted" style="cursor:pointer;font-size:0.85rem;">Advanced Hygiene &amp; Release Options</summary>
+          <div style="margin-top:0.4rem;padding-left:0.5rem;border-left:2px solid var(--border);">
+            <label><input type="checkbox" name="strip_junk_tags" value="1" {{if .Settings.HygieneConfig.StripJunkTags}}checked{{end}}> Strip Junk Tags</label><br>
+            <label><input type="checkbox" name="prefer_pseudo_release" value="1" {{if .Settings.ReleasePrefs.PreferPseudoRelease}}checked{{end}}> Prefer Pseudo-Release (Transliterated)</label><br>
+            <label><input type="checkbox" name="per_release_dedupe" value="1" {{if .Settings.ReleasePrefs.PerReleaseDedupe}}checked{{end}}> Per-Release Deduplication (don't skip releases sharing tracks)</label><br>
+            <label><input type="checkbox" name="cross_release_copy" value="1" {{if .Settings.ReleasePrefs.CrossReleaseCopy}}checked{{end}}> Cross-Release File Reuse (copy &amp; re-tag owned tracks before downloading)</label>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="actions" style="margin-top:0.85rem;justify-content:space-between;">
+      <button type="submit" formaction="/settings/sleep" formmethod="post" name="manual_sleep" value="{{if .Settings.SleepConfig.ManualSleep}}0{{else}}1{{end}}">{{if .Settings.SleepConfig.ManualSleep}}Wake to Active Mode{{else}}Enter Manual Sleep Mode{{end}}</button>
+      <button type="submit">Save Schedule &amp; Hygiene</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <form id="lyrics-providers-form" method="post" action="/settings/lyrics" style="width:100%;">
+    <input type="hidden" id="lyrics-priority-input" name="priority" value="{{join .Settings.LyricsConfig.Priority ","}}">
+    <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.75rem;flex-wrap:wrap;gap:0.5rem;">
+      <div>
+        <h3 style="margin:0;">Lyrics Providers (Priority Order)</h3>
+        <div class="muted" style="font-size:0.82rem;">Enable, disable, and prioritize lyrics providers. Enhanced LRC (&lt;mm:ss.xx&gt;) word timings are preserved intact in .lrc sidecars and tags.</div>
+      </div>
+      <button type="submit">Save Lyrics Providers</button>
+    </div>
+    <div id="lyr-priority-list" style="display:flex;flex-direction:column;gap:0.4rem;">
+      {{range .Settings.LyricsConfig.Priority}}
+      <div class="lyr-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+        <div class="actions" style="gap:0.65rem;align-items:center;">
+          <input type="checkbox" name="prov_{{.}}" value="1" {{if index $.Settings.LyricsConfig.EnabledProviders .}}checked{{end}}>
+          <div>
+            <strong>{{if eq . "lrclib"}}LRCLIB{{else if eq . "netease"}}NetEase Cloud Music{{else if eq . "lyricsovh"}}Lyrics.ovh{{else}}{{.}}{{end}}</strong>
+            <div class="muted" style="font-size:0.75rem;">
+              {{if eq . "lrclib"}}Synced, eLRC, and plain lyrics + instrumental detection{{else if eq . "netease"}}Synced &amp; karaoke LRC (strong CJK + pop coverage){{else if eq . "lyricsovh"}}Plain lyrics REST fallback{{else}}Custom provider{{end}}
+            </div>
+          </div>
+        </div>
+        <div class="actions" style="gap:0.35rem;flex-shrink:0;">
+          <button type="button" class="lyr-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
+          <button type="button" class="lyr-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
+        </div>
+      </div>
+      {{end}}
+    </div>
+  </form>
+</div>
+
+{{end}}

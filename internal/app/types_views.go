@@ -1,0 +1,476 @@
+package app
+
+import (
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+// LibraryQuery represents LibraryQuery data.
+type LibraryQuery struct {
+	Tab           string // overview | albums | artists | tracks | genres | folders
+	FolderPath    string
+	ArtistMode    string // album_artists | track_artists
+	Sort          string // ctime | last_added | alb_artist | artist | album | title | year
+	Dir           string // asc | desc
+	Genre         string
+	Query         string
+	GroupByRG     bool
+	Starred       bool
+	StarredCutoff bool
+	Page          int
+	Limit         int
+}
+
+// PageMeta represents PageMeta data.
+type PageMeta struct {
+	Page       int
+	Limit      int
+	Total      int
+	TotalPages int
+	HasPrev    bool
+	HasNext    bool
+	PrevPage   int
+	NextPage   int
+}
+
+// LibraryScanStatus represents LibraryScanStatus data.
+type LibraryScanStatus struct {
+	Scanning   bool
+	LastScanAt string
+	TrackCount int
+	LastError  string
+}
+
+// LibraryAlbumRow represents LibraryAlbumRow data.
+type LibraryAlbumRow struct {
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	FirstTrackID     int64
+	DetailURL        string
+	AlbumArtist      string
+	ArtistMBID       string
+	Title            string
+	Year             int
+	TrackCount       int
+	DiscCount        int
+	CoverURL         string
+	Quality          string
+	ReadOnly         bool
+	HasLocalCover    bool
+	HasEmbeddedCover bool
+	HasCachedCover   bool
+	LastAdded        string
+	CTime            string
+}
+
+// LibraryArtistRow represents LibraryArtistRow data.
+type LibraryArtistRow struct {
+	Name       string
+	MBID       string
+	AlbumCount int
+	TrackCount int
+	LastAdded  string
+	CTime      string
+}
+
+// LibraryGenreRow represents LibraryGenreRow data.
+type LibraryGenreRow struct {
+	Name       string
+	AlbumCount int
+	TrackCount int
+}
+
+// LibraryTrackRow represents LibraryTrackRow data.
+type LibraryTrackRow struct {
+	TrackRow
+	ReleaseGroupMBID    string
+	AlbumArtist         string
+	AlbumTitle          string
+	Year                int
+	Genres              string
+	LastAdded           string
+	CTime               string
+	untaggedAlbumArtist bool
+}
+
+// FolderBreadcrumb represents FolderBreadcrumb data.
+type FolderBreadcrumb struct {
+	Name string
+	Path string
+}
+
+// LibraryFolderRow represents LibraryFolderRow data.
+type LibraryFolderRow struct {
+	Name           string
+	Path           string
+	AlbumCount     int
+	TrackCount     int
+	SampleCoverURL string
+}
+
+// LibraryView represents LibraryView data.
+type LibraryView struct {
+	Query             LibraryQuery
+	Scan              LibraryScanStatus
+	AlbumCount        int
+	ArtistCount       int
+	TrackCount        int
+	GenreCount        int
+	ReadOnlyCnt       int
+	WritableCnt       int
+	Albums            []LibraryAlbumRow
+	Artists           []LibraryArtistRow
+	Tracks            []LibraryTrackRow
+	Genres            []LibraryGenreRow
+	Folders           []LibraryFolderRow
+	FolderBreadcrumbs []FolderBreadcrumb
+	Pagination        PageMeta
+	Message           string
+	Error             string
+}
+
+// MissingItemRow represents MissingItemRow data.
+type MissingItemRow struct {
+	ReleaseGroupMBID string
+	ReleaseMBID      string
+	ArtistMBID       string
+	ArtistName       string
+	Title            string
+	PrimaryType      string
+	FirstReleaseDate string
+	Reason           string
+	OwnedTracks      int
+	TotalTracks      int
+	Partial          bool
+}
+
+// ActivityView represents ActivityView data.
+type ActivityView struct {
+	Tab          string // queue | history | missing | cutoff
+	Filter       string
+	Paused       bool
+	QueueCount   int
+	HistoryCount int
+	MissingCount int
+	CutoffCount  int
+	Items        []WantedRow
+	Missing      []MissingItemRow
+	CutoffUnmet  []LibraryTrackRow
+}
+
+// DuplicatesView represents DuplicatesView data.
+type DuplicatesView struct {
+	Groups             []scanner.DuplicateGroup
+	CrossReleaseGroups []scanner.DuplicateGroup
+	Scanning           bool
+	LastScanAt         string
+	LastError          string
+	Message            string
+}
+
+// BackupSnapshot represents BackupSnapshot data.
+type BackupSnapshot struct {
+	Version     int                    `json:"version"`
+	ExportedAt  string                 `json:"exported_at"`
+	Artists     []ArtistRow            `json:"artists"`
+	Wanted      []WantedRow            `json:"wanted_items"`
+	PathRules   tagger.PathRulesConfig `json:"path_rules"`
+	DefaultRule MonitoringRule         `json:"default_monitoring_rule"`
+	QueuePaused bool                   `json:"queue_paused"`
+}
+
+// ArtistListEntry represents a parsed artist list entry for batch monitoring import.
+type ArtistListEntry struct {
+	Name string `json:"name"`
+	MBID string `json:"mbid"`
+}
+
+// ArtistListImportResult summarizes an artist list batch import.
+type ArtistListImportResult struct {
+	Added         int `json:"added"`
+	QueuedResolve int `json:"queued_resolve"`
+	Skipped       int `json:"skipped"`
+}
+
+// QuarantineItem represents QuarantineItem data.
+type QuarantineItem struct {
+	Name       string
+	Path       string
+	SizeBytes  int64
+	ModifiedAt string
+}
+
+// StatsView represents StatsView data.
+type StatsView struct {
+	Stats     worker.LibraryStats
+	SmartView string
+	Tracks    []TrackRow
+}
+
+// AuditView represents AuditView data.
+type AuditView struct {
+	Entries      []worker.AuditEntry
+	Actors       []string
+	ActionFilter string
+	ActorFilter  string
+	Message      string
+	Error        string
+}
+
+// LogEntry represents LogEntry data.
+type LogEntry struct {
+	Timestamp string    `json:"timestamp"`
+	Level     string    `json:"level"`
+	Message   string    `json:"message"`
+	Time      time.Time `json:"-"`
+}
+
+// LogsView represents LogsView data.
+type LogsView struct {
+	Level        string
+	Query        string
+	Total        int
+	Entries      []LogEntry
+	DebugEnabled bool
+	Paused       bool
+}
+
+// HomeView represents HomeView data.
+type HomeView struct {
+	Stats          worker.LibraryStats
+	Scan           LibraryScanStatus
+	Footer         FooterStatus
+	Health         []HealthCheckItem
+	FailedWanted   int
+	FailedJobs     int
+	QuarantineCnt  int
+	ErrorLogCount  int
+	WarnLogCount   int
+	RecentIssues   []LogEntry
+	UpgradeEnabled bool
+}
+
+// CoverCandidate represents CoverCandidate data.
+type CoverCandidate struct {
+	URL      string `json:"url"`
+	Thumb    string `json:"thumb"`
+	Source   string `json:"source"`
+	Label    string `json:"label"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Provider string `json:"provider,omitempty"`
+}
+
+// BatchTrackPatch represents BatchTrackPatch data.
+type BatchTrackPatch struct {
+	Title       string
+	Artist      string
+	Album       string
+	AlbumArtist string
+	Genre       string
+	Year        int
+	ReleaseMBID string
+}
+
+// MergeAlbumSummary represents MergeAlbumSummary data.
+type MergeAlbumSummary struct {
+	FirstTrackID int64  `json:"first_track_id"`
+	Title        string `json:"title"`
+	AlbumArtist  string `json:"album_artist"`
+	ReleaseMBID  string `json:"release_mbid"`
+	Year         int    `json:"year"`
+	TrackCount   int    `json:"track_count"`
+	DiscRange    string `json:"disc_range"`
+	ReadOnlyCnt  int    `json:"read_only_cnt"`
+}
+
+// MergeCollision represents MergeCollision data.
+type MergeCollision struct {
+	Disc   int      `json:"disc"`
+	Track  int      `json:"track"`
+	Titles []string `json:"titles"`
+}
+
+// MergePreview represents MergePreview data.
+type MergePreview struct {
+	Albums          []MergeAlbumSummary `json:"albums"`
+	TotalTracks     int                 `json:"total_tracks"`
+	ReadOnlyTracks  int                 `json:"read_only_tracks"`
+	Collisions      []MergeCollision    `json:"collisions"`
+	SuggestedTitle  string              `json:"suggested_title"`
+	SuggestedArtist string              `json:"suggested_artist"`
+	SuggestedMBID   string              `json:"suggested_mbid"`
+	RemoteTitle     string              `json:"remote_title,omitempty"`
+	RemoteTracks    int                 `json:"remote_tracks,omitempty"`
+	RemoteNote      string              `json:"remote_note,omitempty"`
+}
+
+// FileInspectInfo represents FileInspectInfo data.
+type FileInspectInfo struct {
+	TrackID       int64  `json:"track_id"`
+	Path          string `json:"path"`
+	Title         string `json:"title"`
+	Artist        string `json:"artist"`
+	Album         string `json:"album"`
+	AlbumArtist   string `json:"album_artist"`
+	Year          int    `json:"year"`
+	Genre         string `json:"genre"`
+	Codec         string `json:"codec"`
+	BitDepth      int    `json:"bit_depth"`
+	SampleRate    int    `json:"sample_rate"`
+	BitrateKbps   int    `json:"bitrate_kbps"`
+	DurationMS    int    `json:"duration_ms"`
+	FileSizeBytes int64  `json:"file_size_bytes"`
+	CoverInfo     string `json:"cover_info"`
+	ReleaseMBID   string `json:"release_mbid"`
+	RecordingMBID string `json:"recording_mbid"`
+	ReadOnly      bool   `json:"read_only"`
+	QualityLabel  string `json:"quality_label"`
+	TrackNumber   int    `json:"track_number"`
+	DiscNumber    int    `json:"disc_number"`
+	ISRC          string `json:"isrc"`
+	Lyrics        string `json:"lyrics"`
+	LyricsPlain   string `json:"lyrics_plain,omitempty"`
+	LyricsSource  string `json:"lyrics_source,omitempty"`
+	AlbumURL      string `json:"album_url,omitempty"`
+	ReplayGainDB  string `json:"replaygain_db,omitempty"`
+}
+
+// BinaryVersionInfo represents BinaryVersionInfo data.
+type BinaryVersionInfo struct {
+	Name      string
+	Path      string
+	Version   string
+	Available bool
+}
+
+// DiskVolumeInfo represents DiskVolumeInfo data.
+type DiskVolumeInfo struct {
+	Label      string
+	Path       string
+	FreeBytes  uint64
+	TotalBytes uint64
+}
+
+// HealthDiagnostics represents HealthDiagnostics data.
+type HealthDiagnostics struct {
+	Binaries     []BinaryVersionInfo
+	DiskVolumes  []DiskVolumeInfo
+	StaleJobs    int
+	FailedJobs   int
+	FailedWanted int
+	ActiveWanted int
+	Slskd        domain.SlskdHealthSnapshot
+}
+
+// HealthJobRow describes a failed or stale background job shown on Library Health.
+type HealthJobRow struct {
+	ID             int64
+	Kind           string
+	Summary        string
+	Status         string
+	Attempts       int
+	MaxAttempts    int
+	Error          string
+	RunAt          string
+	LeaseExpiresAt string
+	UpdatedAt      string
+	IsStale        bool
+}
+
+// LibraryHealthView represents LibraryHealthView data.
+type LibraryHealthView struct {
+	CorruptTracks []LibraryTrackRow
+	MissingTags   []LibraryTrackRow
+	MissingMBIDs  []LibraryTrackRow
+	MissingCovers []LibraryAlbumRow
+	Jobs          []HealthJobRow
+	Diagnostics   HealthDiagnostics
+}
+
+// TrackAssignment represents TrackAssignment data.
+type TrackAssignment struct {
+	TrackID          int64
+	Path             string
+	DiscNumber       int
+	TrackNumber      int
+	RecordingMBID    string
+	ReleaseTrackMBID string
+	Title            string
+}
+
+// TrackReplaceInput represents TrackReplaceInput data.
+type TrackReplaceInput struct {
+	Mode        string
+	PreferYtdlp bool
+	UploadPath  string
+	Filename    string
+	Peer        string
+}
+
+// AlbumReplaceInput represents album-level replacement or upgrade request parameters.
+type AlbumReplaceInput struct {
+	Mode        string
+	Query       string
+	Peer        string
+	Dir         string
+	PreferYtdlp bool
+}
+
+// AlbumReplaceCandidate describes a Soulseek folder candidate returned by manual album replace search.
+type AlbumReplaceCandidate struct {
+	Source         string
+	Peer           string
+	Dir            string
+	FileCount      int
+	AvgBitrateKbps int
+	Ext            string
+	SampleFiles    []string
+}
+
+// ReplaceCandidate represents ReplaceCandidate data.
+type ReplaceCandidate struct {
+	Source      string
+	Peer        string
+	Filename    string
+	BitrateKbps int
+	DurationMS  int
+	Ext         string
+}
+
+// LabelReleaseRow represents LabelReleaseRow data.
+type LabelReleaseRow struct {
+	MBID         string
+	Title        string
+	ArtistCredit string
+	PrimaryType  string
+	ReleaseDate  string
+	StatusLabel  string // Owned | Wanted | Missing
+}
+
+// LabelView represents LabelView data.
+type LabelView struct {
+	MBID           string
+	Name           string
+	Type           string
+	Country        string
+	Disambiguation string
+	Status         string // idle | loading | ready | error
+	UpdatedAt      string
+	Error          string
+	Links          []mb.ExternalLink
+	Releases       []LabelReleaseRow
+}
+
+// UserRow represents UserRow data.
+type UserRow struct {
+	ID        int64
+	Username  string
+	Role      string
+	CreatedAt string
+}

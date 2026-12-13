@@ -1,0 +1,279 @@
+// Package worker implements background acquisition, tagging, and maintenance pipelines.
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/coverart"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+const defaultCoverArtBaseURL = "https://coverartarchive.org"
+
+func (w *Worker) coverHTTPClient() *http.Client {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.coverHTTP == nil {
+		w.coverHTTP = httpclient.NewClient(10 * time.Second)
+	}
+	return w.coverHTTP
+}
+
+func (w *Worker) buildCoverCandidates(ctx context.Context, baseURL string, rel domain.Release) []string {
+	var candidates []string
+	seenRel := make(map[string]bool)
+	if lister, ok := w.mb.(ReleaseGroupLister); ok && lister != nil && domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		rgCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		rels, err := lister.GetReleaseGroupReleases(rgCtx, rel.ReleaseGroupMBID)
+		cancel()
+		if err == nil {
+			for _, r := range mb.SortReleasesForCoverArt(rels) {
+				id := domain.NormalizeMBID(r.MBID)
+				if !domain.IsValidMBID(id) || seenRel[id] {
+					continue
+				}
+				seenRel[id] = true
+				candidates = append(candidates, fmt.Sprintf("%s/release/%s/front", baseURL, id))
+				if len(seenRel) >= 5 {
+					break
+				}
+			}
+		}
+	}
+	if normRel := domain.NormalizeMBID(rel.MBID); domain.IsValidMBID(normRel) && !seenRel[normRel] {
+		candidates = append(candidates, fmt.Sprintf("%s/release/%s/front", baseURL, normRel))
+	}
+	if domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		candidates = append(candidates, fmt.Sprintf("%s/release-group/%s/front", baseURL, domain.NormalizeMBID(rel.ReleaseGroupMBID)))
+	}
+	return candidates
+}
+
+func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte, string, error) {
+	baseURL := strings.TrimRight(domain.FirstNonEmpty(w.cfg.CoverArtBaseURL, defaultCoverArtBaseURL), "/")
+	hc := w.coverHTTPClient()
+	var budget httpclient.ProviderBudget
+	if w.st.HasDB() {
+		budget = w.st.ProviderBudget()
+	}
+
+	candidates := w.buildCoverCandidates(ctx, baseURL, rel)
+	if len(candidates) == 0 {
+		return nil, "", fmt.Errorf("no valid release or release-group mbid for cover art")
+	}
+
+	var lastErr error
+	for _, endpoint := range candidates {
+		body, err := httpclient.DoBytes(ctx, hc, httpclient.JSONRequest{
+			URL:      endpoint,
+			MaxBytes: 10 << 20,
+			Budget:   budget,
+			Provider: "caa",
+			Spacing:  500 * time.Millisecond,
+		})
+		if err != nil {
+			lastErr = err
+			var se *httpclient.HTTPStatusError
+			if errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited()) {
+				break
+			}
+			continue
+		}
+		if len(body) == 0 {
+			lastErr = fmt.Errorf("cover art %s returned empty body", endpoint)
+			continue
+		}
+		ext := coverart.DetectImageExt(body, http.DetectContentType(body))
+		return body, ext, nil
+	}
+	return nil, "", lastErr
+}
+
+func (w *Worker) ensureAlbumCoverBytes(ctx context.Context, rel domain.Release, albumDir string) ([]byte, string) {
+	if _, existing, rErr := readExistingAlbumCover(albumDir, w.guard); rErr == nil && len(existing) > 0 {
+		return existing, coverart.DetectImageExt(existing, ".jpg")
+	}
+	fetched, ext, fErr := w.fetchCoverArt(ctx, rel)
+	if fErr != nil || len(fetched) == 0 {
+		if fErr != nil {
+			log.Printf("WARN cover art fetch failed for %s: %v", rel.MBID, fErr)
+		}
+		return nil, ""
+	}
+	if ext == "" {
+		ext = ".jpg"
+	}
+	coverPath, err := w.guard.AssertWritablePath(filepath.Join(albumDir, "cover"+ext))
+	if err != nil {
+		return nil, ""
+	}
+	if wErr := tagger.AtomicWriteFile(ctx, coverPath, fetched, 0o644, w.guard); wErr != nil {
+		log.Printf("WARN write cover%s %s: %v", ext, coverPath, wErr)
+	}
+	return fetched, ext
+}
+
+func (w *Worker) applyLoosieCoverArt(ctx context.Context, rel domain.Release, trackPath string, hyg HygieneConfig) {
+	coverData, ext, fErr := w.fetchCoverArt(ctx, rel)
+	if fErr != nil || len(coverData) == 0 {
+		return
+	}
+	if ext == "" {
+		ext = ".jpg"
+	}
+	sidecarPath := tagger.LoosieSidecarCoverPath(trackPath, ext)
+	if _, err := os.Stat(sidecarPath); os.IsNotExist(err) {
+		if wErr := tagger.AtomicWriteFile(ctx, sidecarPath, coverData, 0o644, w.guard); wErr != nil {
+			log.Printf("WARN write loosie cover %s: %v", sidecarPath, wErr)
+		}
+	}
+	if !hyg.EmbedCoverArt || w.tagger == nil {
+		return
+	}
+	cw, ok := w.tagger.Backend().(tagger.CoverArtWriter)
+	if !ok {
+		return
+	}
+	if resolved, gErr := w.guard.AssertWritablePath(trackPath); gErr == nil {
+		_ = cw.WriteCoverArt(ctx, resolved, coverData, ext)
+	}
+}
+
+func (w *Worker) applyReleaseCoverArt(ctx context.Context, rel domain.Release, importedPaths []string, hyg HygieneConfig) {
+	if !hyg.FetchCoverArt || len(importedPaths) == 0 {
+		return
+	}
+	albumDir := commonAlbumDir(importedPaths, w.guard)
+	if albumDir == "" {
+		return
+	}
+	unlockAlbum := w.lockAlbumDir(albumDir)
+	defer unlockAlbum()
+
+	if len(importedPaths) == 1 && tagger.IsLoosiePath(importedPaths[0]) {
+		w.applyLoosieCoverArt(ctx, rel, importedPaths[0], hyg)
+		return
+	}
+
+	coverData, ext := w.ensureAlbumCoverBytes(ctx, rel, albumDir)
+
+	if !hyg.EmbedCoverArt || len(coverData) == 0 || w.tagger == nil {
+		return
+	}
+	_ = ext
+	cw, ok := w.tagger.Backend().(tagger.CoverArtWriter)
+	if !ok {
+		return
+	}
+	ffprobeBin := "ffprobe"
+	if fb, isFF := w.tagger.Backend().(*FFmpegTagBackend); isFF && fb.FFprobeBin != "" {
+		ffprobeBin = fb.FFprobeBin
+	}
+	for _, p := range importedPaths {
+		resolved, gErr := w.guard.AssertWritablePath(p)
+		if gErr != nil {
+			continue
+		}
+		if hasEmbeddedCover(ctx, ffprobeBin, resolved) {
+			continue
+		}
+		if eErr := cw.WriteCoverArt(ctx, resolved, coverData, ext); eErr != nil {
+			log.Printf("WARN embed cover art into %s: %v", resolved, eErr)
+		}
+	}
+}
+
+func readExistingAlbumCover(albumDir string, guard *tagger.PathGuard) (string, []byte, error) {
+	for _, name := range []string{"cover.jpg", "cover.jpeg", "cover.png", "cover.webp"} {
+		p := filepath.Join(albumDir, name)
+		if guard != nil {
+			rp, err := guard.AssertWritablePath(p)
+			if err != nil {
+				continue
+			}
+			p = rp
+		}
+		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+			return p, data, nil
+		}
+	}
+	return "", nil, os.ErrNotExist
+}
+
+func commonAlbumDir(paths []string, guard *tagger.PathGuard) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	dir := filepath.Dir(filepath.Clean(paths[0]))
+	for _, p := range paths[1:] {
+		cur := filepath.Dir(filepath.Clean(p))
+		for cur != dir {
+			switch {
+			case len(cur) > len(dir):
+				cur = filepath.Dir(cur)
+			case len(dir) > len(cur):
+				dir = filepath.Dir(dir)
+			default:
+				cur = filepath.Dir(cur)
+				dir = filepath.Dir(dir)
+			}
+		}
+	}
+	if dir == "" || dir == "." || dir == string(filepath.Separator) {
+		return ""
+	}
+	if guard != nil {
+		wRoots, rRoots := guard.Roots()
+		cleanDir := filepath.Clean(dir)
+		for _, r := range append(wRoots, rRoots...) {
+			if strings.TrimSpace(r) == "" {
+				continue
+			}
+			cleanRoot := filepath.Clean(r)
+			if evalRoot, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+				cleanRoot = filepath.Clean(evalRoot)
+			}
+			cleanTarget := cleanDir
+			if evalDir, err := filepath.EvalSymlinks(cleanDir); err == nil {
+				cleanTarget = filepath.Clean(evalDir)
+			}
+			if cleanTarget == cleanRoot || cleanDir == filepath.Clean(r) {
+				return ""
+			}
+		}
+	}
+	return dir
+}
+
+func hasEmbeddedCover(ctx context.Context, ffprobeBin, path string) bool {
+	if ffprobeBin == "" {
+		ffprobeBin = "ffprobe"
+	}
+	out, err := exec.CommandContext(ctx, ffprobeBin,
+		"-v", "quiet",
+		"-select_streams", "v",
+		"-show_entries", "stream=codec_type",
+		"-of", "csv=p=0",
+		"--",
+		path,
+	).Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) != ""
+}
+
+// ensure tagger import is referenced cleanly
+var _ = (*tagger.PathGuard)(nil)

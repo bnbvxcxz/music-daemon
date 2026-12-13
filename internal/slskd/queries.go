@@ -1,0 +1,565 @@
+package slskd
+
+import (
+	"path"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+)
+
+var (
+	parenRe       = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
+	relSuffixRe   = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$`)
+	versionSufRe  = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$`)
+	multiSpaceRe  = regexp.MustCompile(`\s+`)
+	volumeRe      = regexp.MustCompile(`(?i)\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b`)
+	yearPrefixRe  = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
+	romanNumerals = []string{"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"}
+)
+
+// TrackSearchContext represents TrackSearchContext data.
+type TrackSearchContext struct {
+	ArtistName    string
+	AlbumName     string
+	TrackName     string
+	ArtistAliases []string
+	Compilation   bool
+	ReleaseYear   string
+}
+
+// SearchTier represents SearchTier data.
+type SearchTier struct {
+	Tier          int
+	Name          string
+	BroadFallback bool
+	Queries       []string
+}
+
+// FolderCandidate represents FolderCandidate data.
+type FolderCandidate struct {
+	Key           string
+	Username      string
+	DirectoryPath string
+	Files         []SearchFile
+	Listing       judge.Listing
+}
+
+// SoulseekQueryText replaces non-letter/non-digit characters with spaces because
+// Soulseek tokenizes paths on punctuation.
+func SoulseekQueryText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	lastSpace := true
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			b.WriteRune(r)
+			lastSpace = false
+		} else if !lastSpace {
+			b.WriteByte(' ')
+			lastSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// BypassBannedArtistTerm prefixes words >= 3 chars with '*' to evade Soulseek banned-word filters.
+func BypassBannedArtistTerm(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if len([]rune(trimmed)) < 2 {
+		return trimmed
+	}
+	words := strings.Fields(trimmed)
+	for i, w := range words {
+		runes := []rune(w)
+		if len(runes) >= 3 && runes[0] != '*' {
+			words[i] = "*" + string(runes[1:])
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// BuildAlbumSearchTiers performs BuildAlbumSearchTiers.
+func BuildAlbumSearchTiers(ctx TrackSearchContext) []SearchTier {
+	r := resolveSearchCtx(ctx)
+	tiers := []SearchTier{
+		{Name: "base_album", Queries: []string{domain.FirstNonEmpty(artistAlbumQuery(r, r.artistName, true), r.albumName)}},
+	}
+	tiers = append(tiers, releaseFallbackTiers(r)...)
+	if r.selfTitled && r.artistName != "" {
+		tiers = append(tiers, SearchTier{Name: "artist_only", BroadFallback: true, Queries: []string{r.artistName}})
+	}
+	if !r.selfTitled && !r.shortAlbum && r.albumName != "" {
+		tiers = append(tiers, SearchTier{Name: "album_only", BroadFallback: true, Queries: []string{r.albumName}})
+	}
+	return orderTiers(tiers)
+}
+
+// BuildTrackSearchTiers performs BuildTrackSearchTiers.
+func BuildTrackSearchTiers(ctx TrackSearchContext) []SearchTier {
+	r := resolveSearchCtx(ctx)
+	var track string
+	var trackVariants []string
+	if len(r.trackVariants) > 0 {
+		track = r.trackVariants[0]
+		trackVariants = r.trackVariants[1:]
+	}
+	strippedTrack := stripVersionSuffix(track)
+	wildcardArtist := BypassBannedArtistTerm(r.trackArtist)
+
+	var primary []string
+	if r.trackArtist != "" && track != "" {
+		primary = append(primary, joinParts(r.trackArtist, track), joinParts(r.trackArtist, strippedTrack))
+		if len(trackVariants) > 0 {
+			primary = append(primary, joinParts(r.trackArtist, trackVariants[0]))
+		}
+	}
+
+	tiers := []SearchTier{
+		{Name: "base_album", Queries: []string{artistAlbumQuery(r, r.artistName, true)}},
+		{Name: "primary_track", Queries: primary},
+	}
+	tiers = append(tiers, releaseFallbackTiers(r)...)
+	if r.alias != "" && track != "" {
+		tiers = append(tiers, SearchTier{Name: "alias_track", Queries: []string{joinParts(r.alias, track)}})
+	}
+	if r.albumName != "" && track != "" {
+		tiers = append(tiers, SearchTier{Name: "album_track", BroadFallback: true, Queries: []string{joinParts(r.albumName, track)}})
+	}
+	if !r.selfTitled && !r.shortAlbum && r.albumName != "" {
+		tiers = append(tiers, SearchTier{Name: "album_only", BroadFallback: true, Queries: []string{r.albumName}})
+	}
+	if wildcardArtist != r.trackArtist && track != "" {
+		tiers = append(tiers, SearchTier{Name: "wildcard_track", BroadFallback: true, Queries: []string{joinParts(wildcardArtist, track)}})
+	}
+	return orderTiers(tiers)
+}
+
+// GroupSearchResults filters out failedPeers and locked/non-audio files,
+// grouping remaining files by (username, directory) for judge/matcher evaluation.
+func GroupSearchResults(responses []SearchResponse, failedPeers []string) []FolderCandidate {
+	blocked := make(map[string]bool, len(failedPeers))
+	for _, p := range failedPeers {
+		if norm := strings.ToLower(strings.TrimSpace(p)); norm != "" {
+			blocked[norm] = true
+		}
+	}
+
+	type groupKey struct {
+		user string
+		dir  string
+	}
+	type groupEntry struct {
+		candidate *FolderCandidate
+		hasAudio  bool
+	}
+	groups := make(map[groupKey]*groupEntry)
+	var order []groupKey
+
+	for _, resp := range responses {
+		user := strings.TrimSpace(resp.Username)
+		if user == "" || blocked[strings.ToLower(user)] {
+			continue
+		}
+		for _, f := range resp.Files {
+			if f.IsLocked {
+				continue
+			}
+			normPath := strings.ReplaceAll(strings.TrimSpace(f.Filename), "\\", "/")
+			isAudio := normPath != "" && matcher.IsAudioFile(normPath)
+			isCue := normPath != "" && strings.EqualFold(path.Ext(normPath), ".cue")
+			if !isAudio && !isCue {
+				continue
+			}
+			dir := collapseDiscSubfolderDir(path.Dir(normPath))
+			key := groupKey{user: user, dir: dir}
+			entry, exists := groups[key]
+			if !exists {
+				parentDir := path.Base(path.Dir(dir))
+				if parentDir == "." || parentDir == "/" || strings.HasPrefix(parentDir, "@@") {
+					parentDir = ""
+				}
+				entry = &groupEntry{
+					candidate: &FolderCandidate{
+						Key:           user + "\x00" + dir,
+						Username:      user,
+						DirectoryPath: dir,
+						Listing: judge.Listing{
+							ArtistLabel: parentDir,
+							AlbumLabel:  path.Base(dir),
+						},
+					},
+				}
+				groups[key] = entry
+				order = append(order, key)
+			}
+			if isAudio {
+				entry.hasAudio = true
+			}
+			entry.candidate.Files = append(entry.candidate.Files, f)
+			entry.candidate.Listing.Files = append(entry.candidate.Listing.Files, judge.ListingFile{
+				Filename:    path.Base(normPath),
+				Path:        normPath,
+				DurationMS:  f.Length * 1000,
+				SizeBytes:   f.Size,
+				BitrateKbps: f.BitRate,
+				BitDepth:    f.BitDepth,
+				SampleRate:  f.SampleRate,
+			})
+		}
+	}
+
+	out := make([]FolderCandidate, 0, len(order))
+	for _, k := range order {
+		if groups[k].hasAudio {
+			out = append(out, *groups[k].candidate)
+		}
+	}
+	return out
+}
+
+func collapseDiscSubfolderDir(dir string) string {
+	base := path.Base(dir)
+	parent := path.Dir(dir)
+	if parent == "." || parent == "/" || parent == dir || strings.HasPrefix(path.Base(parent), "@@") {
+		return dir
+	}
+	if isDiscSubfolderLabel(base) {
+		return parent
+	}
+	return dir
+}
+
+func isDiscSubfolderLabel(s string) bool {
+	low := strings.ToLower(strings.TrimSpace(s))
+	for _, pfx := range []string{"disc ", "disk ", "cd ", "disc", "disk", "cd"} {
+		if strings.HasPrefix(low, pfx) {
+			rest := strings.TrimSpace(strings.TrimPrefix(low, pfx))
+			if rest != "" {
+				allDigits := true
+				for _, r := range rest {
+					if r < '0' || r > '9' {
+						allDigits = false
+						break
+					}
+				}
+				if allDigits {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// CandidateFromSearchFile converts a SearchFile and username into a matcher.Candidate.
+func CandidateFromSearchFile(_ string, f SearchFile) matcher.Candidate {
+	normPath := strings.ReplaceAll(strings.TrimSpace(f.Filename), "\\", "/")
+	return matcher.Candidate{
+		Filename:      path.Base(normPath),
+		Path:          f.Filename,
+		DirectoryPath: path.Dir(normPath),
+		DurationMS:    f.Length * 1000,
+		SizeBytes:     f.Size,
+	}
+}
+
+type resolvedSearchCtx struct {
+	artistName    string
+	trackArtist   string
+	albumName     string
+	coreAlbumName string
+	albumVariant  string
+	alias         string
+	releaseYear   string
+	selfTitled    bool
+	shortAlbum    bool
+	trackVariants []string
+}
+
+func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
+	rawArtist := strings.TrimSpace(ctx.ArtistName)
+	comp := ctx.Compilation || matcher.IsVariousArtists(rawArtist)
+	rawAlbum := stripReleaseTypeSuffix(ctx.AlbumName)
+
+	var artistName string
+	if !comp {
+		artistName = SoulseekQueryText(rawArtist)
+	}
+	albumName := SoulseekQueryText(rawAlbum)
+	core := SoulseekQueryText(coreAlbumTitle(rawAlbum))
+	if strings.EqualFold(core, albumName) {
+		core = ""
+	}
+	variant := SoulseekQueryText(volumeVariant(coreAlbumTitle(rawAlbum)))
+	if strings.EqualFold(variant, albumName) {
+		variant = ""
+	}
+
+	var aliases []string
+	for _, a := range ctx.ArtistAliases {
+		if matcher.IsVariousArtists(a) {
+			continue
+		}
+		q := SoulseekQueryText(a)
+		if q != "" && !strings.EqualFold(q, artistName) {
+			aliases = append(aliases, q)
+		}
+	}
+
+	trackArtist := artistName
+	var alias string
+	if comp {
+		if len(aliases) > 0 {
+			trackArtist = aliases[0]
+		} else {
+			trackArtist = ""
+		}
+	} else {
+		for _, a := range aliases {
+			if len([]rune(a)) >= 4 {
+				alias = a
+				break
+			}
+		}
+	}
+
+	year := yearPrefixRe.FindString(ctx.ReleaseYear)
+	var trackVars []string
+	for _, v := range buildTrackVariants(ctx.TrackName) {
+		if q := SoulseekQueryText(v); q != "" {
+			trackVars = append(trackVars, q)
+		}
+	}
+
+	return resolvedSearchCtx{
+		artistName:    artistName,
+		trackArtist:   trackArtist,
+		albumName:     albumName,
+		coreAlbumName: core,
+		albumVariant:  variant,
+		alias:         alias,
+		releaseYear:   year,
+		selfTitled:    artistName != "" && strings.EqualFold(artistName, albumName),
+		shortAlbum:    len([]rune(albumName)) > 0 && len([]rune(albumName)) < 4,
+		trackVariants: uniqueNonEmpty(trackVars, 12),
+	}
+}
+
+func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
+	wildcard := BypassBannedArtistTerm(r.artistName)
+	var wildcardQueries []string
+	if wildcard != r.artistName {
+		if q := domain.FirstNonEmpty(artistAlbumQuery(r, wildcard, false), artistAlbumQuery(r, wildcard, true)); q != "" {
+			wildcardQueries = []string{q}
+		}
+	}
+	var coreQueries []string
+	if r.coreAlbumName != "" {
+		if r.artistName != "" {
+			coreQueries = []string{joinParts(r.artistName, r.coreAlbumName)}
+		} else {
+			coreQueries = []string{r.coreAlbumName}
+		}
+	}
+	var volQueries []string
+	if r.albumVariant != "" {
+		volQueries = []string{joinParts(r.artistName, r.albumVariant)}
+	}
+	return []SearchTier{
+		{Name: "album_without_year", Queries: []string{artistAlbumQuery(r, r.artistName, false)}},
+		{Name: "core_album", Queries: coreQueries},
+		{Name: "volume_variant", Queries: volQueries},
+		{Name: "alias_album", Queries: []string{artistAlbumQuery(r, r.alias, true)}},
+		{Name: "wildcard_album", BroadFallback: true, Queries: wildcardQueries},
+	}
+}
+
+func artistAlbumQuery(r resolvedSearchCtx, artist string, withYear bool) string {
+	if artist == "" || r.albumName == "" {
+		return ""
+	}
+	if r.selfTitled {
+		if withYear {
+			return joinParts(artist, r.releaseYear)
+		}
+		return ""
+	}
+	if withYear && r.shortAlbum {
+		return joinParts(artist, r.albumName, r.releaseYear)
+	}
+	return joinParts(artist, r.albumName)
+}
+
+func orderTiers(tiers []SearchTier) []SearchTier {
+	seen := make(map[string]bool)
+	var normal, wildcards []SearchTier
+	for _, t := range tiers {
+		var kept []string
+		for _, q := range t.Queries {
+			q = strings.TrimSpace(q)
+			if q == "" {
+				continue
+			}
+			key := strings.ToLower(q)
+			if seen[key] {
+				continue
+			}
+			hasMultiChar := false
+			for _, w := range strings.Fields(q) {
+				if len([]rune(w)) > 1 {
+					hasMultiChar = true
+					break
+				}
+			}
+			if !hasMultiChar {
+				continue
+			}
+			seen[key] = true
+			kept = append(kept, q)
+		}
+		if len(kept) > 0 {
+			item := SearchTier{Name: t.Name, BroadFallback: t.BroadFallback, Queries: kept}
+			if strings.HasPrefix(t.Name, "wildcard_") {
+				wildcards = append(wildcards, item)
+			} else {
+				normal = append(normal, item)
+			}
+		}
+	}
+	normal = append(normal, wildcards...)
+	for i := range normal {
+		normal[i].Tier = i
+	}
+	return normal
+}
+
+func stripReleaseTypeSuffix(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return ""
+	}
+	stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(relSuffixRe.ReplaceAllString(t, ""), " "))
+	if stripped == "" {
+		return t
+	}
+	return stripped
+}
+
+func stripVersionSuffix(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return ""
+	}
+	stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(versionSufRe.ReplaceAllString(t, ""), " "))
+	if stripped == "" {
+		return t
+	}
+	return stripped
+}
+
+func buildTrackVariants(track string) []string {
+	raw := strings.TrimSpace(track)
+	if raw == "" {
+		return nil
+	}
+	out := []string{raw}
+	if stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(parenRe.ReplaceAllString(raw, " "), " ")); stripped != "" && !strings.EqualFold(stripped, raw) {
+		out = append(out, stripped)
+	}
+	if norm := stripVersionSuffix(raw); norm != "" && !strings.EqualFold(norm, raw) {
+		out = append(out, norm)
+	}
+	if strings.Contains(raw, "/") {
+		for _, part := range strings.Split(raw, "/") {
+			p := strings.TrimSpace(multiSpaceRe.ReplaceAllString(parenRe.ReplaceAllString(part, " "), " "))
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return uniqueNonEmpty(out, 12)
+}
+
+func volumeVariant(s string) string {
+	m := volumeRe.FindStringSubmatchIndex(s)
+	if m == nil {
+		return ""
+	}
+	numStr := strings.ToLower(s[m[4]:m[5]])
+	arabic := 0
+	allDigits := true
+	for _, r := range numStr {
+		if r < '0' || r > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		for _, r := range numStr {
+			arabic = arabic*10 + int(r-'0')
+		}
+	} else {
+		for i, rom := range romanNumerals {
+			if rom == numStr {
+				arabic = i + 1
+				break
+			}
+		}
+	}
+	if arabic < 1 || arabic > len(romanNumerals) {
+		return ""
+	}
+	var repl string
+	if allDigits {
+		repl = "Volume " + strings.ToUpper(romanNumerals[arabic-1])
+	} else {
+		repl = "Vol " + string(rune('0'+arabic/10)) + string(rune('0'+arabic%10))
+		if arabic < 10 {
+			repl = "Vol " + string(rune('0'+arabic))
+		}
+	}
+	return s[:m[0]] + repl + s[m[1]:]
+}
+
+func joinParts(parts ...string) string {
+	var nonEmpty []string
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			nonEmpty = append(nonEmpty, t)
+		}
+	}
+	return strings.Join(nonEmpty, " ")
+}
+
+func uniqueNonEmpty(vals []string, limit int) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, v := range vals {
+		t := strings.TrimSpace(multiSpaceRe.ReplaceAllString(v, " "))
+		if t == "" {
+			continue
+		}
+		k := strings.ToLower(t)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, t)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func coreAlbumTitle(s string) string {
+	stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(parenRe.ReplaceAllString(s, " "), " "))
+	if stripped == "" {
+		return strings.TrimSpace(s)
+	}
+	return stripped
+}

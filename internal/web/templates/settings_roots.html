@@ -1,0 +1,222 @@
+{{define "settings_roots"}}
+<div class="card">
+  <form method="post" action="/settings/directories" style="width:100%;">
+    <h3 style="margin-top:0;">Library Roots &amp; Non-Writable Mounts</h3>
+    <div class="muted" style="margin-bottom:0.75rem;">Configure writable library/staging directories and read-only (non-writable) roots that are indexed without ever being modified or deleted.</div>
+    <div class="form-grid">
+      <div>
+        <label class="muted">Writable Music Library Root</label>
+        <div class="actions" style="flex-wrap:nowrap;">
+          <input id="dir-music-root" type="text" name="music_root" value="{{.Settings.Directories.MusicRoot}}" placeholder="/music" required style="flex:1;">
+          <button type="button" onclick="openDirBrowser('dir-music-root', false)">Browse...</button>
+        </div>
+      </div>
+      <div>
+        <label class="muted">Download &amp; Upload Staging Root</label>
+        <div class="actions" style="flex-wrap:nowrap;">
+          <input id="dir-staging-root" type="text" name="staging_root" value="{{.Settings.Directories.StagingRoot}}" placeholder="/staging" required style="flex:1;">
+          <button type="button" onclick="openDirBrowser('dir-staging-root', false)">Browse...</button>
+        </div>
+      </div>
+      <div>
+        <label class="muted">Non-Writable / Read-Only Roots (comma-separated)</label>
+        <div class="actions" style="flex-wrap:nowrap;">
+          <input id="dir-ro-roots" type="text" name="read_only_roots" value="{{join .Settings.Directories.ReadOnlyRoots ", "}}" placeholder="/music-ro, /archive" style="flex:1;">
+          <button type="button" onclick="openDirBrowser('dir-ro-roots', true)">Browse...</button>
+        </div>
+      </div>
+    </div>
+    <div class="actions" style="margin-top:0.75rem;justify-content:space-between;">
+      <div class="actions" style="flex-wrap:wrap;">
+        {{range .Settings.RootStatuses}}
+          {{if eq .Mode "rw"}}
+            {{if and .Exists .Writable}}
+              <span class="badge badge-ok">✓ rw: {{.Path}}</span>
+            {{else}}
+              <span class="badge badge-err">✕ rw ({{.Error}}): {{.Path}}</span>
+            {{end}}
+          {{else}}
+            {{if .Exists}}
+              <span class="badge">🔒 ro: {{.Path}}</span>
+            {{else}}
+              <span class="badge badge-warn">⚠ ro ({{.Error}}): {{.Path}}</span>
+            {{end}}
+          {{end}}
+        {{else}}
+          <span class="muted">Active Writable: {{join .Settings.WritableRoots ", "}}</span>
+          {{if .Settings.ReadOnlyRoots}}<span class="badge">Read-Only: {{join .Settings.ReadOnlyRoots ", "}}</span>{{end}}
+        {{end}}
+      </div>
+      <button type="submit">Save Library Roots</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <form method="post" action="/settings/paths" style="width:100%;"><input type="hidden" name="monitoring_submitted" value="1">
+    <h3 style="margin-top:0;">Path Rules &amp; Default Monitoring</h3>
+    <div style="margin-bottom:0.75rem;">
+      <label for="path-preset" class="muted">Path Naming Preset:</label>
+      <select id="path-preset" onchange="applyPathPreset(this.value)">
+        <option value="standard" selected>Standard: Artist / Album / Track - Title (Recommended)</option>
+        <option value="year_album">Year-Prefixed: Artist / Year - Album / Track - Title</option>
+        <option value="custom">Custom Templates...</option>
+      </select>
+    </div>
+    <div id="custom-path-fields" class="form-grid" style="display:none;margin-bottom:0.75rem;">
+      <div>
+        <label class="muted">Standard Release Template</label>
+        <input id="std-tmpl" type="text" name="standard_template" value="{{.Settings.PathRules.StandardTemplate}}"
+               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-standard" hx-select="unset" hx-vals='js:{template: event.target.value}'>
+        <div id="preview-standard" class="muted"><code>{{.Settings.PreviewStandard}}</code></div>
+      </div>
+      <div>
+        <label class="muted">Compilation / Various Artists Template</label>
+        <input id="comp-tmpl" type="text" name="compilation_template" value="{{.Settings.PathRules.CompilationTemplate}}"
+               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-comp" hx-select="unset" hx-vals='js:{template: event.target.value}'>
+        <div id="preview-comp" class="muted"><code>{{.Settings.PreviewComp}}</code></div>
+      </div>
+      <div>
+        <label class="muted">Single / Loosie Template</label>
+        <input id="sng-tmpl" type="text" name="single_template" value="{{.Settings.PathRules.SingleTemplate}}"
+               hx-get="/settings/preview" hx-trigger="keyup changed delay:200ms" hx-target="#preview-single" hx-select="unset" hx-vals='js:{template: event.target.value}'>
+        <div id="preview-single" class="muted"><code>{{.Settings.PreviewSingle}}</code></div>
+      </div>
+      <div>
+        <label class="muted">Junk Sidecar Extensions (comma-separated)</label>
+        <input type="text" name="junk_sidecars" value="{{join .Settings.PathRules.JunkSidecars ", "}}">
+        <div class="muted">Cover art and .lrc lyrics are always preserved.</div>
+      </div>
+      <div>
+        <label><input type="checkbox" name="allow_unscoped" value="1" {{if .Settings.PathRules.AllowUnscoped}}checked{{end}}> Allow Unscoped Custom Templates</label>
+        <div class="muted">Disable only if you intentionally omit Artist/Album directories.</div>
+      </div>
+    </div>
+    <input type="hidden" name="monitoring_submitted" value="1">
+    <div class="form-grid">
+      <div>
+        <label class="muted">Default Scope</label>
+        <select name="scope">
+          <option value="selected" {{if eq .Settings.DefaultRule.Scope "selected"}}selected{{end}}>Selected Categories</option>
+          <option value="all" {{if eq .Settings.DefaultRule.Scope "all"}}selected{{end}}>All Releases</option>
+          <option value="future" {{if eq .Settings.DefaultRule.Scope "future"}}selected{{end}}>Future Releases Only</option>
+          <option value="albums" {{if eq .Settings.DefaultRule.Scope "albums"}}selected{{end}}>Albums Only</option>
+          <option value="none" {{if eq .Settings.DefaultRule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">Default Quality</label>
+        <select name="quality_profile">
+          <option value="lossless_preferred" {{if eq .Settings.DefaultRule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
+          <option value="flac_only" {{if eq .Settings.DefaultRule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
+          <option value="320_or_better" {{if eq .Settings.DefaultRule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
+          <option value="any_acceptable" {{if eq .Settings.DefaultRule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">Cutoff Quality Tier</label>
+        <select name="cutoff_tier">
+          <option value="" {{if eq .Settings.DefaultRule.CutoffTier ""}}selected{{end}}>Auto (from Quality Profile)</option>
+          <option value="flac-hires" {{if eq .Settings.DefaultRule.CutoffTier "flac-hires"}}selected{{end}}>FLAC Hi-Res (24-bit)</option>
+          <option value="flac-standard" {{if eq .Settings.DefaultRule.CutoffTier "flac-standard"}}selected{{end}}>FLAC Standard (16-bit)</option>
+          <option value="opus" {{if eq .Settings.DefaultRule.CutoffTier "opus"}}selected{{end}}>Opus</option>
+          <option value="mp3-320" {{if eq .Settings.DefaultRule.CutoffTier "mp3-320"}}selected{{end}}>MP3 320kbps</option>
+          <option value="mp3-v0" {{if eq .Settings.DefaultRule.CutoffTier "mp3-v0"}}selected{{end}}>MP3 V0</option>
+          <option value="mp3-192" {{if eq .Settings.DefaultRule.CutoffTier "mp3-192"}}selected{{end}}>MP3 192kbps</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">Max Quality Cap</label>
+        <select name="max_tier">
+          <option value="" {{if eq .Settings.DefaultRule.MaxTier ""}}selected{{end}}>No Cap (24-bit Allowed)</option>
+          <option value="flac-standard" {{if eq .Settings.DefaultRule.MaxTier "flac-standard"}}selected{{end}}>16-bit FLAC Max (Exclude 24-bit)</option>
+          <option value="opus" {{if eq .Settings.DefaultRule.MaxTier "opus"}}selected{{end}}>Opus Max</option>
+          <option value="mp3-320" {{if eq .Settings.DefaultRule.MaxTier "mp3-320"}}selected{{end}}>MP3 320kbps Max</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">Ordered Tiers</label>
+        <div class="actions"><input id="tier-order-input" type="text" name="tier_order" value="{{.Settings.DefaultRule.TierOrder}}" placeholder="flac-standard,opus,mp3-320" style="flex:1;"><button type="button" onclick="openTierEditorModal()">Edit Tiers...</button></div>
+      </div>
+      <div>
+        <label class="muted">Default Primary Types</label>
+        <div style="display:flex;flex-wrap:wrap;gap:0.6rem;padding-top:0.3rem;">
+          <label><input type="checkbox" name="primary_types" value="Album" {{if containsFold .Settings.DefaultRule.PrimaryTypes "Album"}}checked{{end}}> Album</label>
+          <label><input type="checkbox" name="primary_types" value="EP" {{if containsFold .Settings.DefaultRule.PrimaryTypes "EP"}}checked{{end}}> EP</label>
+          <label><input type="checkbox" name="primary_types" value="Single" {{if containsFold .Settings.DefaultRule.PrimaryTypes "Single"}}checked{{end}}> Single</label>
+          <label><input type="checkbox" name="primary_types" value="Other" {{if containsFold .Settings.DefaultRule.PrimaryTypes "Other"}}checked{{end}}> Other</label>
+        </div>
+      </div>
+      <div>
+        <label class="muted">Default Secondary Types</label>
+        <div style="display:flex;flex-wrap:wrap;gap:0.6rem;padding-top:0.3rem;">
+          <label><input type="checkbox" name="secondary_types" value="Compilation" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Compilation"}}checked{{end}}> Compilation</label>
+          <label><input type="checkbox" name="secondary_types" value="Live" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Live"}}checked{{end}}> Live</label>
+          <label><input type="checkbox" name="secondary_types" value="Soundtrack" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Soundtrack"}}checked{{end}}> Soundtrack</label>
+          <label><input type="checkbox" name="secondary_types" value="Remix" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Remix"}}checked{{end}}> Remix</label>
+        </div>
+      </div>
+    </div>
+    <div class="actions" style="margin-top:0.75rem;justify-content:flex-end;">
+      <button type="submit">Save Path &amp; Monitoring Defaults</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div>
+    <h3 style="margin:0 0 0.35rem;">Retroactive Organize (Writable Roots Only)</h3>
+    <div class="muted">Previews and moves files under writable roots without touching read-only mounts.</div>
+  </div>
+  <div class="actions">
+    <form method="post" action="/settings/organize/preview" hx-post="/settings/organize/preview" hx-target="#organize-preview-result" hx-select="unset" hx-swap="innerHTML" class="inline"><button type="submit">Dry-Run Preview</button></form>
+    <form method="post" action="/settings/organize/execute" class="inline"><button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Execute Organize</button></form>
+  </div>
+</div>
+
+<div id="organize-preview-result">
+{{if .Settings.OrganizePlan}}
+<div class="card" style="margin-top:0.75rem;">
+<div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">
+  <h4 style="margin:0;">Organize Preview ({{len .Settings.OrganizePlan.Actions}} evaluated)</h4>
+  <span class="badge badge-ok">Dry-run complete</span>
+</div>
+<div class="table-wrap"><table>
+  <thead><tr><th>Status</th><th>Source</th><th>Destination</th><th>Reason</th></tr></thead>
+  <tbody>
+    {{range .Settings.OrganizePlan.Actions}}
+    <tr>
+      <td><span class="badge">{{.Status}}</span></td>
+      <td><code>{{.Src}}</code></td>
+      <td><code>{{.Dst}}</code></td>
+      <td class="muted">{{.Reason}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">No files evaluated.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+</div>
+{{end}}
+</div>
+<script>
+  function applyPathPreset(val) {
+    const custom = document.getElementById("custom-path-fields");
+    const std = document.getElementById("std-tmpl");
+    const comp = document.getElementById("comp-tmpl");
+    const sng = document.getElementById("sng-tmpl");
+    if (val === "custom") { custom.style.display = "grid"; return; }
+    custom.style.display = "none";
+    if (val === "standard") {
+      std.value = "{{"{{AlbumArtist}}/{{Album}}/{{DiscTrack}} - {{Title}}"}}";
+      comp.value = "{{"Various Artists/{{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}";
+      sng.value = "{{"{{Artist}}/Singles/{{Title}}"}}";
+    } else if (val === "year_album") {
+      std.value = "{{"{{AlbumArtist}}/({{Year}}) {{Album}}/{{DiscTrack}} - {{Title}}"}}";
+      comp.value = "{{"Various Artists/({{Year}}) {{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}";
+      sng.value = "{{"{{Artist}}/Singles/{{Title}}"}}";
+    }
+  }
+</script>
+
+{{end}}

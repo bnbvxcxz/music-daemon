@@ -1,0 +1,380 @@
+package mb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+
+	"golang.org/x/sync/singleflight"
+	"golang.org/x/time/rate"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+)
+
+const (
+	defaultBaseURL         = "https://musicbrainz.org/ws/2"
+	defaultUserAgent       = "music-daemon/0.1.0 ( https://github.com/bnbvxcxz/music-daemon )"
+	defaultTimeout         = 15 * time.Second
+	defaultBusyBackoff     = 2000 * time.Millisecond
+	defaultOutagePause     = 30 * time.Second
+	defaultOutageThreshold = 3
+)
+
+// ErrUpstreamPaused is returned when MusicBrainz fails repeatedly and the circuit breaker is open.
+var ErrUpstreamPaused = errors.New("musicbrainz requests temporarily paused after upstream errors")
+
+// APIError captures a non-2xx HTTP status returned by MusicBrainz.
+type APIError struct {
+	StatusCode int
+	Endpoint   string
+	Body       string
+	RetryAfter time.Duration
+	Cause      error
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("musicbrainz %s returned HTTP %d: %s", e.Endpoint, e.StatusCode, e.Body)
+}
+
+// Unwrap returns the underlying HTTP status error when present.
+func (e *APIError) Unwrap() error {
+	return e.Cause
+}
+
+// ProviderBudget persists upstream rate limits and Retry-After cooldowns.
+type ProviderBudget = httpclient.ProviderBudget
+
+// Client represents Client data.
+type Client struct {
+	baseURL         string
+	userAgent       string
+	httpClient      *http.Client
+	limiter         *rate.Limiter
+	busyBackoff     time.Duration
+	outagePause     time.Duration
+	outageThreshold int
+	now             func() time.Time
+	budget          ProviderBudget
+
+	sf                singleflight.Group
+	activeInteractive atomic.Int32
+	outageMu          sync.Mutex
+	failures          int
+	pausedUntil       time.Time
+
+	artistNameCache    *Cache[string, string]
+	tagArtistsCache    *Cache[string, domain.TagArtistSearchResult]
+	trackRGCache       *Cache[string, string]
+	catalogSearchCache *Cache[string, CatalogSearchResult]
+	artistProfileCache *Cache[string, ArtistProfile]
+}
+
+// Option configures a Client instance.
+type Option func(*Client)
+
+// WithBaseURL overrides the MusicBrainz API root (used by httptest fixtures).
+func WithBaseURL(raw string) Option {
+	return func(c *Client) {
+		c.baseURL = strings.TrimRight(strings.TrimSpace(raw), "/")
+	}
+}
+
+// WithUserAgent sets the required MusicBrainz User-Agent header.
+func WithUserAgent(ua string) Option {
+	return func(c *Client) {
+		if trimmed := strings.TrimSpace(ua); trimmed != "" {
+			c.userAgent = trimmed
+		}
+	}
+}
+
+// WithHTTPClient injects a custom *http.Client.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *Client) {
+		if hc != nil {
+			c.httpClient = hc
+		}
+	}
+}
+
+// WithRateLimiter overrides the default <= 1 req/sec limiter (for fast offline tests).
+func WithRateLimiter(lim *rate.Limiter) Option {
+	return func(c *Client) {
+		if lim != nil {
+			c.limiter = lim
+		}
+	}
+}
+
+// WithBusyBackoff sets the pause duration after a 503 Service Unavailable response.
+func WithBusyBackoff(d time.Duration) Option {
+	return func(c *Client) {
+		if d >= 0 {
+			c.busyBackoff = d
+		}
+	}
+}
+
+// WithOutagePolicy configures the consecutive-failure threshold and pause window.
+func WithOutagePolicy(threshold int, pause time.Duration) Option {
+	return func(c *Client) {
+		if threshold > 0 {
+			c.outageThreshold = threshold
+		}
+		if pause >= 0 {
+			c.outagePause = pause
+		}
+	}
+}
+
+// WithClock injects a clock used for cache TTLs and outage pause windows.
+func WithClock(now func() time.Time) Option {
+	return func(c *Client) {
+		if now != nil {
+			c.now = now
+		}
+	}
+}
+
+// WithProviderBudget attaches a persistent upstream rate-limit budget.
+func WithProviderBudget(b ProviderBudget) Option {
+	return func(c *Client) {
+		c.budget = b
+	}
+}
+
+type maxBusyRetriesKey struct{}
+
+// WithMaxBusyRetries limits how many 503/429 retries a single MusicBrainz request may perform
+// on ctx (e.g. interactive UI searches use 1 retry instead of blocking for 14+ seconds).
+func WithMaxBusyRetries(ctx context.Context, maxRetries int) context.Context {
+	if maxRetries < 0 {
+		maxRetries = 0
+	}
+	return context.WithValue(ctx, maxBusyRetriesKey{}, maxRetries)
+}
+
+func maxBusyRetriesFromContext(ctx context.Context, def int) int {
+	if ctx == nil {
+		return def
+	}
+	if v, ok := ctx.Value(maxBusyRetriesKey{}).(int); ok {
+		return v
+	}
+	return def
+}
+
+// NewClient constructs a MusicBrainz client enforcing <= 1 req/sec by default.
+func NewClient(opts ...Option) *Client {
+	c := &Client{
+		baseURL:         defaultBaseURL,
+		userAgent:       defaultUserAgent,
+		httpClient:      httpclient.NewClient(defaultTimeout),
+		limiter:         rate.NewLimiter(rate.Every(time.Second), 1),
+		busyBackoff:     defaultBusyBackoff,
+		outagePause:     defaultOutagePause,
+		outageThreshold: defaultOutageThreshold,
+		now:             time.Now,
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+
+	c.artistNameCache = NewCache[string, string](time.Hour, 0, c.now)
+	c.tagArtistsCache = NewCache[string, domain.TagArtistSearchResult](6*time.Hour, 200, c.now)
+	c.trackRGCache = NewCache[string, string](6*time.Hour, 500, c.now)
+	c.catalogSearchCache = NewCache[string, CatalogSearchResult](15*time.Minute, 128, c.now)
+	c.artistProfileCache = NewCache[string, ArtistProfile](30*time.Minute, 128, c.now)
+	return c
+}
+
+func (c *Client) getJSON(ctx context.Context, path string, params url.Values, dst any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.checkOutage(); err != nil {
+		return err
+	}
+
+	sfKey := path + "?" + params.Encode()
+	v, err, _ := c.sf.Do(sfKey, func() (any, error) {
+		sfTimeout := defaultTimeout * 3
+		if c.httpClient != nil && c.httpClient.Timeout > 0 {
+			sfTimeout = c.httpClient.Timeout * 3
+		}
+		if dl, hasDL := ctx.Deadline(); hasDL {
+			if rem := time.Until(dl); rem > 0 && rem < sfTimeout {
+				sfTimeout = rem
+			}
+		}
+		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sfTimeout)
+		defer cancel()
+
+		maxRetries := maxBusyRetriesFromContext(ctx, 2)
+		body, reqErr := c.doBytes(sfCtx, path, params)
+		var apiErr *APIError
+		for attempt := 1; attempt <= maxRetries && errors.As(reqErr, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests); attempt++ {
+			backoff := c.busyBackoff * time.Duration(attempt)
+			if apiErr.RetryAfter > backoff {
+				backoff = apiErr.RetryAfter
+			}
+			if backoff > sfTimeout {
+				c.recordFailure(reqErr)
+				return nil, reqErr
+			}
+			if backoff <= 0 {
+				backoff = 1500 * time.Millisecond
+			}
+			if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
+				c.recordFailure(sleepErr)
+				return nil, sleepErr
+			}
+			body, reqErr = c.doBytes(sfCtx, path, params)
+		}
+		if reqErr != nil {
+			c.recordFailure(reqErr)
+			return nil, reqErr
+		}
+		c.recordSuccess()
+		return body, nil
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("musicbrainz request: %w", err)
+	}
+	body, _ := v.([]byte)
+	if err := json.Unmarshal(body, dst); err != nil {
+		return fmt.Errorf("decode musicbrainz response %s: %w", path, err)
+	}
+	return nil
+}
+
+func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([]byte, error) {
+	if httpclient.IsInteractivePriority(ctx) {
+		c.activeInteractive.Add(1)
+		defer c.activeInteractive.Add(-1)
+	} else {
+		for waited := 0; waited < 20 && c.activeInteractive.Load() > 0; waited++ {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+	}
+	if c.budget != nil {
+		if err := c.budget.Wait(ctx, "musicbrainz"); err != nil {
+			return nil, err
+		}
+	}
+	if err := c.limiter.Wait(ctx); err != nil {
+		return nil, fmt.Errorf("musicbrainz rate limiter: %w", err)
+	}
+
+	q := url.Values{}
+	for k, vals := range params {
+		for _, v := range vals {
+			q.Add(k, v)
+		}
+	}
+	q.Set("fmt", "json")
+
+	endpoint := c.baseURL + path
+	if encoded := q.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+
+	started := time.Now()
+	body, err := httpclient.DoBytes(ctx, c.httpClient, httpclient.JSONRequest{
+		URL: endpoint,
+		Headers: map[string]string{
+			"User-Agent": c.userAgent,
+			"Accept":     "application/json",
+		},
+		MaxBytes: 8 << 20,
+		Budget:   c.budget,
+		Provider: "musicbrainz",
+		Spacing:  time.Second,
+	})
+	if err != nil {
+		domain.Debugf("musicbrainz: GET %s dur=%s err=%v", path, time.Since(started).Round(time.Millisecond), err)
+		var se *httpclient.HTTPStatusError
+		if errors.As(err, &se) {
+			ra, _ := se.RetryAfter()
+			return nil, &APIError{
+				StatusCode: se.StatusCode,
+				Endpoint:   path,
+				Body:       strings.TrimSpace(string(se.Body)),
+				RetryAfter: ra,
+				Cause:      se,
+			}
+		}
+		return nil, fmt.Errorf("musicbrainz request %s: %w", path, err)
+	}
+	return body, nil
+}
+
+func (c *Client) checkOutage() error {
+	c.outageMu.Lock()
+	defer c.outageMu.Unlock()
+
+	if c.pausedUntil.IsZero() {
+		return nil
+	}
+	if c.now().Before(c.pausedUntil) {
+		return ErrUpstreamPaused
+	}
+	c.pausedUntil = time.Time{}
+	c.failures = 0
+	return nil
+}
+
+func (c *Client) recordSuccess() {
+	c.outageMu.Lock()
+	c.failures = 0
+	c.pausedUntil = time.Time{}
+	c.outageMu.Unlock()
+}
+
+func (c *Client) recordFailure(err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	// 4xx responses (such as 404 Not Found) reflect client input, not an upstream outage.
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
+		return
+	}
+
+	c.outageMu.Lock()
+	defer c.outageMu.Unlock()
+	c.failures++
+	if c.failures >= c.outageThreshold && c.outagePause > 0 {
+		c.pausedUntil = c.now().Add(c.outagePause)
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}

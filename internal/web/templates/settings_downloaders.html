@@ -1,0 +1,343 @@
+{{define "settings_downloaders"}}
+<div class="card">
+  <form id="downloaders-main-form" method="post" action="/settings/downloaders" style="width:100%;">
+    <input type="hidden" name="section" value="controls">
+    <input type="hidden" name="has_source_controls" value="1">
+    <input type="hidden" id="downloader-priority-input" name="downloader_priority" value="{{join .Settings.Downloaders.Priority ","}}">
+    <input type="hidden" name="slskd_url" id="dl-h-slskd-url" value="{{.Settings.Downloaders.SlskdURL}}">
+    <input type="hidden" name="slskd_api_key" id="dl-h-slskd-key" value="{{.Settings.Downloaders.SlskdAPIKey}}">
+    <input type="hidden" name="slskd_download_root" id="dl-h-slskd-rroot" value="{{.Settings.Downloaders.SlskdDownloadRoot}}">
+    <input type="hidden" name="slskd_local_download_root" id="dl-h-slskd-lroot" value="{{.Settings.Downloaders.SlskdLocalDownloadRoot}}">
+    <input type="hidden" name="ytdlp_bin" id="dl-h-ytdlp-bin" value="{{.Settings.Downloaders.YtdlpBin}}">
+    <input type="hidden" name="ytdlp_cookies" id="dl-h-ytdlp-cookies" value="{{.Settings.Downloaders.YtdlpCookies}}">
+    <input type="hidden" name="subsonic_url" id="dl-h-subsonic-url" value="{{.Settings.Downloaders.SubsonicURL}}">
+    <input type="hidden" name="subsonic_user" id="dl-h-subsonic-user" value="{{.Settings.Downloaders.SubsonicUser}}">
+    <input type="hidden" name="subsonic_pass" id="dl-h-subsonic-pass" value="{{.Settings.Downloaders.SubsonicPass}}">
+    <input type="hidden" name="acoustid_api_key" id="dl-h-acoustid-key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}">
+    <input type="hidden" name="listenbrainz_url" id="dl-h-listenbrainz-url" value="{{.Settings.Downloaders.ListenBrainzURL}}">
+
+    <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.75rem;flex-wrap:wrap;gap:0.5rem;">
+      <div>
+        <h3 style="margin:0;">Download Sources (Priority Order)</h3>
+        <div class="muted" style="font-size:0.82rem;">Enable, disable, and reorder preferred downloaders. Click a provider to configure credentials and paths.</div>
+      </div>
+      <div class="actions" style="gap:0.45rem;align-items:center;">
+        <button type="submit">Save Order &amp; States</button>
+      </div>
+    </div>
+
+    <div id="dl-priority-list" style="display:flex;flex-direction:column;gap:0.45rem;margin-bottom:1rem;">
+      {{range .Settings.Downloaders.Priority}}
+      <div class="dl-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+        <div class="actions" style="gap:0.65rem;align-items:center;">
+          <input type="checkbox" name="src_{{.}}" value="1" {{if $.Settings.Downloaders.IsSourceEnabled .}}checked{{end}}>
+          <div>
+            <strong>{{if eq . "slskd"}}slskd (Soulseek P2P){{else if eq . "ytdlp"}}yt-dlp (Fallback Stream / Video){{else}}{{.}}{{end}}</strong>
+            <div class="muted" style="font-size:0.76rem;">
+              {{if eq . "slskd"}}{{if $.Settings.Downloaders.SlskdURL}}<code>{{$.Settings.Downloaders.SlskdURL}}</code>{{else}}Not configured{{end}} · <span class="badge" title="Mounting /downloads as :ro is supported; files are staged safely without modifying /downloads">:ro /downloads supported</span>{{if $.Settings.SlskdNotSharing}} · <span class="badge badge-warn">0 shared files</span>{{end}}{{if and $.Settings.SlskdConfigured $.Settings.SlskdReachable (not $.Settings.SlskdShareAutoRescan)}} · <span class="badge badge-warn" title="Set shares.cache.retention or SLSKD_SHARE_CACHE_RETENTION in slskd so new files are rescanned automatically">Auto-rescan unset in slskd</span>{{end}}{{else if eq . "ytdlp"}}Binary: <code>{{if $.Settings.Downloaders.YtdlpBin}}{{$.Settings.Downloaders.YtdlpBin}}{{else}}yt-dlp{{end}}</code>{{end}}
+            </div>
+          </div>
+        </div>
+        <div class="actions" style="gap:0.35rem;flex-shrink:0;">
+          <span id="conn-test-{{.}}" class="actions"></span>
+          <button type="button" class="dl-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
+          <button type="button" class="dl-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
+          <button type="button" hx-post="/settings/test-connection?service={{.}}" hx-target="#conn-test-{{.}}" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" class="dl-open-cfg" data-section="{{.}}">Configure</button>
+        </div>
+      </div>
+      {{end}}
+    </div>
+
+    {{if and ($.Settings.Downloaders.IsSourceEnabled "slskd") (not .SlskdThrottleDismissed)}}
+    <div id="slskd-throttle-reminder" class="card" style="display:flex;border-color:var(--warn);background:#1c1917;margin-bottom:1rem;padding:0.55rem 0.75rem;font-size:0.8rem;gap:0.65rem;">
+      <div>
+        <span class="badge badge-warn">slskd Upload Limit Tip</span>
+        <span class="muted" style="margin-left:0.4rem;">Configure upload speed and upload slot throttling in <code>slskd</code> so Soulseek leeches cannot saturate your bandwidth or shares.</span>
+      </div>
+      <button type="button" id="slskd-throttle-dismiss-btn" style="min-height:0;padding:0.2rem 0.5rem;font-size:0.76rem;flex-shrink:0;">Dismiss for 7 days</button>
+    </div>
+    {{end}}
+
+    <h4 style="margin:0 0 0.5rem 0;">Library &amp; Identification Integrations</h4>
+    <div style="display:flex;flex-direction:column;gap:0.45rem;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+        <div class="actions" style="gap:0.65rem;align-items:center;">
+          <input type="checkbox" name="src_subsonic" value="1" {{if .Settings.Downloaders.IsSourceEnabled "subsonic"}}checked{{end}}>
+          <div>
+            <strong>OpenSubsonic / Navidrome</strong>
+            <div class="muted" style="font-size:0.76rem;">{{if .Settings.Downloaders.SubsonicURL}}<code>{{.Settings.Downloaders.SubsonicURL}}</code>{{else}}No server URL configured{{end}}</div>
+          </div>
+        </div>
+        <div class="actions" style="gap:0.35rem;flex-shrink:0;">
+          <span id="conn-test-subsonic" class="actions"></span>
+          <button type="button" hx-post="/settings/subsonic/scan" hx-target="#conn-test-subsonic" hx-select="unset" hx-swap="innerHTML">Trigger Navidrome Scan</button>
+          <button type="button" hx-post="/settings/test-connection?service=subsonic" hx-target="#conn-test-subsonic" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" class="dl-open-cfg" data-section="subsonic">Configure</button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);flex-wrap:wrap;">
+        <div class="actions" style="gap:0.65rem;align-items:center;">
+          <input type="checkbox" name="src_acoustid" value="1" {{if .Settings.Downloaders.IsSourceEnabled "acoustid"}}checked{{end}}>
+          <div>
+            <strong>AcoustID Fingerprinting</strong>
+            <div class="muted" style="font-size:0.76rem;">{{if .Settings.Downloaders.AcoustIDAPIKey}}Application key configured{{else}}No API key configured{{end}}</div>
+          </div>
+        </div>
+        <div class="actions" style="gap:0.35rem;flex-shrink:0;">
+          <span id="conn-test-acoustid" class="actions"></span>
+          <input type="text" name="acoustid_api_key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}" placeholder="AcoustID Application Key" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" style="width:190px;">
+          <button type="button" hx-post="/settings/test-connection?service=acoustid" hx-target="#conn-test-acoustid" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" class="dl-open-cfg" data-section="acoustid">Configure</button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+        <div class="actions" style="gap:0.65rem;align-items:center;">
+          <div>
+            <strong>ListenBrainz Endpoint</strong>
+            <div class="muted" style="font-size:0.76rem;">{{if .Settings.Downloaders.ListenBrainzURL}}<code>{{.Settings.Downloaders.ListenBrainzURL}}</code>{{else}}Default (<code>https://api.listenbrainz.org</code>){{end}}</div>
+          </div>
+        </div>
+        <div class="actions" style="gap:0.35rem;flex-shrink:0;">
+          <span id="conn-test-listenbrainz" class="actions"></span>
+          <button type="button" hx-post="/settings/test-connection?service=listenbrainz" hx-target="#conn-test-listenbrainz" hx-select="unset" hx-swap="innerHTML">Test</button>
+          <button type="button" class="dl-open-cfg" data-section="listenbrainz">Configure</button>
+        </div>
+      </div>
+    </div>
+    <div id="conn-test-result" class="actions" style="margin-top:0.65rem;"></div>
+  </form>
+</div>
+
+<div id="dl-cfg-modal" class="modal-backdrop">
+  <div class="modal-box" style="width:min(540px,100%);">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+      <strong id="dl-cfg-modal-title">Configure Integration</strong>
+      <button type="button" id="dl-cfg-close">✕</button>
+    </div>
+    <form method="post" action="/settings/downloaders">
+      <input type="hidden" id="dl-cfg-section" name="section" value="">
+      <div id="dl-cfg-sec-slskd" class="form-grid" style="display:none;margin-bottom:0.85rem;">
+        <div><label class="muted">slskd URL</label><input type="text" name="slskd_url" value="{{.Settings.Downloaders.SlskdURL}}" placeholder="http://slskd:5030" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">slskd API Key (optional)</label><input type="text" name="slskd_api_key" value="{{.Settings.Downloaders.SlskdAPIKey}}" placeholder="API key (optional)" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">slskd Remote Download Root</label><input type="text" name="slskd_download_root" value="{{.Settings.Downloaders.SlskdDownloadRoot}}" placeholder="/downloads" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">slskd Local Download Root</label><input type="text" name="slskd_local_download_root" value="{{.Settings.Downloaders.SlskdLocalDownloadRoot}}" placeholder="/downloads" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+      </div>
+      <div id="dl-cfg-sec-ytdlp" class="form-grid" style="display:none;margin-bottom:0.85rem;">
+        <div><label class="muted">yt-dlp Binary</label><input type="text" name="ytdlp_bin" value="{{.Settings.Downloaders.YtdlpBin}}" placeholder="yt-dlp" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">yt-dlp Cookies Path</label><input type="text" name="ytdlp_cookies" value="{{.Settings.Downloaders.YtdlpCookies}}" placeholder="/config/cookies.txt" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+      </div>
+      <div id="dl-cfg-sec-subsonic" class="form-grid" style="display:none;margin-bottom:0.85rem;">
+        <div><label class="muted">OpenSubsonic URL</label><input type="text" name="subsonic_url" value="{{.Settings.Downloaders.SubsonicURL}}" placeholder="http://navidrome:4533" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">OpenSubsonic User</label><input type="text" name="subsonic_user" value="{{.Settings.Downloaders.SubsonicUser}}" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">OpenSubsonic Password</label><input type="password" name="subsonic_pass" value="{{.Settings.Downloaders.SubsonicPass}}" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+      </div>
+      <div id="dl-cfg-sec-acoustid" class="form-grid" style="display:none;margin-bottom:0.85rem;">
+        <div style="grid-column:1 / -1;">
+          <label class="muted">AcoustID Application API Key</label>
+          <input type="text" name="acoustid_api_key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}" placeholder="Application client key (not personal User API key)" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
+          <div class="muted" style="font-size:0.75rem;margin-top:0.3rem;">Register an application at <a href="https://acoustid.org/new-application" target="_blank" rel="noopener">acoustid.org/new-application</a> to get an Application API key (the personal User API key on Your Account is only for submissions and returns HTTP 400 code 4 on lookups).</div>
+        </div>
+      </div>
+      <div id="dl-cfg-sec-listenbrainz" class="form-grid" style="display:none;margin-bottom:0.85rem;">
+        <div style="grid-column:1 / -1;"><label class="muted">Self-Hosted ListenBrainz Base URL (optional)</label><input type="text" name="listenbrainz_url" value="{{.Settings.Downloaders.ListenBrainzURL}}" placeholder="https://api.listenbrainz.org" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+      </div>
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="button" id="dl-cfg-cancel">Cancel</button>
+        <button type="submit">Save Integration</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card" style="margin-top:1rem;">
+  <h3 style="margin-top:0;">Scheduled Import Lists</h3>
+  <div class="muted" style="margin-bottom:0.65rem;">Automatically sync ListenBrainz users, Last.fm RSS/JSON feeds, or M3U playlists to queue missing tracks.</div>
+  <form method="post" action="/settings/import-lists" class="inline" style="gap:0.5rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+    <input type="text" name="name" placeholder="List Name (e.g. LB Recent)" required size="20">
+    <select name="kind">
+      <option value="listenbrainz">ListenBrainz</option>
+      <option value="lastfm">Last.fm URL</option>
+      <option value="m3u">M3U Path / URL</option>
+    </select>
+    <input type="text" name="source" placeholder="Username, URL, or /path/to/list.m3u" required size="34">
+    <button type="submit">Add Import List</button>
+  </form>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Kind</th>
+          <th>Source</th>
+          <th>Last Synced</th>
+          <th class="col-actions">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Settings.ImportLists}}
+        <tr>
+          <td><strong>{{.Name}}</strong></td>
+          <td><span class="badge">{{.Kind}}</span></td>
+          <td class="muted"><code>{{.Source}}</code></td>
+          <td>
+            {{if .LastError}}<span class="badge badge-err" title="{{.LastError}}">Error</span>{{else if .LastSyncedAt}}<span class="muted">{{.LastSyncedAt}}</span>{{else}}<span class="muted">Never</span>{{end}}
+          </td>
+          <td class="col-actions">
+            <form method="post" action="/settings/import-lists/{{.ID}}/sync" class="inline">
+              <button type="submit" {{if $.RootsReadOnlyMode}}disabled{{end}}>Sync Now</button>
+            </form>
+            <form method="post" action="/settings/import-lists/{{.ID}}/delete" class="inline">
+              <button type="submit">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" class="muted">No scheduled import lists configured.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <form id="covers-main-form" method="post" action="/settings/covers" style="width:100%;">
+    <input type="hidden" id="cover-priority-input" name="priority" value="{{join .Settings.CoverArt.Priority ","}}">
+    <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.75rem;flex-wrap:wrap;gap:0.5rem;">
+      <div>
+        <h3 style="margin:0;">Cover Art Providers (Priority Order)</h3>
+        <div class="muted" style="font-size:0.82rem;">Enable, disable, and prioritize artwork providers; configure quality filters and optional API credentials.</div>
+      </div>
+      <div class="actions" style="gap:0.45rem;align-items:center;">
+        <button type="button" id="cov-open-quality-btn">Quality &amp; API Keys</button>
+        <button type="submit">Save Cover Art Settings</button>
+      </div>
+    </div>
+
+    <div id="cov-priority-list" style="display:flex;flex-direction:column;gap:0.4rem;margin-bottom:0.75rem;">
+      {{range .Settings.CoverArt.Priority}}
+      <div class="cov-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+        <div class="actions" style="gap:0.65rem;align-items:center;">
+          <input type="checkbox" name="prov_{{.}}" value="1" {{if index $.Settings.CoverArt.EnabledProviders .}}checked{{end}}>
+          <div>
+            <strong>{{if eq . "caa"}}Cover Art Archive{{else if eq . "itunes"}}iTunes{{else if eq . "fanart"}}Fanart.tv{{else if eq . "deezer"}}Deezer{{else if eq . "local"}}Local Sidecar{{else}}{{.}}{{end}}</strong>
+            <div class="muted" style="font-size:0.75rem;">
+              {{if eq . "fanart"}}{{if $.Settings.CoverArt.FanartTVAPIKey}}API key configured{{else}}Optional API key{{end}}{{else if eq . "deezer"}}{{if $.Settings.CoverArt.DeezerARL}}ARL cookie configured{{else}}Public search + optional ARL{{end}}{{else if eq . "local"}}Reads sidecar cover files next to audio{{else}}No credentials required{{end}}
+            </div>
+          </div>
+        </div>
+        <div class="actions" style="gap:0.35rem;flex-shrink:0;">
+          <button type="button" class="cov-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
+          <button type="button" class="cov-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
+          {{if or (eq . "fanart") (eq . "deezer")}}<button type="button" class="cov-open-cfg">Configure</button>{{end}}
+        </div>
+      </div>
+      {{end}}
+    </div>
+
+    <div id="cov-cfg-modal" class="modal-backdrop">
+      <div class="modal-box" style="width:min(480px,100%);">
+        <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+          <strong>Cover Art Quality &amp; Provider Keys</strong>
+          <button type="button" id="cov-cfg-close">✕</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:0.85rem;">
+          <div>
+            <label class="muted">Min Resolution (px)</label>
+            <input type="number" name="min_resolution" value="{{.Settings.CoverArt.MinResolution}}" min="100" step="50">
+          </div>
+          <div>
+            <label class="muted">Fanart.tv API Key (optional)</label>
+            <input type="password" name="fanart_tv_api_key" value="{{.Settings.CoverArt.FanartTVAPIKey}}" placeholder="FANART_TV_API_KEY">
+          </div>
+          <div style="grid-column:1 / -1;">
+            <label class="muted">Deezer ARL (optional)</label>
+            <input type="password" name="deezer_arl" value="{{.Settings.CoverArt.DeezerARL}}" placeholder="DEEZER_ARL">
+          </div>
+        </div>
+        <div class="actions" style="justify-content:flex-end;">
+          <button type="button" id="cov-cfg-done">Apply</button>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+(function(){
+  const wireList = (listId, rowSel, inputId, upSel, downSel) => {
+    const list = document.getElementById(listId);
+    const inp = document.getElementById(inputId);
+    if (!list || !inp) return;
+    const sync = () => {
+      inp.value = Array.from(list.querySelectorAll(rowSel)).map(r => r.dataset.key).filter(Boolean).join(",");
+    };
+    const persistDownloadOrder = () => {
+      const form = list.closest("form");
+      if (!form) return;
+      const body = new URLSearchParams();
+      body.set("section", "sources");
+      body.set("has_source_controls", "1");
+      body.set("downloader_priority", inp.value);
+      for (const cb of form.querySelectorAll('input[type="checkbox"][name^="src_"]')) {
+        if (cb.checked) body.append(cb.name, cb.value || "1");
+      }
+      fetch(form.getAttribute("action") || "/settings/downloaders", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        credentials: "same-origin"
+      }).then((r) => {
+        if (r.ok && window.showFlashToast) window.showFlashToast("Download source order saved", false);
+      }).catch(() => {});
+    };
+    list.addEventListener("click", (e) => {
+      const up = e.target.closest(upSel), dn = e.target.closest(downSel);
+      if (!up && !dn) return;
+      const row = e.target.closest(rowSel);
+      if (!row) return;
+      if (up && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+      if (dn && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+      sync();
+      if (listId === "dl-priority-list") persistDownloadOrder();
+    });
+  };
+  wireList("dl-priority-list", ".dl-prio-row", "downloader-priority-input", ".dl-move-up", ".dl-move-down");
+  wireList("cov-priority-list", ".cov-prio-row", "cover-priority-input", ".cov-move-up", ".cov-move-down");
+
+  const dlModal = document.getElementById("dl-cfg-modal");
+  const dlTitles = { slskd: "Configure slskd", ytdlp: "Configure yt-dlp", subsonic: "Configure OpenSubsonic / Navidrome", acoustid: "Configure AcoustID", listenbrainz: "Configure ListenBrainz Endpoint" };
+  const closeDl = () => { if (dlModal) dlModal.classList.remove("open"); };
+  if (dlModal) {
+    dlModal.addEventListener("click", (e) => { if (e.target === dlModal) closeDl(); });
+    document.getElementById("dl-cfg-close")?.addEventListener("click", closeDl);
+    document.getElementById("dl-cfg-cancel")?.addEventListener("click", closeDl);
+    for (const btn of document.querySelectorAll(".dl-open-cfg")) {
+      btn.addEventListener("click", () => {
+        const sec = btn.dataset.section || "slskd";
+        document.getElementById("dl-cfg-section").value = sec;
+        document.getElementById("dl-cfg-modal-title").textContent = dlTitles[sec] || "Configure Integration";
+        for (const k of ["slskd", "ytdlp", "subsonic", "acoustid", "listenbrainz"]) {
+          const el = document.getElementById("dl-cfg-sec-" + k);
+          if (el) el.style.display = k === sec ? "grid" : "none";
+        }
+        dlModal.classList.add("open");
+      });
+    }
+  }
+
+  const covModal = document.getElementById("cov-cfg-modal");
+  const closeCov = () => { if (covModal) covModal.classList.remove("open"); };
+  if (covModal) {
+    covModal.addEventListener("click", (e) => { if (e.target === covModal) closeCov(); });
+    document.getElementById("cov-cfg-close")?.addEventListener("click", closeCov);
+    document.getElementById("cov-cfg-done")?.addEventListener("click", closeCov);
+    document.getElementById("cov-open-quality-btn")?.addEventListener("click", () => covModal.classList.add("open"));
+    for (const btn of document.querySelectorAll(".cov-open-cfg")) {
+      btn.addEventListener("click", () => covModal.classList.add("open"));
+    }
+  }
+})();
+</script>
+
+{{end}}

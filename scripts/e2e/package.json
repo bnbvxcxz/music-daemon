@@ -1,0 +1,12 @@
+{
+  "name": "music-daemon-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node e2e_smoke.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}

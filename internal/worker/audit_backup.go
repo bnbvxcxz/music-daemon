@@ -1,0 +1,200 @@
+package worker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+const (
+	// UndoKindTagRollback identifies reversible tag edits.
+	UndoKindTagRollback = "tag_rollback"
+	// UndoKindMoveBack identifies reversible file moves.
+	UndoKindMoveBack = "move_back"
+	// UndoKindFileRestore identifies reversible file overwrites, creations, and trash-staged deletes.
+	UndoKindFileRestore = "file_restore"
+
+	auditTrashDirName = ".md_audit_trash"
+)
+
+var auditBackupSeq atomic.Uint64
+
+// FileSHA256 returns the lowercase hex SHA-256 digest of path.
+func FileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open %s for hash: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("hash %s: %w", path, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// AuditTrashDir resolves the hidden dot-directory used for crash-safe backup and delete snapshots.
+func AuditTrashDir(stagingRoot string, guard *tagger.PathGuard) string {
+	if trimmed := strings.TrimSpace(stagingRoot); trimmed != "" {
+		return filepath.Join(filepath.Clean(trimmed), auditTrashDirName)
+	}
+	if guard != nil {
+		wRoots, _ := guard.Roots()
+		for _, r := range wRoots {
+			if rt := strings.TrimSpace(r); rt != "" {
+				return filepath.Join(filepath.Clean(rt), auditTrashDirName)
+			}
+		}
+	}
+	return filepath.Join(os.TempDir(), "music-daemon-"+auditTrashDirName)
+}
+
+func nextAuditSnapshotPath(trashDir, targetPath, suffix string) string {
+	seq := auditBackupSeq.Add(1)
+	base := filepath.Base(strings.TrimSpace(targetPath))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		base = "artifact"
+	}
+	name := fmt.Sprintf("%d_%d_%s%s", time.Now().UTC().UnixNano(), seq, base, suffix)
+	return filepath.Join(trashDir, name)
+}
+
+// StageBackupBeforeOverwrite copies an existing target file crash-safely into the audit trash
+// directory before overwriting it. Returns exitedBefore=false if target does not exist.
+func StageBackupBeforeOverwrite(ctx context.Context, targetPath, stagingRoot string, guard *tagger.PathGuard) (string, bool, error) {
+	resolved := filepath.Clean(strings.TrimSpace(targetPath))
+	if resolved == "" {
+		return "", false, fmt.Errorf("target path is empty")
+	}
+	if guard != nil {
+		var err error
+		resolved, err = guard.AssertWritablePath(resolved)
+		if err != nil {
+			return "", false, err
+		}
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("read backup source %s: %w", resolved, err)
+	}
+	trashDir := AuditTrashDir(stagingRoot, guard)
+	backupPath := nextAuditSnapshotPath(trashDir, resolved, ".bak")
+	if err := tagger.AtomicWriteFile(ctx, backupPath, data, 0o600, guard); err != nil {
+		return "", false, fmt.Errorf("stage backup snapshot %s: %w", backupPath, err)
+	}
+	return backupPath, true, nil
+}
+
+// StageDelete stages an existing file crash-safely into the audit trash directory before
+// removing the original, returning a reversible FileRestorePayload.
+func StageDelete(ctx context.Context, targetPath, stagingRoot string, guard *tagger.PathGuard) (FileRestorePayload, bool, error) {
+	resolved := filepath.Clean(strings.TrimSpace(targetPath))
+	if resolved == "" {
+		return FileRestorePayload{}, false, fmt.Errorf("target path is empty")
+	}
+	if guard != nil {
+		var err error
+		resolved, err = guard.AssertWritablePath(resolved)
+		if err != nil {
+			return FileRestorePayload{}, false, err
+		}
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return FileRestorePayload{}, false, nil
+		}
+		return FileRestorePayload{}, false, fmt.Errorf("read file before delete %s: %w", resolved, err)
+	}
+	trashDir := AuditTrashDir(stagingRoot, guard)
+	backupPath := nextAuditSnapshotPath(trashDir, resolved, ".del")
+	if err := tagger.AtomicWriteFile(ctx, backupPath, data, 0o600, guard); err != nil {
+		return FileRestorePayload{}, false, fmt.Errorf("stage delete snapshot %s: %w", backupPath, err)
+	}
+	if err := os.Remove(resolved); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return FileRestorePayload{}, false, fmt.Errorf("remove %s after staging backup: %w", resolved, err)
+	}
+	_ = tagger.SyncDir(filepath.Dir(resolved))
+	return FileRestorePayload{
+		TargetPath:    resolved,
+		BackupPath:    backupPath,
+		ExistedBefore: true,
+	}, true, nil
+}
+
+func verifyExpectedHash(path, expectedSHA256 string) error {
+	want := strings.TrimSpace(expectedSHA256)
+	if want == "" {
+		return nil
+	}
+	actual, err := FileSHA256(path)
+	if err != nil {
+		return fmt.Errorf("verify file hash %s: %w", path, err)
+	}
+	if !strings.EqualFold(actual, want) {
+		return fmt.Errorf("conflict: %s was modified after this audit entry (hash mismatch)", path)
+	}
+	return nil
+}
+
+func executeFileRestore(ctx context.Context, p FileRestorePayload, guard *tagger.PathGuard) error {
+	target := filepath.Clean(strings.TrimSpace(p.TargetPath))
+	if target == "" {
+		return fmt.Errorf("file_restore payload missing target_path")
+	}
+	if guard != nil {
+		var err error
+		target, err = guard.AssertWritablePath(target)
+		if err != nil {
+			return err
+		}
+	}
+	if !p.ExistedBefore {
+		if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err := verifyExpectedHash(target, p.ExpectedSHA256); err != nil {
+			return err
+		}
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove created file %s: %w", target, err)
+		}
+		_ = tagger.SyncDir(filepath.Dir(target))
+		return nil
+	}
+
+	if strings.TrimSpace(p.BackupPath) == "" {
+		return fmt.Errorf("file_restore payload missing backup_path for %s", target)
+	}
+	if p.ExpectedSHA256 != "" {
+		if _, err := os.Stat(target); err == nil {
+			if hErr := verifyExpectedHash(target, p.ExpectedSHA256); hErr != nil {
+				return hErr
+			}
+		}
+	} else if _, err := os.Stat(target); err == nil {
+		return fmt.Errorf("conflict: cannot restore %s because a newer file already exists there", target)
+	}
+
+	backupBytes, err := os.ReadFile(p.BackupPath)
+	if err != nil {
+		return fmt.Errorf("read backup snapshot %s: %w", p.BackupPath, err)
+	}
+	if err := tagger.AtomicWriteFile(ctx, target, backupBytes, 0o644, guard); err != nil {
+		return fmt.Errorf("restore %s from backup: %w", target, err)
+	}
+	return nil
+}

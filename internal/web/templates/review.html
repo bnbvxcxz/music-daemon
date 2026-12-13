@@ -1,0 +1,134 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Manual Review</h2>
+    <p class="page-subtitle">Failed acquisitions and quarantined files.</p>
+  </div>
+</div>
+
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th>Item</th>
+      <th>Reason / Error</th>
+      <th>Blocked Peers</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Items}}
+    <tr>
+      <td><strong>{{.ArtistName}}</strong> — {{.Title}} <span class="badge">{{.Kind}}</span></td>
+      <td class="badge-err">{{.LastError}}</td>
+      <td class="muted">{{.FailedPeersJoined}}</td>
+      <td>
+        <div class="actions">
+          <form method="post" action="/wanted/{{.ID}}/blacklist-retry" class="inline">
+            <button type="submit">Blacklist Peer &amp; Retry</button>
+          </form>
+          {{if or (eq .Kind "release") (eq .Kind "recording")}}
+          <details class="menu">
+            <summary title="More options">⋯</summary>
+            <div class="menu-pop">
+              {{if eq .Kind "recording"}}
+              <form method="post" action="/wanted/{{.ID}}/ytdlp">
+                <button type="submit">Grab via yt-dlp</button>
+              </form>
+              {{end}}
+              {{if eq .Kind "release"}}
+              <form method="post" action="/wanted/{{.ID}}/release-mbid" style="display:flex;flex-direction:column;gap:0.25rem;">
+                <input type="text" name="release_mbid" placeholder="Override Release MBID">
+                <button type="submit">Set MBID</button>
+              </form>
+              {{end}}
+            </div>
+          </details>
+          {{end}}
+        </div>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">No failed acquisition items awaiting manual review.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+
+<h3 style="margin-top:1.25rem;">Quarantined / Staged Files</h3>
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th>File</th>
+      <th>Audio Preview</th>
+      <th>Size / Modified</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Quarantine}}
+    <tr>
+      <td><strong>{{.Name}}</strong><div class="muted"><code>{{.Path}}</code></div></td>
+      <td><audio controls preload="none" src="/stream/quarantine?path={{urlquery .Path}}" style="height:34px;max-width:260px;"></audio></td>
+      <td class="muted">{{formatBytes .SizeBytes}}<br>{{.ModifiedAt}}</td>
+      <td>
+        <div class="actions">
+          <form method="post" action="/quarantine/retry" class="inline">
+            <input type="hidden" name="path" value="{{.Path}}">
+            <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Validate &amp; Recover</button>
+          </form>
+          <details class="menu">
+            <summary title="More actions">⋯</summary>
+            <div class="menu-pop">
+              <button type="button" class="identify-quarantine-btn" data-path="{{.Path}}">Identify (AcoustID)</button>
+              <form method="post" action="/quarantine/purge" onsubmit="return confirm('Permanently delete this quarantined file?');">
+                <input type="hidden" name="path" value="{{.Path}}">
+                <button type="submit" class="danger">Purge</button>
+              </form>
+            </div>
+          </details>
+        </div>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">No quarantined files to review.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+
+<script>
+if (!window.__mdReviewIdentifyWired) {
+  window.__mdReviewIdentifyWired = true;
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".identify-quarantine-btn");
+    if (btn) identifyQuarantine(btn, btn.dataset.path || "");
+  });
+}
+async function identifyQuarantine(btn, path) {
+  const cell = btn.closest("td");
+  let out = cell.querySelector(".acoustid-result");
+  if (!out) {
+    out = document.createElement("div");
+    out.className = "acoustid-result muted";
+    out.style.marginTop = "0.35rem";
+    cell.appendChild(out);
+  }
+  out.textContent = "Fingerprinting...";
+  try {
+    const body = new URLSearchParams({ path });
+    const r = await fetch("/quarantine/fingerprint", { method: "POST", body });
+    const data = await r.json();
+    if (!r.ok || !Array.isArray(data.matches) || !data.matches.length) {
+      out.textContent = data.error || "No AcoustID match found.";
+      return;
+    }
+    const m = data.matches[0];
+    out.innerHTML = "";
+    const b = document.createElement("span");
+    b.className = "badge badge-ok";
+    b.textContent = (m.artist || "Unknown") + " — " + (m.title || "Unknown") + (m.album ? " (" + m.album + ")" : "") + " [" + Math.round((m.score || 0) * 100) + "%]";
+    out.appendChild(b);
+  } catch (_) {
+    out.textContent = "AcoustID lookup failed.";
+  }
+}
+</script>
+{{end}}

@@ -1,0 +1,430 @@
+{{define "content"}}
+{{$artMBID := ""}}{{if gt (len .Detail.Release.ArtistMBIDs) 0}}{{$artMBID = index .Detail.Release.ArtistMBIDs 0}}{{end}}
+{{$curURL := printf "/releases/mbz/%s" .Detail.Release.MBID}}{{if and .Detail.IsReleaseGroupView .Detail.ReleaseGroupMBID}}{{$curURL = printf "/release-groups/mbz/%s" .Detail.ReleaseGroupMBID}}{{if .Detail.Release.MBID}}{{$curURL = printf "/release-groups/mbz/%s?release=%s" .Detail.ReleaseGroupMBID .Detail.Release.MBID}}{{end}}{{else if .Detail.LocalAlbum}}{{$curURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
+{{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h1>{{.Detail.Release.Title}}</h1>
+    <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
+  </div>
+  <div class="actions page-header-actions">
+    {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}<a href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}"><button type="button">All Pressings</button></a>{{end}}
+    <a href="/library?tab=albums"><button type="button">← Albums</button></a>
+  </div>
+</div>
+
+<div id="release-hero-card" class="card release-hero-card">
+  <div class="actions">
+    <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" onclick="openCoverLightbox(this.src, this.alt)" style="width:96px;height:96px;cursor:zoom-in;">
+    <div>
+      <h2 style="margin:0;">{{.Detail.Release.Title}}</h2>
+      <div>{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID)}}</div>
+      <div class="muted">
+        {{if .Detail.Release.ReleaseDate}}Date: {{.Detail.Release.ReleaseDate}} · {{end}}
+        {{if .Detail.Release.Label}}Label: {{if .Detail.Release.LabelMBID}}<a href="/labels/{{.Detail.Release.LabelMBID}}">{{.Detail.Release.Label}}</a>{{else}}{{.Detail.Release.Label}}{{end}} · {{end}}
+        {{if .Detail.Release.CatalogNumber}}Cat#: {{.Detail.Release.CatalogNumber}} · {{end}}
+        {{if .Detail.Barcode}}Barcode: {{.Detail.Barcode}} · {{end}}
+        {{if .Detail.Release.Format}}Format: {{.Detail.Release.Format}}{{end}}
+      </div>
+      <div class="actions" style="margin-top:0.35rem;">
+        {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
+        {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code> <a href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</button></a>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code> <a href="https://musicbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</button></a>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
+        {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" onclick="toggleReleasePseudoTitles()" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
+        {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
+        {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
+          <span class="badge badge-ok">Local Cover ✓</span>
+          <span class="badge badge-warn">Missing on CAA</span>
+          <a href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;">Upload to CAA ↗</button></a>
+        {{end}}
+        {{if gt (len .Detail.Editions) 1}}
+        <details class="menu" style="display:inline-block;">
+          <summary style="padding:0.2rem 0.55rem;font-size:0.8rem;">
+            {{if .Detail.SelectedEditionLabel}}{{.Detail.SelectedEditionLabel}}{{else}}{{if eq .Detail.Release.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Detail.Release.Disambiguation}}{{.Detail.Release.Disambiguation}}{{else}}Standard{{end}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}{{end}} ▾
+          </summary>
+          <div class="menu-pop" style="left:0;right:auto;min-width:19rem;max-height:320px;overflow-y:auto;">
+            {{range .Detail.Editions}}
+            {{if $.Detail.IsReleaseGroupView}}
+            <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
+                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else}}Standard{{end}}</strong>
+                <span>
+                  {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
+                  {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
+                </span>
+              </div>
+              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}</span>
+            </a>
+            {{else}}
+            <form method="post" action="/releases/mbz/{{$.Detail.Release.MBID}}/switch-edition" style="margin:0;">
+              <input type="hidden" name="target_release_mbid" value="{{.MBID}}">
+              <button type="submit" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}#2a3140{{else}}transparent{{end}};border:none;width:100%;">
+                <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
+                  <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else}}Standard{{end}}</strong>
+                  <span>
+                    {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
+                    {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
+                  </span>
+                </div>
+                <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}</span>
+              </button>
+            </form>
+            {{end}}
+            {{end}}
+          </div>
+        </details>
+        {{end}}
+      </div>
+    </div>
+  </div>
+  <div class="actions">
+    {{if .Detail.Syncing}}<span class="badge badge-warn" hx-get="{{$curURL}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#main-content" hx-target="#main-content" hx-swap="outerHTML"><span class="md-spinner"></span>Syncing MB metadata...</span>{{end}}
+    {{if and (not .Detail.Release.MBID) .Detail.ReleaseGroupMBID}}
+    <form method="post" action="/wanted" class="inline">
+      <input type="hidden" name="kind" value="release_group">
+      <input type="hidden" name="mbid" value="{{.Detail.ReleaseGroupMBID}}">
+      <input type="hidden" name="artist_name" value="{{.Detail.Release.ArtistCredit}}">
+      <input type="hidden" name="title" value="{{.Detail.Release.Title}}">
+      <input type="hidden" name="mode" value="grab_now">
+      <input type="hidden" name="redirect" value="{{$curURL}}">
+      <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Library / Grab Release</button>
+    </form>
+    {{end}}
+    <button type="button" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" onclick="openEditAlbumModalFromBtn(this)">Edit Album</button>
+    {{if not .Detail.Release.MBID}}
+    <button type="button" onclick="openMatchAlbumModal()">Match to MB</button>
+    {{end}}
+    <button type="button" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" onclick="openCoverModalFromBtn(this)">Change Artwork</button>
+    <details class="menu" style="display:inline-block;">
+      <summary aria-label="More album actions" title="More album actions">⋯</summary>
+      <div class="menu-pop" style="min-width:14rem;">
+        {{if .Detail.Release.MBID}}
+        <form method="post" action="/wanted" style="margin:0;">
+          <input type="hidden" name="kind" value="release">
+          <input type="hidden" name="mbid" value="{{.Detail.Release.MBID}}">
+          <input type="hidden" name="artist_name" value="{{.Detail.Release.ArtistCredit}}">
+          <input type="hidden" name="title" value="{{.Detail.Release.Title}}">
+          <input type="hidden" name="mode" value="grab_now">
+          <input type="hidden" name="redirect" value="{{$curURL}}">
+          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>{{if .Detail.FirstTrackID}}Grab Missing{{else}}Add to Library / Grab Release{{end}}</button>
+        </form>
+        <button type="button" onclick="openMatchAlbumModal()">Re-match to MB</button>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/refresh" style="margin:0;">
+          <button type="submit">Sync MB</button>
+        </form>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/lyrics" style="margin:0;">
+          <button type="submit">Backfill Lyrics</button>
+        </form>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/seed" style="margin:0;">
+          <button type="submit">MB Seed</button>
+        </form>
+        <a href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener"><button type="button">Harmony Actions ↗</button></a>
+        <a href="/export/playlist.m3u?release_mbid={{.Detail.Release.MBID}}" hx-boost="false"><button type="button">Export M3U</button></a>
+        {{if .Detail.HasWritable}}
+        <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.add('open')" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
+        <button type="button" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" onclick="openReplaceAlbumModal(this.dataset.mbid, this.dataset.trackId, this.dataset.title, this.dataset.artist)" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
+        {{end}}
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/unmatch" style="margin:0;" onsubmit="return confirm('Clear MusicBrainz Release MBID from all local tracks on this album?');">
+          <button type="submit">Unmatch</button>
+        </form>
+        {{if .Detail.HasWritable}}
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/delete" style="margin:0;" onsubmit="return confirm('Delete writable files for this release?');">
+          <button type="submit" class="danger">Delete Files</button>
+        </form>
+        {{end}}
+        {{else if .Detail.FirstTrackID}}
+        <form method="post" action="/albums/local/{{.Detail.FirstTrackID}}/toggle-ignore-mb" style="margin:0;">
+          <button type="submit">{{if .Detail.IgnoreMBMatching}}Enable MB Matching{{else}}Ignore MB Matching (Local-Only){{end}}</button>
+        </form>
+        {{if .Detail.HasWritable}}
+        <button type="button" data-mbid="" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" onclick="openReplaceAlbumModal('', this.dataset.trackId, this.dataset.title, this.dataset.artist)" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
+        {{end}}
+        <a href="/export/playlist.m3u?track_id={{.Detail.FirstTrackID}}" hx-boost="false"><button type="button">Export M3U</button></a>
+        <form method="post" action="https://musicbrainz.org/release/add" target="_blank" style="margin:0;">
+          <input type="hidden" name="name" value="{{.Detail.Release.Title}}">
+          <input type="hidden" name="artist_credit.names.0.name" value="{{.Detail.Release.ArtistCredit}}">
+          {{if releaseYear .Detail.Release.ReleaseDate}}<input type="hidden" name="date.year" value="{{releaseYear .Detail.Release.ReleaseDate}}">{{end}}
+          {{range $i, $t := .Detail.Tracks}}
+          <input type="hidden" name="mediums.0.track.{{$i}}.name" value="{{$t.Title}}">
+          {{if gt $t.DurationMS 0}}<input type="hidden" name="mediums.0.track.{{$i}}.length" value="{{$t.DurationMS}}">{{end}}
+          <input type="hidden" name="mediums.0.track.{{$i}}.number" value="{{if gt $t.TrackNumber 0}}{{$t.TrackNumber}}{{else}}{{addOne $i}}{{end}}">
+          {{end}}
+          <button type="submit">Seed to MusicBrainz ↗</button>
+        </form>
+        <a href="https://musicbrainz.org/search?query=release%3A%22{{urlquery .Detail.Release.Title}}%22+AND+artist%3A%22{{urlquery .Detail.Release.ArtistCredit}}%22&type=release&method=advanced" target="_blank" rel="noopener"><button type="button">Lookup on MusicBrainz ↗</button></a>
+        <form style="margin:0;padding:0.25rem;" onsubmit="event.preventDefault(); var inp=this.querySelector('[name=harmony_url]'); var u=inp.value.trim(); if(isValidHarmonyURL(u)) window.open('https://harmony.pulsewidth.org.uk/release?url='+encodeURIComponent(u)+'&category=preferred','_blank','noopener');">
+          <input type="url" name="harmony_url" placeholder="Paste Bandcamp/Spotify URL..." style="width:100%;margin-bottom:0.25rem;" oninput="toggleHarmonyBtn(this)" title="Harmony requires a streaming or storefront URL (Bandcamp, Spotify, Apple Music, Tidal, Deezer, Qobuz, Beatport)">
+          <button type="submit" disabled title="Paste a Bandcamp, Spotify, Apple Music, Tidal, Deezer, Qobuz, or Beatport URL first">Lookup in Harmony ↗</button>
+        </form>
+        {{end}}
+      </div>
+    </details>
+  </div>
+</div>
+
+{{if .Detail.TracklistSeed}}
+<div class="card" style="flex-direction:column; align-items:stretch;">
+  <strong>MusicBrainz Tracklist Seed</strong>
+  <div class="actions"><a href="{{.Detail.TracklistSeed.SeedURL}}" target="_blank" rel="noopener"><button type="button">Open Prefilled MB Release Editor</button></a></div>
+  <textarea readonly rows="6" style="width:100%;">{{.Detail.TracklistSeed.TracklistText}}</textarea>
+</div>
+{{end}}
+
+<div id="wanted-tracks-bar" class="card" style="display:none;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+  <div class="actions">
+    <button type="button" onclick="clearWantedTrackSelection()" title="Clear selection">✕</button>
+    <strong id="wanted-tracks-count">0 remote track(s) selected</strong>
+  </div>
+  <div class="actions">
+    <button type="button" onclick="submitWantedSelectedTracks()" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Selected Tracks</button>
+  </div>
+</div>
+
+<div class="table-wrap"><table id="release-tracks-table">
+  <thead>
+    <tr>
+      <th class="col-check"><input type="checkbox" id="select-all-tracks" aria-label="Select all tracks"></th>
+      <th style="width:4rem;">#</th>
+      <th>Track</th>
+      <th class="col-artist">Artist</th>
+      <th style="width:5.5rem;">Duration</th>
+      <th style="width:9rem;">Quality / Status</th>
+      <th class="col-actions">Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Detail.Tracks}}
+    {{if .ShowDiscHeader}}<tr class="disc-header-row"><td colspan="7"><strong>Disc {{.DiscNumber}}</strong></td></tr>{{end}}
+    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+    {{else}}
+    <tr><td colspan="7" class="muted">No tracks indexed for this release yet.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+
+<div id="match-album-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box" style="width:min(640px,100%);">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+      <strong>Match Album to MusicBrainz Release</strong>
+      <button type="button" onclick="document.getElementById('match-album-modal').classList.remove('open')">✕</button>
+    </div>
+    <div style="margin-bottom:0.75rem;">
+      <label class="muted">Search MusicBrainz (runs directly from browser) or identify via AcoustID</label>
+      <div class="actions" style="flex-wrap:wrap;gap:0.4rem;">
+        <input type="text" id="match-album-q" value="{{.Detail.Release.Title}}" placeholder="Album title" style="flex:1 1 160px;min-width:0;">
+        <input type="text" id="match-album-artist" value="{{.Detail.Release.ArtistCredit}}" placeholder="Artist" style="flex:0.8 1 130px;min-width:0;">
+        <button type="button" onclick="runMatchAlbumSearch()">Search MB</button>
+        <button type="button" id="match-album-acoustid-btn" onclick="fingerprintMatchAlbum()" title="Fingerprint owned album tracks via AcoustID">AcoustID</button>
+      </div>
+      <div id="match-album-track-ids" style="display:none;">{{range .Detail.Tracks}}{{if .Owned}}<span data-id="{{.ID}}"></span>{{end}}{{end}}</div>
+      <div id="match-album-results" style="margin-top:0.5rem;"></div>
+    </div>
+    {{if not .Detail.LocalAlbum}}
+    <form id="match-album-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/match">
+      <div class="form-grid" style="margin-bottom:0.85rem;">
+        <div><label class="muted">Target Release MBID</label><input type="text" id="match-target-mbid" name="target_release_mbid" value="{{.Detail.Release.MBID}}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required></div>
+      </div>
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="button" onclick="document.getElementById('match-album-modal').classList.remove('open')">Cancel</button>
+        <button type="submit">Match Release</button>
+      </div>
+    </form>
+    {{else}}
+    <form id="match-album-form" method="post" action="/albums/local/{{.Detail.FirstTrackID}}/match">
+      <div class="form-grid" style="margin-bottom:0.85rem;">
+        <div><label class="muted">Target Release MBID</label><input type="text" id="match-target-mbid" name="target_release_mbid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required></div>
+      </div>
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="button" onclick="document.getElementById('match-album-modal').classList.remove('open')">Cancel</button>
+        <button type="submit">Match Album &amp; Tracks</button>
+      </div>
+    </form>
+    {{end}}
+    <script>
+      function toggleReleasePseudoTitles() {
+        const btn = document.getElementById("toggle-pseudo-titles-btn");
+        const showingAlias = btn && btn.dataset.mode === "alias";
+        const nextAlias = !showingAlias;
+        if (btn) {
+          btn.dataset.mode = nextAlias ? "alias" : "native";
+          btn.textContent = nextAlias ? "Native Titles" : "Romanized / Native Titles";
+        }
+        for (const row of document.querySelectorAll("tr.track-row")) {
+          const mainEl = row.querySelector(".tr-main-title");
+          const aliasEl = row.querySelector(".tr-alias-title");
+          const hintEl = row.querySelector(".tr-alias-hint");
+          if (mainEl && aliasEl) {
+            mainEl.style.display = nextAlias ? "none" : "inline";
+            aliasEl.style.display = nextAlias ? "inline" : "none";
+            if (hintEl) hintEl.style.display = nextAlias ? "none" : "inline";
+          }
+        }
+      }
+      function runMatchAlbumSearch() {
+        const album = (document.getElementById("match-album-q")?.value || "").trim();
+        const artist = (document.getElementById("match-album-artist")?.value || "").trim();
+        const box = document.getElementById("match-album-results");
+        if (!window.mdSearchMusicBrainz || !box) return;
+        const tracks = {{len .Detail.Tracks}};
+        window.mdSearchMusicBrainz({
+          kind: "release",
+          artist: artist,
+          album: album,
+          tracks: tracks,
+          resultsEl: box,
+          serverUrl: "/match/search?kind=release&artist=" + encodeURIComponent(artist) + "&album=" + encodeURIComponent(album) + "&tracks=" + tracks,
+          onSelect: (mbid) => {
+            const inp = document.getElementById("match-target-mbid");
+            if (inp) inp.value = mbid;
+          }
+        });
+      }
+      function fingerprintMatchAlbum() {
+        const box = document.getElementById("match-album-results");
+        if (!box) return;
+        const ids = Array.from(document.querySelectorAll("#match-album-track-ids span[data-id]")).map(el => el.dataset.id).filter(Boolean);
+        if (!ids.length) {
+          box.innerHTML = '<span class="badge badge-warn">No local tracks on disk to fingerprint.</span>';
+          return;
+        }
+        box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Fingerprinting album tracks via AcoustID...</span>';
+        const body = new URLSearchParams();
+        for (const id of ids) body.append("track_ids", id);
+        fetch("/albums/fingerprint", {
+          method: "POST",
+          headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+          body: body.toString()
+        }).then(async r => {
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+          const matches = Array.isArray(data.matches) ? data.matches : [];
+          if (!matches.length) {
+            box.innerHTML = '<span class="muted">' + escHtml(data.error || "No AcoustID release match found (verify AcoustID API key in Settings).") + '</span>';
+            return;
+          }
+          let html = '<ul class="match-list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.35rem;max-height:220px;overflow:auto;">';
+          for (let i = 0; i < matches.length; i++) {
+            const m = matches[i];
+            const pct = Math.round((Number(m.score) || 0) * 100);
+            const title = m.release_title || m.album || m.title || "AcoustID Match";
+            const meta = [m.artist, m.release_country, m.track_count ? (m.track_count + " tracks") : ""].filter(Boolean).join(" · ");
+            const hasRel = !!m.release_mbid;
+            html += `<li style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.35rem 0.5rem;border:1px solid var(--border);border-radius:var(--radius-sm);">`
+              + `<div style="min-width:0;"><strong>${escHtml(title)}</strong> <span class="badge badge-ok">${pct}%</span>`
+              + `<div class="muted" style="font-size:0.75rem;">${escHtml(meta)}</div>`
+              + (hasRel ? `<code>${escHtml(m.release_mbid)}</code>` : `<span class="muted" style="font-size:0.75rem;">Recording matched — click Search MB to pick release</span>`)
+              + `</div>`
+              + (hasRel
+                ? `<button type="button" class="ma-aid-use" data-idx="${i}">Use Release</button>`
+                : `<button type="button" class="ma-aid-fill" data-idx="${i}">Search MB</button>`)
+              + `</li>`;
+          }
+          html += '</ul>';
+          box.innerHTML = html;
+          for (const btn of box.querySelectorAll(".ma-aid-use")) {
+            btn.addEventListener("click", () => {
+              const m = matches[parseInt(btn.dataset.idx || "0", 10)];
+              if (!m || !m.release_mbid) return;
+              const inp = document.getElementById("match-target-mbid");
+              if (inp) inp.value = m.release_mbid;
+              box.innerHTML = '<span class="badge badge-ok">Selected Release ' + escHtml(m.release_mbid) + '</span>';
+            });
+          }
+          for (const btn of box.querySelectorAll(".ma-aid-fill")) {
+            btn.addEventListener("click", () => {
+              const m = matches[parseInt(btn.dataset.idx || "0", 10)];
+              if (!m) return;
+              const qInp = document.getElementById("match-album-q");
+              const aInp = document.getElementById("match-album-artist");
+              if (qInp && (m.album || m.release_title)) qInp.value = m.album || m.release_title;
+              if (aInp && m.artist) aInp.value = m.artist;
+              runMatchAlbumSearch();
+            });
+          }
+        }).catch(err => {
+          box.innerHTML = '<span class="badge badge-err">AcoustID failed: ' + escHtml(err.message || "lookup error") + '</span>';
+        });
+      }
+      function openMatchAlbumModal() {
+        const m = document.getElementById("match-album-modal");
+        if (!m) return;
+        m.classList.add("open");
+        runMatchAlbumSearch();
+      }
+    </script>
+  </div>
+</div>
+
+<div id="reassign-tracks-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box" style="max-width:780px;width:95%;">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+      <strong>Reassign Track Files</strong>
+      <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.remove('open')">✕</button>
+    </div>
+    <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/reassign">
+      <div class="table-wrap" style="max-height:55vh;overflow:auto;"><table>
+        <thead><tr><th>Owned File</th><th>Target Slot / Disc &amp; Track #</th></tr></thead>
+        <tbody>
+          {{range .Detail.Tracks}}{{if and .Owned (not .ReadOnly)}}
+          <tr>
+            <td>
+              <input type="hidden" name="track_id" value="{{.ID}}">
+              <strong>{{.DiscNumber}}-{{.TrackNumber}} {{.Title}}</strong>
+              <div class="muted" style="font-size:0.78rem;">{{.Path}}</div>
+            </td>
+            <td>
+              <div class="actions">
+                <select name="slot_{{.ID}}" style="max-width:260px;">
+                  <option value="">Keep custom Disc/Track #</option>
+                  {{range $.Detail.Tracks}}
+                  <option value="{{.DiscNumber}}|{{.TrackNumber}}|{{.RecordingMBID}}|{{.ReleaseTrackMBID}}|{{.Title}}">{{.DiscNumber}}-{{.TrackNumber}} {{.Title}}</option>
+                  {{end}}
+                </select>
+                <input type="number" name="disc_{{.ID}}" value="{{.DiscNumber}}" min="1" style="width:4rem;" title="Disc #">
+                <input type="number" name="track_{{.ID}}" value="{{.TrackNumber}}" min="1" style="width:4.5rem;" title="Track #">
+              </div>
+            </td>
+          </tr>
+          {{end}}{{end}}
+          {{range $i, $df := .Detail.DiskFiles}}
+          <tr>
+            <td>
+              <input type="hidden" name="disk_path" value="{{$df}}">
+              <span class="badge badge-warn">Unlinked Disk File</span>
+              <div class="muted" style="font-size:0.78rem;margin-top:0.2rem;">{{$df}}</div>
+            </td>
+            <td>
+              <select name="disk_slot_{{$i}}" style="max-width:260px;">
+                <option value="">-- Ignore --</option>
+                {{range $.Detail.Tracks}}
+                <option value="{{.DiscNumber}}|{{.TrackNumber}}|{{.RecordingMBID}}|{{.ReleaseTrackMBID}}|{{.Title}}">{{.DiscNumber}}-{{.TrackNumber}} {{.Title}}</option>
+                {{end}}
+              </select>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table></div>
+      <div class="actions" style="justify-content:flex-end;margin-top:0.75rem;">
+        <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.remove('open')">Cancel</button>
+        <button type="submit">Apply Reassignment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function isValidHarmonyURL(u) {
+  try {
+    const host = new URL(u).hostname.toLowerCase();
+    return ["bandcamp.com","open.spotify.com","music.apple.com","tidal.com","deezer.com","qobuz.com","beatport.com"].some(d => host === d || host.endsWith("." + d));
+  } catch (_) { return false; }
+}
+function toggleHarmonyBtn(inp) {
+  const btn = inp.form && inp.form.querySelector('button[type="submit"]');
+  if (!btn) return;
+  const ok = isValidHarmonyURL(inp.value.trim());
+  btn.disabled = !ok;
+}
+</script>
+{{end}}

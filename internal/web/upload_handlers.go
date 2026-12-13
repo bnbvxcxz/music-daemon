@@ -1,0 +1,537 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+func hasActiveUploadSessions(sessions []UploadSession) bool {
+	for _, sess := range sessions {
+		switch sess.Status {
+		case "uploading", "extracting", "importing":
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleImportPage(w http.ResponseWriter, r *http.Request) {
+	sessions := s.backend.ListUploadSessions(r.Context())
+	s.renderPage(w, r, "import", map[string]any{
+		"Title":             "Import & Upload",
+		"Nav":               "import",
+		"SessionID":         strings.TrimSpace(r.URL.Query().Get("session")),
+		"Sessions":          sessions,
+		"HasActiveSessions": hasActiveUploadSessions(sessions),
+		"PrefillArtist":     strings.TrimSpace(r.URL.Query().Get("artist")),
+	})
+}
+
+func (s *Server) handleImportSessionsPartial(w http.ResponseWriter, r *http.Request) {
+	sessions := s.backend.ListUploadSessions(r.Context())
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = s.importSessionsTmpl.Execute(w, map[string]any{
+		"Sessions":          sessions,
+		"HasActiveSessions": hasActiveUploadSessions(sessions),
+	})
+}
+
+func (s *Server) handleImportSessionPage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	UploadMu.Lock()
+	sess, err := s.backend.LoadUploadSession(r.Context(), id)
+	UploadMu.Unlock()
+	if err != nil {
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusNotFound, "session not found")
+			return
+		}
+		redirectWithFlash(w, r, "/import", "Upload session not found or expired")
+		return
+	}
+	settings, _ := s.backend.GetSettings(r.Context())
+	s.renderPage(w, r, "import_session", map[string]any{
+		"Title":     "Review Upload Session",
+		"Nav":       "import",
+		"Session":   sess,
+		"SessionID": sess.ID,
+		"Settings":  settings,
+	})
+}
+
+func (s *Server) handleListUploadSessions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.ListUploadSessions(r.Context()))
+}
+
+func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Files []struct {
+			RelPath string `json:"relpath"`
+			Size    int64  `json:"size"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(req.Files) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "no files specified")
+		return
+	}
+	sess := &UploadSession{
+		ID:        NewUploadSessionID(),
+		Status:    "uploading",
+		Message:   "Upload session created",
+		CreatedAt: app.UploadNowFn(),
+	}
+	for _, f := range req.Files {
+		clean, err := SanitizeUploadRelPath(f.RelPath)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		sess.Files = append(sess.Files, UploadFileEntry{RelPath: clean, Size: max(int64(0), f.Size)})
+		sess.TotalBytes += max(int64(0), f.Size)
+	}
+	needSpace := uint64(64 << 20)
+	if sess.TotalBytes > 0 {
+		needSpace += uint64(sess.TotalBytes)
+	}
+	if err := CheckFreeDiskSpace(s.backend.UploadRoot(r.Context()), needSpace); err != nil {
+		writeJSONError(w, http.StatusInsufficientStorage, err.Error())
+		return
+	}
+	UploadMu.Lock()
+	s.backend.CleanupExpiredUploadSessions(r.Context())
+	err := s.backend.SaveUploadSession(r.Context(), sess)
+	UploadMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	domain.Debugf("upload[%s] stage=created files=%d bytes=%d", sess.ID, len(sess.Files), sess.TotalBytes)
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleGetUploadSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	UploadMu.Lock()
+	sess, err := s.backend.LoadUploadSession(r.Context(), id)
+	UploadMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	rel, err := SanitizeUploadRelPath(r.URL.Query().Get("relpath"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	offset, offErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("offset")), 10, 64)
+	if offErr != nil || offset < 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid chunk offset")
+		return
+	}
+	var total int64
+	if rawTotal := strings.TrimSpace(r.URL.Query().Get("total")); rawTotal != "" {
+		var totErr error
+		total, totErr = strconv.ParseInt(rawTotal, 10, 64)
+		if totErr != nil || total < 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid chunk total")
+			return
+		}
+	}
+	if total > 0 && offset > total {
+		writeJSONError(w, http.StatusBadRequest, "invalid chunk offset")
+		return
+	}
+
+	const maxUploadChunkBytes = 32 << 20
+	if r.ContentLength > maxUploadChunkBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds 32 MiB limit")
+		return
+	}
+	rawRoot := filepath.Join(s.backend.UploadRoot(r.Context()), id, "raw")
+	dst := filepath.Join(rawRoot, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	limited := io.LimitReader(r.Body, maxUploadChunkBytes+1)
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		_ = f.Close()
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	n, copyErr := io.Copy(f, limited)
+	closeErr := f.Close()
+	if n > maxUploadChunkBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds 32 MiB limit")
+		return
+	}
+	if copyErr != nil || closeErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("write chunk failed: %v %v", copyErr, closeErr))
+		return
+	}
+
+	sumRecv, status, errMsg := s.recordUploadChunkProgress(r.Context(), id, rel, offset, offset+n, total)
+	if errMsg != "" {
+		writeJSONError(w, status, errMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"received_bytes": offset + n, "session_received": sumRecv})
+}
+
+func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, offset, newEnd, total int64) (int64, int, string) {
+	UploadMu.Lock()
+	defer UploadMu.Unlock()
+	sess, err := s.backend.LoadUploadSession(ctx, id)
+	if err != nil {
+		return 0, http.StatusNotFound, "session not found"
+	}
+	var sumRecv int64
+	found := false
+	for i := range sess.Files {
+		if sess.Files[i].RelPath == rel {
+			found = true
+			if total > 0 && sess.Files[i].Size == 0 {
+				sess.Files[i].Size = total
+				sess.TotalBytes += total
+			}
+			merged, covered := MergeUploadByteRange(sess.Files[i].Ranges, offset, newEnd)
+			sess.Files[i].Ranges = merged
+			sess.Files[i].ReceivedBytes = covered
+			sess.Files[i].Done = sess.Files[i].Size == 0 ||
+				(len(merged) == 1 && merged[0].Start == 0 && merged[0].End >= sess.Files[i].Size)
+		}
+		sumRecv += sess.Files[i].ReceivedBytes
+	}
+	if !found {
+		merged, covered := MergeUploadByteRange(nil, offset, newEnd)
+		done := total == 0 || (len(merged) == 1 && merged[0].Start == 0 && merged[0].End >= total)
+		sess.Files = append(sess.Files, UploadFileEntry{RelPath: rel, Size: total, ReceivedBytes: covered, Ranges: merged, Done: done})
+		sumRecv += covered
+		sess.TotalBytes += total
+	}
+	sess.ReceivedBytes = sumRecv
+	if err := s.backend.SaveUploadSession(ctx, sess); err != nil {
+		return 0, http.StatusInternalServerError, err.Error()
+	}
+	return sumRecv, 0, ""
+}
+
+func (s *Server) handleExtractUploadSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	UploadMu.Lock()
+	sess, err := s.backend.LoadUploadSession(r.Context(), id)
+	alreadyDone := err == nil && sess.Status == "done"
+	if err == nil && !alreadyDone {
+		sess.Status = "extracting"
+		sess.Message = "Extracting archives and reading audio metadata..."
+		sess.Error = ""
+		_ = s.backend.SaveUploadSession(r.Context(), sess)
+	}
+	UploadMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if !alreadyDone {
+		go s.backend.RunUploadExtract(id)
+	}
+
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleFingerprintUploadSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	targetRel := strings.TrimSpace(r.URL.Query().Get("relpath"))
+	UploadMu.Lock()
+	sess, err := s.backend.LoadUploadSession(r.Context(), id)
+	UploadMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	sessDir := filepath.Join(s.backend.UploadRoot(r.Context()), id)
+	cli := s.backend.AcoustIDClient(r.Context())
+	identified := 0
+	var lastErr string
+	updates := make(map[string]UploadTrackPreview)
+	var fpTracks []UploadTrackPreview
+	for i := range sess.Tracks {
+		tr := sess.Tracks[i]
+		if targetRel != "" && tr.RelPath != targetRel {
+			continue
+		}
+		fpTracks = append(fpTracks, tr)
+	}
+	for idx, tr := range fpTracks {
+		if sb, ok := s.backend.(*StoreBackend); ok {
+			sb.UpdateUploadSessionProgress(r.Context(), id, "", fmt.Sprintf("AcoustID fingerprinting (%d/%d)...", idx+1, len(fpTracks)), -1, len(sess.Tracks))
+		}
+		updated, ok, fErr := s.fingerprintUploadTrack(r.Context(), cli, sessDir, tr)
+		if fErr != "" {
+			lastErr = fErr
+			continue
+		}
+		if ok {
+			identified++
+			updates[tr.RelPath] = updated
+		}
+	}
+	if identified > 0 {
+		sess = s.applyFingerprintSessionUpdates(r.Context(), id, updates, sess)
+	}
+	status := http.StatusOK
+	if identified == 0 && lastErr != "" {
+		status = http.StatusBadRequest
+	}
+	writeJSON(w, status, map[string]any{
+		"identified":   identified,
+		"tracks":       sess.Tracks,
+		"album_groups": sess.AlbumGroups,
+		"error":        lastErr,
+	})
+}
+
+func (s *Server) fingerprintUploadTrack(ctx context.Context, cli *worker.AcoustIDClient, sessDir string, tr UploadTrackPreview) (UploadTrackPreview, bool, string) {
+	if domain.IsValidMBID(tr.RecordingMBID) && domain.IsValidMBID(tr.ReleaseMBID) {
+		return tr, true, ""
+	}
+	if cli == nil {
+		return tr, false, "AcoustID client unavailable"
+	}
+	fullPath := tr.FullPath
+	if fullPath == "" {
+		fullPath = s.backend.ResolveUploadTrackPath(sessDir, tr.RelPath)
+	}
+	if fullPath == "" {
+		return tr, false, ""
+	}
+	matches, lErr := cli.LookupFile(ctx, fullPath)
+	if lErr != nil {
+		return tr, false, lErr.Error()
+	}
+	if len(matches) == 0 {
+		return tr, false, ""
+	}
+	best := matches[0]
+	if tr.RecordingMBID == "" && tr.ReleaseMBID == "" && best.RecordingMBID != "" {
+		tr.RecordingMBID = best.RecordingMBID
+	}
+	if tr.ReleaseGroupMBID == "" && best.ReleaseGroupMBID != "" {
+		tr.ReleaseGroupMBID = best.ReleaseGroupMBID
+	}
+	tr.AcoustIDScore = best.Score
+	stem := strings.TrimSuffix(filepath.Base(tr.RelPath), filepath.Ext(tr.RelPath))
+	if best.Title != "" && (tr.Title == "" || tr.Title == stem) {
+		tr.Title = best.Title
+	}
+	if best.Artist != "" && (tr.Artist == "" || strings.EqualFold(tr.Artist, "Unknown Artist")) {
+		tr.Artist = best.Artist
+	}
+	if best.Artist != "" && (tr.AlbumArtist == "" || strings.EqualFold(tr.AlbumArtist, "Unknown Artist")) {
+		tr.AlbumArtist = best.Artist
+	}
+	if best.Album != "" && (tr.Album == "" || strings.EqualFold(tr.Album, "Uploaded Album") || strings.EqualFold(tr.Album, "Unknown Album")) {
+		tr.Album = best.Album
+	}
+	return tr, true, ""
+}
+
+func (s *Server) applyFingerprintSessionUpdates(ctx context.Context, id string, updates map[string]UploadTrackPreview, fallback *UploadSession) *UploadSession {
+	UploadMu.Lock()
+	defer UploadMu.Unlock()
+	latest, err := s.backend.LoadUploadSession(ctx, id)
+	if err != nil {
+		return fallback
+	}
+	for i := range latest.Tracks {
+		if upd, ok := updates[latest.Tracks[i].RelPath]; ok {
+			latest.Tracks[i] = upd
+		}
+	}
+	latest.AlbumGroups = GroupUploadTracksByAlbum(latest.Tracks)
+	_ = s.backend.SaveUploadSession(ctx, latest)
+	return latest
+}
+
+func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	var req UploadImportRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	UploadMu.Lock()
+	sess, err := s.backend.LoadUploadSession(r.Context(), id)
+	alreadyDone := err == nil && sess.Status == "done"
+	if err == nil && !alreadyDone {
+		sess.Status = "importing"
+		sess.Message = "Validating, tagging, and importing tracks..."
+		sess.Error = ""
+		_ = s.backend.SaveUploadSession(r.Context(), sess)
+	}
+	UploadMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
+
+	if !alreadyDone {
+		if req.Actor == "" {
+			req.Actor = domain.ActorFromContext(r.Context())
+		}
+		domain.Debugf("upload[%s] stage=import_queued mode=%q albums=%d", id, req.Mode, len(req.Albums))
+		go s.backend.RunUploadImport(id, req)
+	}
+
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleDeleteUploadSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	sessDir := filepath.Join(s.backend.UploadRoot(r.Context()), id)
+	UploadMu.Lock()
+	err := os.RemoveAll(sessDir)
+	UploadMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if wantsJSON(r) || r.Method == http.MethodDelete {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	redirectWithFlash(w, r, "/import", "Session discarded")
+}
+
+func (s *Server) handleRemoveUploadAlbum(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !IsValidUploadSessionID(id) {
+		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
+		return
+	}
+	var req struct {
+		Key      string   `json:"key"`
+		RelPaths []string `json:"relpaths"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	discarded, remaining, err := s.removeUploadAlbum(r.Context(), id, req.Key, req.RelPaths)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"discarded":        discarded,
+		"remaining_albums": remaining,
+		"redirect":         "/import",
+	})
+}
+
+func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths []string) (bool, int, error) {
+	UploadMu.Lock()
+	defer UploadMu.Unlock()
+	sess, err := s.backend.LoadUploadSession(ctx, id)
+	if err != nil {
+		return false, 0, fmt.Errorf("session not found")
+	}
+	removeSet := make(map[string]bool, len(relpaths))
+	for _, rp := range relpaths {
+		if clean := filepath.ToSlash(strings.TrimSpace(rp)); clean != "" {
+			removeSet[clean] = true
+		}
+	}
+	if len(removeSet) == 0 && key != "" {
+		for _, grp := range sess.AlbumGroups {
+			if grp.Key == key {
+				for _, tr := range grp.Tracks {
+					removeSet[filepath.ToSlash(tr.RelPath)] = true
+				}
+			}
+		}
+	}
+	sessDir := filepath.Join(s.backend.UploadRoot(ctx), id)
+	for rp := range removeSet {
+		if full := s.backend.ResolveUploadTrackPath(sessDir, rp); full != "" {
+			_ = os.Remove(full)
+		}
+	}
+	var kept []UploadTrackPreview
+	for _, tr := range sess.Tracks {
+		if !removeSet[filepath.ToSlash(tr.RelPath)] {
+			kept = append(kept, tr)
+		}
+	}
+	sess.Tracks = kept
+	sess.TotalTracks = len(kept)
+	sess.AlbumGroups = GroupUploadTracksByAlbum(kept)
+	if len(sess.AlbumGroups) == 0 {
+		_ = os.RemoveAll(sessDir)
+		domain.Debugf("upload[%s] stage=discarded: 0 albums remaining", id)
+		return true, 0, nil
+	}
+	sess.Status = "ready"
+	sess.Error = ""
+	sess.Message = fmt.Sprintf("Uploaded — ready for review (%d track(s) across %d album(s))", len(sess.Tracks), len(sess.AlbumGroups))
+	if err := s.backend.SaveUploadSession(ctx, sess); err != nil {
+		return false, len(sess.AlbumGroups), err
+	}
+	domain.Debugf("upload[%s] stage=album_removed remaining_albums=%d", id, len(sess.AlbumGroups))
+	return false, len(sess.AlbumGroups), nil
+}

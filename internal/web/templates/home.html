@@ -1,0 +1,96 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>System &amp; Library Overview</h2>
+    <p class="page-subtitle">
+      Worker: {{if .Home.Footer.QueuePaused}}<span class="badge badge-err">Paused</span>{{else}}<span class="badge badge-ok">Active</span>{{end}}
+      · Pending Queue: <strong>{{.Home.Footer.PendingJobs}}</strong>
+      · Auto-Upgrade: {{if .Home.UpgradeEnabled}}<span class="badge badge-warn">Enabled</span>{{else}}<span class="badge">Off (Manual)</span>{{end}}
+      {{if .Home.Scan.LastScanAt}} · Last Scan: {{.Home.Scan.LastScanAt}}{{end}}
+    </p>
+  </div>
+  <div class="actions page-header-actions">
+    <form method="post" action="/library/scan" class="inline"><button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Scan Library</button></form>
+    <a href="/library"><button type="button">Open Library</button></a>
+  </div>
+</div>
+
+{{if .Home.Footer.SlskdNotSharing}}
+<div id="slskd-leech-banner" class="card" style="border-color:var(--warn);background:#1c1917;margin-bottom:0.85rem;padding:0.45rem 0.75rem;font-size:0.82rem;gap:0.45rem;">
+  <div>
+    <span class="badge badge-warn">slskd Not Sharing</span>
+    <span class="muted" style="margin-left:0.4rem;">slskd reports 0 shared files/directories. Soulseek peers may block or deprioritize transfers until shares are configured.</span>
+  </div>
+  <a href="/health"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;font-size:0.76rem;">Health →</button></a>
+</div>
+{{end}}
+
+{{if .Home.Scan.LastError}}
+<div class="card">
+  <span class="badge badge-err">Last Scan Error</span>
+  <code>{{.Home.Scan.LastError}}</code>
+</div>
+{{end}}
+
+
+{{if or (gt .Home.FailedWanted 0) (gt .Home.QuarantineCnt 0) (gt .Home.FailedJobs 0) (gt .Home.ErrorLogCount 0) (gt .Home.Footer.ReviewCnt 0)}}
+<div class="card" style="border-color:var(--warn);flex-direction:column;align-items:stretch;">
+  <div class="actions" style="justify-content:space-between;">
+    <strong>Needs Attention</strong>
+    <span class="muted">Actionable items requiring review</span>
+  </div>
+  <div class="actions">
+    {{if gt .Home.FailedWanted 0}}<a href="/activity?tab=queue"><button type="button">{{.Home.FailedWanted}} Failed Download(s) →</button></a>{{end}}
+    {{if gt .Home.QuarantineCnt 0}}<a href="/quarantine"><button type="button">{{.Home.QuarantineCnt}} Quarantined Item(s) →</button></a>{{end}}
+    {{if gt .Home.FailedJobs 0}}<a href="/maintenance/health"><button type="button">{{.Home.FailedJobs}} Failed Job(s) →</button></a>{{end}}
+    {{if gt .Home.Footer.ReviewCnt 0}}<a href="/review"><button type="button">{{.Home.Footer.ReviewCnt}} Review Item(s) →</button></a>{{end}}
+    {{if gt .Home.ErrorLogCount 0}}<a href="/logs"><button type="button">{{.Home.ErrorLogCount}} Error Log(s) →</button></a>{{end}}
+  </div>
+</div>
+{{end}}
+
+<div class="grid">
+  <div class="grid-card"><div class="muted">Indexed Albums / Groups</div><strong>{{.Home.Stats.ReleaseGroups}}</strong></div>
+  <div class="grid-card"><div class="muted">Indexed Tracks</div><strong>{{.Home.Stats.Tracks}}</strong></div>
+  <div class="grid-card"><div class="muted">Library Size</div><strong>{{formatBytes .Home.Stats.TotalBytes}}</strong></div>
+  <div class="grid-card"><div class="muted">Storage Free</div><strong>{{.Home.Footer.StorageLabel}}</strong></div>
+  <div class="grid-card">
+    <div class="muted">Error Logs / Warnings</div>
+    <div><strong class="{{if gt .Home.ErrorLogCount 0}}badge badge-err{{end}}">{{.Home.ErrorLogCount}} errors</strong> · <span class="{{if gt .Home.WarnLogCount 0}}badge badge-warn{{end}}">{{.Home.WarnLogCount}} warns</span></div>
+  </div>
+  <div class="grid-card">
+    <div class="muted">Failed / Quarantine</div>
+    <div><strong>{{.Home.FailedWanted}}</strong> failed · <strong>{{.Home.QuarantineCnt}}</strong> quarantine</div>
+  </div>
+</div>
+
+<div class="card" style="flex-direction:column; align-items:stretch;">
+  <strong>System Health</strong>
+  <div class="actions">
+    {{range .Home.Health}}
+    <span class="badge {{if .OK}}badge-ok{{else}}badge-err{{end}}" title="{{.Detail}}">{{.Name}}</span>
+    {{end}}
+  </div>
+</div>
+
+<div class="card" style="flex-direction:column; align-items:stretch;">
+  <div class="actions" style="justify-content:space-between;">
+    <strong>Recent Errors &amp; Warnings</strong>
+    <a href="/logs">View All Logs →</a>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th style="width:12rem;">Timestamp</th><th style="width:6rem;">Level</th><th>Message</th></tr></thead>
+    <tbody>
+      {{range .Home.RecentIssues}}
+      <tr>
+        <td class="muted"><code>{{.Timestamp}}</code></td>
+        <td><span class="badge {{if eq .Level "ERROR"}}badge-err{{else}}badge-warn{{end}}">{{.Level}}</span></td>
+        <td><code>{{.Message}}</code></td>
+      </tr>
+      {{else}}
+      <tr><td colspan="3" class="muted">No recent warnings or errors recorded.</td></tr>
+      {{end}}
+    </tbody>
+  </table></div>
+</div>
+{{end}}

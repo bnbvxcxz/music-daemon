@@ -1,0 +1,458 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+// ListWanted implements ListWanted.
+func (b *StoreBackend) ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error) {
+	if !b.st.HasDB() {
+		return nil, nil
+	}
+	rows, err := b.st.Wanted().ListWanted(ctx, statusFilter)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]WantedRow, 0, len(rows))
+	for _, wr := range rows {
+		out = append(out, WantedRow{
+			ID:            wr.ID,
+			Kind:          domain.WantedKind(wr.Kind),
+			ReleaseMBID:   wr.ReleaseMBID,
+			RecordingMBID: wr.RecordingMBID,
+			ArtistName:    wr.ArtistName,
+			Title:         wr.Title,
+			Status:        domain.WantedStatus(wr.Status),
+			SlskdUsername: wr.SlskdUsername,
+			StagedPath:    wr.StagedPath,
+			FailedPeers:   wr.FailedPeers,
+			LastError:     wr.LastError,
+		})
+	}
+	b.AttachSlskdProgress(ctx, out)
+	return out, nil
+}
+
+// AttachSlskdProgress enriches wanted rows with live slskd transfer progress.
+func (b *StoreBackend) AttachSlskdProgress(ctx context.Context, items []WantedRow) {
+	hasActive := false
+	for _, it := range items {
+		if it.SlskdUsername != "" && (it.Status == domain.WantedStatusDownloading || it.Status == domain.WantedStatusSearching) {
+			hasActive = true
+			break
+		}
+	}
+	if !hasActive {
+		return
+	}
+	b.mu.RLock()
+	slskdURL := strings.TrimSpace(b.downloaderCfg.SlskdURL)
+	slskdKey := strings.TrimSpace(b.downloaderCfg.SlskdAPIKey)
+	b.mu.RUnlock()
+	if slskdURL == "" {
+		return
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	transfers, err := slskd.NewClient(slskdURL, slskd.WithAPIKey(slskdKey)).ListDownloads(pCtx)
+	if err != nil || len(transfers) == 0 {
+		return
+	}
+	type peerAgg struct {
+		bytes int64
+		size  int64
+		files int
+	}
+	byPeer := make(map[string]peerAgg)
+	for _, tr := range transfers {
+		peer := strings.ToLower(strings.TrimSpace(tr.Username))
+		if peer == "" {
+			continue
+		}
+		a := byPeer[peer]
+		a.bytes += tr.BytesTransferred
+		a.size += tr.Size
+		a.files++
+		byPeer[peer] = a
+	}
+	for i := range items {
+		peer := strings.ToLower(strings.TrimSpace(items[i].SlskdUsername))
+		if peer == "" {
+			continue
+		}
+		if a, ok := byPeer[peer]; ok && a.size > 0 {
+			pct := int((a.bytes * 100) / a.size)
+			if pct > 100 {
+				pct = 100
+			}
+			items[i].ProgressPct = pct
+			items[i].ProgressLabel = fmt.Sprintf("%d%% (%.1f / %.1f MB · %d file(s))", pct, float64(a.bytes)/(1024*1024), float64(a.size)/(1024*1024), a.files)
+		}
+	}
+}
+
+func (b *StoreBackend) cancelSlskdTransfersForPeers(ctx context.Context, peers []string) {
+	if len(peers) == 0 {
+		return
+	}
+	peerSet := make(map[string]bool, len(peers))
+	for _, p := range peers {
+		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+			peerSet[t] = true
+		}
+	}
+	if len(peerSet) == 0 {
+		return
+	}
+	b.mu.RLock()
+	slskdURL := strings.TrimSpace(b.downloaderCfg.SlskdURL)
+	slskdKey := strings.TrimSpace(b.downloaderCfg.SlskdAPIKey)
+	b.mu.RUnlock()
+	if slskdURL == "" {
+		return
+	}
+	cCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	cli := slskd.NewClient(slskdURL, slskd.WithAPIKey(slskdKey))
+	transfers, err := cli.ListDownloads(cCtx)
+	if err != nil {
+		return
+	}
+	for _, tr := range transfers {
+		if peerSet[strings.ToLower(strings.TrimSpace(tr.Username))] {
+			_ = cli.DeleteTransfer(cCtx, tr.Username, tr.ID, true)
+		}
+	}
+}
+
+// DeleteWanted implements DeleteWanted.
+func (b *StoreBackend) DeleteWanted(ctx context.Context, id int64) error {
+	if !b.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	if wr, ok, _ := b.st.Wanted().GetWanted(ctx, id); ok && wr.SlskdUsername != "" {
+		if wr.Status == string(domain.WantedStatusDownloading) || wr.Status == string(domain.WantedStatusSearching) || wr.Status == string(domain.WantedStatusPending) || wr.Status == string(domain.WantedStatusStaged) {
+			b.cancelSlskdTransfersForPeers(ctx, []string{wr.SlskdUsername})
+		}
+	}
+	return b.st.Wanted().DeleteWanted(ctx, id)
+}
+
+// ClearWanted implements ClearWanted.
+func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, error) {
+	if !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	var statuses []string
+	var cancelActive bool
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "imported", "history":
+		statuses = []string{"imported"}
+	case "failed":
+		statuses = []string{"failed"}
+	case "active":
+		statuses = []string{"pending", "searching", "downloading", "staged"}
+		cancelActive = true
+	case "all":
+		statuses = nil
+		cancelActive = true
+	default:
+		statuses = []string{"imported", "failed"}
+	}
+	if cancelActive {
+		if peers, qErr := b.st.Wanted().ListActivePeersByStatuses(ctx, statuses); qErr == nil {
+			b.cancelSlskdTransfersForPeers(ctx, peers)
+		}
+	}
+	n, err := b.st.Wanted().ClearWantedByStatuses(ctx, statuses)
+	return int(n), err
+}
+
+// RetryFailedWanted implements RetryFailedWanted.
+func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
+	if !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	rows, err := b.st.Wanted().ListWanted(ctx, "failed")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range rows {
+		if b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID) == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// AddWanted implements AddWanted.
+func (b *StoreBackend) AddWanted(ctx context.Context, kind domain.WantedKind, mbid, artistName, title string) (int64, error) {
+	if !b.st.HasDB() {
+		return 0, fmt.Errorf("store is nil")
+	}
+	actor := domain.ActorFromContext(ctx)
+	if kind == domain.WantedKindRelease || kind == domain.WantedKindReleaseGroup {
+		return b.addWantedRelease(ctx, kind, mbid, artistName, title, actor)
+	}
+
+	if existingID, ok, err := b.st.Wanted().FindActiveWantedForRecording(ctx, mbid); err != nil {
+		return 0, err
+	} else if ok && existingID > 0 {
+		return existingID, b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, existingID, mbid, artistName, title, false)
+	}
+	id, err := b.st.Wanted().InsertWanted(ctx, store.WantedInsert{
+		Kind:          "recording",
+		RecordingMBID: mbid,
+		ArtistName:    artistName,
+		Title:         title,
+		Status:        "pending",
+		RequestedBy:   actor,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, id, mbid, artistName, title, false)
+}
+
+func (b *StoreBackend) addWantedRelease(ctx context.Context, kind domain.WantedKind, mbid, artistName, title, actor string) (int64, error) {
+	isRelease := false
+	if kind == domain.WantedKindRelease {
+		isRelease, _ = b.st.Artists().ReleaseExists(ctx, mbid)
+	}
+	if existingID, ok, err := b.st.Wanted().FindActiveWantedForRelease(ctx, mbid, artistName, title); err != nil {
+		return 0, err
+	} else if ok && existingID > 0 {
+		return existingID, b.enqueueReleaseJob(ctx, existingID, mbid, isRelease, artistName, title)
+	}
+	ins := store.WantedInsert{
+		Kind:        string(kind),
+		ArtistName:  artistName,
+		Title:       title,
+		Status:      "pending",
+		RequestedBy: actor,
+	}
+	if isRelease {
+		ins.ReleaseMBID = mbid
+	} else if kind == domain.WantedKindReleaseGroup {
+		ins.ReleaseGroupMBID = mbid
+	}
+	id, err := b.st.Wanted().InsertWanted(ctx, ins)
+	if err != nil {
+		return 0, err
+	}
+	return id, b.enqueueReleaseJob(ctx, id, mbid, isRelease, artistName, title)
+}
+
+// AddReleaseWanted implements AddReleaseWanted.
+func (b *StoreBackend) AddReleaseWanted(ctx context.Context, mbid, artistName, title, mode string) (int64, error) {
+	if strings.EqualFold(strings.TrimSpace(mode), "monitor_missing") && b.st.HasDB() {
+		_ = b.st.Artists().MonitorReleaseGroupByMBIDOrRelease(ctx, mbid)
+	}
+	return b.AddWanted(ctx, domain.WantedKindRelease, mbid, artistName, title)
+}
+
+// OverrideReleaseMBID implements OverrideReleaseMBID.
+func (b *StoreBackend) OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) error {
+	if !b.st.HasDB() {
+		return fmt.Errorf("store is nil")
+	}
+	artist, title, err := b.st.Wanted().OverrideReleaseMBID(ctx, wantedID, releaseMBID)
+	if err != nil {
+		return err
+	}
+	return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, releaseMBID, artist, title, false)
+}
+
+// BlacklistPeerAndRetry implements BlacklistPeerAndRetry.
+func (b *StoreBackend) BlacklistPeerAndRetry(ctx context.Context, wantedID int64) error {
+	if !b.st.HasDB() {
+		return fmt.Errorf("store is nil")
+	}
+	kind, relMBID, recMBID, artist, title, err := b.st.Wanted().BlacklistPeerAndRetry(ctx, wantedID)
+	if err != nil {
+		return err
+	}
+	if kind == string(domain.WantedKindRelease) {
+		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, relMBID, artist, title, false)
+	}
+	if kind == string(domain.WantedKindReleaseGroup) {
+		return b.enqueueReleaseJob(ctx, wantedID, relMBID, false, artist, title)
+	}
+	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, recMBID, artist, title, false)
+}
+
+// GrabViaYtdlp implements GrabViaYtdlp.
+func (b *StoreBackend) GrabViaYtdlp(ctx context.Context, wantedID int64) error {
+	if !b.st.HasDB() {
+		return fmt.Errorf("store is nil")
+	}
+	recMBID, artist, title, err := b.st.Wanted().ResetRecordingForYtdlp(ctx, wantedID)
+	if err != nil {
+		return err
+	}
+	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, recMBID, artist, title, true)
+}
+
+// ListQuarantine implements ListQuarantine.
+func (b *StoreBackend) ListQuarantine(_ context.Context) ([]QuarantineItem, error) {
+	b.mu.RLock()
+	qdir := b.quarantineDir
+	b.mu.RUnlock()
+	if qdir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(qdir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read quarantine dir %s: %w", qdir, err)
+	}
+	var out []QuarantineItem
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, QuarantineItem{
+			Name:       e.Name(),
+			Path:       filepath.Join(qdir, e.Name()),
+			SizeBytes:  info.Size(),
+			ModifiedAt: info.ModTime().UTC().Format(time.RFC3339),
+		})
+	}
+	return out, nil
+}
+
+// AssertInQuarantineDir validates that path resides inside the configured quarantine directory.
+func (b *StoreBackend) AssertInQuarantineDir(path string) (string, error) {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" {
+		return "", fmt.Errorf("quarantine path is required")
+	}
+	if b.guard != nil {
+		r, err := b.guard.AssertWritablePath(clean)
+		if err != nil {
+			return "", err
+		}
+		clean = r
+	}
+	b.mu.RLock()
+	qDir := b.quarantineDir
+	b.mu.RUnlock()
+	if strings.TrimSpace(qDir) == "" {
+		qDir = b.loadDirectoryConfig(context.Background()).StagingRoot
+		if qDir != "" {
+			qDir = filepath.Join(qDir, "quarantine")
+		}
+	}
+	if strings.TrimSpace(qDir) == "" {
+		return "", fmt.Errorf("%w: quarantine directory not configured", tagger.ErrOutsideWritableRoot)
+	}
+	absQ, err := filepath.Abs(qDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve quarantine directory: %w", err)
+	}
+	if evalQ, eErr := filepath.EvalSymlinks(absQ); eErr == nil {
+		absQ = evalQ
+	}
+	absP, _ := filepath.Abs(clean)
+	if absP == absQ || !strings.HasPrefix(absP, absQ+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %s is outside quarantine directory", tagger.ErrOutsideWritableRoot, path)
+	}
+	return clean, nil
+}
+
+// PurgeQuarantine implements PurgeQuarantine.
+func (b *StoreBackend) PurgeQuarantine(ctx context.Context, path string) error {
+	resolved, err := b.AssertInQuarantineDir(path)
+	if err != nil {
+		return err
+	}
+	payload, deleted, sErr := worker.StageDelete(ctx, resolved, b.stagingRootForAudit(ctx), b.guard)
+	if sErr != nil {
+		return sErr
+	}
+	if deleted && b.audit != nil {
+		_, _ = b.audit.Record(ctx, "quarantine_purge", resolved, "purged quarantined artifact", worker.UndoKindFileRestore, payload)
+	}
+	return nil
+}
+
+// RetryQuarantine implements RetryQuarantine.
+func (b *StoreBackend) RetryQuarantine(ctx context.Context, path string) error {
+	resolved, err := b.AssertInQuarantineDir(path)
+	if err != nil {
+		return err
+	}
+	v := worker.NewQuarantineValidator()
+	if _, vErr := v.Validate(ctx, resolved, 0); vErr != nil {
+		return fmt.Errorf("quarantine validation failed: %w", vErr)
+	}
+	return b.recoverQuarantineFile(ctx, resolved, "", "quarantine_retry", "recovered quarantined artifact to library", false)
+}
+
+// ForceImportQuarantine implements ForceImportQuarantine.
+func (b *StoreBackend) ForceImportQuarantine(ctx context.Context, path, releaseMBID string) error {
+	resolved, err := b.AssertInQuarantineDir(path)
+	if err != nil {
+		return err
+	}
+	if !matcher.IsAudioFile(resolved) {
+		return fmt.Errorf("cannot force-import non-audio file %s", filepath.Base(resolved))
+	}
+	return b.recoverQuarantineFile(ctx, resolved, releaseMBID, "quarantine_force_import", "force-imported quarantined artifact", true)
+}
+
+func (b *StoreBackend) recoverQuarantineFile(ctx context.Context, resolved, releaseMBID, action, detail string, scanDirectFallback bool) error {
+	dirs := b.loadDirectoryConfig(ctx)
+	musicRoot := strings.TrimSpace(dirs.MusicRoot)
+	if musicRoot == "" && b.guard != nil {
+		if wRoots, _ := b.guard.Roots(); len(wRoots) > 0 {
+			musicRoot = wRoots[0]
+		}
+	}
+	if musicRoot == "" {
+		return fmt.Errorf("music root is not configured")
+	}
+	dst := filepath.Join(musicRoot, "_recovered", filepath.Base(resolved))
+	if err := tagger.MoveFile(ctx, resolved, dst, b.guard); err != nil {
+		return err
+	}
+	mbid := domain.NormalizeMBID(releaseMBID)
+	if domain.IsValidMBID(mbid) && b.tagBackend != nil {
+		tgr := tagger.New(b.guard, b.tagBackend)
+		_, _ = tgr.ApplyTags(ctx, dst, tagger.TagPatch{ReleaseMBID: &mbid}, tagger.ApplyOptions{})
+	}
+	if b.audit != nil {
+		hash, _ := worker.FileSHA256(dst)
+		_, _ = b.audit.Record(ctx, action, dst, detail, worker.UndoKindMoveBack, worker.MoveBackPayload{
+			CurrentPath:    dst,
+			OriginalPath:   resolved,
+			ExpectedSHA256: hash,
+		})
+	}
+	if b.queue != nil {
+		_, _ = b.queue.Enqueue(ctx, worker.JobKindLibraryScan, worker.LibraryScanPayload{Reason: action + ":" + filepath.Base(dst)}, time.Now().UTC())
+	} else if scanDirectFallback {
+		_ = b.TriggerLibraryScan(ctx)
+	}
+	return nil
+}

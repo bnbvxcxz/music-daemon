@@ -1,0 +1,165 @@
+// Package domain defines pure MusicBrainz, wanted-queue, and library entities
+// shared across packages without coupling to persistence or transport.
+package domain
+
+import "strings"
+
+// PrimaryReleaseTypes enumerates the canonical MusicBrainz primary release group types.
+var PrimaryReleaseTypes = []string{"Album", "EP", "Single"}
+
+// SecondaryReleaseTypes enumerates MusicBrainz secondary release group types excluded by default monitoring.
+var SecondaryReleaseTypes = []string{
+	"Live",
+	"Remix",
+	"Compilation",
+	"Demo",
+	"Broadcast",
+	"Soundtrack",
+	"Spokenword",
+	"Other",
+}
+
+// WantedKind distinguishes full-album releases from standalone recordings (loosies).
+type WantedKind string
+
+// Domain status and kind constants.
+const (
+	// WantedKindRelease defines the WantedKindRelease constant.
+	WantedKindRelease      WantedKind = "release"
+	WantedKindReleaseGroup WantedKind = "release_group"
+	WantedKindRecording    WantedKind = "recording"
+)
+
+// WantedStatus tracks an item's progression from queue entry to library import.
+type WantedStatus string
+
+// Domain status and kind constants.
+const (
+	// WantedStatusPending defines the WantedStatusPending constant.
+	WantedStatusPending     WantedStatus = "pending"
+	WantedStatusSearching   WantedStatus = "searching"
+	WantedStatusDownloading WantedStatus = "downloading"
+	WantedStatusStaged      WantedStatus = "staged"
+	WantedStatusImported    WantedStatus = "imported"
+	WantedStatusFailed      WantedStatus = "failed"
+)
+
+// JobStatus tracks lease-based background worker execution state.
+type JobStatus string
+
+// Domain status and kind constants.
+const (
+	// JobStatusPending defines the JobStatusPending constant.
+	JobStatusPending   JobStatus = "pending"
+	JobStatusRunning   JobStatus = "running"
+	JobStatusCompleted JobStatus = "completed"
+	JobStatusFailed    JobStatus = "failed"
+)
+
+// LyricStatus records LRCLIB lookup outcomes to prevent repeated backfill loops on missing tracks.
+type LyricStatus string
+
+// Domain status and kind constants.
+const (
+	// LyricStatusSynced defines the LyricStatusSynced constant.
+	LyricStatusSynced       LyricStatus = "synced"
+	LyricStatusPlain        LyricStatus = "plain"
+	LyricStatusInstrumental LyricStatus = "instrumental"
+	LyricStatusNotFound     LyricStatus = "not_found"
+)
+
+// ArtistAlias stores an alternate or localized MusicBrainz artist name/sort-name.
+type ArtistAlias struct {
+	Name     string `json:"name"`
+	SortName string `json:"sort_name,omitempty"`
+	Locale   string `json:"locale,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Primary  bool   `json:"primary,omitempty"`
+}
+
+// Artist represents a MusicBrainz artist tracked for release group monitoring.
+type Artist struct {
+	MBID      string
+	Name      string
+	SortName  string
+	Aliases   []ArtistAlias
+	Monitored bool
+}
+
+// ArtistCreditPart is one segment of a MusicBrainz artist credit, preserving join phrases
+// such as " & " or " feat. ".
+type ArtistCreditPart struct {
+	ArtistMBID string
+	Name       string
+	JoinPhrase string
+}
+
+// FormatArtistCredit renders structured MusicBrainz credit parts into a single display string.
+func FormatArtistCredit(parts []ArtistCreditPart) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	var buf strings.Builder
+	for _, p := range parts {
+		if p.Name == "" {
+			continue
+		}
+		buf.WriteString(p.Name)
+		buf.WriteString(p.JoinPhrase)
+	}
+	return strings.TrimSpace(buf.String())
+}
+
+// ReleaseGroup represents a logical album/EP/single tracked by artist monitoring.
+type ReleaseGroup struct {
+	MBID             string
+	ArtistMBID       string
+	Title            string
+	PrimaryType      string
+	SecondaryTypes   []string
+	FirstReleaseDate string
+	ArtistCredit     string
+	Monitored        bool
+}
+
+// TrackManifest describes an expected track on a resolved MusicBrainz pressing.
+// Alternate or romanized titles from transl-tracklisting pseudo-releases live in Aliases,
+// and track-level ArtistCredit is preserved for Various Artists compilations.
+type TrackManifest struct {
+	DiscNumber       int
+	Position         int
+	ReleaseTrackMBID string
+	RecordingMBID    string
+	Title            string
+	Aliases          []string
+	ArtistCredit     string
+	ArtistMBIDs      []string
+	DurationMS       int
+}
+
+// Release represents a specific MusicBrainz pressing and its resolved tracklist.
+type Release struct {
+	MBID              string
+	ReleaseGroupMBID  string
+	Title             string
+	ArtistCredit      string
+	ArtistMBIDs       []string
+	Country           string
+	Status            string
+	Format            string
+	Disambiguation    string
+	ReleaseDate       string
+	CatalogNumber     string
+	Label             string
+	LabelMBID         string
+	PseudoReleaseMBID string
+	TrackCount        int
+	Tracks            []TrackManifest
+}
+
+// TagArtistSearchResult holds one page of MusicBrainz tag-based artist search results.
+type TagArtistSearchResult struct {
+	Total      int
+	NextOffset int
+	Artists    []Artist
+}

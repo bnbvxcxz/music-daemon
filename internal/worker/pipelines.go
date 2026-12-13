@@ -1,0 +1,820 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
+)
+
+// MusicBrainzClient represents MusicBrainzClient data.
+type MusicBrainzClient interface {
+	GetRelease(ctx context.Context, mbid string) (domain.Release, error)
+	ResolveBestRelease(ctx context.Context, releaseGroupMBID string) (domain.Release, error)
+	ListArtistReleaseGroups(ctx context.Context, artistMBID string) ([]domain.ReleaseGroup, error)
+}
+
+// ReleaseGroupLister is an optional extension of MusicBrainzClient for cross-edition fallback.
+type ReleaseGroupLister interface {
+	GetReleaseGroupReleases(ctx context.Context, releaseGroupMBID string) ([]domain.Release, error)
+}
+
+// RecordingLookup is an optional extension of MusicBrainzClient for recording-level metadata enrichment.
+type RecordingLookup interface {
+	GetRecording(ctx context.Context, recordingMBID string) (domain.TrackManifest, error)
+}
+
+// SlskdClient represents SlskdClient data.
+type SlskdClient interface {
+	SearchAndPoll(ctx context.Context, searchText string, opts slskd.SearchOptions) (slskd.Search, error)
+	EnqueueBatch(ctx context.Context, username string, files []slskd.EnqueueFile) (slskd.EnqueueResult, error)
+	WaitForTransfers(ctx context.Context, username string, transferIDs []string) ([]slskd.Transfer, error)
+	DeleteTransfer(ctx context.Context, username, transferID string, remove bool) error
+	TranslatePath(remotePath string) (string, error)
+}
+
+// YtdlpClient represents YtdlpClient data.
+type YtdlpClient interface {
+	DownloadRecording(ctx context.Context, req matcher.TrackRequest, qCtx ytdlp.QueryContext, outDir string) (ytdlp.DownloadOutcome, error)
+}
+
+// SubsonicNotifier represents SubsonicNotifier data.
+type SubsonicNotifier interface {
+	TriggerScan()
+}
+
+// MBAdapter wraps *mb.Client so all MusicBrainz calls share one rate limiter and circuit breaker.
+type MBAdapter struct {
+	Client *mb.Client
+}
+
+// NewMBAdapter performs NewMBAdapter.
+func NewMBAdapter(client *mb.Client, baseURL, userAgent string) *MBAdapter {
+	if client == nil {
+		var opts []mb.Option
+		if strings.TrimSpace(baseURL) != "" {
+			opts = append(opts, mb.WithBaseURL(baseURL))
+		}
+		if strings.TrimSpace(userAgent) != "" {
+			opts = append(opts, mb.WithUserAgent(userAgent))
+		}
+		client = mb.NewClient(opts...)
+	}
+	return &MBAdapter{Client: client}
+}
+
+// GetRelease implements GetRelease.
+func (a *MBAdapter) GetRelease(ctx context.Context, mbid string) (domain.Release, error) {
+	return a.Client.GetRelease(ctx, mbid)
+}
+
+// ResolveBestRelease implements ResolveBestRelease.
+func (a *MBAdapter) ResolveBestRelease(ctx context.Context, releaseGroupMBID string) (domain.Release, error) {
+	return a.Client.ResolveBestRelease(ctx, releaseGroupMBID)
+}
+
+// ListArtistReleaseGroups implements ListArtistReleaseGroups.
+func (a *MBAdapter) ListArtistReleaseGroups(ctx context.Context, artistMBID string) ([]domain.ReleaseGroup, error) {
+	return a.Client.ListArtistReleaseGroups(ctx, artistMBID)
+}
+
+// GetReleaseGroupReleases implements GetReleaseGroupReleases.
+func (a *MBAdapter) GetReleaseGroupReleases(ctx context.Context, releaseGroupMBID string) ([]domain.Release, error) {
+	return a.Client.GetReleaseGroupReleases(ctx, releaseGroupMBID)
+}
+
+// GetRecording implements GetRecording.
+func (a *MBAdapter) GetRecording(ctx context.Context, recordingMBID string) (domain.TrackManifest, error) {
+	return a.Client.GetRecording(ctx, recordingMBID)
+}
+
+// ArtistMonitorPayload represents ArtistMonitorPayload data.
+type ArtistMonitorPayload struct {
+	ArtistMBID string `json:"artist_mbid"`
+	ArtistName string `json:"artist_name"`
+}
+
+// ReleaseAcquirePayload represents ReleaseAcquirePayload data.
+type ReleaseAcquirePayload struct {
+	WantedID         int64                  `json:"wanted_id"`
+	ReleaseMBID      string                 `json:"release_mbid"`
+	ReleaseGroupMBID string                 `json:"release_group_mbid"`
+	ArtistName       string                 `json:"artist_name"`
+	Title            string                 `json:"title"`
+	SearchQuery      string                 `json:"search_query,omitempty"`
+	PreferredPeer    string                 `json:"preferred_peer,omitempty"`
+	PreferredDir     string                 `json:"preferred_dir,omitempty"`
+	ForceReplace     bool                   `json:"force_replace,omitempty"`
+	FallbackTracks   []domain.TrackManifest `json:"fallback_tracks,omitempty"`
+}
+
+// RecordingAcquirePayload represents RecordingAcquirePayload data.
+type RecordingAcquirePayload struct {
+	WantedID          int64    `json:"wanted_id"`
+	RecordingMBID     string   `json:"recording_mbid"`
+	ArtistName        string   `json:"artist_name"`
+	ArtistAliases     []string `json:"artist_aliases,omitempty"`
+	AlbumName         string   `json:"album_name,omitempty"`
+	Title             string   `json:"title"`
+	DurationMS        int      `json:"duration_ms,omitempty"`
+	PreferYtdlp       bool     `json:"prefer_ytdlp,omitempty"`
+	ForceReplace      bool     `json:"force_replace,omitempty"`
+	PreferredPeer     string   `json:"preferred_peer,omitempty"`
+	PreferredFilename string   `json:"preferred_filename,omitempty"`
+}
+
+// LibraryScanPayload represents LibraryScanPayload data.
+type LibraryScanPayload struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// LyricsBackfillPayload represents LyricsBackfillPayload data.
+type LyricsBackfillPayload struct {
+	Paths []string `json:"paths,omitempty"`
+	Limit int      `json:"limit,omitempty"`
+}
+
+// Config represents Config data.
+type Config struct {
+	MusicRoot       string
+	StagingRoot     string
+	QuarantineDir   string
+	ReadOnlyRoots   []string
+	CoverArtBaseURL string
+	PollInterval    time.Duration
+	SweepInterval   time.Duration
+	LeaseDuration   time.Duration
+	QualityProfile  judge.QualityProfile
+	PathRules       tagger.PathRulesConfig
+	HygieneDefaults *HygieneConfig
+	AcoustIDAPIKey  string
+	FpcalcBin       string
+}
+
+// Worker represents Worker data.
+type Worker struct {
+	mu             sync.RWMutex
+	cfg            Config
+	st             *store.Store
+	queue          JobQueue
+	mb             MusicBrainzClient
+	slskd          SlskdClient
+	ytdlp          YtdlpClient
+	tagger         *tagger.Tagger
+	guard          *tagger.PathGuard
+	scanner        *scanner.Scanner
+	lyrics         *lyrics.Service
+	subsonic       SubsonicNotifier
+	validator      *QuarantineValidator
+	scheduler      *UsageScheduler
+	health         *domain.ServiceHealthRegistry
+	releaseChecker *slskd.ReleaseChecker
+	acoustid       *AcoustIDClient
+	coverHTTP      *http.Client
+	probeMu        sync.Mutex
+	onHygieneWrite func()
+	albumLockMu    sync.Mutex
+	albumLocks     map[string]*sync.Mutex
+}
+
+func (w *Worker) lockAlbumDir(dir string) func() {
+	clean := filepath.Clean(dir)
+	w.albumLockMu.Lock()
+	if w.albumLocks == nil {
+		w.albumLocks = make(map[string]*sync.Mutex)
+	}
+	m, ok := w.albumLocks[clean]
+	if !ok {
+		m = &sync.Mutex{}
+		w.albumLocks[clean] = m
+	}
+	w.albumLockMu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// NewWorker performs NewWorker.
+func NewWorker(
+	cfg Config,
+	st *store.Store,
+	queue JobQueue,
+	mbClient MusicBrainzClient,
+	slskdClient SlskdClient,
+	ytdlpClient YtdlpClient,
+	tgr *tagger.Tagger,
+	guard *tagger.PathGuard,
+	scn *scanner.Scanner,
+	lyr *lyrics.Service,
+	sub SubsonicNotifier,
+) *Worker {
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = 2 * time.Second
+	}
+	if cfg.SweepInterval <= 0 {
+		cfg.SweepInterval = 30 * time.Second
+	}
+	if cfg.LeaseDuration <= 0 {
+		cfg.LeaseDuration = defaultLeaseDuration
+	}
+	if len(cfg.QualityProfile.Order) == 0 {
+		cfg.QualityProfile = judge.DefaultQualityProfile()
+	}
+	return &Worker{
+		cfg:            cfg,
+		st:             st,
+		queue:          queue,
+		mb:             mbClient,
+		slskd:          slskdClient,
+		ytdlp:          ytdlpClient,
+		tagger:         tgr,
+		guard:          guard,
+		scanner:        scn,
+		lyrics:         lyr,
+		subsonic:       sub,
+		releaseChecker: slskd.NewReleaseChecker(),
+	}
+}
+
+// Start implements Start.
+func (w *Worker) Start(ctx context.Context) error {
+	w.cleanupOrphanedTempRoots(ctx, time.Second)
+	if w.st.HasDB() {
+		if n, err := w.st.Wanted().ReconcileStaleActiveWanted(ctx); err != nil {
+			log.Printf("WARN reconcile stale active wanted: %v", err)
+		} else if n > 0 {
+			log.Printf("worker reconciled %d stale searching/downloading wanted item(s) back to pending", n)
+		}
+	}
+	sweepTicker := time.NewTicker(w.cfg.SweepInterval)
+	defer sweepTicker.Stop()
+	cadenceTicker := time.NewTicker(1 * time.Minute)
+	defer cadenceTicker.Stop()
+	healthTicker := time.NewTicker(30 * time.Second)
+	defer healthTicker.Stop()
+
+	cadenceState := w.loadCadenceTracker(ctx, time.Now())
+	w.probeServices(ctx)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-sweepTicker.C:
+			_, _ = w.queue.SweepExpiredLeases(ctx)
+		case <-healthTicker.C:
+			w.probeServices(ctx)
+		case t := <-cadenceTicker.C:
+			w.runPeriodicCadence(ctx, t, &cadenceState)
+		default:
+			worked, err := w.RunOnce(ctx)
+			if err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !worked {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-sweepTicker.C:
+					_, _ = w.queue.SweepExpiredLeases(ctx)
+				case <-healthTicker.C:
+					w.probeServices(ctx)
+				case t := <-cadenceTicker.C:
+					w.runPeriodicCadence(ctx, t, &cadenceState)
+				case <-time.After(w.cfg.PollInterval):
+				}
+			}
+		}
+	}
+}
+
+// RunOnce implements RunOnce.
+func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
+	if paused, err := w.queue.IsQueuePaused(ctx); err == nil && paused {
+		return false, nil
+	}
+	job, err := w.queue.ClaimNext(ctx, w.cfg.LeaseDuration)
+	if err != nil {
+		return false, err
+	}
+	if job == nil {
+		return false, nil
+	}
+
+	log.Printf("worker claimed job #%d (%s, attempt %d)", job.ID, job.Kind, job.Attempts)
+	stopLease := w.startLeaseHeartbeat(ctx, job.ID)
+	dispatchErr := w.Dispatch(ctx, job)
+	stopLease()
+	if dispatchErr != nil {
+		log.Printf("ERROR worker job #%d (%s) failed: %v", job.ID, job.Kind, dispatchErr)
+		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
+		if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
+			w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
+		}
+		return true, dispatchErr
+	}
+	completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.queue.Complete(completeCtx, job.ID); err != nil {
+		log.Printf("ERROR worker job #%d (%s) complete error: %v", job.ID, job.Kind, err)
+		return true, err
+	}
+	log.Printf("worker completed job #%d (%s)", job.ID, job.Kind)
+	return true, nil
+}
+
+func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) func() {
+	ext, ok := w.queue.(LeaseExtender)
+	if !ok || jobID <= 0 {
+		return func() {}
+	}
+	lease := w.cfg.LeaseDuration
+	if lease <= 0 {
+		lease = defaultLeaseDuration
+	}
+	interval := lease / 3
+	if interval < 50*time.Millisecond {
+		interval = 50 * time.Millisecond
+	}
+	hbCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-t.C:
+				extCtx, extCancel := context.WithTimeout(context.WithoutCancel(hbCtx), 5*time.Second)
+				_ = ext.ExtendLease(extCtx, jobID, lease)
+				extCancel()
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (w *Worker) markExhaustedWantedFailed(ctx context.Context, job *Job, jobErr error) {
+	if job == nil || !w.st.HasDB() {
+		return
+	}
+	var payload struct {
+		WantedID int64 `json:"wanted_id"`
+	}
+	if json.Unmarshal(job.Payload, &payload) != nil || payload.WantedID <= 0 {
+		return
+	}
+	row, ok, err := w.st.Wanted().GetWanted(ctx, payload.WantedID)
+	if err != nil || !ok {
+		return
+	}
+	switch row.Status {
+	case string(domain.WantedStatusImported), string(domain.WantedStatusFailed):
+		return
+	default:
+		w.markWantedFailed(ctx, payload.WantedID, "", jobErr)
+	}
+}
+
+// Dispatch implements Dispatch.
+func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
+	switch job.Kind {
+	case JobKindArtistMonitor:
+		var p ArtistMonitorPayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode artist_monitor payload: %w", err)
+		}
+		return w.handleArtistMonitor(ctx, p)
+	case JobKindReleaseAcquire:
+		var p ReleaseAcquirePayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode release_acquire payload: %w", err)
+		}
+		return w.handleReleaseAcquire(ctx, p)
+	case JobKindRecordingAcquire:
+		var p RecordingAcquirePayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode recording_acquire payload: %w", err)
+		}
+		return w.handleRecordingAcquire(ctx, p)
+	case JobKindLibraryScan:
+		return w.handleLibraryScan(ctx)
+	case JobKindLyricsBackfill:
+		var p LyricsBackfillPayload
+		if len(job.Payload) > 0 {
+			_ = json.Unmarshal(job.Payload, &p)
+		}
+		return w.handleLyricsBackfill(ctx, p)
+	default:
+		return fmt.Errorf("unknown job kind %q", job.Kind)
+	}
+}
+
+// SetValidator overrides the quarantine validator used before importing audio.
+func (w *Worker) SetValidator(v *QuarantineValidator) {
+	w.mu.Lock()
+	w.validator = v
+	w.mu.Unlock()
+}
+
+// SetScheduler attaches the UsageScheduler for heavy job gating and webhook hooks.
+func (w *Worker) SetScheduler(s *UsageScheduler) {
+	w.mu.Lock()
+	w.scheduler = s
+	w.mu.Unlock()
+}
+
+// SetDownloaders updates live slskd, yt-dlp, and OpenSubsonic clients without restart.
+func (w *Worker) SetDownloaders(s SlskdClient, y YtdlpClient, sub SubsonicNotifier) {
+	w.mu.Lock()
+	w.slskd = s
+	w.ytdlp = y
+	w.subsonic = sub
+	w.mu.Unlock()
+}
+
+// SetPathRules updates the worker's path organization rules at runtime.
+func (w *Worker) SetPathRules(rules tagger.PathRulesConfig) {
+	w.mu.Lock()
+	w.cfg.PathRules = rules
+	w.mu.Unlock()
+}
+
+// SetQualityProfile updates the worker's quality profile at runtime.
+func (w *Worker) SetQualityProfile(profile judge.QualityProfile) {
+	w.mu.Lock()
+	w.cfg.QualityProfile = profile
+	w.mu.Unlock()
+}
+
+func (w *Worker) liveClients() (SlskdClient, YtdlpClient, SubsonicNotifier) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.slskd, w.ytdlp, w.subsonic
+}
+
+func (w *Worker) livePathRules(ctx context.Context) tagger.PathRulesConfig {
+	w.mu.RLock()
+	rules := w.cfg.PathRules
+	w.mu.RUnlock()
+	if w.st.HasDB() {
+		if raw, _, ok, err := w.st.State().Get(ctx, "path_rules"); err == nil && ok && raw != "" {
+			var saved tagger.PathRulesConfig
+			if json.Unmarshal([]byte(raw), &saved) == nil && saved.StandardTemplate != "" {
+				return saved
+			}
+		}
+	}
+	if rules.StandardTemplate == "" {
+		return tagger.DefaultPathRulesConfig()
+	}
+	return rules
+}
+
+// SetDirectoryConfig updates MusicRoot, StagingRoot, QuarantineDir (if derived), and ReadOnlyRoots at runtime.
+func (w *Worker) SetDirectoryConfig(musicRoot, stagingRoot string, readOnlyRoots []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	oldDefaultQuarantine := ""
+	if strings.TrimSpace(w.cfg.StagingRoot) != "" {
+		oldDefaultQuarantine = filepath.Join(w.cfg.StagingRoot, "quarantine")
+	}
+	if mr := strings.TrimSpace(musicRoot); mr != "" {
+		w.cfg.MusicRoot = mr
+	}
+	if sr := strings.TrimSpace(stagingRoot); sr != "" {
+		w.cfg.StagingRoot = sr
+		if strings.TrimSpace(w.cfg.QuarantineDir) == "" || w.cfg.QuarantineDir == oldDefaultQuarantine {
+			w.cfg.QuarantineDir = filepath.Join(sr, "quarantine")
+		}
+	}
+	w.cfg.ReadOnlyRoots = append([]string(nil), readOnlyRoots...)
+}
+
+func (w *Worker) dirs() (musicRoot, stagingRoot, quarantineDir string) {
+	w.mu.RLock()
+	musicRoot = w.cfg.MusicRoot
+	stagingRoot = w.cfg.StagingRoot
+	quarantineDir = w.cfg.QuarantineDir
+	w.mu.RUnlock()
+	return musicRoot, stagingRoot, quarantineDir
+}
+
+func (w *Worker) liveQualityProfile(ctx context.Context) judge.QualityProfile {
+	w.mu.RLock()
+	profile := w.cfg.QualityProfile
+	w.mu.RUnlock()
+	if len(profile.Order) == 0 {
+		profile = judge.DefaultQualityProfile()
+	}
+	if w.st.HasDB() {
+		raw, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule")
+		if err != nil || !ok || raw == "" {
+			raw, _, ok, err = w.st.State().Get(ctx, store.StateKeyDefaultRule)
+		}
+		if err == nil && ok && raw != "" {
+			var saved struct {
+				QualityProfile string `json:"quality_profile"`
+				MaxTier        string `json:"max_tier"`
+				TierOrder      string `json:"tier_order"`
+				CutoffTier     string `json:"cutoff_tier"`
+			}
+			if json.Unmarshal([]byte(raw), &saved) == nil {
+				profile = buildQualityProfileFromRule(saved.QualityProfile, saved.MaxTier, saved.TierOrder, saved.CutoffTier)
+			}
+		}
+	}
+	return profile
+}
+
+func applyCustomTierOrder(prof *judge.QualityProfile, tierOrder string) {
+	if strings.TrimSpace(tierOrder) == "" {
+		return
+	}
+	var custom []judge.QualityTier
+	seen := make(map[judge.QualityTier]bool)
+	for _, tok := range strings.Split(tierOrder, ",") {
+		t := judge.QualityTier(strings.TrimSpace(strings.ToLower(tok)))
+		if t != "" && !seen[t] {
+			seen[t] = true
+			custom = append(custom, t)
+		}
+	}
+	if len(custom) > 0 {
+		prof.Order = custom
+		prof.Enabled = custom
+	}
+}
+
+func applyMaxTierCap(prof *judge.QualityProfile, maxTier string) {
+	capStr := strings.TrimSpace(strings.ToLower(maxTier))
+	if capStr == "" {
+		return
+	}
+	capRank := -1
+	for i, t := range judge.DefaultTierOrder {
+		if string(t) == capStr {
+			capRank = i
+			break
+		}
+	}
+	if capRank < 0 {
+		return
+	}
+	allowed := make(map[judge.QualityTier]bool)
+	for i := capRank; i < len(judge.DefaultTierOrder); i++ {
+		allowed[judge.DefaultTierOrder[i]] = true
+	}
+	prof.Order = filterAllowedTiers(prof.Order, allowed)
+	prof.Enabled = filterAllowedTiers(prof.Enabled, allowed)
+	if !allowed[prof.Cutoff] && len(prof.Order) > 0 {
+		prof.Cutoff = prof.Order[0]
+	}
+}
+
+func filterAllowedTiers(tiers []judge.QualityTier, allowed map[judge.QualityTier]bool) []judge.QualityTier {
+	var out []judge.QualityTier
+	for _, t := range tiers {
+		if allowed[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func buildQualityProfileFromRule(name, maxTier, tierOrder, cutoffTier string) judge.QualityProfile {
+	var prof judge.QualityProfile
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "flac_only":
+		prof = judge.LosslessOnlyProfile()
+	case "320_or_better":
+		prof = judge.QualityProfile{
+			Order:   []judge.QualityTier{judge.TierFLACHiRes, judge.TierFLACStandard, judge.TierOtherLossless, judge.TierOpus, judge.TierMP3320, judge.TierM4A320},
+			Enabled: []judge.QualityTier{judge.TierFLACHiRes, judge.TierFLACStandard, judge.TierOtherLossless, judge.TierOpus, judge.TierMP3320, judge.TierM4A320},
+			Cutoff:  judge.TierMP3320,
+		}
+	case "any_acceptable":
+		prof = judge.DefaultQualityProfile()
+		prof.Cutoff = judge.TierMP3192
+	default:
+		prof = judge.DefaultQualityProfile()
+	}
+	applyCustomTierOrder(&prof, tierOrder)
+	applyMaxTierCap(&prof, maxTier)
+	if ct := strings.TrimSpace(strings.ToLower(cutoffTier)); ct != "" {
+		prof.Cutoff = judge.QualityTier(ct)
+	}
+	return prof
+}
+
+func (w *Worker) loadHygieneConfig(ctx context.Context) HygieneConfig {
+	cfg := DefaultHygieneConfig()
+	if w.cfg.HygieneDefaults != nil {
+		cfg = *w.cfg.HygieneDefaults
+	}
+	if !w.st.HasDB() {
+		return cfg
+	}
+	if raw, _, ok, err := w.st.State().Get(ctx, "hygiene_config"); err == nil && ok && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &cfg)
+	}
+	return cfg
+}
+
+func hasMultipleDiscs(tracks []domain.TrackManifest) bool {
+	seen := 0
+	for _, t := range tracks {
+		d := t.DiscNumber
+		if d <= 0 {
+			d = 1
+		}
+		if seen == 0 {
+			seen = d
+		} else if d != seen {
+			return true
+		}
+	}
+	return false
+}
+
+// SweepOrphanedStaging removes stale temporary directories and unreferenced files
+// older than maxAge inside StagingRoot.
+
+// SetOnHygieneWrite registers a callback invoked after hygiene tag writes.
+func (w *Worker) SetOnHygieneWrite(fn func()) {
+	w.mu.Lock()
+	w.onHygieneWrite = fn
+	w.mu.Unlock()
+}
+
+// SetHealthRegistry implements SetHealthRegistry.
+func (w *Worker) SetHealthRegistry(reg *domain.ServiceHealthRegistry) {
+	w.mu.Lock()
+	w.health = reg
+	w.mu.Unlock()
+}
+
+// HealthRegistry returns the attached ServiceHealthRegistry, if any.
+func (w *Worker) HealthRegistry() *domain.ServiceHealthRegistry {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.health
+}
+
+// SetReleaseChecker overrides the slskd GitHub release checker (primarily for tests).
+func (w *Worker) SetReleaseChecker(rc *slskd.ReleaseChecker) {
+	w.mu.Lock()
+	w.releaseChecker = rc
+	w.mu.Unlock()
+}
+
+// ProbeServicesNow triggers an immediate background service health probe.
+func (w *Worker) ProbeServicesNow(ctx context.Context) {
+	w.probeServices(ctx)
+}
+
+func (w *Worker) probeServices(ctx context.Context) {
+	w.probeMu.Lock()
+	defer w.probeMu.Unlock()
+
+	reg := w.HealthRegistry()
+	if reg == nil || ctx.Err() != nil {
+		return
+	}
+	slskdCli, _, _ := w.liveClients()
+	if slskdCli == nil {
+		reg.SetSlskd(domain.SlskdHealthSnapshot{Configured: false})
+		return
+	}
+	prober, ok := slskdCli.(interface {
+		TestConnection(context.Context) (slskd.ApplicationStatus, error)
+	})
+	if !ok {
+		return
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	st, err := prober.TestConnection(pCtx)
+	cancel()
+
+	snap := w.buildSlskdProbeSnapshot(ctx, slskdCli, st, err)
+
+	// Re-check that the active client wasn't swapped or cleared while probing.
+	curCli, _, _ := w.liveClients()
+	if curCli != slskdCli || ctx.Err() != nil {
+		return
+	}
+	switch {
+	case err != nil:
+		reg.Set("slskd", false, err.Error())
+	case st.IsDisconnectedOrBanned():
+		reg.Set("slskd", false, snap.Detail)
+	default:
+		reg.Set("slskd", true, st.ServerState)
+	}
+	reg.SetSlskd(snap)
+}
+
+func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClient, st slskd.ApplicationStatus, probeErr error) domain.SlskdHealthSnapshot {
+	snap := domain.SlskdHealthSnapshot{
+		Configured:          true,
+		Version:             st.Version,
+		ShareAutoRescan:     st.ShareAutoRescan,
+		ShareCacheRetention: st.ShareCacheRetention,
+		CheckedAt:           time.Now().UTC(),
+	}
+	if probeErr != nil {
+		snap.Detail = probeErr.Error()
+		if slskd.IsBanOrLogoutError(probeErr) || slskd.IsSoulseekBanText(probeErr.Error()) {
+			snap.Disconnected = true
+			snap.BanReason = "slskd: banned / disconnected from Soulseek (" + probeErr.Error() + ")"
+			log.Printf("ERROR slskd probe: %s", snap.BanReason)
+		}
+		return snap
+	}
+	snap.Reachable = true
+	if st.IsDisconnectedOrBanned() {
+		snap.Disconnected = true
+		snap.BanReason = "slskd: banned / disconnected from Soulseek"
+		if trimmed := strings.TrimSpace(st.ServerState); trimmed != "" {
+			snap.BanReason += " (" + trimmed + ")"
+		}
+		snap.Detail = snap.BanReason
+		log.Printf("ERROR slskd probe: %s", snap.BanReason)
+	} else {
+		snap.Detail = st.ServerState
+	}
+	w.enrichSlskdSharesAndRelease(ctx, slskdCli, &snap)
+	return snap
+}
+
+func (w *Worker) reportSlskdBanOrDisconnect(err error) {
+	if !slskd.IsBanOrLogoutError(err) {
+		return
+	}
+	log.Printf("ERROR slskd Soulseek ban/disconnect detected — pausing searches: %v", err)
+	w.mu.RLock()
+	reg := w.health
+	w.mu.RUnlock()
+	if reg == nil {
+		return
+	}
+	snap := reg.Slskd()
+	snap.Configured = true
+	snap.Disconnected = true
+	snap.BanReason = "slskd: banned / disconnected from Soulseek (" + err.Error() + ")"
+	snap.Detail = snap.BanReason
+	snap.CheckedAt = time.Now().UTC()
+	reg.Set("slskd", false, snap.BanReason)
+	reg.SetSlskd(snap)
+}
+
+func (w *Worker) enrichSlskdSharesAndRelease(ctx context.Context, slskdCli SlskdClient, snap *domain.SlskdHealthSnapshot) {
+	if shareProber, ok := slskdCli.(interface {
+		GetShares(context.Context) (slskd.SharesSummary, error)
+	}); ok {
+		sCtx, sCancel := context.WithTimeout(ctx, 5*time.Second)
+		shares, err := shareProber.GetShares(sCtx)
+		sCancel()
+		if err == nil {
+			snap.SharesLoaded = true
+			snap.ShareCount = shares.ShareCount
+			snap.SharedDirs = shares.TotalDirs
+			snap.SharedFiles = shares.TotalFiles
+			snap.NotSharing = shares.IsNotSharing()
+		}
+	}
+	w.mu.RLock()
+	rc := w.releaseChecker
+	w.mu.RUnlock()
+	if rc != nil && snap.Version != "" {
+		rCtx, rCancel := context.WithTimeout(ctx, 5*time.Second)
+		latest, ok := rc.LatestRelease(rCtx)
+		rCancel()
+		if ok && slskd.IsNewerVersion(snap.Version, latest) {
+			snap.LatestVersion = latest
+			snap.UpdateAvailable = true
+		}
+	}
+}

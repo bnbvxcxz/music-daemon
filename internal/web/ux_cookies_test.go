@@ -1,0 +1,295 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+func newUXTestServer(t *testing.T) (*StoreBackend, http.Handler) {
+	t.Helper()
+	tmp := t.TempDir()
+	guard := tagger.NewPathGuard([]string{tmp}, nil)
+	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	srv, err := NewServer(sb, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sb, srv.Handler()
+}
+
+func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
+	_, h := newUXTestServer(t)
+
+	// 1. core.js includes toast deduplication, 3-toast cap, err auto-dismiss, htmx:afterSettle, and no redirect in syncLibraryPrefs.
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	if jsRec.Code != http.StatusOK {
+		t.Fatalf("GET /static/core.js status = %d", jsRec.Code)
+	}
+	js := jsRec.Body.String()
+	for _, want := range []string{"findMatchingToast", "capFlashToastStack", "htmx:afterSettle", "8000 : 4500", "md_search_scope", "md_slskd_throttle_dismissed"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("core.js missing %q", want)
+		}
+	}
+	if strings.Contains(js, `window.mdNavigate("/library?"`) {
+		t.Fatalf("syncLibraryPrefs should not perform client-side redirect")
+	}
+
+	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
+	libRec := httptest.NewRecorder()
+	h.ServeHTTP(libRec, httptest.NewRequest(http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))
+	if libRec.Code != http.StatusOK {
+		t.Fatalf("GET /library status = %d", libRec.Code)
+	}
+	libBody := libRec.Body.String()
+	if !strings.Contains(libBody, `class="flash-toast"`) || !strings.Contains(libBody, `class="flash-toast flash-toast-err"`) {
+		t.Fatalf("library.html missing .flash-toast / .flash-toast-err wrappers")
+	}
+	if !strings.Contains(libBody, `hx-post="/library/sync-starred"`) {
+		t.Fatalf("library.html missing HTMX Sync Starred form")
+	}
+
+	dupRec := httptest.NewRecorder()
+	h.ServeHTTP(dupRec, httptest.NewRequest(http.MethodGet, "/duplicates?msg=Cleaned&err=Failed", nil))
+	if dupRec.Code != http.StatusOK {
+		t.Fatalf("GET /duplicates status = %d", dupRec.Code)
+	}
+	dupBody := dupRec.Body.String()
+	if !strings.Contains(dupBody, `class="flash-toast"`) || !strings.Contains(dupBody, `class="flash-toast flash-toast-err"`) {
+		t.Fatalf("duplicates.html missing .flash-toast / .flash-toast-err wrappers")
+	}
+}
+
+func TestSlskdThrottleReminderCookieAndDisabled(t *testing.T) {
+	_, h := newUXTestServer(t)
+
+	// Enabled & no cookie -> shown.
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	if !strings.Contains(rec1.Body.String(), `id="slskd-throttle-reminder"`) {
+		t.Fatalf("expected slskd-throttle-reminder when slskd is enabled and cookie unset")
+	}
+
+	// Cookie dismissed -> hidden server-side.
+	req2 := httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil)
+	req2.AddCookie(&http.Cookie{Name: cookieSlskdThrottleDismiss, Value: "1"})
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if strings.Contains(rec2.Body.String(), `id="slskd-throttle-reminder"`) {
+		t.Fatalf("expected slskd-throttle-reminder hidden when dismissed cookie is set")
+	}
+
+	// Disabled slskd -> hidden even without cookie.
+	form := url.Values{
+		"section":             {"controls"},
+		"has_source_controls": {"1"},
+		"src_ytdlp":           {"1"},
+		"downloader_priority": {"ytdlp,slskd"},
+	}
+	disReq := httptest.NewRequest(http.MethodPost, "/settings/downloaders", strings.NewReader(form.Encode()))
+	disReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.ServeHTTP(httptest.NewRecorder(), disReq)
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	if strings.Contains(rec3.Body.String(), `id="slskd-throttle-reminder"`) {
+		t.Fatalf("expected slskd-throttle-reminder hidden when slskd is disabled")
+	}
+}
+
+func TestCookiePreferencesPersistence(t *testing.T) {
+	_, h := newUXTestServer(t)
+
+	// 1. /library sets md_library_prefs and restores from cookie on bare GET /library.
+	recLib1 := httptest.NewRecorder()
+	h.ServeHTTP(recLib1, httptest.NewRequest(http.MethodGet, "/library?tab=tracks&sort=album&dir=desc", nil))
+	if recLib1.Code != http.StatusOK {
+		t.Fatalf("GET /library?tab=tracks status = %d", recLib1.Code)
+	}
+	var libCookie *http.Cookie
+	for _, c := range recLib1.Result().Cookies() {
+		if c.Name == cookieLibraryPrefs {
+			libCookie = c
+			break
+		}
+	}
+	if libCookie == nil {
+		t.Fatalf("expected %s cookie to be set", cookieLibraryPrefs)
+	}
+	reqLib2 := httptest.NewRequest(http.MethodGet, "/library", nil)
+	reqLib2.AddCookie(libCookie)
+	recLib2 := httptest.NewRecorder()
+	h.ServeHTTP(recLib2, reqLib2)
+	if !strings.Contains(recLib2.Body.String(), `<option value="album" selected>`) {
+		t.Fatalf("expected /library to restore sort=album from cookie")
+	}
+
+	// 2. /logs defaults to ALL and persists md_logs_prefs.
+	recLogs1 := httptest.NewRecorder()
+	h.ServeHTTP(recLogs1, httptest.NewRequest(http.MethodGet, "/logs", nil))
+	if !strings.Contains(recLogs1.Body.String(), `<option value="ALL" selected>`) {
+		t.Fatalf("expected /logs to default to ALL")
+	}
+	recLogs2 := httptest.NewRecorder()
+	h.ServeHTTP(recLogs2, httptest.NewRequest(http.MethodGet, "/logs?level=WARN&q=retry", nil))
+	var logsCookie *http.Cookie
+	for _, c := range recLogs2.Result().Cookies() {
+		if c.Name == cookieLogsPrefs {
+			logsCookie = c
+			break
+		}
+	}
+	if logsCookie == nil {
+		t.Fatalf("expected %s cookie to be set", cookieLogsPrefs)
+	}
+	reqLogs3 := httptest.NewRequest(http.MethodGet, "/logs", nil)
+	reqLogs3.AddCookie(logsCookie)
+	recLogs3 := httptest.NewRecorder()
+	h.ServeHTTP(recLogs3, reqLogs3)
+	if !strings.Contains(recLogs3.Body.String(), `<option value="WARN" selected>`) {
+		t.Fatalf("expected /logs to restore level=WARN from cookie")
+	}
+
+	// 3. /artists & /artists/calendar persist md_artists_prefs.
+	recArt := httptest.NewRecorder()
+	h.ServeHTTP(recArt, httptest.NewRequest(http.MethodGet, "/artists?view=grid", nil))
+	var artCookie *http.Cookie
+	for _, c := range recArt.Result().Cookies() {
+		if c.Name == cookieArtistsPrefs {
+			artCookie = c
+			break
+		}
+	}
+	if artCookie == nil {
+		t.Fatalf("expected %s cookie to be set", cookieArtistsPrefs)
+	}
+
+	// 4. md_search_scope persists topbar search scope.
+	reqScope := httptest.NewRequest(http.MethodGet, "/stats", nil)
+	reqScope.AddCookie(&http.Cookie{Name: cookieSearchScope, Value: "remote"})
+	recScope := httptest.NewRecorder()
+	h.ServeHTTP(recScope, reqScope)
+	if !strings.Contains(recScope.Body.String(), `id="global-search-scope" type="hidden" name="scope" value="remote"`) {
+		t.Fatalf("expected #global-search-scope to restore value=remote from cookie")
+	}
+}
+
+type errSyncStarredBackend struct {
+	*StoreBackend
+	syncErr error
+}
+
+func (b *errSyncStarredBackend) SyncSubsonicStarred(context.Context) (int, error) {
+	if b.syncErr != nil {
+		return 0, b.syncErr
+	}
+	return 3, nil
+}
+
+func TestSyncStarredHTMXAndFallbackError(t *testing.T) {
+	tmp := t.TempDir()
+	guard := tagger.NewPathGuard([]string{tmp}, nil)
+	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	b := &errSyncStarredBackend{StoreBackend: sb, syncErr: errors.New("OpenSubsonic URL is not configured")}
+	srv, err := NewServer(b, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// HTMX error (subsonic unconfigured) returns HX-Trigger showToast with error=true.
+	req := httptest.NewRequest(http.MethodPost, "/library/sync-starred", nil)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HTMX sync-starred status = %d, want 200", rec.Code)
+	}
+	var trig map[string]map[string]any
+	if err := json.Unmarshal([]byte(rec.Header().Get("HX-Trigger")), &trig); err != nil {
+		t.Fatalf("invalid HX-Trigger JSON %q: %v", rec.Header().Get("HX-Trigger"), err)
+	}
+	if trig["showToast"]["error"] != true {
+		t.Fatalf("expected showToast.error=true, got %+v", trig)
+	}
+
+	// Non-HTMX error redirects with ?err=.
+	recFall := httptest.NewRecorder()
+	h.ServeHTTP(recFall, httptest.NewRequest(http.MethodPost, "/library/sync-starred", nil))
+	if recFall.Code != http.StatusSeeOther || !strings.Contains(recFall.Header().Get("Location"), "err=") {
+		t.Fatalf("non-HTMX fallback = (%d, %q), want 303 with err=", recFall.Code, recFall.Header().Get("Location"))
+	}
+}
+
+func TestStatsLayoutLogsSeverityTimezoneAndFooter(t *testing.T) {
+	// 1. DetectLogLevel classifies DEBUG ... http 503 as DEBUG, not ERROR.
+	if got := app.DetectLogLevel("DEBUG musicbrainz: GET /ws/2/artist?query=foo dur=120ms err=http 503"); got != "DEBUG" {
+		t.Fatalf("DetectLogLevel = %q, want DEBUG", got)
+	}
+
+	// 2. Timezone cookie resolution and formatting.
+	req := httptest.NewRequest(http.MethodGet, "/logs", nil)
+	req.AddCookie(&http.Cookie{Name: cookieTimezone, Value: url.QueryEscape("America/Chicago")})
+	loc := resolveRequestLocation(req)
+	if loc.String() != "America/Chicago" {
+		t.Fatalf("resolveRequestLocation = %q, want America/Chicago", loc.String())
+	}
+	utcTime := time.Date(2026, 6, 15, 18, 0, 0, 0, time.UTC)
+	if got := formatTimeInCtx(withRequestLocation(context.Background(), loc), utcTime, "2006-01-02 15:04"); got != "2026-06-15 13:00" {
+		t.Fatalf("formatTimeInCtx = %q, want 2026-06-15 13:00", got)
+	}
+
+	// 3. Stats layout, htmx-config, md_tz script, and GET /status/footer.
+	_, h := newUXTestServer(t)
+
+	recStats := httptest.NewRecorder()
+	h.ServeHTTP(recStats, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	statsBody := recStats.Body.String()
+	for _, want := range []string{`class="stats-breakdown-grid"`, `stats-genres-card`, `stats-genre-pills`, `"historyCacheSize":0`, `md_tz=`} {
+		if !strings.Contains(statsBody, want) {
+			t.Fatalf("/stats missing %q", want)
+		}
+	}
+
+	recFooter := httptest.NewRecorder()
+	h.ServeHTTP(recFooter, httptest.NewRequest(http.MethodGet, "/status/footer", nil))
+	if recFooter.Code != http.StatusOK || !strings.Contains(recFooter.Body.String(), `id="status-footer"`) {
+		t.Fatalf("GET /status/footer = (%d), missing #status-footer", recFooter.Code)
+	}
+}
+
+func TestFetchRemoteCoverRateLimitCooldown(t *testing.T) {
+	const mbid429 = "44444444-4444-4444-8444-444444444444"
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer ts.Close()
+
+	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb.SetCoverBaseURL(ts.URL)
+
+	if d, _ := sb.FetchRemoteCover(context.Background(), mbid429); len(d) != 0 {
+		t.Fatalf("expected empty cover on 429")
+	}
+	if d, _ := sb.FetchRemoteCover(context.Background(), mbid429); len(d) != 0 {
+		t.Fatalf("expected empty cover during cooldown")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 upstream hit before cooldown, got %d", hits.Load())
+	}
+}

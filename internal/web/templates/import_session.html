@@ -1,0 +1,400 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Review Upload Session <code>{{.Session.ID}}</code></h2>
+    <p class="page-subtitle">Verify album metadata, MusicBrainz release matches, and target library root before importing.</p>
+  </div>
+  <div class="actions page-header-actions">
+    <span class="badge {{if or (eq .Session.Status "done") (eq .Session.Status "ready")}}badge-ok{{else if eq .Session.Status "error"}}badge-err{{else}}badge-warn{{end}}" id="wiz-status-badge">{{if .Session.Message}}{{.Session.Message}}{{else}}{{.Session.Status}}{{end}}</span>
+    <a href="/import"><button type="button">← Back to Import</button></a>
+  </div>
+</div>
+
+<div id="wizard-step-2" class="card" style="flex-direction:column;align-items:stretch;">
+  <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+    <div class="actions">
+      <strong>Review Albums &amp; Target Root</strong>
+      <span id="wiz-track-count" class="badge">{{.Session.TotalTracks}} tracks</span>
+    </div>
+    <div class="actions" style="flex-wrap:wrap;">
+      <select id="wiz-mode" aria-label="Target library root">
+        <option value="promote" selected>Promote &amp; Organize into Music Library{{if .Settings.Directories.MusicRoot}} ({{.Settings.Directories.MusicRoot}}){{end}}</option>
+        <option value="staging">Keep in Staging Folder{{if .Settings.Directories.StagingRoot}} ({{.Settings.Directories.StagingRoot}}){{end}}</option>
+      </select>
+      <button type="button" onclick="document.getElementById('import-add-tracks-input').click()">+ Add Missing Tracks</button>
+      <input id="import-add-tracks-input" type="file" multiple accept=".zip,.tar,.gz,.tgz,.flac,.mp3,.opus,.ogg,.m4a,.wav,.jpg,.jpeg,.png,.lrc" style="display:none;">
+      <button type="button" class="btn-primary" onclick="startWizardImportAll()">Import All Albums</button>
+      <form method="post" action="/upload/session/{{.Session.ID}}/delete" class="inline" data-confirm="Discard upload session {{.Session.ID}}?">
+        <button type="submit" class="danger">Discard Session</button>
+      </form>
+    </div>
+  </div>
+  <div id="wiz-album-cards" style="display:flex;flex-direction:column;gap:0.85rem;margin-top:0.75rem;">
+    <span class="muted">Loading session albums...</span>
+  </div>
+</div>
+
+<script>
+(function() {
+  const CHUNK_SIZE = 2 * 1024 * 1024;
+  const SESSION_ID = "{{.Session.ID}}";
+  let pollTimer = null;
+
+  function setStatus(text, cls) {
+    const b = document.getElementById("wiz-status-badge");
+    if (!b) return;
+    b.className = "badge " + (cls || "");
+    b.textContent = text;
+  }
+
+  function updateCounts() {
+    const container = document.getElementById("wiz-album-cards");
+    const countEl = document.getElementById("wiz-track-count");
+    if (!container || !countEl) return;
+    const totalCards = container.querySelectorAll(".wiz-album-card").length;
+    const totalRows = container.querySelectorAll("tr.wiz-track-row").length;
+    countEl.textContent = totalRows + " tracks · " + totalCards + " album(s)";
+  }
+
+  function renderSessionReview(sess) {
+    const container = document.getElementById("wiz-album-cards");
+    if (!container) return;
+    const tracks = sess.tracks || [];
+    let groups = Array.isArray(sess.album_groups) && sess.album_groups.length ? sess.album_groups : null;
+    if (!groups && tracks.length) {
+      groups = [{
+        key: "default",
+        album_title: tracks[0]?.album || "",
+        album_artist: tracks[0]?.album_artist || "",
+        year: tracks[0]?.year || 0,
+        genres: tracks[0]?.genres || "",
+        release_mbid: "",
+        tracks: tracks
+      }];
+    }
+    if (!groups || !groups.length) {
+      container.innerHTML = '<div class="muted">No albums remaining in this session. <a href="/import">Return to Import</a></div>';
+      updateCounts();
+      return;
+    }
+
+    container.innerHTML = "";
+    groups.forEach((grp, idx) => {
+      const card = document.createElement("div");
+      card.className = "wiz-album-card";
+      card.dataset.groupKey = grp.key || ("grp-" + idx);
+      card.style.cssText = "border:1px solid var(--border);border-radius:var(--radius);padding:0.8rem;background:#13161d;";
+      const gTracks = grp.tracks || [];
+      const pickReal = (a, b, fallback, placeholders) => {
+        if (a && !placeholders.includes(a)) return a;
+        if (b && !placeholders.includes(b)) return b;
+        return fallback || a || b || "";
+      };
+      const firstTitle = pickReal(grp.album_title, gTracks[0]?.album, "", ["Uploaded Album", "Unknown Album"]);
+      const firstArtist = pickReal(grp.album_artist, gTracks[0]?.album_artist, "", ["Unknown Artist"]);
+      const firstYear = grp.year || (gTracks[0]?.year) || "";
+      const firstGenres = grp.genres || (gTracks[0]?.genres) || "";
+      const folderSummary = gTracks[0]?.relpath ? String(gTracks[0].relpath).split("/").slice(0, -1).join("/") : "";
+
+      card.innerHTML = `
+        <div class="actions" style="justify-content:space-between;align-items:flex-start;margin-bottom:0.65rem;">
+          <div style="min-width:0;flex:1 1 240px;">
+            <div class="wiz-album-heading" style="font-size:1.05rem;font-weight:700;color:var(--fg);">${escHtml(firstTitle || "Untitled Album")}</div>
+            <div class="muted" style="font-size:0.84rem;margin-top:0.12rem;">${escHtml(firstArtist || "Unknown Artist")}${firstYear ? " · " + escHtml(String(firstYear)) : ""} · <span class="badge">${gTracks.length} track(s)</span></div>
+            ${folderSummary ? `<div class="track-path" style="margin-top:0.2rem;">${escHtml(folderSummary)}</div>` : ""}
+          </div>
+          <div class="actions" style="gap:0.4rem;">
+            ${groups.length > 1 ? `<select class="wiz-merge-target" style="max-width:190px;">${groups.map((og, oidx) => oidx === idx ? "" : `<option value="${escHtml(og.key || ("grp-" + oidx))}">Merge into: ${escHtml(og.album_title || ("Album " + (oidx + 1)))}</option>`).join("")}</select><button type="button" onclick="mergeUploadAlbumCard(this.closest('.wiz-album-card'))">Merge</button>` : ""}
+            <button type="button" class="btn-primary" onclick="startSingleAlbumImport(this.closest('.wiz-album-card'))">Import</button>
+            <button type="button" class="danger" onclick="dismissUploadAlbumCard(this.closest('.wiz-album-card'))">Dismiss</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div><label class="muted">Album Title</label><input type="text" class="wiz-album" value="${escHtml(firstTitle)}" placeholder="Album Title"></div>
+          <div><label class="muted">Album Artist</label><input type="text" class="wiz-album-artist" value="${escHtml(firstArtist)}" placeholder="Album Artist"></div>
+          <div><label class="muted">Year</label><input type="number" class="wiz-year" value="${firstYear || ''}" placeholder="YYYY"></div>
+          <div><label class="muted">Genres (semicolon-separated)</label><input type="text" class="wiz-genres" value="${escHtml(firstGenres)}" placeholder="Electronic; Ambient"></div>
+          <div style="grid-column:1 / -1;">
+            <label class="muted">Release MBID (optional)</label>
+            <div class="actions" style="flex-wrap:nowrap;">
+              <input type="text" class="wiz-mbid" value="${escHtml(grp.release_mbid || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="flex:1;">
+              <button type="button" onclick="searchGroupMB(this.closest('.wiz-album-card'))">Search MB</button>
+            </div>
+            <div class="wiz-mb-results" style="margin-top:0.35rem;font-size:0.82rem;"></div>
+          </div>
+        </div>
+        <div class="table-wrap" style="margin-top:0.65rem;max-height:260px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Disc / Track</th><th>Track Title / File Path</th><th>Artist</th><th>Duration</th><th>Quality</th></tr></thead>
+            <tbody class="wiz-tracks-body"></tbody>
+          </table>
+        </div>`;
+
+      const albumInp = card.querySelector(".wiz-album");
+      const albumHeading = card.querySelector(".wiz-album-heading");
+      if (albumInp && albumHeading) {
+        albumInp.addEventListener("input", () => {
+          albumHeading.textContent = albumInp.value.trim() || "Untitled Album";
+        });
+      }
+      const mbidInp = card.querySelector(".wiz-mbid");
+      if (mbidInp) {
+        mbidInp.addEventListener("input", () => {
+          card.dataset.mbidEdited = "1";
+        });
+      }
+
+      const tbody = card.querySelector(".wiz-tracks-body");
+      for (const t of gTracks) {
+        const dur = t.duration_ms ? Math.floor(t.duration_ms/60000) + ":" + String(Math.floor((t.duration_ms%60000)/1000)).padStart(2,"0") : "-";
+        const tr = document.createElement("tr");
+        tr.className = "wiz-track-row";
+        tr.dataset.relpath = t.relpath || "";
+        tr.innerHTML = "<td style='white-space:nowrap;'><input type='number' class='wiz-tr-disc' value='" + (t.disc || 1) + "' min='1' style='width:3.2rem;'>-<input type='number' class='wiz-tr-num' value='" + (t.track || 1) + "' min='1' style='width:3.4rem;'></td>"
+          + "<td style='min-width:14rem;'><div class='import-track-heading' style='font-weight:600;font-size:0.94rem;color:var(--fg);'>" + escHtml(t.title || "Untitled Track") + "</div><div class='track-path' style='margin:0.12rem 0 0.35rem;'>" + escHtml(t.relpath) + "</div><input type='text' class='wiz-tr-title' value='" + escHtml(t.title) + "' aria-label='Track title' placeholder='Track Title' style='width:100%;'></td>"
+          + "<td><input type='text' class='wiz-tr-artist' value='" + escHtml(t.artist) + "' style='width:100%;'></td>"
+          + "<td class='muted'>" + dur + "</td>"
+          + "<td><span class='badge'>" + escHtml(t.quality || "-") + "</span></td>";
+        const trTitleInp = tr.querySelector(".wiz-tr-title");
+        const trHeading = tr.querySelector(".import-track-heading");
+        if (trTitleInp && trHeading) {
+          trTitleInp.addEventListener("input", () => {
+            trHeading.textContent = trTitleInp.value.trim() || "Untitled Track";
+          });
+        }
+        tbody.appendChild(tr);
+      }
+      container.appendChild(card);
+    });
+    updateCounts();
+  }
+
+  function mergeUploadAlbumCard(srcCard) {
+    if (!srcCard) return;
+    const sel = srcCard.querySelector(".wiz-merge-target");
+    const targetKey = sel ? sel.value : "";
+    if (!targetKey) return;
+    const container = document.getElementById("wiz-album-cards");
+    if (!container) return;
+    const dstCard = Array.from(container.querySelectorAll(".wiz-album-card")).find(c => c.dataset.groupKey === targetKey);
+    if (!dstCard || dstCard === srcCard) return;
+    const srcBody = srcCard.querySelector(".wiz-tracks-body");
+    const dstBody = dstCard.querySelector(".wiz-tracks-body");
+    if (srcBody && dstBody) {
+      while (srcBody.firstChild) dstBody.appendChild(srcBody.firstChild);
+    }
+    srcCard.remove();
+    const dstCount = dstBody ? dstBody.querySelectorAll("tr.wiz-track-row").length : 0;
+    const badge = dstCard.querySelector(".badge");
+    if (badge) badge.textContent = dstCount + " track(s)";
+    updateCounts();
+  }
+
+  function searchGroupMB(card) {
+    if (!card) return;
+    const artist = (card.querySelector(".wiz-album-artist")?.value || "").trim();
+    const album = (card.querySelector(".wiz-album")?.value || "").trim();
+    const tracks = card.querySelectorAll("tr.wiz-track-row").length;
+    const box = card.querySelector(".wiz-mb-results");
+    if ((!artist && !album) || !box) return;
+    const url = "/match/search?kind=release&artist=" + encodeURIComponent(artist) + "&album=" + encodeURIComponent(album) + "&tracks=" + tracks;
+    if (window.mdSearchMusicBrainz) {
+      window.mdSearchMusicBrainz({
+        kind: "release",
+        artist: artist,
+        album: album,
+        tracks: tracks,
+        resultsEl: box,
+        serverUrl: url,
+        onSelect: (mbid) => {
+          const inp = card.querySelector(".wiz-mbid");
+          if (inp) inp.value = mbid;
+          card.dataset.mbidEdited = "1";
+        }
+      });
+      return;
+    }
+    box.innerHTML = '<span class="muted">Searching MusicBrainz...</span>';
+    fetch(url)
+      .then(r => r.ok ? r.text() : Promise.reject())
+      .then(html => {
+        box.innerHTML = html;
+        for (const li of box.querySelectorAll("li.mb-release-card, li")) {
+          const mbid = li.dataset.mbid || (li.querySelector("code")?.textContent || "").trim();
+          const btn = li.querySelector(".mb-select-btn") || li;
+          if (mbid) {
+            btn.addEventListener("click", () => {
+              card.querySelector(".wiz-mbid").value = mbid;
+              card.dataset.mbidEdited = "1";
+              box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(mbid) + '</span>';
+            });
+          }
+        }
+      }).catch(() => { box.innerHTML = '<span class="badge badge-err">Search failed</span>'; });
+  }
+
+  function collectAlbumCardPayload(card) {
+    const trackOverrides = [];
+    const relpaths = [];
+    for (const row of card.querySelectorAll("tr.wiz-track-row")) {
+      const rp = row.dataset.relpath || "";
+      if (rp) relpaths.push(rp);
+      trackOverrides.push({
+        relpath: rp,
+        disc: parseInt(row.querySelector(".wiz-tr-disc")?.value || "1", 10) || 1,
+        track: parseInt(row.querySelector(".wiz-tr-num")?.value || "0", 10) || 0,
+        title: row.querySelector(".wiz-tr-title")?.value || "",
+        artist: row.querySelector(".wiz-tr-artist")?.value || ""
+      });
+    }
+    return {
+      key: card.dataset.groupKey || "",
+      album_title: card.querySelector(".wiz-album")?.value || "",
+      album_artist: card.querySelector(".wiz-album-artist")?.value || "",
+      year: parseInt(card.querySelector(".wiz-year")?.value || "0", 10) || 0,
+      genres: card.querySelector(".wiz-genres")?.value || "",
+      release_mbid: card.querySelector(".wiz-mbid")?.value || "",
+      release_mbid_explicit: card.dataset.mbidEdited === "1",
+      relpaths: relpaths,
+      tracks: trackOverrides
+    };
+  }
+
+  async function dismissUploadAlbumCard(card) {
+    if (!card) return;
+    const relpaths = Array.from(card.querySelectorAll("tr.wiz-track-row")).map(r => r.dataset.relpath || "").filter(Boolean);
+    const key = card.dataset.groupKey || "";
+    const r = await fetch("/upload/session/" + encodeURIComponent(SESSION_ID) + "/remove-album", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, relpaths })
+    });
+    if (!r.ok) {
+      if (typeof showFlashToast === "function") showFlashToast("Failed to dismiss album", true);
+      return;
+    }
+    const data = await r.json();
+    if (data.discarded || data.remaining_albums === 0) {
+      window.location.href = "/import";
+      return;
+    }
+    card.remove();
+    updateCounts();
+    if (document.querySelectorAll("#wiz-album-cards .wiz-album-card").length === 0) {
+      window.location.href = "/import";
+    }
+  }
+
+  async function startSingleAlbumImport(card) {
+    if (!card) return;
+    const cards = document.querySelectorAll("#wiz-album-cards .wiz-album-card");
+    const alb = collectAlbumCardPayload(card);
+    setStatus("Importing " + (alb.album_title || "album") + "...", "badge-warn");
+    const r = await fetch("/upload/session/" + encodeURIComponent(SESSION_ID) + "/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: document.getElementById("wiz-mode").value, albums: [alb] })
+    });
+    if (!r.ok) {
+      setStatus("Import failed", "badge-err");
+      if (typeof showFlashToast === "function") showFlashToast("Failed to start import", true);
+      return;
+    }
+    if (cards.length <= 1) {
+      window.location.href = "/import";
+      return;
+    }
+    card.remove();
+    updateCounts();
+    if (typeof showFlashToast === "function") showFlashToast("Started import for " + (alb.album_title || "album"), false);
+  }
+
+  async function startWizardImportAll() {
+    const cards = Array.from(document.querySelectorAll("#wiz-album-cards .wiz-album-card"));
+    if (!cards.length) return;
+    setStatus("Starting import...", "badge-warn");
+    const r = await fetch("/upload/session/" + encodeURIComponent(SESSION_ID) + "/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: document.getElementById("wiz-mode").value, albums: cards.map(collectAlbumCardPayload) })
+    });
+    if (!r.ok) {
+      setStatus("Import failed", "badge-err");
+      if (typeof showFlashToast === "function") showFlashToast("Failed to start import", true);
+      return;
+    }
+    window.location.href = "/import";
+  }
+
+  async function addMissingUploadTracks(fileList) {
+    if (!fileList || !fileList.length) return;
+    const items = Array.from(fileList).map(f => ({ file: f, relpath: f.webkitRelativePath || f.name }));
+    setStatus("Uploading additional tracks...", "badge-warn");
+    try {
+      for (const item of items) {
+        const total = item.file.size;
+        let offset = 0;
+        do {
+          const slice = item.file.slice(offset, Math.min(offset + CHUNK_SIZE, total));
+          const url = "/upload/session/" + encodeURIComponent(SESSION_ID) + "/chunk?relpath=" + encodeURIComponent(item.relpath) + "&offset=" + offset + "&total=" + total;
+          const r = await fetch(url, { method: "PUT", body: slice });
+          if (!r.ok) throw new Error("chunk upload failed");
+          offset += slice.size;
+        } while (offset < total);
+      }
+      await fetch("/upload/session/" + encodeURIComponent(SESSION_ID) + "/extract", { method: "POST" });
+      loadSession();
+    } catch (_) {
+      setStatus("Failed to add tracks", "badge-err");
+    }
+  }
+
+  function loadSession() {
+    fetch("/upload/session/" + encodeURIComponent(SESSION_ID))
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(sess => {
+        if (sess.status === "extracting" || sess.status === "importing") {
+          setStatus(sess.message || sess.status, "badge-warn");
+          if (!pollTimer) pollTimer = setInterval(loadSession, 1000);
+          return;
+        }
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (sess.status === "error") {
+          setStatus(sess.error || sess.message || "Error", "badge-err");
+        } else if (sess.status === "done") {
+          setStatus(sess.message || "Done", "badge-ok");
+        } else {
+          setStatus(sess.message || "Uploaded — ready for review", "badge-ok");
+        }
+        renderSessionReview(sess);
+      })
+      .catch(() => {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      });
+  }
+
+  const addTracksInp = document.getElementById("import-add-tracks-input");
+  if (addTracksInp && !addTracksInp.dataset.wired) {
+    addTracksInp.dataset.wired = "1";
+    addTracksInp.addEventListener("change", () => {
+      if (addTracksInp.files && addTracksInp.files.length) {
+        addMissingUploadTracks(addTracksInp.files);
+        addTracksInp.value = "";
+      }
+    });
+  }
+
+  window.mergeUploadAlbumCard = mergeUploadAlbumCard;
+  window.searchGroupMB = searchGroupMB;
+  window.dismissUploadAlbumCard = dismissUploadAlbumCard;
+  window.startSingleAlbumImport = startSingleAlbumImport;
+  window.startWizardImportAll = startWizardImportAll;
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", loadSession);
+  } else {
+    loadSession();
+  }
+})();
+</script>
+{{end}}

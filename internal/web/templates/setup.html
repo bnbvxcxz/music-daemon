@@ -1,0 +1,235 @@
+{{define "auth_body"}}
+<div class="muted">Initial Setup — confirm your library directories and sane defaults</div>
+{{if not .AuthEnabled}}
+<div style="margin:0.75rem 0; padding:0.6rem 0.75rem; border:1px solid #854d0e; background:#1c1917; border-radius:var(--radius, 3px); color:#fbbf24; font-size:0.85rem;">
+  Authentication is disabled (<code>AUTH_DISABLED=true</code>). Configure your library directories below; no login credentials are required.
+</div>
+{{end}}
+<form method="post" action="/setup">
+  {{if .AuthEnabled}}
+  <label for="username">Admin Username</label>
+  <input id="username" type="text" name="username" value="{{if .Username}}{{.Username}}{{else}}admin{{end}}" autocomplete="username" required>
+
+  <label for="password">Password (min 8 chars)</label>
+  <input id="password" type="password" name="password" autocomplete="new-password" minlength="8" required>
+
+  <label for="confirm_password">Confirm Password</label>
+  <input id="confirm_password" type="password" name="confirm_password" autocomplete="new-password" minlength="8" required>
+  {{end}}
+
+  <label for="music_root">Writable Music Library Root</label>
+  <div style="display:flex;gap:0.4rem;align-items:center;">
+    <input id="music_root" type="text" name="music_root" value="{{if .Directories.MusicRoot}}{{.Directories.MusicRoot}}{{else}}/music{{end}}" required style="flex:1;">
+    <button type="button" onclick="openDirBrowser('music_root', false)">Browse...</button>
+  </div>
+
+  <label for="staging_root">Download Staging Root</label>
+  <div style="display:flex;gap:0.4rem;align-items:center;">
+    <input id="staging_root" type="text" name="staging_root" value="{{if .Directories.StagingRoot}}{{.Directories.StagingRoot}}{{else}}/staging{{end}}" required style="flex:1;">
+    <button type="button" onclick="openDirBrowser('staging_root', false)">Browse...</button>
+  </div>
+
+  <label for="read_only_roots">Read-Only Library Roots (comma-separated, optional)</label>
+  <div style="display:flex;gap:0.4rem;align-items:center;">
+    <input id="read_only_roots" type="text" name="read_only_roots" value="{{join .Directories.ReadOnlyRoots ", "}}" placeholder="/music-ro" style="flex:1;">
+    <button type="button" onclick="openDirBrowser('read_only_roots', true)">Browse...</button>
+  </div>
+
+  <label for="setup-path-preset">Path Naming Preset</label>
+  <select id="setup-path-preset" onchange="toggleSetupCustomPaths(this.value)">
+    <option value="standard" selected>Standard: Artist / Album / Track - Title (Recommended)</option>
+    <option value="year_album">Year-Prefixed: Artist / Year - Album / Track - Title</option>
+    <option value="custom">Custom Templates...</option>
+  </select>
+
+  <div id="setup-custom-paths" style="display:none;">
+    <label for="standard_template">Standard Album Path Template</label>
+    <input id="standard_template" type="text" name="standard_template" value="{{.PathRules.StandardTemplate}}" required>
+
+    <label for="compilation_template">Compilation / Various Artists Template</label>
+    <input id="compilation_template" type="text" name="compilation_template" value="{{.PathRules.CompilationTemplate}}" required>
+  </div>
+
+  <input type="hidden" name="monitoring_submitted" value="1">
+  <label for="scope">Default Artist Monitoring Scope</label>
+  <select id="scope" name="scope">
+    <option value="selected" selected>Selected Categories (Albums &amp; EPs)</option>
+    <option value="albums">Albums Only</option>
+    <option value="future">Future Releases Only</option>
+    <option value="all">All Releases</option>
+    <option value="none">Unmonitored / Catalog Only</option>
+  </select>
+
+  <div class="muted" style="font-size:0.82rem;margin:0.35rem 0 0.25rem;">Primary Types (for Selected Categories)</div>
+  <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.5rem;">
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Album" checked> Album</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="EP" checked> EP</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Single"> Single</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Other"> Other</label>
+  </div>
+  <div class="muted" style="font-size:0.82rem;margin:0.25rem 0;">Secondary Types Allowed</div>
+  <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.65rem;">
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Compilation"> Compilation</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Live"> Live</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Soundtrack"> Soundtrack</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Remix"> Remix</label>
+  </div>
+
+  <label for="quality_profile">Default Quality Profile</label>
+  <select id="quality_profile" name="quality_profile">
+    <option value="lossless_preferred" selected>Lossless Preferred (FLAC Cutoff)</option>
+    <option value="flac_only">FLAC Only</option>
+    <option value="320_or_better">320kbps or Better</option>
+    <option value="any_acceptable">Any Acceptable</option>
+  </select>
+  <div class="muted" style="font-size:0.82rem;margin:-0.25rem 0 0.65rem;">Lossless Preferred is the recommended default. Tier order and quality ceilings can be customized in Settings and per-artist monitoring.</div>
+
+  <label for="preferred_countries">Preferred Release Countries</label>
+  <input id="preferred_countries" type="text" name="preferred_countries" value="US, GB, JP">
+
+  <label for="preferred_media">Preferred Media Formats</label>
+  <input id="preferred_media" type="text" name="preferred_media" value="Digital Media, CD">
+
+  <label style="margin-top:0.75rem;">
+    <input type="checkbox" name="sleep_enabled" value="1" checked> Enable Nightly Heavy-Job Sleep Window (22:00–06:00)
+  </label>
+  <label>
+    <input type="checkbox" name="enable_replaygain" value="1" checked> Enable EBU R128 ReplayGain Tagging
+  </label>
+
+  <button type="submit">Complete Setup</button>
+</form>
+<script>
+  function toggleSetupCustomPaths(val) {
+    const el = document.getElementById("setup-custom-paths");
+    const std = document.getElementById("standard_template");
+    const comp = document.getElementById("compilation_template");
+    if (val === "custom") {
+      el.style.display = "block";
+      return;
+    }
+    el.style.display = "none";
+    if (val === "year_album") {
+      std.value = "{{"{{AlbumArtist}}/({{Year}}) {{Album}}/{{DiscTrack}} - {{Title}}"}}";
+      comp.value = "{{"Various Artists/({{Year}}) {{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}";
+    } else {
+      std.value = "{{"{{AlbumArtist}}/{{Album}}/{{DiscTrack}} - {{Title}}"}}";
+      comp.value = "{{"Various Artists/{{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}";
+    }
+  }
+</script>
+
+<div id="fs-browse-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box" style="width:min(640px, 100%);">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
+      <strong>Browse Directories</strong>
+      <button type="button" onclick="document.getElementById('fs-browse-modal').classList.remove('open')">✕</button>
+    </div>
+    <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
+      <div class="actions">
+        <button type="button" id="fs-up-btn" onclick="loadFSBrowse(this.dataset.parent || '/')">↑ Up</button>
+        <code id="fs-current-path">/</code>
+        <span id="fs-current-badge" class="badge"></span>
+      </div>
+      <button type="button" onclick="selectFSBrowseCurrent()">Select This Folder</button>
+    </div>
+    <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:#111318;"></div>
+  </div>
+</div>
+<script>
+  let fsTargetInputId = "";
+  let fsAppendComma = false;
+  let fsCurrentPath = "/";
+  function openDirBrowser(inputId, appendComma) {
+    fsTargetInputId = inputId;
+    fsAppendComma = !!appendComma;
+    const inp = document.getElementById(inputId);
+    let start = inp ? inp.value.trim() : "/";
+    if (fsAppendComma && start.includes(",")) start = start.split(",")[0].trim();
+    if (!start.startsWith("/")) start = "/";
+    document.getElementById("fs-browse-modal").classList.add("open");
+    loadFSBrowse(start);
+  }
+  async function loadFSBrowse(path) {
+    const list = document.getElementById("fs-entries-list");
+    list.innerHTML = '<div class="muted" style="padding:0.5rem;">Loading...</div>';
+    try {
+      let res = await fetch("/api/fs/browse?path=" + encodeURIComponent(path || "/"));
+      if (!res.ok && path !== "/") {
+        res = await fetch("/api/fs/browse?path=%2F");
+      }
+      if (!res.ok) {
+        list.innerHTML = '<div class="badge badge-err">Failed to list directory</div>';
+        return;
+      }
+      const data = await res.json();
+      fsCurrentPath = data.path;
+      document.getElementById("fs-current-path").textContent = data.path;
+      document.getElementById("fs-up-btn").dataset.parent = data.parent || "/";
+      const curBadge = document.getElementById("fs-current-badge");
+      curBadge.textContent = data.writable ? "rw" : "ro";
+      curBadge.className = "badge " + (data.writable ? "badge-ok" : "badge-warn");
+
+      const jumps = document.getElementById("fs-quick-jumps");
+      jumps.innerHTML = "";
+      for (const j of (data.quick_jumps || [])) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = j.label + (j.writable ? " (rw)" : " (ro)");
+        b.onclick = () => loadFSBrowse(j.path);
+        jumps.appendChild(b);
+      }
+
+      list.innerHTML = "";
+      if (!data.entries || data.entries.length === 0) {
+        list.innerHTML = '<div class="muted" style="padding:0.5rem;">No subdirectories.</div>';
+        return;
+      }
+      for (const e of data.entries) {
+        const row = document.createElement("div");
+        row.className = "actions";
+        row.style.cssText = "justify-content:space-between;padding:0.3rem 0.45rem;border-bottom:1px solid var(--border);";
+        const left = document.createElement("button");
+        left.type = "button";
+        left.style.cssText = "background:transparent;border:none;text-align:left;flex:1;padding:0.15rem 0.25rem;";
+        left.textContent = "📁 " + e.name;
+        left.onclick = () => loadFSBrowse(e.path);
+        const right = document.createElement("div");
+        right.className = "actions";
+        const badge = document.createElement("span");
+        badge.className = "badge " + (e.writable ? "badge-ok" : "badge-warn");
+        badge.textContent = e.writable ? "rw" : "ro";
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.textContent = "Use";
+        pick.onclick = () => applyFSBrowseChoice(e.path);
+        right.appendChild(badge);
+        right.appendChild(pick);
+        row.appendChild(left);
+        row.appendChild(right);
+        list.appendChild(row);
+      }
+    } catch (err) {
+      list.innerHTML = '<div class="badge badge-err">Error browsing filesystem</div>';
+    }
+  }
+  function selectFSBrowseCurrent() {
+    applyFSBrowseChoice(fsCurrentPath);
+  }
+  function applyFSBrowseChoice(chosen) {
+    const inp = document.getElementById(fsTargetInputId);
+    if (inp && chosen) {
+      if (fsAppendComma) {
+        const existing = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+        if (!existing.includes(chosen)) existing.push(chosen);
+        inp.value = existing.join(", ");
+      } else {
+        inp.value = chosen;
+      }
+    }
+    document.getElementById("fs-browse-modal").classList.remove("open");
+  }
+</script>
+
+{{end}}

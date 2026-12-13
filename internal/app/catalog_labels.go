@@ -1,0 +1,170 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+)
+
+// LabelProfileFetcher fetches label metadata from MusicBrainz.
+type LabelProfileFetcher interface {
+	GetLabelProfile(ctx context.Context, mbid string) (mb.LabelProfile, error)
+}
+
+// GetLabelDetail returns metadata and releases for a MusicBrainz label.
+func (b *StoreBackend) GetLabelDetail(ctx context.Context, rawMBID string) (LabelView, error) {
+	mbid := domain.NormalizeMBID(rawMBID)
+	if !domain.IsValidMBID(mbid) {
+		return LabelView{}, fmt.Errorf("invalid label mbid %q", rawMBID)
+	}
+	view := LabelView{MBID: mbid, Name: "Label " + mbid, Status: "idle"}
+	var prof mb.LabelProfile
+	if ok, _ := b.getCachedStateJSON(ctx, "mb_label:"+mbid, 24*time.Hour, &prof); ok && prof.MBID != "" {
+		view = b.buildLabelView(ctx, prof, "ready", "")
+		return view, nil
+	}
+	b.mu.RLock()
+	if st, ok := b.labelState[mbid]; ok {
+		view = st
+	}
+	b.mu.RUnlock()
+	if view.Status == "idle" {
+		_ = b.RefreshLabelDetail(ctx, mbid)
+		b.mu.RLock()
+		if st, ok := b.labelState[mbid]; ok {
+			view = st
+		}
+		b.mu.RUnlock()
+	}
+	return view, nil
+}
+
+// RefreshLabelDetail implements RefreshLabelDetail.
+func (b *StoreBackend) RefreshLabelDetail(_ context.Context, rawMBID string) error {
+	mbid := domain.NormalizeMBID(rawMBID)
+	if !domain.IsValidMBID(mbid) {
+		return fmt.Errorf("invalid label mbid %q", rawMBID)
+	}
+	b.mu.Lock()
+	fetcher, _ := b.catalog.(LabelProfileFetcher)
+	prev := b.labelState[mbid]
+	if fetcher == nil {
+		b.labelState[mbid] = LabelView{MBID: mbid, Name: prev.Name, Status: "error", Error: "label fetcher not configured"}
+		b.mu.Unlock()
+		return nil
+	}
+	if prev.Status == "loading" && b.isStillLoading("label:"+mbid) {
+		b.mu.Unlock()
+		return nil
+	}
+	b.setLoadingNow("label:"+mbid, time.Now())
+	b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "loading", Releases: prev.Releases, Links: prev.Links}
+	b.mu.Unlock()
+
+	go func() {
+		v, err, _ := b.labelSF.Do(mbid, func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), remoteFetchTimeout)
+			defer cancel()
+			return fetcher.GetLabelProfile(ctx, mbid)
+		})
+		if err != nil {
+			b.mu.Lock()
+			b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "error", Error: err.Error(), Releases: prev.Releases}
+			b.mu.Unlock()
+			return
+		}
+		prof := v.(mb.LabelProfile)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = b.setStateJSON(ctx, "mb_label:"+mbid, prof)
+		view := b.buildLabelView(ctx, prof, "ready", "")
+		b.mu.Lock()
+		b.labelState[mbid] = view
+		b.mu.Unlock()
+	}()
+	return nil
+}
+
+func (b *StoreBackend) loadLabelReleaseStatusSets(ctx context.Context) (owned, wanted map[string]bool) {
+	owned = make(map[string]bool)
+	wanted = make(map[string]bool)
+	if !b.st.HasDB() {
+		return owned, wanted
+	}
+	if mbids, err := b.st.Tracks().ListAllOwnedReleaseMBIDs(ctx); err == nil {
+		for _, rm := range mbids {
+			if rm != "" {
+				owned[domain.NormalizeMBID(rm)] = true
+			}
+		}
+	}
+	if mbids, err := b.st.Wanted().ListDistinctActiveWantedReleaseMBIDs(ctx); err == nil {
+		for _, rm := range mbids {
+			if rm != "" {
+				wanted[domain.NormalizeMBID(rm)] = true
+			}
+		}
+	}
+	return owned, wanted
+}
+
+func (b *StoreBackend) buildLabelView(ctx context.Context, prof mb.LabelProfile, status, errMsg string) LabelView {
+	owned, wanted := b.loadLabelReleaseStatusSets(ctx)
+
+	var rels []LabelReleaseRow
+	for _, r := range prof.Releases {
+		rm := domain.NormalizeMBID(r.MBID)
+		stLabel := "Missing"
+		if owned[rm] {
+			stLabel = "Owned"
+		} else if wanted[rm] {
+			stLabel = "Wanted"
+		}
+		rels = append(rels, LabelReleaseRow{
+			MBID:         rm,
+			Title:        r.Title,
+			ArtistCredit: r.ArtistCredit,
+			PrimaryType:  domain.FirstNonEmpty(r.Format, r.Status),
+			ReleaseDate:  r.ReleaseDate,
+			StatusLabel:  stLabel,
+		})
+	}
+	return LabelView{
+		MBID:           prof.MBID,
+		Name:           prof.Name,
+		Type:           prof.Type,
+		Country:        prof.Country,
+		Disambiguation: prof.Disambiguation,
+		Status:         status,
+		UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+		Error:          errMsg,
+		Links:          prof.Links,
+		Releases:       rels,
+	}
+}
+
+// FilterAndSortLabelView filters and sorts a LabelView by release type and sort key.
+func FilterAndSortLabelView(v LabelView, rtype, sortBy string) LabelView {
+	rtype = strings.TrimSpace(rtype)
+	sortBy = strings.TrimSpace(sortBy)
+	out := make([]LabelReleaseRow, 0, len(v.Releases))
+	for _, r := range v.Releases {
+		if rtype != "" && !strings.EqualFold(r.PrimaryType, rtype) {
+			continue
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if sortBy == "title" {
+			return strings.ToLower(out[i].Title) < strings.ToLower(out[j].Title)
+		}
+		return out[i].ReleaseDate > out[j].ReleaseDate
+	})
+	v.Releases = out
+	return v
+}

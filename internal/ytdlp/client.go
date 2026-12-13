@@ -1,0 +1,570 @@
+// Package ytdlp provides yt-dlp search, candidate scoring, and fallback audio
+// acquisition for standalone recordings (kind = 'recording').
+package ytdlp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+)
+
+const (
+	defaultBinary      = "yt-dlp"
+	defaultSearchLimit = 5
+	defaultTimeout     = 5 * time.Minute
+	youtubeCooldown    = 15 * time.Minute
+)
+
+// Sentinel errors returned by the yt-dlp client.
+var (
+	// ErrRateLimited holds the ErrRateLimited value.
+	ErrRateLimited       = errors.New("youtube is rate-limiting yt-dlp requests")
+	ErrForbidden         = errors.New("youtube returned HTTP 403 forbidden")
+	ErrBotCheck          = errors.New("youtube requires cookies authentication")
+	ErrNoSelectableMatch = errors.New("no selectable yt-dlp match found")
+
+	rateLimitRe  = regexp.MustCompile(`rate-limited by YouTube|HTTP Error 429`)
+	forbiddenRe  = regexp.MustCompile(`(?i)HTTP Error 403|403:? Forbidden`)
+	botCheckRe   = regexp.MustCompile(`(?i)not a bot|Sign in to confirm`)
+	retryAfterRe = regexp.MustCompile(`(?i)retry-after[:\s]+(\d+)`)
+)
+
+// QueryContext represents QueryContext data.
+type QueryContext struct {
+	TrackName     string
+	ArtistName    string
+	ArtistAliases []string
+	ISRC          string
+}
+
+// SearchResult represents SearchResult data.
+type SearchResult struct {
+	ID          string   `json:"id"`
+	URL         string   `json:"url"`
+	WebpageURL  string   `json:"webpage_url"`
+	Title       string   `json:"title"`
+	Channel     string   `json:"channel"`
+	Uploader    string   `json:"uploader"`
+	Duration    float64  `json:"duration"`
+	LiveStatus  string   `json:"live_status"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+}
+
+// EffectiveURL implements EffectiveURL.
+func (r SearchResult) EffectiveURL() string {
+	if strings.TrimSpace(r.WebpageURL) != "" {
+		return strings.TrimSpace(r.WebpageURL)
+	}
+	if strings.HasPrefix(strings.TrimSpace(r.URL), "http") {
+		return strings.TrimSpace(r.URL)
+	}
+	if strings.TrimSpace(r.ID) != "" {
+		return "https://www.youtube.com/watch?v=" + strings.TrimSpace(r.ID)
+	}
+	return ""
+}
+
+// EffectiveArtist implements EffectiveArtist.
+func (r SearchResult) EffectiveArtist() string {
+	if strings.TrimSpace(r.Channel) != "" {
+		return strings.TrimSpace(r.Channel)
+	}
+	return strings.TrimSpace(r.Uploader)
+}
+
+// DownloadOutcome represents DownloadOutcome data.
+type DownloadOutcome struct {
+	FilePath string
+	Result   SearchResult
+}
+
+// Client represents Client data.
+type Client struct {
+	binary      string
+	cookiesPath string
+	audioFormat string
+	timeout     time.Duration
+
+	mu           sync.Mutex
+	limitedUntil time.Time
+	limitErr     error
+}
+
+// Option represents Option data.
+type Option func(*Client)
+
+// WithBinary performs WithBinary.
+func WithBinary(bin string) Option {
+	return func(c *Client) {
+		if t := strings.TrimSpace(bin); t != "" {
+			c.binary = t
+		}
+	}
+}
+
+// WithCookiesPath performs WithCookiesPath.
+func WithCookiesPath(p string) Option {
+	return func(c *Client) {
+		c.cookiesPath = strings.TrimSpace(p)
+	}
+}
+
+// WithAudioFormat performs WithAudioFormat.
+func WithAudioFormat(ext string) Option {
+	return func(c *Client) {
+		if t := strings.TrimSpace(ext); t != "" {
+			c.audioFormat = t
+		}
+	}
+}
+
+// WithTimeout performs WithTimeout.
+func WithTimeout(d time.Duration) Option {
+	return func(c *Client) {
+		if d > 0 {
+			c.timeout = d
+		}
+	}
+}
+
+// NewClient performs NewClient.
+func NewClient(opts ...Option) *Client {
+	c := &Client{
+		binary:      defaultBinary,
+		audioFormat: "m4a",
+		timeout:     defaultTimeout,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	return c
+}
+
+// BuildSearchQueries constructs primary ("Artist Title", "Artist Title official audio")
+// and fallback ("Title Artist") queries, resolving Various Artists via ArtistAliases.
+func BuildSearchQueries(qCtx QueryContext) (queries []string, fallbackQuery string) {
+	track := strings.TrimSpace(qCtx.TrackName)
+	if track == "" {
+		return nil, ""
+	}
+	artist := strings.TrimSpace(qCtx.ArtistName)
+	if matcher.IsVariousArtists(artist) {
+		artist = ""
+		for _, a := range qCtx.ArtistAliases {
+			if t := strings.TrimSpace(a); t != "" && !matcher.IsVariousArtists(t) {
+				artist = t
+				break
+			}
+		}
+	}
+	if artist == "" {
+		return []string{track}, ""
+	}
+	return []string{
+		artist + " " + track,
+		artist + " " + track + " official audio",
+	}, track + " " + artist
+}
+
+// Search implements Search using full ytsearch metadata (--no-progress, no --flat-playlist).
+func (c *Client) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	args := []string{
+		"--dump-json",
+		"--no-progress",
+		"--skip-download",
+		"--no-warnings",
+		"--",
+		fmt.Sprintf("ytsearch%d:%s", limit, q),
+	}
+	stdout, err := c.run(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+
+	var results []SearchResult
+	scanner := bufio.NewScanner(bytes.NewReader(stdout))
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var item SearchResult
+		if err := json.Unmarshal(line, &item); err != nil {
+			continue
+		}
+		if item.LiveStatus == "is_live" || item.LiveStatus == "is_upcoming" {
+			continue
+		}
+		results = append(results, item)
+	}
+	if err := scanner.Err(); err != nil {
+		return results, fmt.Errorf("scan ytdlp output: %w", err)
+	}
+	domain.Debugf("ytdlp: search query=%q results=%d", q, len(results))
+	return results, nil
+}
+
+// Download retrieves audio into an isolated per-attempt temp directory inside outDir,
+// cleans up any .part/.ytdl artifacts on failure, and atomically moves the final file into outDir.
+func (c *Client) Download(ctx context.Context, videoURL, outDir string) (string, error) {
+	u := strings.TrimSpace(videoURL)
+	if u == "" {
+		return "", fmt.Errorf("video URL is required")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", fmt.Errorf("create output dir: %w", err)
+	}
+	attemptDir, err := os.MkdirTemp(outDir, ".ytdlp-attempt-*")
+	if err != nil {
+		return "", fmt.Errorf("create ytdlp attempt dir: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(attemptDir)
+		cleanupStrayPartFiles(outDir)
+	}()
+
+	tpl := filepath.Join(attemptDir, "%(id)s.%(ext)s")
+	args := []string{
+		"-f", "bestaudio[ext=opus]/bestaudio",
+		"-x",
+		"--audio-format", c.audioFormat,
+		"--audio-quality", "0",
+		"--embed-metadata",
+		"--no-playlist",
+		"--no-progress",
+		"--no-warnings",
+		"--print", "after_move:filepath",
+		"-o", tpl,
+		"--",
+		u,
+	}
+	domain.Debugf("ytdlp: download start url=%s format=%s", u, c.audioFormat)
+	stdout, err := c.run(ctx, args)
+	if err != nil {
+		domain.Debugf("ytdlp: download failed url=%s format=%s err=%v", u, c.audioFormat, err)
+		return "", err
+	}
+
+	downloaded, err := resolveDownloadedAudio(stdout, attemptDir)
+	if err != nil {
+		return "", err
+	}
+	finalDst := filepath.Join(outDir, filepath.Base(downloaded))
+	if filepath.Clean(downloaded) != filepath.Clean(finalDst) {
+		if err := os.Rename(downloaded, finalDst); err != nil {
+			return "", fmt.Errorf("move downloaded audio into staging dir: %w", err)
+		}
+	}
+	domain.Debugf("ytdlp: downloaded url=%s file=%s", u, finalDst)
+	return finalDst, nil
+}
+
+func resolveDownloadedAudio(stdout []byte, attemptDir string) (string, error) {
+	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		p := strings.TrimSpace(lines[i])
+		if p == "" {
+			continue
+		}
+		if st, statErr := os.Stat(p); statErr == nil && !st.IsDir() && st.Size() > 0 {
+			return p, nil
+		}
+	}
+	entries, readErr := os.ReadDir(attemptDir)
+	if readErr != nil {
+		return "", fmt.Errorf("yt-dlp completed but attempt dir unreadable: %w", readErr)
+	}
+	for _, e := range entries {
+		if !e.IsDir() && matcher.IsAudioFile(e.Name()) {
+			return filepath.Join(attemptDir, e.Name()), nil
+		}
+	}
+	return "", fmt.Errorf("yt-dlp completed but no audio file found in %s", attemptDir)
+}
+
+func cleanupStrayPartFiles(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := strings.ToLower(ent.Name())
+		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") {
+			_ = os.Remove(filepath.Join(dir, ent.Name()))
+		}
+	}
+}
+
+var ytdlpNegativeTokens = []string{
+	"cover", "karaoke", "instrumental", "nightcore", "8d audio", "slowed",
+	"reverb", "remix", "live", "reaction", "tutorial", "guitar lesson",
+	"piano version", "8-bit", "chiptune", "sped up", "bass boosted",
+}
+
+func hasNegativeEvidence(req matcher.TrackRequest, r SearchResult) bool {
+	resTitle := strings.ToLower(r.Title)
+	reqContext := strings.ToLower(req.Title + " " + req.AlbumName)
+	for _, tok := range ytdlpNegativeTokens {
+		if strings.Contains(resTitle, tok) && !strings.Contains(reqContext, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesISRC(isrc string, r SearchResult) bool {
+	code := strings.ToUpper(strings.TrimSpace(isrc))
+	if code == "" {
+		return false
+	}
+	if strings.Contains(strings.ToUpper(r.Title), code) || strings.Contains(strings.ToUpper(r.Description), code) {
+		return true
+	}
+	for _, t := range r.Tags {
+		if strings.Contains(strings.ToUpper(t), code) {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectBestCandidate performs SelectBestCandidate.
+func SelectBestCandidate(req matcher.TrackRequest, results []SearchResult, policy matcher.Policy) (*SearchResult, matcher.DecisionResult) {
+	if len(results) == 0 {
+		return nil, matcher.DecisionResult{Decision: matcher.DecisionSkip, SelectedIndex: -1}
+	}
+	var filtered []SearchResult
+	for _, r := range results {
+		if hasNegativeEvidence(req, r) {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	if len(filtered) == 0 {
+		return nil, matcher.DecisionResult{Decision: matcher.DecisionSkip, SelectedIndex: -1}
+	}
+	if strings.TrimSpace(req.ISRC) != "" {
+		for i := range filtered {
+			if matchesISRC(req.ISRC, filtered[i]) {
+				chosen := filtered[i]
+				return &chosen, matcher.DecisionResult{Decision: matcher.DecisionSelectable, SelectedIndex: i}
+			}
+		}
+	}
+	candidates := make([]matcher.Candidate, len(filtered))
+	for i, r := range filtered {
+		var artists []string
+		if a := r.EffectiveArtist(); a != "" {
+			artists = []string{a}
+		}
+		candidates[i] = matcher.Candidate{
+			Title:      r.Title,
+			Artists:    artists,
+			DurationMS: int(r.Duration * 1000),
+		}
+	}
+	dec := matcher.DecideRecording(req, candidates, policy)
+	if dec.Decision != matcher.DecisionSelectable || dec.SelectedIndex < 0 || dec.SelectedIndex >= len(filtered) {
+		return nil, dec
+	}
+	chosen := filtered[dec.SelectedIndex]
+	return &chosen, dec
+}
+
+// DownloadRecording implements DownloadRecording.
+func (c *Client) DownloadRecording(ctx context.Context, req matcher.TrackRequest, qCtx QueryContext, outDir string) (DownloadOutcome, error) {
+	queries, fallback := BuildSearchQueries(qCtx)
+	if len(queries) == 0 {
+		return DownloadOutcome{}, fmt.Errorf("no search queries for track %q", qCtx.TrackName)
+	}
+	if fallback != "" {
+		queries = append(queries, fallback)
+	}
+
+	var allResults []SearchResult
+	seenIDs := make(map[string]bool)
+	triedURLs := make(map[string]bool)
+	var lastDownloadErr error
+
+	for _, q := range queries {
+		res, err := c.Search(ctx, q, defaultSearchLimit)
+		if err != nil {
+			return DownloadOutcome{}, err
+		}
+		allResults = appendUniqueResults(allResults, seenIDs, res)
+		outcome, dlErr := c.tryBestUntriedCandidates(ctx, req, allResults, triedURLs, outDir, &lastDownloadErr)
+		if dlErr != nil {
+			return DownloadOutcome{}, dlErr
+		}
+		if outcome != nil {
+			return *outcome, nil
+		}
+	}
+
+	if lastDownloadErr != nil {
+		return DownloadOutcome{}, lastDownloadErr
+	}
+	return DownloadOutcome{}, ErrNoSelectableMatch
+}
+
+func appendUniqueResults(dst []SearchResult, seen map[string]bool, items []SearchResult) []SearchResult {
+	for _, item := range items {
+		key := item.ID
+		if key == "" {
+			key = item.EffectiveURL()
+		}
+		if key != "" && seen[key] {
+			continue
+		}
+		if key != "" {
+			seen[key] = true
+		}
+		dst = append(dst, item)
+	}
+	return dst
+}
+
+func (c *Client) tryBestUntriedCandidates(
+	ctx context.Context,
+	req matcher.TrackRequest,
+	allResults []SearchResult,
+	triedURLs map[string]bool,
+	outDir string,
+	lastErr *error,
+) (*DownloadOutcome, error) {
+	for {
+		remaining := make([]SearchResult, 0, len(allResults))
+		for _, item := range allResults {
+			if u := item.EffectiveURL(); u != "" && !triedURLs[u] {
+				remaining = append(remaining, item)
+			}
+		}
+		chosen, _ := SelectBestCandidate(req, remaining, matcher.DefaultPolicy)
+		if chosen == nil {
+			return nil, nil
+		}
+		u := chosen.EffectiveURL()
+		triedURLs[u] = true
+		filePath, dlErr := c.Download(ctx, u, outDir)
+		if dlErr == nil {
+			return &DownloadOutcome{FilePath: filePath, Result: *chosen}, nil
+		}
+		if errors.Is(dlErr, ErrRateLimited) || errors.Is(dlErr, ErrForbidden) || errors.Is(dlErr, ErrBotCheck) {
+			return nil, dlErr
+		}
+		*lastErr = dlErr
+		domain.Debugf("ytdlp: candidate %s failed (%v); falling back to next candidate", u, dlErr)
+	}
+}
+
+func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
+	c.mu.Lock()
+	if time.Now().Before(c.limitedUntil) {
+		limErr := c.limitErr
+		c.mu.Unlock()
+		if limErr != nil {
+			return nil, limErr
+		}
+		return nil, ErrRateLimited
+	}
+	c.mu.Unlock()
+
+	runCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	finalArgs := make([]string, 0, len(args)+2)
+	if c.cookiesPath != "" {
+		// Copy cookies to an isolated temp file so parallel yt-dlp runs don't race or fail on read-only mounts.
+		raw, err := os.ReadFile(c.cookiesPath)
+		if err != nil {
+			return nil, fmt.Errorf("read cookies file: %w", err)
+		}
+		tmp, err := os.CreateTemp("", "music-daemon-cookies-*.txt")
+		if err != nil {
+			return nil, fmt.Errorf("create temp cookies: %w", err)
+		}
+		tmpPath := tmp.Name()
+		_, writeErr := tmp.Write(raw)
+		_ = tmp.Close()
+		defer os.Remove(tmpPath)
+		if writeErr != nil {
+			return nil, fmt.Errorf("write temp cookies: %w", writeErr)
+		}
+		finalArgs = append(finalArgs, "--cookies", tmpPath)
+	}
+	finalArgs = append(finalArgs, args...)
+
+	cmd := exec.CommandContext(runCtx, c.binary, finalArgs...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return nil, c.classifyRunError(err, stderr.String(), stdout.String())
+	}
+	return stdout.Bytes(), nil
+}
+
+func (c *Client) classifyRunError(err error, stderrStr, stdoutStr string) error {
+	errText := strings.TrimSpace(stderrStr)
+	if errText == "" {
+		errText = strings.TrimSpace(stdoutStr)
+	}
+	cooldown := youtubeCooldown
+	if m := retryAfterRe.FindStringSubmatch(errText); len(m) == 2 {
+		if sec, convErr := strconv.Atoi(m[1]); convErr == nil && sec > 0 {
+			if d := time.Duration(sec) * time.Second; d > cooldown {
+				cooldown = d
+			}
+		}
+	}
+	switch {
+	case rateLimitRe.MatchString(errText):
+		c.setCooldown(cooldown, ErrRateLimited)
+		return fmt.Errorf("%w: %s", ErrRateLimited, errText)
+	case forbiddenRe.MatchString(errText):
+		c.setCooldown(cooldown, ErrForbidden)
+		return fmt.Errorf("%w: %s", ErrForbidden, errText)
+	case botCheckRe.MatchString(errText):
+		return fmt.Errorf("%w: %s", ErrBotCheck, errText)
+	case errText != "":
+		return fmt.Errorf("yt-dlp failed: %s", errText)
+	default:
+		return fmt.Errorf("yt-dlp failed: %w", err)
+	}
+}
+
+func (c *Client) setCooldown(d time.Duration, err error) {
+	c.mu.Lock()
+	c.limitedUntil = time.Now().Add(d)
+	c.limitErr = err
+	c.mu.Unlock()
+}

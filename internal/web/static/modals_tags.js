@@ -1,0 +1,521 @@
+let activeCoverCtx = { currentSrc: "", mbid: "", trackId: "" };
+let coverPreviewObjURL = null;
+let activeEditTrackId = null;
+let activeEditTrackMeta = { album: "", durationMs: 0 };
+
+function openCoverModalFromBtn(btn) {
+  if (!btn) return;
+  openCoverModal(btn.dataset.action || "", btn.dataset.cover || "", btn.dataset.mbid || "", btn.dataset.trackId || "", btn.dataset.title || "");
+}
+
+function openTranscodeModalFromBtn(btn) {
+  if (!btn) return;
+  openTranscodeModal(btn.dataset.trackId || "", btn.dataset.title || "");
+}
+
+function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
+  const m = document.getElementById("cover-picker-modal");
+  if (!m) return;
+  activeCoverCtx = { currentSrc: currentSrc || "", mbid: mbid || "", trackId: trackId || "" };
+  document.getElementById("cover-modal-form").action = actionUrl;
+  const covRed = document.getElementById("cover-modal-redirect");
+  if (covRed) covRed.value = window.location.pathname + window.location.search;
+  const localInp = document.getElementById("cover-local-file-input");
+  if (localInp) localInp.value = "";
+  document.getElementById("cover-modal-current").src = currentSrc || FALLBACK_COVER;
+  document.getElementById("cover-modal-title").textContent = "Change Artwork — " + (title || "Album");
+  document.getElementById("cover-url-input").value = "";
+  document.getElementById("cover-file-input").value = "";
+  document.getElementById("cover-file-label").textContent = "or click to choose a file";
+  const localGrid = document.getElementById("cover-local-grid");
+  const grid = document.getElementById("cover-proposals-grid");
+  const pstat = document.getElementById("cover-picard-status");
+  if (pstat) pstat.innerHTML = "";
+  if (localGrid) localGrid.innerHTML = '<span class="muted">Checking folder images...</span>';
+  if (grid) grid.innerHTML = '<span class="muted">Click "Search Remote Covers" to query remote providers.</span>';
+  m.classList.add("open");
+
+  fetch("/covers/local-files?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || ""))
+    .then(r => r.ok ? r.json() : { files: [] })
+    .then(res => {
+      if (!localGrid) return;
+      localGrid.innerHTML = "";
+      const files = Array.isArray(res && res.files) ? res.files : [];
+      if (!files.length) {
+        localGrid.innerHTML = '<span class="muted">No image files found in folder.</span>';
+        return;
+      }
+      for (const fname of files) {
+        const thumbUrl = "/covers/local-file?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || "") + "&name=" + encodeURIComponent(fname);
+        const d = document.createElement("div");
+        d.className = "cover-option";
+        d.title = fname;
+        d.innerHTML = '<img src="' + escHtml(thumbUrl) + '" loading="lazy"><div style="font-size:0.72rem;margin-top:0.2rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(fname) + "</div>";
+        d.addEventListener("click", () => {
+          for (const el of m.querySelectorAll(".cover-option")) el.classList.remove("selected");
+          d.classList.add("selected");
+          if (localInp) localInp.value = fname;
+          document.getElementById("cover-url-input").value = "";
+          document.getElementById("cover-file-input").value = "";
+          document.getElementById("cover-modal-current").src = thumbUrl;
+        });
+        localGrid.appendChild(d);
+      }
+    }).catch(() => {
+      if (localGrid) localGrid.innerHTML = '<span class="muted">Unable to list local folder images.</span>';
+    });
+}
+
+function loadRemoteCoverProposals() {
+  const m = document.getElementById("cover-picker-modal");
+  const grid = document.getElementById("cover-proposals-grid");
+  const pstat = document.getElementById("cover-picard-status");
+  const localInp = document.getElementById("cover-local-file-input");
+  if (!grid) return;
+  const { currentSrc, mbid, trackId } = activeCoverCtx;
+  grid.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching remote cover providers...</span>';
+  fetch("/covers/candidates?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || ""))
+    .then(r => r.ok ? r.json() : [])
+    .then(list => {
+      grid.innerHTML = "";
+      const hasCAA = Array.isArray(list) && list.some(c => (c.source || "").toLowerCase().includes("cover art archive") || (c.url || "").includes("coverartarchive.org"));
+      if (pstat && mbid) {
+        const hasLocal = currentSrc && !currentSrc.startsWith("data:") && !currentSrc.includes("coverartarchive.org");
+        if (hasLocal && !hasCAA) {
+          pstat.innerHTML = '<span class="badge badge-ok">Local Cover ✓</span> <span class="badge badge-warn">Missing on Cover Art Archive</span> · <a href="https://musicbrainz.org/release/' + encodeURIComponent(mbid) + '/add-cover-art" target="_blank" rel="noopener">Upload to MusicBrainz CAA ↗</a>';
+        } else if (hasCAA) {
+          pstat.innerHTML = '<span class="badge badge-ok">Cover Art Archive ✓</span>';
+        }
+      }
+      if (!list || !list.length) {
+        grid.innerHTML = '<span class="muted">No remote cover proposals found.</span>';
+        return;
+      }
+      for (const c of list) {
+        const d = document.createElement("div");
+        d.className = "cover-option";
+        d.title = (c.source || "") + " — " + (c.label || "");
+        const dims = (c.width && c.height) ? (c.width + "×" + c.height) : "";
+        const prov = c.source || c.provider || "Remote";
+        const rawThumb = String(c.thumb || c.url || "");
+        const safeThumb = (/^(https?:\/\/|\/)/i.test(rawThumb)) ? rawThumb : "";
+        d.innerHTML = '<img src="' + escHtml(safeThumb) + '" loading="lazy"><div style="font-size:0.7rem;margin-top:0.2rem;display:flex;justify-content:space-between;gap:0.25rem;align-items:center;"><span class="badge">' + escHtml(prov) + '</span><span class="muted">' + escHtml(dims || c.label || "Cover") + "</span></div>";
+        d.addEventListener("click", () => {
+          for (const el of (m ? m.querySelectorAll(".cover-option") : grid.querySelectorAll(".cover-option"))) el.classList.remove("selected");
+          d.classList.add("selected");
+          if (localInp) localInp.value = "";
+          document.getElementById("cover-url-input").value = c.url;
+          document.getElementById("cover-modal-current").src = c.thumb || c.url;
+        });
+        grid.appendChild(d);
+      }
+    }).catch(() => { grid.innerHTML = '<span class="muted">Unable to load remote proposals.</span>'; });
+}
+
+function closeCoverModal() {
+  const m = document.getElementById("cover-picker-modal");
+  if (m) m.classList.remove("open");
+}
+
+function openCoverLightbox(src, title) {
+  const m = document.getElementById("cover-lightbox-modal");
+  const img = document.getElementById("cover-lightbox-img");
+  const ttl = document.getElementById("cover-lightbox-title");
+  const meta = document.getElementById("cover-lightbox-meta");
+  if (!m || !img) return;
+  if (ttl) ttl.textContent = title || "Cover Art";
+  if (meta) { meta.textContent = "Loading dimensions..."; meta.className = "badge"; }
+  img.onload = () => {
+    if (!meta) return;
+    const w = img.naturalWidth || 0;
+    const h = img.naturalHeight || 0;
+    const label = (w >= 800 && h >= 800) ? "HQ" : (w > 0 && w < 400 ? "LQ" : "Standard");
+    meta.textContent = w && h ? (w + "×" + h + " px · " + label) : "Unknown size";
+    meta.className = label === "HQ" ? "badge badge-ok" : (label === "LQ" ? "badge badge-warn" : "badge");
+  };
+  img.src = src || FALLBACK_COVER;
+  m.classList.add("open");
+}
+
+function closeCoverLightbox() {
+  const m = document.getElementById("cover-lightbox-modal");
+  if (m) m.classList.remove("open");
+}
+
+function setCoverPreviewFile(file) {
+  if (coverPreviewObjURL) {
+    URL.revokeObjectURL(coverPreviewObjURL);
+    coverPreviewObjURL = null;
+  }
+  coverPreviewObjURL = URL.createObjectURL(file);
+  document.getElementById("cover-modal-current").src = coverPreviewObjURL;
+}
+
+function openInspectModal(trackId) {
+  const m = document.getElementById("inspect-modal");
+  const body = document.getElementById("inspect-modal-body");
+  document.getElementById("inspect-modal-title").textContent = "Inspect File #" + trackId;
+  body.innerHTML = '<span class="muted">Loading file details...</span>';
+  m.classList.add("open");
+  fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(info => {
+      const mb = info.file_size_bytes ? (info.file_size_bytes / (1024 * 1024)).toFixed(2) + " MB" : "-";
+      const dur = info.duration_ms ? Math.floor(info.duration_ms / 60000) + ":" + String(Math.floor((info.duration_ms % 60000) / 1000)).padStart(2, "0") : "-";
+      const html = '<div class="table-wrap"><table><tbody>'
+        + "<tr><th>Title</th><td>" + escHtml(info.title) + "</td></tr>"
+        + "<tr><th>Artist / Album Artist</th><td>" + escHtml(info.artist) + " / " + escHtml(info.album_artist) + "</td></tr>"
+        + "<tr><th>Album</th><td>" + escHtml(info.album) + (info.year ? " (" + info.year + ")" : "") + "</td></tr>"
+        + '<tr><th>Audio</th><td><span class="badge">' + escHtml(info.quality_label || info.codec) + "</span> " + escHtml(info.codec) + " · " + (info.bit_depth || "-") + "bit / " + (info.sample_rate || "-") + "Hz · " + (info.bitrate_kbps || "-") + " kbps · " + dur + "</td></tr>"
+        + "<tr><th>File Size</th><td>" + mb + (info.read_only ? ' <span class="badge">Read-Only</span>' : "") + "</td></tr>"
+        + "<tr><th>Cover Art</th><td>" + escHtml(info.cover_info || "None") + "</td></tr>"
+        + "<tr><th>Path</th><td><code>" + escHtml(info.path) + "</code></td></tr>"
+        + (info.release_mbid ? '<tr><th>Release MBID</th><td><code>' + escHtml(info.release_mbid) + '</code> <a href="https://musicbrainz.org/release/' + encodeURIComponent(info.release_mbid) + '" target="_blank" rel="noopener">MusicBrainz ↗</a></td></tr>' : "")
+        + (info.recording_mbid ? '<tr><th>Recording MBID</th><td><code>' + escHtml(info.recording_mbid) + '</code> <a href="https://musicbrainz.org/recording/' + encodeURIComponent(info.recording_mbid) + '" target="_blank" rel="noopener">MusicBrainz ↗</a></td></tr>' : "")
+        + (info.lyrics ? "<tr><th>Lyrics" + (info.lyrics_source ? " (" + escHtml(info.lyrics_source) + ")" : "") + '</th><td><pre id="inspect-lyrics-pre" style="white-space:pre-wrap;max-height:140px;overflow:auto;margin:0;font-size:0.8rem;">' + escHtml(info.lyrics_plain || info.lyrics) + "</pre>" + ((info.lyrics_plain && info.lyrics_plain !== info.lyrics) ? '<button type="button" id="inspect-lyrics-toggle-btn" class="badge" style="margin-top:0.35rem;cursor:pointer;">Show Raw eLRC</button>' : "") + "</td></tr>" : "")
+        + "</tbody></table></div>";
+      body.innerHTML = html;
+      const lyrToggleBtn = document.getElementById("inspect-lyrics-toggle-btn");
+      const lyrPre = document.getElementById("inspect-lyrics-pre");
+      if (lyrToggleBtn && lyrPre) {
+        let showingRaw = false;
+        lyrToggleBtn.addEventListener("click", () => {
+          showingRaw = !showingRaw;
+          lyrPre.textContent = showingRaw ? info.lyrics : (info.lyrics_plain || info.lyrics);
+          lyrToggleBtn.textContent = showingRaw ? "Show Plain Text" : "Show Raw eLRC";
+        });
+      }
+      const actRow = document.createElement("div");
+      actRow.className = "actions";
+      actRow.style.marginTop = "0.75rem";
+      actRow.style.justifyContent = "space-between";
+      const leftBtns = document.createElement("div");
+      leftBtns.className = "actions";
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.textContent = "▶ Play Preview";
+      playBtn.addEventListener("click", () => playAudioPreview("/stream/track/" + info.track_id, info.title || "Track"));
+      const specBtn = document.createElement("button");
+      specBtn.type = "button";
+      specBtn.textContent = "Spectrogram";
+      specBtn.addEventListener("click", () => openTranscodeModal(info.track_id, info.title || "Track"));
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.textContent = "Edit Tags / Lyrics";
+      editBtn.addEventListener("click", () => { m.classList.remove("open"); openEditTrackModal(info.track_id); });
+      leftBtns.appendChild(playBtn);
+      leftBtns.appendChild(specBtn);
+      leftBtns.appendChild(editBtn);
+      actRow.appendChild(leftBtns);
+      if (!info.read_only) {
+        const delForm = document.createElement("form");
+        delForm.method = "post";
+        delForm.action = "/tracks/" + info.track_id + "/delete";
+        delForm.className = "inline";
+        delForm.setAttribute("hx-boost", "true");
+        delForm.setAttribute("hx-target", "#main-content");
+        delForm.setAttribute("hx-select", "#main-content");
+        delForm.setAttribute("hx-swap", "outerHTML show:window:top");
+        delForm.addEventListener("submit", (ev) => { if (!window.confirm("Delete this file from disk?")) ev.preventDefault(); });
+        const red = document.createElement("input");
+        red.type = "hidden"; red.name = "redirect"; red.value = window.location.pathname + window.location.search;
+        const delBtn = document.createElement("button");
+        delBtn.type = "submit"; delBtn.className = "danger"; delBtn.textContent = "Delete File";
+        delForm.appendChild(red);
+        delForm.appendChild(delBtn);
+        actRow.appendChild(delForm);
+        if (window.htmx) window.htmx.process(delForm);
+      }
+      body.appendChild(actRow);
+    })
+    .catch(() => { body.innerHTML = '<span class="badge badge-err">Failed to inspect track.</span>'; });
+}
+
+function openInspectInline(btn) {
+  const d = btn.dataset;
+  const m = document.getElementById("inspect-modal");
+  const body = document.getElementById("inspect-modal-body");
+  document.getElementById("inspect-modal-title").textContent = "Inspect File — " + (d.title || "Track");
+  const durMs = parseInt(d.duration || "0", 10);
+  const dur = durMs ? Math.floor(durMs / 60000) + ":" + String(Math.floor((durMs % 60000) / 1000)).padStart(2, "0") : "-";
+  body.innerHTML = '<div class="table-wrap"><table><tbody>'
+    + "<tr><th>Title</th><td>" + escHtml(d.title) + "</td></tr>"
+    + "<tr><th>Artist</th><td>" + escHtml(d.artist) + "</td></tr>"
+    + "<tr><th>Album</th><td>" + escHtml(d.album) + "</td></tr>"
+    + '<tr><th>Audio</th><td><span class="badge">' + escHtml(d.tier || d.codec) + "</span> " + escHtml(d.codec) + " · " + (d.bitDepth || "-") + "bit / " + (d.sampleRate || "-") + "Hz · " + (d.bitrate || "-") + " kbps · " + dur + "</td></tr>"
+    + "<tr><th>Status</th><td>" + (d.ro === "true" ? '<span class="badge">Read-Only</span>' : '<span class="badge badge-ok">Writable</span>') + "</td></tr>"
+    + "<tr><th>Path</th><td><code>" + escHtml(d.path) + "</code></td></tr>"
+    + (d.mbid ? "<tr><th>Release MBID</th><td><code>" + escHtml(d.mbid) + "</code></td></tr>" : "")
+    + "</tbody></table></div>";
+  m.classList.add("open");
+}
+
+function openEditTrackModal(trackId) {
+  activeEditTrackId = trackId;
+  activeEditTrackMeta = { album: "", durationMs: 0 };
+  const m = document.getElementById("edit-track-modal");
+  const form = document.getElementById("edit-track-form");
+  form.action = "/tracks/" + encodeURIComponent(trackId) + "/tags";
+  document.getElementById("et-redirect").value = window.location.pathname + window.location.search;
+  document.getElementById("edit-track-modal-title").textContent = "Edit Track #" + trackId;
+  document.getElementById("et-disc").value = "";
+  document.getElementById("et-track").value = "";
+  document.getElementById("et-isrc").value = "";
+  document.getElementById("et-rec-mbid").value = "";
+  const relInp = document.getElementById("et-rel-mbid");
+  if (relInp) relInp.value = "";
+  document.getElementById("et-lyrics").value = "";
+  const mbRes = document.getElementById("et-mb-results");
+  if (mbRes) {
+    if (typeof mdClearPendingMBSearch === "function") mdClearPendingMBSearch(mbRes);
+    mbRes.dataset.mdMatchLock = "";
+    mbRes.innerHTML = "";
+  }
+  const srcBadge = document.getElementById("et-lyrics-src");
+  if (srcBadge) { srcBadge.style.display = "none"; srcBadge.textContent = ""; }
+  m.classList.add("open");
+  fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(info => {
+      document.getElementById("edit-track-modal-title").textContent = "Edit Track — " + (info.title || ("#" + trackId));
+      document.getElementById("et-disc").value = info.disc_number > 0 ? info.disc_number : "";
+      document.getElementById("et-track").value = info.track_number > 0 ? info.track_number : "";
+      activeEditTrackMeta = { album: info.album || "", durationMs: Number(info.duration_ms || 0) };
+      document.getElementById("et-title").value = info.title || "";
+      document.getElementById("et-artist").value = info.artist || "";
+      document.getElementById("et-isrc").value = info.isrc || "";
+      document.getElementById("et-rec-mbid").value = info.recording_mbid || "";
+      if (relInp) relInp.value = info.release_mbid || "";
+      document.getElementById("et-lyrics").value = info.lyrics || "";
+      if (srcBadge && info.lyrics_source) {
+        srcBadge.textContent = info.lyrics_source;
+        srcBadge.style.display = "inline-block";
+      }
+    }).catch(() => {});
+}
+
+function fingerprintEditTrack() {
+  if (!activeEditTrackId) return;
+  const box = document.getElementById("et-mb-results");
+  if (!box) return;
+  const lockSeq = typeof mdLockMatchSource === "function" ? mdLockMatchSource(box, "acoustid") : 0;
+  const targetId = activeEditTrackId;
+  box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Computing AcoustID fingerprint...</span>';
+  fetch("/tracks/" + encodeURIComponent(targetId) + "/fingerprint", {
+    method: "POST",
+    headers: { "Accept": "application/json" }
+  }).then(async r => {
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) {
+      return;
+    }
+    const matches = Array.isArray(data.matches) ? data.matches : [];
+    if (!matches.length) {
+      box.innerHTML = '<span class="muted">' + escHtml(data.error || "No AcoustID match found (verify AcoustID API key in Settings).") + "</span>";
+      return;
+    }
+    let html = '<ul class="match-list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.35rem;max-height:220px;overflow:auto;">';
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i];
+      const pct = Math.round((Number(m.score) || 0) * 100);
+      const meta = [m.artist, m.album || m.release_title].filter(Boolean).join(" · ");
+      html += `<li style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.35rem 0.5rem;border:1px solid var(--border);border-radius:var(--radius-sm);">`
+        + `<div style="min-width:0;"><strong>${escHtml(m.title || "Recording")}</strong> <span class="badge badge-ok">${pct}%</span>`
+        + `<div class="muted" style="font-size:0.75rem;">${escHtml(meta)}</div>`
+        + `<code>${escHtml(m.recording_mbid)}</code></div>`
+        + `<div class="actions" style="flex-wrap:nowrap;">`
+        + `<button type="button" class="et-aid-use" data-idx="${i}">Use MBID</button>`
+        + `<button type="button" class="et-aid-apply" data-idx="${i}">Apply All</button>`
+        + `</div></li>`;
+    }
+    html += "</ul>";
+    box.innerHTML = html;
+    for (const btn of box.querySelectorAll(".et-aid-use")) {
+      btn.addEventListener("click", () => {
+        const m = matches[parseInt(btn.dataset.idx || "0", 10)];
+        if (!m) return;
+        const inp = document.getElementById("et-rec-mbid");
+        if (inp) inp.value = m.recording_mbid;
+        const rInp = document.getElementById("et-rel-mbid");
+        if (rInp && m.release_mbid) rInp.value = m.release_mbid;
+        box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(m.recording_mbid) + "</span>";
+      });
+    }
+    for (const btn of box.querySelectorAll(".et-aid-apply")) {
+      btn.addEventListener("click", () => {
+        const m = matches[parseInt(btn.dataset.idx || "0", 10)];
+        if (!m) return;
+        const inp = document.getElementById("et-rec-mbid");
+        if (inp) inp.value = m.recording_mbid;
+        const rInp = document.getElementById("et-rel-mbid");
+        if (rInp && m.release_mbid) rInp.value = m.release_mbid;
+        const tInp = document.getElementById("et-title");
+        if (tInp && m.title) tInp.value = m.title;
+        const aInp = document.getElementById("et-artist");
+        if (aInp && m.artist) aInp.value = m.artist;
+        box.innerHTML = '<span class="badge badge-ok">Applied AcoustID match ' + escHtml(m.recording_mbid) + "</span>";
+      });
+    }
+  }).catch(err => {
+    if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
+    box.innerHTML = '<span class="badge badge-err">AcoustID failed: ' + escHtml(err.message || "lookup error") + "</span>";
+  });
+}
+
+function searchEditTrackMB() {
+  const title = (document.getElementById("et-title")?.value || "").trim();
+  const artist = (document.getElementById("et-artist")?.value || "").trim();
+  const box = document.getElementById("et-mb-results");
+  const q = [title, artist].filter(Boolean).join(" ");
+  window.mdSearchMusicBrainz({
+    kind: "recording",
+    title: title,
+    artist: artist,
+    album: activeEditTrackMeta.album,
+    durationMs: activeEditTrackMeta.durationMs,
+    query: q,
+    resultsEl: box,
+    serverUrl: "/match/search?kind=recording&q=" + encodeURIComponent(q),
+    onSelect: (mbid, picked) => {
+      const inp = document.getElementById("et-rec-mbid");
+      if (inp) inp.value = mbid;
+      const rInp = document.getElementById("et-rel-mbid");
+      if (rInp && picked && picked.releaseId) rInp.value = picked.releaseId;
+    }
+  });
+}
+
+function saveTrackLyricsOnly() {
+  if (!activeEditTrackId) return;
+  const body = new URLSearchParams();
+  body.set("lyrics", document.getElementById("et-lyrics").value || "");
+  body.set("lyrics_mode", document.getElementById("et-lyrics-mode")?.value || "");
+  body.set("redirect", window.location.pathname + window.location.search);
+  fetch("/tracks/" + encodeURIComponent(activeEditTrackId) + "/lyrics", {
+    method: "POST",
+    headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString()
+  }).then(r => {
+    if (!r.ok) return r.text().then(t => { throw new Error(t || "Failed"); });
+    document.getElementById("edit-track-modal").classList.remove("open");
+  }).catch(err => alert("Could not save lyrics: " + err.message));
+}
+
+function openBatchTrackModal() {
+  const bar = document.getElementById("track-bulk-bar");
+  const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
+  if (!ids.length) return;
+  const box = document.getElementById("batch-track-ids");
+  box.innerHTML = "";
+  for (const id of ids) {
+    const inp = document.createElement("input");
+    inp.type = "hidden"; inp.name = "track_ids"; inp.value = id;
+    box.appendChild(inp);
+  }
+  document.getElementById("batch-track-redirect").value = window.location.pathname + window.location.search;
+  document.getElementById("batch-track-modal").classList.add("open");
+}
+
+function openTranscodeModal(trackId, title) {
+  const m = document.getElementById("transcode-modal");
+  const body = document.getElementById("transcode-modal-body");
+  document.getElementById("transcode-modal-title").textContent = "Transcode Check — " + (title || "Track");
+  body.innerHTML = "<span class='muted'>Analyzing spectrogram...</span>";
+  m.classList.add("open");
+  fetch("/tracks/" + encodeURIComponent(trackId) + "/transcode-check")
+    .then(r => r.text())
+    .then(html => { body.innerHTML = html; })
+    .catch(() => { body.innerHTML = "<span class='badge badge-err'>Failed to run transcode check.</span>"; });
+}
+
+function closeTopModal() {
+  if (window.OverlayManager && typeof window.OverlayManager.closeTop === "function") {
+    window.OverlayManager.closeTop();
+    return;
+  }
+  const open = document.querySelectorAll(".modal-backdrop.open");
+  if (open.length) open[open.length - 1].classList.remove("open");
+}
+
+function openEditAlbumModal(opts) {
+  const modal = document.getElementById("edit-album-modal");
+  const form = document.getElementById("edit-album-form");
+  if (!modal || !form) return;
+  form.action = opts.action || "";
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+  setVal("edit-album-redirect", window.location.pathname + window.location.search);
+  setVal("edit-album-title", opts.title);
+  setVal("edit-album-artist", opts.artist);
+  setVal("edit-album-date", opts.date);
+  setVal("edit-album-orig-date", opts.origDate);
+  setVal("edit-album-label", opts.label);
+  setVal("edit-album-catno", opts.catno);
+  setVal("edit-album-barcode", opts.barcode);
+  setVal("edit-album-type", opts.type);
+  setVal("edit-album-discs", opts.discs);
+  if (window.OverlayManager) window.OverlayManager.openModal(modal);
+  else modal.classList.add("open");
+}
+
+function openEditAlbumModalFromBtn(btn) {
+  if (!btn) return;
+  openEditAlbumModal({
+    action: btn.dataset.action || "",
+    title: btn.dataset.title || "",
+    artist: btn.dataset.artist || "",
+    date: btn.dataset.date || "",
+    origDate: btn.dataset.origDate || "",
+    label: btn.dataset.label || "",
+    catno: btn.dataset.catno || "",
+    barcode: btn.dataset.barcode || "",
+    type: btn.dataset.type || "",
+    discs: btn.dataset.discs || "",
+  });
+}
+
+window.closeTopModal = closeTopModal;
+window.openEditAlbumModal = openEditAlbumModal;
+window.openEditAlbumModalFromBtn = openEditAlbumModalFromBtn;
+window.openCoverModalFromBtn = openCoverModalFromBtn;
+window.openTranscodeModalFromBtn = openTranscodeModalFromBtn;
+window.openCoverModal = openCoverModal;
+window.loadRemoteCoverProposals = loadRemoteCoverProposals;
+window.closeCoverModal = closeCoverModal;
+window.openCoverLightbox = openCoverLightbox;
+window.closeCoverLightbox = closeCoverLightbox;
+window.openInspectModal = openInspectModal;
+window.openInspectInline = openInspectInline;
+window.openEditTrackModal = openEditTrackModal;
+window.fingerprintEditTrack = fingerprintEditTrack;
+window.searchEditTrackMB = searchEditTrackMB;
+window.saveTrackLyricsOnly = saveTrackLyricsOnly;
+window.openBatchTrackModal = openBatchTrackModal;
+window.openTranscodeModal = openTranscodeModal;
+
+document.addEventListener("DOMContentLoaded", () => {
+  const dz = document.getElementById("cover-dropzone");
+  const fi = document.getElementById("cover-file-input");
+  const lbl = document.getElementById("cover-file-label");
+  if (fi) {
+    fi.addEventListener("change", () => {
+      if (fi.files && fi.files[0]) {
+        lbl.textContent = fi.files[0].name;
+        setCoverPreviewFile(fi.files[0]);
+      }
+    });
+  }
+  if (dz && fi) {
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        fi.files = e.dataTransfer.files;
+        lbl.textContent = e.dataTransfer.files[0].name;
+        setCoverPreviewFile(e.dataTransfer.files[0]);
+      }
+    });
+  }
+});

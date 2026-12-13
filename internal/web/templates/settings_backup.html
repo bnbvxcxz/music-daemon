@@ -1,0 +1,79 @@
+{{define "settings_backup"}}
+<div class="card">
+  <div>
+    <h3 style="margin:0 0 0.4rem;">Automated Daily Compressed Backups</h3>
+    <div class="muted" style="font-size:0.82rem;margin-bottom:0.6rem;">Writes a gzip-compressed DB/config snapshot (<code>.json.gz</code>) to <code>STAGING_ROOT/.backups/</code> every 24h and prunes older snapshots. Disable on storage-constrained setups.</div>
+    <form method="post" action="/settings/backup/schedule" class="actions" style="flex-wrap:wrap;gap:0.75rem;align-items:center;">
+      <label><input type="checkbox" name="daily_backup_enabled" value="1" {{if .Settings.DailyBackup.Enabled}}checked{{end}}> Enable Daily Compressed Backups</label>
+      <label class="muted">Retain last <input type="number" name="retain_count" value="{{if .Settings.DailyBackup.RetainCount}}{{.Settings.DailyBackup.RetainCount}}{{else}}7{{end}}" min="1" max="90" style="width:4.2rem;"> snapshot(s)</label>
+      <button type="submit">Save Backup Schedule</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div>
+    <h3 style="margin:0 0 0.4rem;">JSON Backup &amp; Restore</h3>
+    <div class="actions">
+      <a hx-boost="false" href="/settings/backup"><button type="button">Download Backup JSON</button></a>
+      <form method="post" action="/settings/restore" enctype="multipart/form-data" class="inline">
+        <input type="file" name="backup_file" accept="application/json" required>
+        <button type="submit" formaction="/settings/restore?dry_run=1">Preview Restore</button>
+        <button type="submit">Restore Backup</button>
+      </form>
+    </div>
+    {{if .Settings.RestorePreview}}
+    <div style="margin-top:0.65rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius);">
+      <strong>Restore Dry-Run Preview:</strong>
+      <span class="badge">{{.Settings.RestorePreview.Artists}} Artists</span>
+      <span class="badge">{{.Settings.RestorePreview.Wanted}} Wanted Items</span>
+      {{if .Settings.RestorePreview.HasSettings}}<span class="badge badge-ok">Includes Settings</span>{{end}}
+      {{if .Settings.RestorePreview.HasDirs}}<span class="badge badge-ok">Includes Directories</span>{{end}}
+      {{if .Settings.RestorePreview.ExportedAt}}<span class="muted">Exported: {{.Settings.RestorePreview.ExportedAt}}</span>{{end}}
+    </div>
+    {{end}}
+  </div>
+  <div>
+    <h3 style="margin:0 0 0.4rem;">System Health &amp; Diagnostics</h3>
+    <div class="actions">
+      {{range .Settings.Health}}
+      <span class="badge {{if .OK}}badge-ok{{else}}badge-err{{end}}" title="{{.Detail}}">{{if .OK}}✓{{else}}✕{{end}} {{.Name}}</span>
+      {{end}}
+    </div>
+  </div>
+  <div>
+    <h3 style="margin:0 0 0.4rem;">User Accounts</h3>
+    <p class="muted" style="margin:0 0 0.5rem;">Optional local accounts and trusted-proxy actor attribution (<code>TRUSTED_PROXY_HEADER</code>).</p>
+    <form method="post" action="/settings/users" class="actions" style="margin-bottom:0.65rem;">
+      <input type="text" name="username" placeholder="Username" required>
+      <input type="password" name="password" placeholder="Password (min 8 chars)" minlength="8" required>
+      <select name="role">
+        <option value="member">member</option>
+        <option value="admin">admin</option>
+      </select>
+      <button type="submit">Add User</button>
+    </form>
+    {{if .Settings.Users}}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Username</th><th>Role</th><th>Created</th><th class="col-actions">Actions</th></tr></thead>
+      <tbody>
+        {{range .Settings.Users}}
+        <tr>
+          <td><strong>{{.Username}}</strong></td>
+          <td><span class="badge">{{.Role}}</span></td>
+          <td class="muted">{{.CreatedAt}}</td>
+          <td class="col-actions">
+            <form method="post" action="/settings/users/{{.ID}}/delete" class="inline">
+              <button type="submit" class="btn-danger">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table></div>
+    {{else}}
+    <p class="muted">No local user accounts configured yet.</p>
+    {{end}}
+  </div>
+</div>
+{{end}}

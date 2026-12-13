@@ -1,0 +1,108 @@
+{{define "artist_link"}}
+{{- if .Name -}}
+  {{- if .MBID -}}
+    <a class="md-artist-link" href="/artists/mbz/{{.MBID}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}">{{.Name}}</a>
+  {{- else -}}
+    <a class="md-artist-link" href="/artists/local?name={{urlquery .Name}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-artist="{{.Name}}" title="Open artist profile · Alt+Click: MusicBrainz lookup">{{.Name}}</a>
+  {{- end -}}
+{{- else if .MBID -}}
+  <a class="md-artist-link" href="/artists/mbz/{{.MBID}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}">{{.MBID}}</a>
+{{- end -}}
+{{end}}
+
+{{define "album_card"}}
+<div class="grid-card album-card" data-ctx-type="album" data-ctx-mbid="{{.MBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.Href}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.MBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.TrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
+  {{if .Selectable}}<button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>{{end}}
+  <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
+  <img class="thumb" src="{{.CoverURL}}" alt="" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">
+  <div>
+    <strong><a href="{{.Href}}">{{.Title}}</a></strong>
+    {{if .PrimaryType}}<span class="badge">{{.PrimaryType}}</span>{{end}}
+  </div>
+  <div class="muted">{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID)}}{{if .Date}} · {{.Date}}{{end}}</div>
+  <div class="actions" style="justify-content:space-between; align-items:center;">
+    <div class="actions">
+      {{if .StatusLabel}}<span class="badge {{if eq .StatusLabel "Owned"}}badge-ok{{else if eq .StatusLabel "Partial"}}badge-warn{{else if eq .StatusLabel "Wanted"}}badge-warn{{end}}">{{.StatusLabel}}</span>{{end}}
+      {{if .TrackCount}}{{if gt .TrackCount 0}}<span class="badge">{{.TrackCount}} tracks</span>{{end}}{{end}}
+      {{if .Quality}}<span class="badge">{{.Quality}}</span>{{end}}
+      {{if .ReadOnly}}<span class="badge">Read-Only</span>{{end}}
+    </div>
+  </div>
+</div>
+{{end}}
+
+{{define "track_row"}}
+<tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-artist-mbid="{{.ArtistMBID}}" data-album="{{.Album}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-rec-mbid="{{.RecordingMBID}}" data-ro="{{.ReadOnly}}">
+  {{if eq .Mode "release"}}
+    <td class="col-check">
+      {{if .Owned}}<input type="checkbox" class="track-select" value="{{.ID}}" aria-label="Select track">
+      {{else if .RecordingMBID}}<input type="checkbox" class="wanted-track-select" value="{{.RecordingMBID}}|{{.Artist}}|{{.Title}}" aria-label="Select remote track">
+      {{end}}
+    </td>
+    <td>{{.DiscNumber}}-{{.TrackNumber}}</td>
+    <td>
+      <strong class="tr-main-title">{{.Title}}</strong>{{if .AliasTitle}} <strong class="tr-alias-title" style="display:none;color:var(--accent);">{{.AliasTitle}}</strong> <span class="muted tr-alias-hint" style="font-size:0.78rem;">({{.AliasTitle}})</span>{{end}}
+      {{if .RecordingMBID}} <a href="https://musicbrainz.org/recording/{{.RecordingMBID}}" target="_blank" rel="noopener" title="Open recording on MusicBrainz" style="font-size:0.74rem;margin-left:0.25rem;">MB ↗</a>{{end}}
+      {{if .Path}}<div class="track-path">{{.Path}}</div>{{end}}
+    </td>
+    <td class="col-artist" title="{{.Artist}}">{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID)}}</td>
+    <td class="muted">{{formatDuration .DurationMS}}</td>
+    <td>
+      {{if .Owned}}
+        <span class="badge badge-ok">{{if .QualityLabel}}{{.QualityLabel}}{{else}}Owned{{end}}</span>
+        {{if .MismatchNote}} <span class="badge badge-warn">{{.MismatchNote}}</span>{{end}}
+        {{if .ReadOnly}}<span class="badge">Read-Only</span>{{end}}{{if .IgnoreCutoff}} <span class="badge">Cutoff Locked</span>{{end}}
+      {{else}}
+        <span class="badge badge-warn">Missing</span>
+      {{end}}
+    </td>
+    <td class="col-actions">
+      <div class="actions">
+        {{if not .Owned}}
+        <form method="post" action="/wanted" class="inline">
+          <input type="hidden" name="kind" value="recording">
+          <input type="hidden" name="mbid" value="{{.RecordingMBID}}">
+          <input type="hidden" name="artist_name" value="{{.Artist}}">
+          <input type="hidden" name="title" value="{{.Title}}">
+          <input type="hidden" name="redirect" value="{{.Redirect}}">
+          <button type="submit" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab</button>
+        </form>
+        {{else}}
+        <button type="button" onclick="playFromRowButton(this)" title="Play preview">▶</button>
+        <button type="button" class="track-more" aria-label="Track options" title="More">⋯</button>
+        {{end}}
+      </div>
+    </td>
+  {{else}}
+    <td class="col-check">
+      {{if .Owned}}<input type="checkbox" class="track-select" value="{{.ID}}" aria-label="Select track">
+      {{else if .RecordingMBID}}<input type="checkbox" class="wanted-track-select" value="{{.RecordingMBID}}|{{.Artist}}|{{.Title}}" aria-label="Select remote track">
+      {{end}}
+    </td>
+    <td><strong>{{if .AlbumHref}}<a href="{{.AlbumHref}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</strong>{{if gt .DurationMS 0}} <span class="muted">{{formatDuration .DurationMS}}</span>{{end}}</td>
+    <td class="muted col-artist" title="{{.Artist}}">{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID)}}</td>
+    <td class="muted">{{if .Album}}{{if .AlbumHref}}<a href="{{.AlbumHref}}">{{.Album}}</a>{{else}}{{.Album}}{{end}}{{end}}</td>
+    <td>
+      {{if .Owned}}<span class="badge badge-ok">In Library</span> {{if .QualityLabel}}<span class="badge">{{.QualityLabel}}</span>{{end}}
+      {{else}}<span class="badge">MusicBrainz</span>{{end}}
+    </td>
+    <td class="col-actions">
+      <div class="actions">
+        {{if .Owned}}
+        <button type="button" class="play-preview-btn" data-src="/stream/track/{{.ID}}" data-title="{{.Title}}" title="Play preview">▶</button>
+        <button type="button" data-edit-track="{{.ID}}" title="Edit Tags / Match">Edit</button>
+        <button type="button" class="track-more" aria-label="Track options" title="More">⋯</button>
+        {{else}}
+        <form method="post" action="/wanted" class="inline">
+          <input type="hidden" name="kind" value="recording">
+          <input type="hidden" name="mbid" value="{{.RecordingMBID}}">
+          <input type="hidden" name="artist_name" value="{{.Artist}}">
+          <input type="hidden" name="title" value="{{.Title}}">
+          <button type="submit" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Track</button>
+        </form>
+        {{end}}
+      </div>
+    </td>
+  {{end}}
+</tr>
+{{end}}

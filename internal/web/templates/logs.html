@@ -1,0 +1,107 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Daemon Logs</h2>
+    <p class="page-subtitle">Live in-memory log stream ({{.Logs.Total}} buffered, newest first).</p>
+  </div>
+  <div class="actions page-header-actions">
+    <button type="button" id="logs-pause-btn" onclick="toggleLogsPause()">{{if .Logs.Paused}}Resume Live Tail{{else}}Pause Live Tail{{end}}</button>
+    <button type="button" id="logs-copy-btn" onclick="copyVisibleLogs(this)">Copy Visible</button>
+    <button type="button" onclick="downloadVisibleLogs()">Download .log</button>
+    <form method="post" action="/logs/debug" class="inline">
+      <button type="submit">{{if .Logs.DebugEnabled}}Debug Logging: ON{{else}}Debug Logging: OFF{{end}}</button>
+    </form>
+    <form method="post" action="/logs/clear" class="inline">
+      <button type="submit">Clear</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/logs" class="inline">
+    <select name="level" onchange="saveLogsPrefsCookie();this.form.requestSubmit()">
+      <option value="ALL" {{if or (eq .Logs.Level "ALL") (eq .Logs.Level "")}}selected{{end}}>All (Default)</option>
+      <option value="INFO+" {{if eq .Logs.Level "INFO+"}}selected{{end}}>INFO+</option>
+      <option value="DEBUG" {{if eq .Logs.Level "DEBUG"}}selected{{end}}>DEBUG</option>
+      <option value="INFO" {{if eq .Logs.Level "INFO"}}selected{{end}}>INFO</option>
+      <option value="WARN" {{if eq .Logs.Level "WARN"}}selected{{end}}>WARN</option>
+      <option value="ERROR" {{if eq .Logs.Level "ERROR"}}selected{{end}}>ERROR</option>
+    </select>
+    <input type="search" name="q" value="{{.Logs.Query}}" placeholder="Filter log messages..." size="28" onchange="saveLogsPrefsCookie()">
+    <button type="submit" onclick="saveLogsPrefsCookie()">Filter</button>
+    {{if or (and (ne .Logs.Level "ALL") (ne .Logs.Level "")) .Logs.Query}}
+      <a href="/logs?reset=1"><button type="button">Reset</button></a>
+    {{end}}
+  </form>
+  <div class="muted">Updating live every 3s</div>
+</div>
+
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th style="width:12rem;">Timestamp</th>
+      <th style="width:6rem;">Level</th>
+      <th>Message (click row to copy)</th>
+    </tr>
+  </thead>
+  <tbody id="log-rows" hx-get="/logs/rows?level={{.Logs.Level | urlquery}}&q={{.Logs.Query | urlquery}}" hx-trigger="every 3s [document.visibilityState === 'visible' && !window.logsPaused]" hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disinherit="hx-select hx-target hx-swap">
+    {{template "log_rows" .Logs.Entries}}
+  </tbody>
+</table></div>
+
+<script>
+  window.logsPaused = {{if .Logs.Paused}}true{{else}}false{{end}};
+  function saveLogsPrefsCookie() {
+    try {
+      const form = document.querySelector('form[action="/logs"]');
+      const lvl = form ? (form.querySelector('[name="level"]') || {}).value || "ALL" : "ALL";
+      const q = form ? (form.querySelector('[name="q"]') || {}).value || "" : "";
+      const payload = { level: lvl, q: q, paused: !!window.logsPaused };
+      document.cookie = "md_logs_prefs=" + encodeURIComponent(JSON.stringify(payload)) + "; path=/; max-age=2592000; SameSite=Lax";
+    } catch (_) {}
+  }
+  function toggleLogsPause() {
+    window.logsPaused = !window.logsPaused;
+    const btn = document.getElementById("logs-pause-btn");
+    if (btn) btn.textContent = window.logsPaused ? "Resume Live Tail" : "Pause Live Tail";
+    saveLogsPrefsCookie();
+  }
+  function gatherVisibleLogs() {
+    const rows = document.querySelectorAll("#log-rows tr");
+    const lines = [];
+    for (const r of rows) {
+      const cells = Array.from(r.querySelectorAll("td")).map(td => td.textContent.trim().replace(/\s+/g, " "));
+      if (cells.length >= 3) lines.push(cells.join(" | "));
+    }
+    return lines.join("\n");
+  }
+  function copyVisibleLogs(btn) {
+    const txt = gatherVisibleLogs();
+    if (!txt) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(txt);
+    const orig = btn.textContent;
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = orig; }, 1200);
+  }
+  function downloadVisibleLogs() {
+    const txt = gatherVisibleLogs();
+    const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    const objUrl = URL.createObjectURL(blob);
+    a.href = objUrl;
+    a.download = "music-daemon.log";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+  }
+  document.addEventListener("click", (e) => {
+    const row = e.target.closest("#log-rows tr");
+    if (!row || !navigator.clipboard) return;
+    const cells = Array.from(row.querySelectorAll("td")).map(td => td.textContent.trim().replace(/\s+/g, " "));
+    if (cells.length >= 3) {
+      navigator.clipboard.writeText(cells.join(" | "));
+    }
+  });
+</script>
+{{end}}

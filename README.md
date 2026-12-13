@@ -1,0 +1,79 @@
+# music-daemon
+
+A self-hosted music library manager and downloader built with Go, PostgreSQL, and HTMX.
+
+It indexes your local library, matches metadata against MusicBrainz, grabs missing releases from Soulseek (`slskd`) or `yt-dlp`, tags and organizes files, and triggers scans in [Navidrome](https://www.navidrome.org/) (or any OpenSubsonic server) when new music lands.
+
+## Features
+
+- **Library & metadata**: Indexes existing collections (including read-only mounts you don't want touched), normalizes tags, fetches cover art and lyrics, and writes ReplayGain tags overnight.
+- **Artist & list monitoring**: Follow MusicBrainz artists, labels, or ListenBrainz/Last.fm/M3U lists to automatically grab missing albums and EPs without re-downloading what you already have.
+- **Quarantine & quality rules**: Checks audio integrity, duration, and transcodes before moving downloads into your library, with configurable quality tiers and upgrade limits.
+- **Web UI & player**: Browse by artist, album, folder, or genre; edit tags or fix mismatches manually; organize files by path template; and play tracks directly in the browser.
+
+## Quick Start
+
+### Docker Compose
+
+Run it out of the box with named Docker volumes:
+
+```bash
+docker compose up -d
+```
+
+Open `http://127.0.0.1:8080` to finish first-time setup.
+
+To point it at your own music folder instead of Docker volumes, copy `.env.example` to `.env` and set `MUSIC_ROOT_HOST` (and `HOST_UID`/`HOST_GID` to match your user—avoid running as `0:0`, since `yt-dlp` and `ffmpeg` handle untrusted downloads).
+
+If you're using `slskd`, keep its `incomplete` and `downloads` directories on the same filesystem. Mounting `/downloads:ro` in `music-daemon` is fine—files are staged before tagging and promotion.
+
+For a local test stack with auth disabled and a bundled `slskd` container, see [`dev/README.md`](https://www.google.com/search?q=dev/README.md):
+
+```bash
+docker compose -f dev/compose.yml up -d --build
+```
+
+### From Source
+
+Requires Go 1.24+, PostgreSQL 15+, `ffmpeg`/`ffprobe`, and optionally `fpcalc` (Chromaprint) and `yt-dlp`.
+
+```bash
+export DATABASE_URL="postgres://music:music@127.0.0.1:5432/music_daemon?sslmode=disable"
+export MUSIC_ROOT="/path/to/music"
+export STAGING_ROOT="/path/to/staging"
+go run ./cmd/music-daemon
+```
+
+CLI subcommands: `status`, `scan`, `organize`, `backup`.
+
+## Configuration
+
+| Variable | Description |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `HTTP_ADDR` | Listen address (default `:8080`) |
+| `MUSIC_ROOT` | Writable primary music library path |
+| `STAGING_ROOT` | Writable staging/quarantine path |
+| `READ_ONLY_ROOTS` | Comma-separated read-only library paths (indexed only, never modified) |
+| `TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs allowed to pass reverse-proxy auth headers |
+| `FANART_TV_API_KEY` | Optional [invalid URL] API key for cover art |
+| `DEEZER_ARL` | Optional Deezer ARL token for cover art |
+
+## Development
+
+```bash
+./scripts/check.sh && ./scripts/drift_check.sh
+```
+
+For full Postgres integration tests and Playwright browser smoke tests:
+
+```bash
+./scripts/test-stack.sh --pg
+./scripts/test-stack.sh --e2e
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for package layout and [STYLEGUIDE.md](STYLEGUIDE.md) for UI/code conventions.
+
+## License
+
+`AGPL-3.0-or-later` — see [LICENSE](https://www.google.com/search?q=LICENSE).

@@ -1,0 +1,486 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+func (w *Worker) findExistingTrackMeetingCutoff(ctx context.Context, recordingMBID string, profile judge.QualityProfile) (string, bool) {
+	if !w.st.HasDB() || !domain.IsValidMBID(recordingMBID) {
+		return "", false
+	}
+	qRows, err := w.st.Tracks().ListTrackQualityByRecording(ctx, recordingMBID)
+	if err != nil {
+		return "", false
+	}
+	cutoffRank := judge.RankTier(profile.Cutoff, profile)
+	for _, qr := range qRows {
+		p, bps, depth, sr := qr.Path, qr.BitrateKbps, qr.BitDepth, qr.SampleRate
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		if info, sErr := os.Stat(p); sErr != nil || info.IsDir() {
+			continue
+		}
+		if qr.IgnoreCutoff {
+			return p, true
+		}
+		tier := judge.ClassifyAdvertisedQuality(p, bps, depth, sr)
+		if tier == judge.TierUnknown && w.tagger != nil {
+			if tags, rErr := w.tagger.ReadTags(ctx, p); rErr == nil {
+				tier = judge.ClassifyAdvertisedQuality(p, tags.BitrateKbps, tags.BitDepth, tags.SampleRate)
+			}
+		}
+		if judge.RankTier(tier, profile) <= cutoffRank {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+func (w *Worker) removeWritableFile(path, cleanRoot string) {
+	if strings.TrimSpace(path) == "" || w.guard == nil {
+		return
+	}
+	if p, err := w.guard.AssertWritablePath(path); err == nil {
+		_ = os.Remove(p)
+		if cleanRoot != "" {
+			_ = tagger.CleanupEmptyDirs(filepath.Dir(p), cleanRoot, w.guard)
+		}
+	}
+}
+
+func disambiguateAlbumTrackDst(dstPath string, track domain.TrackManifest, usedDst map[string]bool) string {
+	if usedDst == nil || !usedDst[dstPath] {
+		return dstPath
+	}
+	ext := filepath.Ext(dstPath)
+	base := strings.TrimSuffix(dstPath, ext)
+	disc := track.DiscNumber
+	if disc <= 0 {
+		disc = 1
+	}
+	if track.Position > 0 {
+		cand := fmt.Sprintf("%s (Disc %d Track %02d)%s", base, disc, track.Position, ext)
+		if !usedDst[cand] {
+			return cand
+		}
+	}
+	for n := 2; ; n++ {
+		cand := fmt.Sprintf("%s (%d)%s", base, n, ext)
+		if !usedDst[cand] {
+			return cand
+		}
+	}
+}
+
+func (w *Worker) promoteStagedTrack(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool) (string, bool, error) {
+	return w.promoteStagedTrackWithHygiene(ctx, localSrc, rel, track, albumDirOverride, multiDisc, usedDst, HygieneOptions{SkipReplayGain: true})
+}
+
+func (w *Worker) promoteStagedTrackWithHygiene(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool, hygOpts HygieneOptions) (string, bool, error) {
+	return w.promoteStagedTrackInternal(ctx, localSrc, rel, track, albumDirOverride, multiDisc, usedDst, hygOpts, false, nil)
+}
+
+func (w *Worker) validateAndTagStaged(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, quarantineDir string) error {
+	if w.validator != nil {
+		if _, err := w.validator.ValidateWithContext(ctx, localSrc, track.DurationMS, track.Title); err != nil {
+			_, _ = QuarantineArtifact(localSrc, quarantineDir)
+			return err
+		}
+	}
+	if w.tagger != nil {
+		if inTags, rErr := w.tagger.ReadTags(ctx, localSrc); rErr == nil {
+			if verdict, reason := VerifyStagedIdentity(rel, track, inTags); verdict != IdentityVerified {
+				_, _ = QuarantineArtifact(localSrc, quarantineDir)
+				return fmt.Errorf("%w (%s): %s", ErrIdentityConflict, verdict, reason)
+			}
+		}
+	}
+	patch := tagger.PlanReleaseTags(rel, track, nil)
+	if _, err := w.tagger.ApplyTags(ctx, localSrc, patch, tagger.ApplyOptions{}); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (w *Worker) computePromotedTrackPath(ctx context.Context, localSrc, musicRoot string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool) string {
+	albumArtist := strings.TrimSpace(rel.ArtistCredit)
+	if albumArtist == "" {
+		albumArtist = strings.TrimSpace(track.ArtistCredit)
+	}
+	if albumArtist == "" {
+		albumArtist = "Unknown Artist"
+	}
+	albumTitle := domain.FirstNonEmpty(albumDirOverride, rel.Title, "Unknown Album")
+	patch := tagger.PlanReleaseTags(rel, track, nil)
+	relType := ""
+	if patch.ReleaseType != nil {
+		relType = strings.TrimSpace(*patch.ReleaseType)
+	}
+	if matcher.IsVariousArtists(albumArtist) {
+		relType = "Compilation"
+	}
+	rules := w.livePathRules(ctx)
+	tmpl := tagger.SelectTemplateForTags(rules, tagger.AudioTags{
+		AlbumArtist: albumArtist,
+		Album:       albumTitle,
+		TrackNumber: track.Position,
+		ReleaseType: relType,
+	})
+	dstPath := tagger.ReuseNormalizedParentDirs(musicRoot, tagger.FormatPathTemplate(musicRoot, tmpl, tagger.PathTemplateData{
+		AlbumArtist: albumArtist,
+		Artist:      domain.FirstNonEmpty(track.ArtistCredit, albumArtist),
+		Album:       albumTitle,
+		Title:       domain.FirstNonEmpty(track.Title, "Unknown Track"),
+		DiscNumber:  track.DiscNumber,
+		TrackNumber: track.Position,
+		MultiDisc:   multiDisc,
+		ReleaseType: relType,
+	}, filepath.Ext(localSrc)))
+	return disambiguateAlbumTrackDst(dstPath, track, usedDst)
+}
+
+func (w *Worker) checkExistingPromotionConflict(ctx context.Context, localSrc, dstPath string, track domain.TrackManifest, inRank int, profile judge.QualityProfile, forceReplace bool, stagingRoot string, usedDst map[string]bool) (string, bool, bool) {
+	if !forceReplace && w.isTrackCutoffLocked(ctx, dstPath, track.RecordingMBID) {
+		w.removeWritableFile(localSrc, stagingRoot)
+		if usedDst != nil {
+			usedDst[dstPath] = true
+		}
+		return dstPath, false, true
+	}
+	_, statErr := os.Stat(dstPath)
+	existedBefore := statErr == nil
+	if existedBefore {
+		exTags, _ := w.tagger.ReadTags(ctx, dstPath)
+		existingTier := judge.ClassifyAdvertisedQuality(dstPath, exTags.BitrateKbps, exTags.BitDepth, exTags.SampleRate)
+		if !forceReplace && judge.RankTier(existingTier, profile) <= inRank {
+			w.removeWritableFile(localSrc, stagingRoot)
+			if usedDst != nil {
+				usedDst[dstPath] = true
+			}
+			return dstPath, true, true
+		}
+		return "", true, false
+	}
+	if keeper, keep := w.existingSuperiorSibling(ctx, dstPath, track, inRank, profile, forceReplace); keep {
+		w.removeWritableFile(localSrc, stagingRoot)
+		if usedDst != nil {
+			usedDst[keeper] = true
+		}
+		return keeper, false, true
+	}
+	return "", false, false
+}
+
+func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool, hygOpts HygieneOptions, forceReplace bool, rollbackBackups *[]rollbackEntry) (string, bool, error) {
+	musicRoot, stagingRoot, quarantineDir := w.dirs()
+	if staged, copied, err := w.ensureStagedCopy(localSrc); err != nil {
+		return "", false, err
+	} else if copied {
+		localSrc = staged
+		defer w.removeWritableFile(staged, stagingRoot)
+	}
+	if err := w.validateAndTagStaged(ctx, localSrc, rel, track, quarantineDir); err != nil {
+		return "", false, err
+	}
+	dstPath := w.computePromotedTrackPath(ctx, localSrc, musicRoot, rel, track, albumDirOverride, multiDisc, usedDst)
+
+	unlockAlbum := w.lockAlbumDir(filepath.Dir(dstPath))
+	defer unlockAlbum()
+
+	profile := w.liveQualityProfile(ctx)
+	inTags, _ := w.tagger.ReadTags(ctx, localSrc)
+	incomingTier := judge.ClassifyAdvertisedQuality(localSrc, inTags.BitrateKbps, inTags.BitDepth, inTags.SampleRate)
+	inRank := judge.RankTier(incomingTier, profile)
+
+	keeper, existedBefore, skip := w.checkExistingPromotionConflict(ctx, localSrc, dstPath, track, inRank, profile, forceReplace, stagingRoot, usedDst)
+	if skip {
+		domain.Debugf("promote: skipped src=%s (kept superior/locked %s)", localSrc, keeper)
+		return keeper, false, nil
+	}
+	domain.Debugf("promote: src=%s -> dst=%s tier=%s overwrite=%t", localSrc, dstPath, incomingTier, existedBefore)
+
+	var backupPath string
+	if existedBefore && rollbackBackups != nil {
+		backupPath = backupFileForRollback(dstPath, stagingRoot)
+	}
+	moveFn := tagger.MoveFile
+	if existedBefore {
+		moveFn = tagger.MoveFileOverwrite
+	}
+	if err := moveFn(ctx, localSrc, dstPath, w.guard); err != nil {
+		if backupPath != "" {
+			_ = os.Remove(backupPath)
+		}
+		return "", false, err
+	}
+	if rollbackBackups != nil {
+		*rollbackBackups = append(*rollbackBackups, rollbackEntry{
+			dstPath:    dstPath,
+			created:    !existedBefore,
+			backupPath: backupPath,
+			origPath:   dstPath,
+		})
+	}
+	w.preserveUpgradeSidecarAndCleanup(ctx, dstPath, track, incomingTier, profile, forceReplace, stagingRoot, rollbackBackups)
+	if usedDst != nil {
+		usedDst[dstPath] = true
+	}
+	if stagingRoot != "" {
+		_ = tagger.CleanupEmptyDirs(filepath.Dir(localSrc), stagingRoot, w.guard)
+	}
+	hyg := w.loadHygieneConfig(ctx)
+	if hygOpts.Tracks == nil && w.st.HasDB() {
+		hygOpts.Tracks = w.st.Tracks()
+	}
+	w.mu.RLock()
+	onHyg := w.onHygieneWrite
+	w.mu.RUnlock()
+	if onHyg != nil {
+		onHyg()
+	}
+	if hErr := ApplyTrackHygieneWithOptions(ctx, dstPath, hyg, w.guard, w.tagger.Backend(), hygOpts); hErr != nil {
+		log.Printf("WARN apply track hygiene on %s: %v", dstPath, hErr)
+	}
+	return dstPath, !existedBefore, nil
+}
+
+func (w *Worker) trySlskdRecordingAndPromote(ctx context.Context, p RecordingAcquirePayload, req matcher.TrackRequest, rel domain.Release, tr domain.TrackManifest) (string, string, error) {
+	slskdCli, _, _ := w.liveClients()
+	if slskdCli == nil {
+		return "", "", nil
+	}
+	profile := w.liveQualityProfile(ctx)
+	failedPeers := w.loadFailedPeers(ctx, p.WantedID)
+	failedPeers = append(failedPeers, w.LoadCooldownPeers(ctx)...)
+	tiers := slskd.BuildTrackSearchTiers(slskd.TrackSearchContext{
+		ArtistName:    p.ArtistName,
+		AlbumName:     p.AlbumName,
+		TrackName:     p.Title,
+		ArtistAliases: p.ArtistAliases,
+		Compilation:   matcher.IsVariousArtists(p.ArtistName),
+	})
+
+	const maxRecordingQueries = 4
+	queriesRun := 0
+	sawResponses := false
+	searched := make(map[string]bool)
+	var peer string
+	for _, tier := range tiers {
+		if tier.BroadFallback && sawResponses {
+			continue
+		}
+		for _, q := range tier.Queries {
+			qKey := strings.ToLower(strings.TrimSpace(q))
+			if qKey == "" || searched[qKey] {
+				continue
+			}
+			if queriesRun >= maxRecordingQueries {
+				return "", peer, nil
+			}
+			searched[qKey] = true
+			queriesRun++
+			search, err := slskdCli.SearchAndPoll(ctx, q, slskd.SearchOptions{})
+			if err != nil {
+				if isTransientSlskdErr(err) {
+					w.reportSlskdBanOrDisconnect(err)
+					return "", peer, err
+				}
+				continue
+			}
+			if len(search.Responses) > 0 {
+				sawResponses = true
+			}
+			dstPath, chosenUser := w.tryRecordingSearchCandidates(ctx, p, slskdCli, req, rel, tr, profile, search.Responses, &failedPeers, &peer)
+			if dstPath != "" {
+				return dstPath, chosenUser, nil
+			}
+		}
+	}
+	return "", peer, nil
+}
+
+func (w *Worker) tryRecordingSearchCandidates(
+	ctx context.Context,
+	p RecordingAcquirePayload,
+	slskdCli SlskdClient,
+	req matcher.TrackRequest,
+	rel domain.Release,
+	tr domain.TrackManifest,
+	profile judge.QualityProfile,
+	responses []slskd.SearchResponse,
+	failedPeers *[]string,
+	lastPeer *string,
+) (string, string) {
+	for attempt := 0; attempt < 3; attempt++ {
+		groups := slskd.GroupSearchResults(responses, *failedPeers)
+		chosenUser, chosenFile, ok := selectSlskdRecordingCandidate(groups, req, profile, p.PreferredPeer, p.PreferredFilename)
+		if !ok {
+			return "", ""
+		}
+		localPath, dlOK := w.downloadSlskdRecordingCandidate(ctx, p.WantedID, slskdCli, chosenUser, chosenFile, failedPeers)
+		*lastPeer = chosenUser
+		if !dlOK {
+			continue
+		}
+		dstPath, _, pErr := w.promoteStagedTrackInternal(ctx, localPath, rel, tr, domain.FirstNonEmpty(p.AlbumName, "Singles"), false, nil, HygieneOptions{SkipReplayGain: true}, p.ForceReplace, nil)
+		if pErr == nil {
+			w.RecordPeerOutcome(ctx, chosenUser, true, false, "")
+			return dstPath, chosenUser
+		}
+		*failedPeers = append(*failedPeers, chosenUser)
+		w.blacklistPeer(ctx, p.WantedID, chosenUser, pErr)
+		w.RecordPeerOutcome(ctx, chosenUser, false, isQuarantineStageErr(pErr), pErr.Error())
+	}
+	return "", ""
+}
+
+func selectSlskdRecordingCandidate(groups []slskd.FolderCandidate, req matcher.TrackRequest, profile judge.QualityProfile, prefPeer, prefFile string) (string, slskd.SearchFile, bool) {
+	prefPeer = strings.TrimSpace(prefPeer)
+	prefFile = strings.TrimSpace(prefFile)
+	if prefPeer != "" {
+		for _, g := range groups {
+			if !strings.EqualFold(strings.TrimSpace(g.Username), prefPeer) {
+				continue
+			}
+			for _, f := range g.Files {
+				if matcher.IsAudioFile(f.Filename) && (prefFile == "" || strings.EqualFold(f.Filename, prefFile)) {
+					return g.Username, f, true
+				}
+			}
+		}
+	}
+	type candMeta struct {
+		user string
+		file slskd.SearchFile
+	}
+	var candidates []matcher.Candidate
+	var metas []candMeta
+	for _, g := range groups {
+		for _, f := range g.Files {
+			if !matcher.IsAudioFile(f.Filename) {
+				continue
+			}
+			t := judge.ClassifyAdvertisedQuality(f.Filename, f.BitRate, f.BitDepth, f.SampleRate)
+			if !judge.IsTierEligible(t, profile) {
+				continue
+			}
+			candidates = append(candidates, slskd.CandidateFromSearchFile(g.Username, f))
+			metas = append(metas, candMeta{user: g.Username, file: f})
+		}
+	}
+	dec := matcher.DecideRecording(req, candidates, matcher.DefaultPolicy)
+	if dec.Decision != matcher.DecisionSelectable || dec.SelectedIndex < 0 {
+		return "", slskd.SearchFile{}, false
+	}
+	chosen := metas[dec.SelectedIndex]
+	return chosen.user, chosen.file, true
+}
+
+func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID int64, slskdCli SlskdClient, user string, file slskd.SearchFile, failedPeers *[]string) (string, bool) {
+	enq, err := slskdCli.EnqueueBatch(ctx, user, []slskd.EnqueueFile{{Filename: file.Filename, Size: file.Size}})
+	if err != nil || len(enq.Transfers) == 0 {
+		*failedPeers = append(*failedPeers, user)
+		w.blacklistPeer(ctx, wantedID, user, err)
+		return "", false
+	}
+	if _, err := slskdCli.WaitForTransfers(ctx, user, []string{enq.Transfers[0].ID}); err != nil {
+		*failedPeers = append(*failedPeers, user)
+		w.blacklistPeer(ctx, wantedID, user, err)
+		_ = slskdCli.DeleteTransfer(ctx, user, enq.Transfers[0].ID, true)
+		return "", false
+	}
+	localPath, err := slskdCli.TranslatePath(file.Filename)
+	if err != nil {
+		*failedPeers = append(*failedPeers, user)
+		w.blacklistPeer(ctx, wantedID, user, err)
+		return "", false
+	}
+	return localPath, true
+}
+
+func (w *Worker) ensureStagedCopy(src string) (string, bool, error) {
+	_, stagingRoot, _ := w.dirs()
+	if strings.TrimSpace(stagingRoot) == "" {
+		return src, false, nil
+	}
+	cleanSrc := filepath.Clean(src)
+	cleanStage := filepath.Clean(stagingRoot)
+	if cleanSrc == cleanStage || strings.HasPrefix(cleanSrc, cleanStage+string(filepath.Separator)) {
+		return src, false, nil
+	}
+	stageDir := filepath.Join(cleanStage, "slskd-stage")
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		return "", false, fmt.Errorf("create slskd stage dir: %w", err)
+	}
+	ext := filepath.Ext(cleanSrc)
+	tmp, err := os.CreateTemp(stageDir, "stage-*"+ext)
+	if err != nil {
+		return "", false, fmt.Errorf("create staged copy: %w", err)
+	}
+	dst := tmp.Name()
+	in, err := os.Open(cleanSrc)
+	if err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(dst)
+		return "", false, fmt.Errorf("open staged source: %w", err)
+	}
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = in.Close()
+		_ = tmp.Close()
+		_ = os.Remove(dst)
+		return "", false, fmt.Errorf("copy staged source: %w", err)
+	}
+	_ = in.Close()
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(dst)
+		return "", false, fmt.Errorf("close staged destination: %w", err)
+	}
+	return dst, true, nil
+}
+
+func (w *Worker) enrichRecordingPayloadFromMB(ctx context.Context, p *RecordingAcquirePayload) error {
+	if p == nil || !domain.IsValidMBID(p.RecordingMBID) || w.mb == nil {
+		return nil
+	}
+	if p.DurationMS > 0 && strings.TrimSpace(p.Title) != "" && strings.TrimSpace(p.ArtistName) != "" {
+		return nil
+	}
+	rl, ok := w.mb.(RecordingLookup)
+	if !ok {
+		return nil
+	}
+	rec, err := rl.GetRecording(ctx, p.RecordingMBID)
+	if err != nil {
+		if strings.TrimSpace(p.ArtistName) != "" && strings.TrimSpace(p.Title) != "" {
+			domain.Debugf("worker recording %s lookup returned 404/error (%v); proceeding with artist=%q title=%q", p.RecordingMBID, err, p.ArtistName, p.Title)
+			return nil
+		}
+		return err
+	}
+	if strings.TrimSpace(rec.Title) == "" && strings.TrimSpace(rec.ArtistCredit) == "" {
+		if strings.TrimSpace(p.ArtistName) != "" && strings.TrimSpace(p.Title) != "" {
+			domain.Debugf("worker recording %s lookup returned empty metadata; proceeding with artist=%q title=%q", p.RecordingMBID, p.ArtistName, p.Title)
+			return nil
+		}
+		return fmt.Errorf("musicbrainz recording %s returned empty metadata", p.RecordingMBID)
+	}
+	p.Title = domain.FirstNonEmpty(p.Title, rec.Title)
+	p.ArtistName = domain.FirstNonEmpty(p.ArtistName, rec.ArtistCredit)
+	if p.DurationMS <= 0 && rec.DurationMS > 0 {
+		p.DurationMS = rec.DurationMS
+	}
+	return nil
+}

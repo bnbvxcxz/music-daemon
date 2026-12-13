@@ -1,0 +1,34 @@
+# Architecture
+
+`music-daemon` is structured as a one-way dependency DAG around a MusicBrainz-backed acquisition and library-maintenance pipeline.
+
+## Core Pipeline
+
+1. **Discovery & Wanted Queue**: Users follow MusicBrainz artists individually or by importing `.txt`/`.csv`/`.json` artist lists, track release groups/releases/tracks via the HTMX UI or import lists (ListenBrainz, Last.fm, M3U), and offload interactive modal match searches to the browser via MusicBrainz CORS APIs with server cache fallback.
+2. **Acquisition & Anti-Leech Upgrades (`internal/worker`, `internal/slskd`, `internal/ytdlp`, `internal/judge`)**: Background workers query priority-ordered downloaders (`slskd`, `yt-dlp`) with capped/gated broad fallback searches, optionally reuse or copy already-owned recordings across releases (`PerReleaseDedupe` / `CrossReleaseCopy`), score candidates with `internal/judge`, and stage downloads into `STAGING_ROOT`. Automated quality upgrades verify existing on-disk recording/title copies, respect per-release cooldowns/caps, and abort when `slskd` reports zero shared files.
+3. **Quarantine & Identity Gate (`internal/worker`)**: `QuarantineValidator` probes container/stream integrity, duration sanity, and bitrate floors (exempting `[silence]`). `VerifyStagedIdentity` checks tags and optional AcoustID fingerprints before promotion.
+4. **Tagging, Hygiene & Promotion (`internal/tagger`, `internal/lyrics`, `internal/coverart`)**: `promoteStagedTrack` acquires a per-album publish lock, applies normalized tags, ReplayGain, lyrics sidecars/embeds, and cover art, and moves files atomically into `MUSIC_ROOT` through `PathGuard`.
+5. **Indexing & Rescan (`internal/scanner`, `internal/subsonic`)**: `scanner` indexes `MUSIC_ROOT` and any `READ_ONLY_ROOTS` into PostgreSQL, and `DebouncedScanner` notifies OpenSubsonic/Navidrome after `MUSIC_ROOT` mutations.
+
+## Package Boundaries
+
+| Package | Responsibility |
+| --- | --- |
+| `dev/` | Ephemeral local testing Compose stack (`dev/compose.yml`, named Docker volumes, `AUTH_DISABLED=true`), separate from root `compose.yml` |
+| `cmd/music-daemon` | Process entrypoint, env/flag loading, dependency wiring, CLI subcommands |
+| `internal/domain` | Pure domain types, `TypedMBID` validation, search normalization, health registry, actor context (zero `database/sql`, `net/http`, or `os` imports) |
+| `internal/httpclient` | Shared pooled HTTP client, `DefaultUserAgent`, interactive priority context, SSRF `ValidateExternalURL` / `NewSafeClient`, and `ProviderBudget` interface |
+| `internal/store` | PostgreSQL pool, advisory-locked transactional SQL migrations (`001_init.sql`..`013_ignore_mb_matching.sql`), `pg_trgm` & scale indexes, and domain repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `UserRepo`, `EntityCacheRepo`) |
+| `internal/mb` | MusicBrainz API client, `singleflight` deduplication, and release/label/artist lookup |
+| `internal/slskd` | `slskd` search, download queue, and error classification |
+| `internal/ytdlp` | `yt-dlp` fallback search and download wrapper |
+| `internal/judge` | Candidate release/file scoring and CUE sheet evaluation |
+| `internal/matcher` | Local-to-MusicBrainz track and release matching (`ReleaseTrackMBID`, track/disc position tie-breaking, and colliding-title disambiguation) |
+| `internal/tagger` | `PathGuard` writable/read-only enforcement, path template formatting, `AlbumGroupDir`, atomic moves, and tag/cover models |
+| `internal/scanner` | Library filesystem scanner, `fsnotify` watcher with hygiene write suppression, and within-release vs. cross-release duplicate detection |
+| `internal/lyrics` | LRCLIB client and `.lrc`/embedded lyrics persistence |
+| `internal/coverart` | Cover Art Archive, iTunes, Fanart.tv, Deezer, and Local Sidecar cover providers |
+| `internal/subsonic` | OpenSubsonic/Navidrome client and lifecycle-bound `DebouncedScanner` |
+| `internal/app` | Application service layer (`StoreBackend`), split domain interfaces (`HealthQueueBackend`, `CatalogBackend`, `LibraryBackend`, `SettingsBackend`, composed by `Backend` in `internal/app/interfaces.go`), catalog/search/release/artist orchestration, library aggregation, track/album mutations, cover management, upload session & archive import pipeline, and runtime settings/config persistence |
+| `internal/worker` | Background scheduler, acquisition/upgrade/lyrics/sweep pipelines, `FFmpegTagBackend`, and AcoustID client |
+| `internal/web` | HTTP/HTMX presentation layer with gzip compression & 2 MiB body caps, auth/CSRF/proxy-actor middleware, request parsing, universal MBID/URL search handlers, chunked upload handlers, disk-cached spectrograms & `?size=thumb` 300px cover thumbnails, and HTMX-boosted templates/partials (`settings_*.html`) with `OverlayManager`, split modal scripts (`modals_tags.js`, `modals_match.js`, `modals_context.js`), and continuous docked player; verified by `smoke_test.go`, `ui_contract_test.go`, `ux_cookies_test.go`, and `perf_budget_test.go` |

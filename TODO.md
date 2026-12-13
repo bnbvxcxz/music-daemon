@@ -1,0 +1,17 @@
+# music-daemon TODO
+
+## v0.1.0 (Pre-release Soak)
+
+- Run a read-only (`:ro` / `READ_ONLY_ROOTS`) soak test against a ~60k-track NFS library to verify scan throughput, `GetStats()` / `ListGenreCounts` latency, and MusicBrainz cache hit rates.
+
+## v0.2.0
+
+### Per-User DB Preferences (Multi-Device Sync)
+
+- Add a `preferences` JSONB column on `users` (new migration + `schema.sql`) to store UI preferences server-side when auth is enabled.
+- Sync theme mode (`system` / `light` / `dark`), theme preset, custom theme tokens, library density, default sort/direction/view, and global search scope across devices.
+- Fall back to cookies (`md_library_prefs`, `md_logs_prefs`, `md_artists_prefs`, `md_search_scope`, `md_tz`, `md_slskd_throttle_dismissed`) and `localStorage` theme keys when auth is disabled or no user session is active.
+
+### Optional Post-Quarantine On-Disk Transcoding
+
+- Optional post-validation FLAC -> Opus/MP3 transcoding step before `promoteStagedTrack`, for users who want smaller on-disk libraries rather than only on-the-fly browser transcoding.

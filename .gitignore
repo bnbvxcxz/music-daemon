@@ -1,0 +1,12 @@
+/ref/
+.env
+*.zip
+/music-daemon
+/tests/music/
+/tests/staging/
+/tests/readonly/
+/tests/downloads/
+/tests/pgdata/
+/tmp/md-test/
+/dev/sandbox/
+scripts/e2e/node_modules/

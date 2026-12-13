@@ -1,0 +1,324 @@
+package mb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"golang.org/x/time/rate"
+)
+
+func TestCacheTTLExpirationAndLRUEviction(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	c := NewCache[string, string](time.Minute, 2, clock)
+	c.Set("a", "alpha")
+	c.Set("b", "bravo")
+
+	// Touch "a" so "b" becomes the least-recently-used entry.
+	if val, ok := c.Get("a"); !ok || val != "alpha" {
+		t.Fatalf("Get(a) = (%q, %v), want (alpha, true)", val, ok)
+	}
+
+	c.Set("c", "charlie")
+	if _, ok := c.Get("b"); ok {
+		t.Fatal("expected LRU entry b to be evicted")
+	}
+	if _, ok := c.Get("a"); !ok {
+		t.Fatal("expected recently used entry a to remain")
+	}
+
+	// Advance past TTL and confirm expiration.
+	now = now.Add(61 * time.Second)
+	if _, ok := c.Get("a"); ok {
+		t.Fatal("expected entry a to expire after TTL")
+	}
+}
+
+func TestClientRateLimitEnforced(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"name":"Susumu Hirasawa"}`))
+	}))
+	defer srv.Close()
+
+	// Default limiter is <= 1 req/sec with burst 1: 3 concurrent calls must span >= 1.8s.
+	client := NewClient(WithBaseURL(srv.URL))
+	start := time.Now()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for i := range 3 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			var out map[string]any
+			errs <- client.getJSON(context.Background(), fmt.Sprintf("/artist/41b397f7-f5a3-4b92-8e56-6f7a716d7c1%d", idx), nil, &out)
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("hits = %d, want 3", hits.Load())
+	}
+	if elapsed := time.Since(start); elapsed < 1800*time.Millisecond {
+		t.Fatalf("3 requests completed in %v, expected >= 1.8s under 1 req/sec limiter", elapsed)
+	}
+}
+
+func TestClient503BusyBackoffAndOutagePause(t *testing.T) {
+	var busyAttempts atomic.Int32
+	var gotUA, gotFmt string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		gotFmt = r.URL.Query().Get("fmt")
+
+		switch r.URL.Path {
+		case "/artist/busy":
+			if busyAttempts.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte("busy"))
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"Keiichi Okabe"}`))
+		case "/artist/missing":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("not found"))
+		case "/artist/err":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("boom"))
+		default:
+			_, _ = w.Write([]byte(`{"name":"Recovered"}`))
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	client := NewClient(
+		WithBaseURL(srv.URL),
+		WithUserAgent("music-daemon-test/1.0"),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 100)),
+		WithBusyBackoff(5*time.Millisecond),
+		WithOutagePolicy(2, 10*time.Second),
+		WithClock(func() time.Time { return now }),
+	)
+
+	var out struct {
+		Name string `json:"name"`
+	}
+	if err := client.getJSON(context.Background(), "/artist/busy", nil, &out); err != nil {
+		t.Fatalf("expected 503 retry to succeed, got: %v", err)
+	}
+	if out.Name != "Keiichi Okabe" {
+		t.Fatalf("name = %q, want Keiichi Okabe", out.Name)
+	}
+	if gotUA != "music-daemon-test/1.0" || gotFmt != "json" {
+		t.Fatalf("headers/query = (%q, %q), want (music-daemon-test/1.0, json)", gotUA, gotFmt)
+	}
+
+	// 404 must return *APIError without tripping the outage breaker.
+	err := client.getJSON(context.Background(), "/artist/missing", nil, &out)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 APIError, got %v", err)
+	}
+
+	// Two consecutive 500s open the outage breaker (threshold=2).
+	for range 2 {
+		if err := client.getJSON(context.Background(), "/artist/err", nil, &out); err == nil {
+			t.Fatal("expected 500 error")
+		}
+	}
+	if err := client.getJSON(context.Background(), "/artist/blocked", nil, &out); !errors.Is(err, ErrUpstreamPaused) {
+		t.Fatalf("expected ErrUpstreamPaused, got %v", err)
+	}
+
+	// Advancing clock past outagePause allows requests again.
+	now = now.Add(11 * time.Second)
+	if err := client.getJSON(context.Background(), "/artist/recovered", nil, &out); err != nil {
+		t.Fatalf("expected recovered request to succeed, got %v", err)
+	}
+	if out.Name != "Recovered" {
+		t.Fatalf("name = %q, want Recovered", out.Name)
+	}
+}
+
+func TestListArtistReleaseGroupsPaginationAndCircuitBreaker(t *testing.T) {
+	var offsets []string
+	var failMode bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failMode {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		offset := r.URL.Query().Get("offset")
+		offsets = append(offsets, offset)
+		w.Header().Set("Content-Type", "application/json")
+		if offset == "0" {
+			items := make([]map[string]any, 100)
+			for i := 0; i < 100; i++ {
+				items[i] = map[string]any{
+					"id":           "11111111-1111-4111-8111-111111111111",
+					"title":        "Album Page 1",
+					"primary-type": "Album",
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"release-group-count":  102,
+				"release-group-offset": 0,
+				"release-groups":       items,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"release-group-count":  102,
+			"release-group-offset": 100,
+			"release-groups": []map[string]any{
+				{"id": "22222222-2222-4222-8222-222222222222", "title": "Album Page 2 A", "primary-type": "Album"},
+				{"id": "33333333-3333-4333-8333-333333333333", "title": "Album Page 2 B", "primary-type": "EP"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := NewClient(
+		WithBaseURL(srv.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithOutagePolicy(2, 10*time.Second),
+	)
+	rgs, err := client.ListArtistReleaseGroups(context.Background(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	if err != nil {
+		t.Fatalf("ListArtistReleaseGroups err: %v", err)
+	}
+	if len(rgs) != 102 {
+		t.Fatalf("len(rgs) = %d, want 102", len(rgs))
+	}
+	if len(offsets) != 2 || offsets[0] != "0" || offsets[1] != "100" {
+		t.Fatalf("offsets = %v, want [0 100]", offsets)
+	}
+
+	// Verify ListArtistReleaseGroups shares the client's circuit breaker.
+	failMode = true
+	_, _ = client.ListArtistReleaseGroups(context.Background(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	_, _ = client.ListArtistReleaseGroups(context.Background(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	_, err = client.ListArtistReleaseGroups(context.Background(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	if !errors.Is(err, ErrUpstreamPaused) {
+		t.Fatalf("expected ErrUpstreamPaused, got %v", err)
+	}
+}
+
+func TestClassifyExternalLinkAndTimeoutCircuitBreaker(t *testing.T) {
+	if got := classifyExternalLink("", "https://127.0.0.1/wiki/Test?wikipedia.org"); got.Kind == "wikipedia" {
+		t.Fatalf("expected non-wikipedia host not to classify as wikipedia: %+v", got)
+	}
+	if got := classifyExternalLink("", "https://en.wikipedia.org/wiki/Bj%C3%B6rk"); got.Kind != "wikipedia" {
+		t.Fatalf("expected en.wikipedia.org to classify as wikipedia: %+v", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(150 * time.Millisecond):
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	cli := NewClient(
+		WithBaseURL(srv.URL),
+		WithHTTPClient(&http.Client{Timeout: 25 * time.Millisecond}),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithOutagePolicy(2, 10*time.Second),
+	)
+	if bio, _ := cli.fetchArtistBio(context.Background(), "https://127.0.0.1/wiki/Test", ""); bio != "" {
+		t.Fatalf("expected non-wikipedia URL bio to be rejected, got %q", bio)
+	}
+	var out map[string]any
+	for range 2 {
+		if err := cli.getJSON(context.Background(), "/artist/slow", nil, &out); err == nil {
+			t.Fatal("expected timeout error")
+		}
+	}
+	if err := cli.getJSON(context.Background(), "/artist/blocked", nil, &out); !errors.Is(err, ErrUpstreamPaused) {
+		t.Fatalf("expected ErrUpstreamPaused after client timeouts, got %v", err)
+	}
+}
+
+func TestMusicBrainzForbiddenFailFastAndRetryAfter(t *testing.T) {
+	var calls403 atomic.Int32
+	srv403 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls403.Add(1)
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}))
+	defer srv403.Close()
+
+	cli403 := NewClient(WithBaseURL(srv403.URL), WithRateLimiter(rate.NewLimiter(rate.Inf, 1)))
+	var out map[string]any
+	err := cli403.getJSON(context.Background(), "/artist/403", nil, &out)
+	var se *httpclient.HTTPStatusError
+	if !errors.As(err, &se) || !se.IsForbidden() {
+		t.Fatalf("expected 403 HTTPStatusError, got %v", err)
+	}
+	if calls403.Load() != 1 {
+		t.Fatalf("expected 403 fail fast without retries (calls=%d), want 1", calls403.Load())
+	}
+
+	var calls429 atomic.Int32
+	srv429 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls429.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv429.Close()
+
+	cli429 := NewClient(
+		WithBaseURL(srv429.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithBusyBackoff(10*time.Millisecond),
+	)
+	start := time.Now()
+	if err := cli429.getJSON(context.Background(), "/artist/429", nil, &out); err != nil {
+		t.Fatalf("expected 429 retry to succeed after Retry-After, got %v", err)
+	}
+	if calls429.Load() != 2 || time.Since(start) < 900*time.Millisecond {
+		t.Fatalf("expected 2 calls honoring Retry-After=1s, calls=%d elapsed=%s", calls429.Load(), time.Since(start))
+	}
+}
+
+func TestSortReleasesForCoverArt(t *testing.T) {
+	cands := []domain.Release{
+		{MBID: "cd-jp", Status: "Official", Format: "CD", Country: "JP", ReleaseDate: "2020-01-01"},
+		{MBID: "dig-us-deluxe", Status: "Official", Format: "Digital Media", Country: "US", Disambiguation: "Deluxe Edition", ReleaseDate: "2021-01-01"},
+		{MBID: "dig-gb-plain", Status: "Official", Format: "Digital Media", Country: "GB", ReleaseDate: "2020-05-01"},
+		{MBID: "dig-xw-plain", Status: "Official", Format: "Digital Media", Country: "XW", ReleaseDate: "2020-06-01"},
+		{MBID: "bootleg-xw", Status: "Bootleg", Format: "Digital Media", Country: "XW", ReleaseDate: "2019-01-01"},
+	}
+	ranked := SortReleasesForCoverArt(cands)
+	wantOrder := []string{"dig-xw-plain", "dig-gb-plain", "dig-us-deluxe", "cd-jp", "bootleg-xw"}
+	for i, want := range wantOrder {
+		if ranked[i].MBID != want {
+			t.Fatalf("rank[%d] = %q, want %q (full=%v)", i, ranked[i].MBID, want, ranked)
+		}
+	}
+}

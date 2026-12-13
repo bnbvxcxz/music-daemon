@@ -1,0 +1,536 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Import &amp; Upload</h2>
+    <p class="page-subtitle">Upload folders, multi-album directories, or archives (.zip, .tar, .tar.gz, .tgz) with automatic chunked resume.</p>
+  </div>
+  <div id="upload-status-pill" class="actions page-header-actions">
+    <span class="badge" id="wiz-status-badge">Idle</span>
+  </div>
+</div>
+
+<div class="card" style="flex-direction:column;align-items:stretch;">
+  <strong>1. Select Folder or Archive</strong>
+  <div id="import-dropzone" class="dropzone" style="margin-top:0.5rem;">
+    <div><strong>Drop a folder, artist directory, archive (.zip / .tar.gz), or audio files here</strong></div>
+    <div class="muted" style="margin-top:0.25rem;">Uploads in 2 MB chunks, automatically retries/resumes within a 10-minute grace window, and queues each batch for review.</div>
+    <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">Note: <code>.rar</code> and <code>.7z</code> archives are not supported directly—extract locally or re-pack as <code>.zip</code> / <code>.tar.gz</code>.</div>
+    <div class="actions" style="justify-content:center;margin-top:0.75rem;">
+      <button type="button" onclick="document.getElementById('import-folder-input').click()">Choose Folder</button>
+      <button type="button" onclick="document.getElementById('import-file-input').click()">Choose Archive / Files</button>
+      <button type="button" id="import-resume-btn" style="display:none;" onclick="resumeLastUpload()">Resume Interrupted Upload</button>
+    </div>
+    <input id="import-folder-input" type="file" webkitdirectory directory multiple style="display:none;">
+    <input id="import-file-input" type="file" multiple accept=".zip,.tar,.gz,.tgz,.flac,.mp3,.opus,.ogg,.m4a,.wav,.jpg,.jpeg,.png,.lrc" style="display:none;">
+  </div>
+
+  <div id="upload-queue-list" class="muted" style="display:none;margin-top:0.5rem;font-size:0.84rem;"></div>
+  <div id="upload-progress-wrap" style="display:none;margin-top:0.75rem;">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.25rem;">
+      <span id="upload-progress-label" class="muted">Preparing...</span>
+      <span id="upload-progress-pct" class="badge">0%</span>
+    </div>
+    <div style="width:100%;height:8px;background:#111318;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
+      <div id="upload-progress-bar" style="width:0%;height:100%;background:var(--accent);transition:width 0.15s ease;"></div>
+    </div>
+  </div>
+</div>
+
+<div id="upload-sessions-container" data-has-active="{{if .HasActiveSessions}}1{{else}}0{{end}}">
+  {{template "import_sessions_rows" .}}
+</div>
+
+<script>
+(function() {
+  const CHUNK_SIZE = 2 * 1024 * 1024;
+  const URL_SESSION_ID = "{{.SessionID}}";
+  const state = window.__mdUploadState = window.__mdUploadState || {
+    id: "",
+    uploading: false,
+    pollToken: 0,
+    statusText: "",
+    statusCls: "",
+    received: 0,
+    total: 0,
+    label: "",
+    pendingFiles: [],
+    queue: [],
+    canResumeBtn: false,
+    sessionsPollTimer: null
+  };
+  const MAX_UPLOAD_SESSIONS = 3;
+  if (URL_SESSION_ID && !state.uploading) {
+    state.id = URL_SESSION_ID;
+  }
+
+  function setWizStatus(text, cls) {
+    state.statusText = text || "";
+    state.statusCls = cls || "";
+    const b = document.getElementById("wiz-status-badge");
+    if (!b) return;
+    b.className = "badge " + (cls || "");
+    b.textContent = text;
+  }
+
+  function syncActiveUploadStorage(id, status, received, total, label, resultUrl, resultLabel) {
+    try {
+      if (!id) {
+        localStorage.removeItem("md_active_upload");
+        if (typeof refreshUploadStatusPill === "function") refreshUploadStatusPill();
+        return;
+      }
+      localStorage.setItem("md_active_upload", JSON.stringify({
+        id,
+        status: status || "uploading",
+        received: received || 0,
+        total: total || 0,
+        label: label || "",
+        resultUrl: resultUrl || "",
+        resultLabel: resultLabel || "",
+        dismissed: false,
+        updatedAt: Date.now()
+      }));
+      if (typeof refreshUploadStatusPill === "function") refreshUploadStatusPill();
+    } catch (_) {}
+  }
+
+  function hideResumeBtn() {
+    state.canResumeBtn = false;
+    const rb = document.getElementById("import-resume-btn");
+    if (rb) rb.style.display = "none";
+  }
+
+  function hasActiveRowsInTable() {
+    const c = document.getElementById("upload-sessions-container");
+    if (!c) return false;
+    return !!c.querySelector('tr[data-session-status="uploading"], tr[data-session-status="extracting"], tr[data-session-status="importing"]');
+  }
+
+  function ensureSessionsPolling() {
+    if (state.sessionsPollTimer) return;
+    state.sessionsPollTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (!state.uploading && !hasActiveRowsInTable()) {
+        clearInterval(state.sessionsPollTimer);
+        state.sessionsPollTimer = null;
+        return;
+      }
+      refreshUploadSessionsTable();
+    }, 1000);
+  }
+
+  function refreshUploadSessionsTable() {
+    const c = document.getElementById("upload-sessions-container");
+    if (!c) return Promise.resolve();
+    return fetch("/import/sessions")
+      .then(r => r.ok ? r.text() : "")
+      .then(html => {
+        if (html !== undefined) {
+          c.innerHTML = html;
+          if (state.uploading || hasActiveRowsInTable()) {
+            ensureSessionsPolling();
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  function markSessionCompletedUI(sess) {
+    hideResumeBtn();
+    try { localStorage.removeItem("md_last_upload_session"); } catch (_) {}
+    const msg = sess.message || "Import complete";
+    const pctLbl = document.getElementById("upload-progress-label");
+    updateProgress(sess.total_bytes || state.total, sess.total_bytes || state.total, msg);
+    if (pctLbl && sess.result_url) {
+      pctLbl.innerHTML = escHtml(msg) + ' · <a href="' + escHtml(sess.result_url) + '"><strong>' + escHtml(sess.result_label || "Open Imported") + '</strong></a>';
+    }
+    const badge = document.getElementById("wiz-status-badge");
+    setWizStatus(msg, "badge-ok");
+    if (badge && sess.result_url) {
+      badge.innerHTML = escHtml(msg) + ' · <a href="' + escHtml(sess.result_url) + '" style="color:inherit;text-decoration:underline;">' + escHtml(sess.result_label || "View") + '</a>';
+    }
+    syncActiveUploadStorage(sess.id, "done", sess.total_bytes, sess.total_bytes, msg, sess.result_url, sess.result_label);
+    refreshUploadSessionsTable();
+  }
+
+  function renderUploadQueue() {
+    const el = document.getElementById("upload-queue-list");
+    if (!el) return;
+    const q = state.queue || [];
+    if (!q.length) {
+      el.style.display = "none";
+      el.innerHTML = "";
+      return;
+    }
+    el.style.display = "block";
+    el.innerHTML = "<strong>Queued Uploads (" + q.length + "):</strong> " + q.map((entry, idx) => escHtml((idx + 1) + ". " + entry.label + " (" + entry.items.length + " file(s))")).join(" · ");
+  }
+
+  function drainUploadQueue() {
+    renderUploadQueue();
+    if (state.uploading || !state.queue || !state.queue.length) return;
+    const next = state.queue.shift();
+    renderUploadQueue();
+    if (next && next.items && next.items.length) {
+      startUploadFiles(next.items);
+    }
+  }
+
+  function updateProgress(received, total, label, status, importedCount, totalTracks) {
+    state.received = received || 0;
+    state.total = total || 0;
+    if (label) state.label = label;
+    const wrap = document.getElementById("upload-progress-wrap");
+    const bar = document.getElementById("upload-progress-bar");
+    const pct = document.getElementById("upload-progress-pct");
+    const lbl = document.getElementById("upload-progress-label");
+    if (!wrap || !bar || !pct || !lbl) return;
+    wrap.style.display = "block";
+    if (status === "extracting") {
+      bar.style.width = "100%";
+      pct.textContent = "Processing";
+    } else if (status === "importing") {
+      const impP = totalTracks > 0 ? Math.min(100, Math.round(((importedCount || 0) / totalTracks) * 100)) : 50;
+      bar.style.width = Math.max(8, impP) + "%";
+      pct.textContent = totalTracks > 0 ? ((importedCount || 0) + "/" + totalTracks) : "Importing";
+    } else {
+      const p = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 100;
+      bar.style.width = p + "%";
+      pct.textContent = p + "%";
+    }
+    if (label) lbl.textContent = label;
+  }
+
+  async function traverseEntry(entry, prefix, out) {
+    if (entry.isFile) {
+      await new Promise((resolve) => {
+        entry.file((f) => { out.push({ file: f, relpath: prefix + f.name }); resolve(); }, () => resolve());
+      });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const entries = await new Promise((resolve) => {
+        const all = [];
+        const readNext = () => reader.readEntries((batch) => {
+          if (!batch.length) resolve(all);
+          else { all.push(...batch); readNext(); }
+        }, () => resolve(all));
+        readNext();
+      });
+      for (const child of entries) {
+        await traverseEntry(child, prefix + entry.name + "/", out);
+      }
+    }
+  }
+
+  async function resumeLastUpload() {
+    if (state.uploading) return;
+    const savedId = state.id || URL_SESSION_ID || localStorage.getItem("md_last_upload_session") || "";
+    if (!savedId) return;
+    if (state.pendingFiles.length) {
+      return startUploadFiles(state.pendingFiles);
+    }
+    try {
+      const r = await fetch("/upload/session/" + encodeURIComponent(savedId));
+      if (!r.ok) {
+        localStorage.removeItem("md_last_upload_session");
+        localStorage.removeItem("md_active_upload");
+        state.canResumeBtn = false;
+        const rb = document.getElementById("import-resume-btn");
+        if (rb) rb.style.display = "none";
+        return;
+      }
+      const sess = await r.json();
+      if (sess.status === "done") {
+        markSessionCompletedUI(sess);
+        return;
+      }
+      if (sess.status === "error") {
+        hideResumeBtn();
+        try { localStorage.removeItem("md_last_upload_session"); } catch (_) {}
+        setWizStatus(sess.error || "Upload error", "badge-err");
+        syncActiveUploadStorage(sess.id, "error", sess.received_bytes, sess.total_bytes, sess.error);
+        return;
+      }
+      if (sess.status === "ready" || sess.status === "extracting" || sess.status === "importing") {
+        hideResumeBtn();
+        pollSession(sess.id);
+      } else {
+        setWizStatus("Re-drop the same folder/archive to resume (" + (sess.received_bytes || 0) + " / " + (sess.total_bytes || 0) + " bytes)", "badge-warn");
+        updateProgress(sess.received_bytes || 0, sess.total_bytes || 0, "Re-drop or choose the same folder to resume remaining chunks.");
+      }
+    } catch (_) {}
+  }
+
+  async function startUploadFiles(items) {
+    if (!items || !items.length) return;
+    if (!state.queue) state.queue = [];
+    if (state.uploading) {
+      if (1 + state.queue.length >= MAX_UPLOAD_SESSIONS) {
+        const msg = "Upload limit reached: maximum " + MAX_UPLOAD_SESSIONS + " concurrent/queued upload sessions allowed.";
+        setWizStatus(msg, "badge-err");
+        if (typeof showFlashToast === "function") showFlashToast(msg, true);
+        return;
+      }
+      const firstRel = items[0]?.relpath || "Batch";
+      const batchLabel = firstRel.includes("/") ? firstRel.split("/")[0] : firstRel;
+      state.queue.push({ items, label: batchLabel });
+      renderUploadQueue();
+      if (typeof showFlashToast === "function") showFlashToast("Queued upload (" + (1 + state.queue.length) + "/" + MAX_UPLOAD_SESSIONS + "): " + batchLabel, false);
+      return;
+    }
+    state.pendingFiles = items;
+    state.uploading = true;
+    state.pollToken++;
+    setWizStatus("Creating session...", "badge-warn");
+
+    let sess = null;
+    const savedId = state.id || URL_SESSION_ID || localStorage.getItem("md_last_upload_session") || "";
+    if (savedId) {
+      try {
+        const r = await fetch("/upload/session/" + encodeURIComponent(savedId));
+        if (r.ok) {
+          const existing = await r.json();
+          if (existing && existing.status === "uploading" && existing.files && existing.files.length === items.length &&
+              existing.files.map(f => f.relpath).join("\n") === items.map(x => x.relpath).join("\n")) {
+            sess = existing;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!sess) {
+      const r = await fetch("/upload/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: items.map(x => ({ relpath: x.relpath, size: x.file.size })) })
+      });
+      if (!r.ok) { state.uploading = false; setWizStatus("Failed to create session", "badge-err"); return; }
+      sess = await r.json();
+      state.id = sess.id;
+      try { localStorage.setItem("md_last_upload_session", sess.id); } catch (_) {}
+    } else {
+      state.id = sess.id;
+    }
+
+    refreshUploadSessionsTable();
+    ensureSessionsPolling();
+
+    const totalBytes = items.reduce((a, b) => a + b.file.size, 0);
+    const recvMap = new Map((sess.files || []).map(f => [f.relpath, f.received_bytes || 0]));
+    let totalSent = Array.from(recvMap.values()).reduce((a, b) => a + b, 0);
+    state.canResumeBtn = false;
+    setWizStatus("Uploading...", "badge-warn");
+    updateProgress(totalSent, totalBytes, "Uploading...");
+    syncActiveUploadStorage(sess.id, "uploading", totalSent, totalBytes, "Uploading...");
+
+    for (const item of items) {
+      let offset = recvMap.get(item.relpath) || 0;
+      while (offset < item.file.size || (item.file.size === 0 && offset === 0)) {
+        const end = Math.min(item.file.size, offset + CHUNK_SIZE);
+        const blob = item.file.slice(offset, end);
+        let uploaded = false;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          try {
+            const url = "/upload/session/" + encodeURIComponent(sess.id) + "/chunk?relpath=" + encodeURIComponent(item.relpath) + "&offset=" + offset + "&total=" + item.file.size;
+            const cr = await fetch(url, { method: "PUT", body: blob });
+            if (cr.ok) {
+              const res = await cr.json();
+              const delta = (res.received_bytes || end) - offset;
+              totalSent += Math.max(0, delta);
+              offset = res.received_bytes || end;
+              uploaded = true;
+              break;
+            }
+          } catch (_) {}
+          setWizStatus("Connection lost — retrying (" + (attempt + 1) + "/6)...", "badge-warn");
+          await new Promise(res => setTimeout(res, 1000 * Math.pow(2, attempt)));
+        }
+        if (!uploaded) {
+          state.uploading = false;
+          state.canResumeBtn = true;
+          setWizStatus("Paused (connection dropped) — re-drop folder within 10m to resume", "badge-err");
+          const rb = document.getElementById("import-resume-btn");
+          if (rb) rb.style.display = "inline-block";
+          syncActiveUploadStorage(sess.id, "paused", totalSent, totalBytes, "Paused");
+          return;
+        }
+        updateProgress(totalSent, totalBytes, "Uploaded " + item.relpath);
+        syncActiveUploadStorage(sess.id, "uploading", totalSent, totalBytes, item.relpath);
+        if (item.file.size === 0) break;
+      }
+    }
+
+    state.uploading = false;
+    setWizStatus("Extracting archive...", "badge-warn");
+    updateProgress(totalBytes, totalBytes, "Extracting archive...", "extracting", 0, 0);
+    syncActiveUploadStorage(sess.id, "extracting", totalBytes, totalBytes, "Extracting archive...");
+    await fetch("/upload/session/" + encodeURIComponent(sess.id) + "/extract", { method: "POST" });
+    refreshUploadSessionsTable();
+    pollSession(sess.id);
+    drainUploadQueue();
+  }
+
+  async function pollSession(id) {
+    if (!id) return;
+    state.id = id;
+    const token = ++state.pollToken;
+    for (;;) {
+      if (state.pollToken !== token) return;
+      try {
+        const r = await fetch("/upload/session/" + encodeURIComponent(id));
+        if (!r.ok || state.pollToken !== token) break;
+        const sess = await r.json();
+        if (state.pollToken !== token) return;
+        if (sess.status === "extracting" || sess.status === "importing") {
+          const msg = sess.message || (sess.status === "extracting" ? "Extracting..." : "Importing...");
+          setWizStatus(msg, "badge-warn");
+          updateProgress(sess.received_bytes, sess.total_bytes, msg, sess.status, sess.imported_count || 0, sess.total_tracks || 0);
+          syncActiveUploadStorage(id, sess.status, sess.received_bytes, sess.total_bytes, msg);
+          refreshUploadSessionsTable();
+          await new Promise(res => setTimeout(res, 800));
+          continue;
+        }
+        if (sess.status === "ready") {
+          state.canResumeBtn = false;
+          const readyMsg = sess.message || "Uploaded — ready for review";
+          setWizStatus(readyMsg, "badge-ok");
+          const badge = document.getElementById("wiz-status-badge");
+          if (badge) {
+            badge.textContent = readyMsg + " · ";
+            const a = document.createElement("a");
+            a.href = "/import/sessions/" + encodeURIComponent(sess.id);
+            a.style.cssText = "color:inherit;text-decoration:underline;";
+            a.textContent = "Open";
+            badge.appendChild(a);
+          }
+          updateProgress(sess.total_bytes || state.total, sess.total_bytes || state.total, readyMsg);
+          syncActiveUploadStorage(id, "ready", sess.total_bytes, sess.total_bytes, readyMsg);
+          refreshUploadSessionsTable();
+          break;
+        }
+        if (sess.status === "done") {
+          markSessionCompletedUI(sess);
+          break;
+        }
+        if (sess.status === "error") {
+          hideResumeBtn();
+          try { localStorage.removeItem("md_last_upload_session"); } catch (_) {}
+          setWizStatus(sess.error || "Upload error", "badge-err");
+          syncActiveUploadStorage(id, "error", sess.received_bytes, sess.total_bytes, sess.error);
+          refreshUploadSessionsTable();
+          break;
+        }
+        if (sess.status === "uploading") {
+          if (state.uploading) {
+            await new Promise(res => setTimeout(res, 1000));
+            continue;
+          }
+          state.canResumeBtn = true;
+          setWizStatus("Waiting to resume upload...", "badge-warn");
+          updateProgress(sess.received_bytes, sess.total_bytes, "Re-drop the folder/archive within 10m to resume from " + sess.received_bytes + " bytes.");
+          const rb = document.getElementById("import-resume-btn");
+          if (rb) rb.style.display = "inline-block";
+          break;
+        }
+      } catch (_) {}
+      await new Promise(res => setTimeout(res, 1500));
+    }
+  }
+
+  function initImportPage() {
+    const dz = document.getElementById("import-dropzone");
+    const folderInp = document.getElementById("import-folder-input");
+    const fileInp = document.getElementById("import-file-input");
+    if (!dz || !folderInp || !fileInp || dz.dataset.importWired) return;
+    dz.dataset.importWired = "1";
+
+    folderInp.addEventListener("change", () => {
+      const items = Array.from(folderInp.files || []).map(f => ({ file: f, relpath: f.webkitRelativePath || f.name }));
+      folderInp.value = "";
+      startUploadFiles(items);
+    });
+    fileInp.addEventListener("change", () => {
+      const items = Array.from(fileInp.files || []).map(f => ({ file: f, relpath: f.name }));
+      fileInp.value = "";
+      startUploadFiles(items);
+    });
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      const entries = [];
+      if (e.dataTransfer && e.dataTransfer.items) {
+        for (const it of e.dataTransfer.items) {
+          const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+          if (entry) entries.push(entry);
+        }
+      }
+      const fallbackFiles = (!entries.length && e.dataTransfer && e.dataTransfer.files)
+        ? Array.from(e.dataTransfer.files)
+        : [];
+      const out = [];
+      for (const entry of entries) {
+        await traverseEntry(entry, "", out);
+      }
+      if (!out.length && fallbackFiles.length) {
+        for (const f of fallbackFiles) out.push({ file: f, relpath: f.name });
+      }
+      startUploadFiles(out);
+    });
+
+    try {
+      const last = localStorage.getItem("md_last_upload_session");
+      if (last && !state.uploading && !URL_SESSION_ID) {
+        fetch("/upload/session/" + encodeURIComponent(last)).then(r => r.ok ? r.json() : null).then(sess => {
+          if (!sess) {
+            localStorage.removeItem("md_last_upload_session");
+            hideResumeBtn();
+            return;
+          }
+          if (sess.status === "done") {
+            markSessionCompletedUI(sess);
+            return;
+          }
+          if (sess.status === "error") {
+            localStorage.removeItem("md_last_upload_session");
+            hideResumeBtn();
+            return;
+          }
+          if (sess.status === "uploading") {
+            state.canResumeBtn = true;
+            const rb = document.getElementById("import-resume-btn");
+            if (rb) rb.style.display = "inline-block";
+          } else if (sess.status === "ready" || sess.status === "extracting" || sess.status === "importing") {
+            hideResumeBtn();
+            pollSession(sess.id);
+          }
+        }).catch(() => {});
+      }
+    } catch (_) {}
+
+    if (state.statusText) {
+      setWizStatus(state.statusText, state.statusCls);
+    }
+    if (state.uploading || state.received > 0 || state.total > 0) {
+      updateProgress(state.received, state.total, state.label);
+    }
+    if (!state.uploading && (URL_SESSION_ID || state.id)) {
+      pollSession(URL_SESSION_ID || state.id);
+    }
+    if (state.uploading || hasActiveRowsInTable()) {
+      ensureSessionsPolling();
+    }
+  }
+
+  window.resumeLastUpload = resumeLastUpload;
+  window.refreshUploadSessionsTable = refreshUploadSessionsTable;
+  window.initImportPage = initImportPage;
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initImportPage);
+  } else {
+    initImportPage();
+  }
+})();
+</script>
+{{end}}

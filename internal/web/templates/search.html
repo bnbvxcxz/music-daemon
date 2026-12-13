@@ -1,0 +1,175 @@
+{{define "content"}}
+<div class="page-header page-header-card">
+  <div class="page-header-text">
+    <h2>Search &amp; Request</h2>
+    <p class="page-subtitle">Search your indexed library, MusicBrainz catalog, or import direct Spotify, Apple Music, or Bandcamp links.</p>
+  </div>
+  <div class="actions page-header-actions">
+    <a href="/search?scope=unified&q={{urlquery .Search.Query}}"><button type="button" {{if ne .Search.Scope "local"}}class="active"{{end}}>Unified Search (Ctrl+/)</button></a>
+    <a href="/search?scope=local&q={{urlquery .Search.Query}}"><button type="button" {{if eq .Search.Scope "local"}}class="active"{{end}}>Local Only (/)</button></a>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/search" class="inline">
+    <input type="hidden" name="scope" value="{{.Search.Scope}}">
+    <input type="search" name="q" value="{{.Search.Query}}" placeholder="Search library, MusicBrainz, or paste Spotify/Apple/Bandcamp URL..." size="38">
+    <button type="submit">Search</button>
+  </form>
+  {{if and .Search.Query (ne .Search.Scope "local")}}
+  <div class="actions">
+    <span class="badge">{{.Search.Status}}</span>
+    {{if .Search.Error}}<span class="badge badge-err">{{.Search.Error}}</span>{{end}}
+    <form method="post" action="/search/refresh" class="inline">
+      <input type="hidden" name="q" value="{{.Search.Query}}">
+      <button type="submit">Refresh MB</button>
+    </form>
+  </div>
+  {{end}}
+</div>
+
+{{if .Search.Query}}
+  {{template "search_results" .Search}}
+{{else}}
+  <p class="muted">Enter an artist, album, or track query above.</p>
+{{end}}
+{{end}}
+
+{{define "search_results"}}
+<div id="search-results" {{if and .Query (ne .Scope "local") (eq .Status "loading")}}hx-get="/search/results?scope={{.Scope}}&q={{urlquery .Query}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+  {{if and (ne .Scope "local") (eq .Status "loading")}}
+  <div class="card">
+    <span class="badge badge-warn"><span class="md-spinner"></span>Searching MusicBrainz...</span>
+    <span class="muted">Local library matches are shown immediately below.</span>
+  </div>
+  {{end}}
+
+  {{if and (ne .Scope "local") .Result.TopResult}}
+  <div class="card">
+    <div class="actions">
+      {{if .Result.TopResult.CoverURL}}<img class="thumb-sm" src="{{.Result.TopResult.CoverURL}}" alt="" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">{{end}}
+      <div>
+        <div class="muted">Top Result ({{.Result.TopResult.Kind}})</div>
+        <strong>{{.Result.TopResult.Title}}</strong>
+        {{if .Result.TopResult.Subtitle}}<div class="muted">{{.Result.TopResult.Subtitle}}</div>{{end}}
+      </div>
+    </div>
+    <div class="actions">
+      {{if eq .Result.TopResult.Kind "artist"}}
+        <a href="/artists/mbz/{{.Result.TopResult.MBID}}"><button type="button">Open Profile</button></a>
+      {{else if eq .Result.TopResult.Kind "release"}}
+        <a href="/releases/mbz/{{.Result.TopResult.MBID}}"><button type="button">Open Release</button></a>
+      {{else if eq .Result.TopResult.Kind "album"}}
+        <a href="/release-groups/mbz/{{.Result.TopResult.MBID}}"><button type="button">Open Release Group</button></a>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+
+  {{if .UnifiedArtists}}
+  <h3>Artists ({{len .UnifiedArtists}})</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Artist</th><th>Details</th><th class="col-actions">Actions</th></tr></thead>
+    <tbody>
+      {{range .UnifiedArtists}}
+      <tr class="artist-row" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="{{.DetailURL}}">
+        <td>
+          <strong><a href="{{.DetailURL}}">{{.Name}}</a></strong>
+          {{if .InLibrary}} <span class="badge badge-ok">In Library</span>{{end}}
+          {{if .MBID}}<div class="muted"><code>{{.MBID}}</code></div>{{end}}
+        </td>
+        <td>
+          {{if .InLibrary}}<span class="badge">{{.AlbumCount}} albums</span> {{if gt .TrackCount 0}}<span class="badge">{{.TrackCount}} tracks</span>{{end}}{{end}}
+          {{if .Type}}{{.Type}}{{end}}{{if .Disambiguation}} · {{.Disambiguation}}{{end}}{{if .Country}} ({{.Country}}){{end}}
+        </td>
+        <td class="col-actions">
+          {{if .InLibrary}}
+            <a href="{{.DetailURL}}"><button type="button">Open</button></a>
+          {{else}}
+            <form method="post" action="/artists" class="inline">
+              <input type="hidden" name="mbid" value="{{.MBID}}">
+              <input type="hidden" name="name" value="{{.Name}}">
+              <select name="scope">
+                <option value="selected">Selected</option>
+                <option value="all">All</option>
+                <option value="future">Future Only</option>
+                <option value="albums">Albums Only</option>
+                <option value="none">Catalog Only</option>
+              </select>
+              <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add Artist</button>
+            </form>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table></div>
+  {{end}}
+
+  {{if .UnifiedAlbums}}
+  <h3>Albums &amp; Releases ({{len .UnifiedAlbums}})</h3>
+  {{$hasLocalAlb := false}}{{$hasRemoteAlb := false}}
+  {{range .UnifiedAlbums}}{{if .InLibrary}}{{$hasLocalAlb = true}}{{else}}{{$hasRemoteAlb = true}}{{end}}{{end}}
+  {{if $hasLocalAlb}}
+  <div class="grid">
+    {{range .UnifiedAlbums}}{{if .InLibrary}}
+    {{template "album_card" (dict "Href" .DetailURL "Title" .Title "Artist" .ArtistName "MBID" .MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Selectable" true "Date" .FirstReleaseDate "PrimaryType" .PrimaryType "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "In Library")}}
+    {{end}}{{end}}
+  </div>
+  {{end}}
+  {{if $hasRemoteAlb}}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Release</th><th class="col-artist">Artist</th><th>Date</th><th class="col-actions">Actions</th></tr></thead>
+    <tbody>
+      {{range .UnifiedAlbums}}{{if not .InLibrary}}
+      <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.MBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.ArtistName}}">
+        <td>
+          <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
+          {{if .PrimaryType}} <span class="badge">{{.PrimaryType}}</span>{{end}}
+          {{if .MBID}}<div class="muted"><code>{{.MBID}}</code></div>{{end}}
+        </td>
+        <td class="muted col-artist" title="{{.ArtistName}}">{{template "artist_link" (dict "Name" .ArtistName)}}</td>
+        <td class="muted">{{.FirstReleaseDate}}</td>
+        <td class="col-actions">
+          <form method="post" action="/wanted" class="inline">
+            <input type="hidden" name="kind" value="release_group">
+            <input type="hidden" name="mbid" value="{{.MBID}}">
+            <input type="hidden" name="artist_name" value="{{.ArtistName}}">
+            <input type="hidden" name="title" value="{{.Title}}">
+            <select name="mode">
+              <option value="grab_now">Grab Now</option>
+              <option value="monitor_missing">Monitor Missing</option>
+            </select>
+            <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue</button>
+          </form>
+        </td>
+      </tr>
+      {{end}}{{end}}
+    </tbody>
+  </table></div>
+  {{end}}
+  {{end}}
+
+  {{if .UnifiedTracks}}
+  <h3>Tracks ({{len .UnifiedTracks}})</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th class="col-check"><input type="checkbox" id="select-all-tracks" aria-label="Select all tracks"></th><th>Title</th><th class="col-artist">Artist</th><th>Album</th><th>Status / Quality</th><th class="col-actions">Actions</th></tr></thead>
+    <tbody>
+      {{range .UnifiedTracks}}
+      {{$href := ""}}{{if and .ReleaseGroupMBID .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroupMBID .ReleaseMBID}}{{else if .ReleaseMBID}}{{$href = printf "/releases/mbz/%s" .ReleaseMBID}}{{else if gt .ID 0}}{{$href = printf "/albums/local/%d" .ID}}{{end}}
+      {{template "track_row" (dict "Mode" "search" "ID" .ID "Title" .Title "Artist" .ArtistName "Album" .AlbumTitle "AlbumHref" $href "ReleaseMBID" .ReleaseMBID "RecordingMBID" .MBID "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .InLibrary "ReadOnly" .ReadOnly "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+      {{end}}
+    </tbody>
+  </table></div>
+  {{end}}
+
+  {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks)}}
+  <div class="card">
+    <p class="muted">{{if .Query}}{{if and (ne .Scope "local") (eq .Status "loading")}}Searching catalog...{{else}}No matches found for "{{.Query}}". Try another term or Refresh.{{end}}{{else}}Enter an artist, album, or track query above.{{end}}</p>
+    {{if and .Query (eq .Scope "local")}}
+    <div class="actions"><a href="/search?scope=unified&q={{urlquery .Query}}"><button type="button">No local matches — Search MusicBrainz for '{{.Query}}' →</button></a></div>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}

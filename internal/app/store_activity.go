@@ -1,0 +1,255 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
+)
+
+// GetActivity returns activity, queue, and history data for the activity page.
+func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (ActivityView, error) {
+	switch strings.ToLower(strings.TrimSpace(tab)) {
+	case "history", "missing", "cutoff":
+		tab = strings.ToLower(strings.TrimSpace(tab))
+	default:
+		tab = "queue"
+	}
+	filter = strings.TrimSpace(filter)
+	fl := strings.ToLower(filter)
+
+	allWanted, err := b.ListWanted(ctx, "")
+	if err != nil {
+		return ActivityView{}, err
+	}
+	paused, err := b.IsQueuePaused(ctx)
+	if err != nil {
+		return ActivityView{}, err
+	}
+
+	queueItems, historyItems := splitActivityWantedItems(allWanted, fl)
+	missing := b.loadActivityMissingItems(ctx, fl)
+	cutoffUnmet := b.loadActivityCutoffUnmet(ctx, fl)
+
+	view := ActivityView{
+		Tab:          tab,
+		Filter:       filter,
+		Paused:       paused,
+		QueueCount:   len(queueItems),
+		HistoryCount: len(historyItems),
+		MissingCount: len(missing),
+		CutoffCount:  len(cutoffUnmet),
+		Missing:      missing,
+		CutoffUnmet:  cutoffUnmet,
+	}
+	if tab == "history" {
+		view.Items = historyItems
+	} else {
+		view.Items = queueItems
+	}
+	return view, nil
+}
+
+func splitActivityWantedItems(allWanted []WantedRow, fl string) (queueItems, historyItems []WantedRow) {
+	for _, item := range allWanted {
+		if fl != "" &&
+			!strings.Contains(strings.ToLower(item.ArtistName), fl) &&
+			!strings.Contains(strings.ToLower(item.Title), fl) &&
+			!strings.Contains(strings.ToLower(item.LastError), fl) &&
+			!strings.Contains(strings.ToLower(string(item.Status)), fl) {
+			continue
+		}
+		if item.Status == domain.WantedStatusImported {
+			historyItems = append(historyItems, item)
+			continue
+		}
+		queueItems = append(queueItems, item)
+		if item.Status == domain.WantedStatusFailed {
+			historyItems = append(historyItems, item)
+		}
+	}
+	return queueItems, historyItems
+}
+
+func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) []MissingItemRow {
+	if !b.st.HasDB() {
+		return nil
+	}
+	var missing []MissingItemRow
+	seenRG := make(map[string]bool)
+	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwned(ctx); err == nil {
+		for _, rg := range rgs {
+			seenRG[rg.MBID] = true
+			if fl != "" && !strings.Contains(strings.ToLower(rg.ArtistName), fl) && !strings.Contains(strings.ToLower(rg.Title), fl) {
+				continue
+			}
+			missing = append(missing, MissingItemRow{
+				ReleaseGroupMBID: rg.MBID,
+				ArtistMBID:       rg.ArtistMBID,
+				ArtistName:       rg.ArtistName,
+				Title:            rg.Title,
+				PrimaryType:      rg.PrimaryType,
+				FirstReleaseDate: rg.FirstReleaseDate,
+				Reason:           "Monitored release group not in library",
+			})
+		}
+	}
+	partials, err := b.st.Artists().ListMonitoredReleaseGroupsWithCounts(ctx)
+	if err != nil {
+		return missing
+	}
+	for _, rg := range partials {
+		if rg.ExpectedTracks <= 0 || rg.OwnedTracks <= 0 || rg.OwnedTracks >= rg.ExpectedTracks || seenRG[rg.ReleaseGroupMBID] {
+			continue
+		}
+		seenRG[rg.ReleaseGroupMBID] = true
+		if fl != "" && !strings.Contains(strings.ToLower(rg.ArtistName), fl) && !strings.Contains(strings.ToLower(rg.Title), fl) {
+			continue
+		}
+		missing = append(missing, MissingItemRow{
+			ReleaseGroupMBID: rg.ReleaseGroupMBID,
+			ReleaseMBID:      rg.ReleaseMBID,
+			ArtistMBID:       rg.ArtistMBID,
+			ArtistName:       rg.ArtistName,
+			Title:            rg.Title,
+			PrimaryType:      rg.PrimaryType,
+			FirstReleaseDate: rg.FirstReleaseDate,
+			OwnedTracks:      rg.OwnedTracks,
+			TotalTracks:      rg.ExpectedTracks,
+			Partial:          true,
+			Reason:           fmt.Sprintf("Partial (%d/%d tracks)", rg.OwnedTracks, rg.ExpectedTracks),
+		})
+	}
+	return missing
+}
+
+func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) []LibraryTrackRow {
+	tracks, _ := b.loadAllLibraryTracks(ctx)
+	var cutoffUnmet []LibraryTrackRow
+	for _, tr := range tracks {
+		if !tr.NeedsUpgrade {
+			continue
+		}
+		if fl != "" && !strings.Contains(strings.ToLower(tr.Title), fl) && !strings.Contains(strings.ToLower(tr.ArtistCredit), fl) && !strings.Contains(strings.ToLower(tr.AlbumTitle), fl) {
+			continue
+		}
+		cutoffUnmet = append(cutoffUnmet, tr)
+	}
+	return cutoffUnmet
+}
+
+// GetDuplicatesView implements GetDuplicatesView.
+func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, error) {
+	b.dupMu.RLock()
+	hasCached := b.dupHasCached
+	running := b.dupRunning
+	groups := append([]scanner.DuplicateGroup(nil), b.dupCached...)
+	crossGroups := append([]scanner.DuplicateGroup(nil), b.dupCrossCached...)
+	lastAt := b.dupCachedAt
+	lastErr := b.dupLastErr
+	b.dupMu.RUnlock()
+
+	if !hasCached && !running && b.scanner != nil {
+		_ = b.TriggerDuplicatesRescan(context.Background())
+		running = true
+	}
+
+	view := DuplicatesView{
+		Groups:             groups,
+		CrossReleaseGroups: crossGroups,
+		Scanning:           running,
+		LastError:          lastErr,
+	}
+	if !lastAt.IsZero() {
+		view.LastScanAt = FormatTimeInCtx(ctx, lastAt, "2006-01-02 15:04:05 MST")
+	}
+	return view, nil
+}
+
+// TriggerDuplicatesRescan implements TriggerDuplicatesRescan.
+func (b *StoreBackend) TriggerDuplicatesRescan(_ context.Context) error {
+	if b.scanner == nil {
+		return nil
+	}
+	b.dupMu.Lock()
+	if b.dupRunning {
+		b.dupMu.Unlock()
+		return nil
+	}
+	b.dupRunning = true
+	b.dupLastErr = ""
+	b.dupMu.Unlock()
+
+	b.goTracked(func(bgCtx context.Context) {
+		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
+		defer cancel()
+		res, err := b.scanner.Scan(ctx)
+		b.dupMu.Lock()
+		b.dupRunning = false
+		if err != nil {
+			b.dupLastErr = err.Error()
+		} else {
+			b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
+			b.dupCrossCached = append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...)
+			b.dupCachedAt = time.Now()
+			b.dupHasCached = true
+		}
+		b.dupMu.Unlock()
+	})
+	return nil
+}
+
+// SyncSubsonicStarred implements SyncSubsonicStarred.
+func (b *StoreBackend) SyncSubsonicStarred(ctx context.Context) (int, error) {
+	if !b.st.HasDB() {
+		return 0, nil
+	}
+	dc := b.loadDownloaderConfig(ctx)
+	if strings.TrimSpace(dc.SubsonicURL) == "" {
+		return 0, fmt.Errorf("OpenSubsonic URL is not configured")
+	}
+	client := subsonic.NewClient(dc.SubsonicURL, dc.SubsonicUser, dc.SubsonicPass)
+	return b.syncStarredFromClient(ctx, client)
+}
+
+func (b *StoreBackend) syncStarredFromClient(ctx context.Context, client *subsonic.Client) (int, error) {
+	res, err := client.GetStarred2(ctx)
+	if err != nil {
+		return 0, err
+	}
+	byPath := make(map[string]bool, len(res.Songs))
+	byMeta := make(map[string]bool, len(res.Songs))
+	for _, s := range res.Songs {
+		if p := strings.ToLower(strings.TrimSpace(s.Path)); p != "" {
+			byPath[p] = true
+			byPath[strings.ToLower(filepath.Base(p))] = true
+		}
+		k := strings.ToLower(strings.TrimSpace(s.Artist)) + "|" + strings.ToLower(strings.TrimSpace(s.Title))
+		if k != "|" {
+			byMeta[k] = true
+		}
+	}
+
+	tracks, err := b.st.Tracks().ListTracks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var starredIDs []int64
+	for _, tr := range tracks {
+		lp := strings.ToLower(strings.TrimSpace(tr.Path))
+		lb := strings.ToLower(filepath.Base(lp))
+		mk := strings.ToLower(strings.TrimSpace(tr.ArtistCredit)) + "|" + strings.ToLower(strings.TrimSpace(tr.TrackTitle))
+		if byPath[lp] || byPath[lb] || byMeta[mk] {
+			starredIDs = append(starredIDs, tr.ID)
+		}
+	}
+	if err := b.st.Tracks().ReplaceStarredTracks(ctx, starredIDs); err != nil {
+		return 0, err
+	}
+	return len(starredIDs), nil
+}
