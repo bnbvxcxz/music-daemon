@@ -81,4 +81,3 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for package layout and [STYLEGUIDE.md](ST
 ## AI Disclosure
 
 This codebase was made using AI tooling, I babysat it the whole way through and it gets tested on my own ~70k library before each full release, but I would still understand if you'd not be interested. 
-`AGPL-3.0-or-later` — see [LICENSE](LICENSE.md).
