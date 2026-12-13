@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,8 +36,9 @@ var ErrNotFound = errors.New("record not found")
 
 // Store wraps the PostgreSQL connection pool and exposes domain-oriented repositories.
 type Store struct {
-	db *sql.DB
-	tx *sql.Tx
+	db         *sql.DB
+	tx         *sql.Tx
+	librarySeq *atomic.Uint64
 }
 
 type dbConn interface {
@@ -52,7 +54,22 @@ func New(db *sql.DB) *Store {
 		db.SetMaxIdleConns(10)
 		db.SetConnMaxLifetime(30 * time.Minute)
 	}
-	return &Store{db: db}
+	return &Store{db: db, librarySeq: &atomic.Uint64{}}
+}
+
+// LibrarySeq returns a monotonically increasing sequence number bumped on library/catalog mutations.
+func (s *Store) LibrarySeq() uint64 {
+	if s == nil || s.librarySeq == nil {
+		return 0
+	}
+	return s.librarySeq.Load()
+}
+
+// BumpLibrarySeq increments the in-process library mutation sequence counter.
+func (s *Store) BumpLibrarySeq() {
+	if s != nil && s.librarySeq != nil {
+		s.librarySeq.Add(1)
+	}
 }
 
 // WithStatementTimeout bounds a database query context so slow searches cannot stall handlers.
@@ -93,7 +110,7 @@ func (s *Store) InTx(ctx context.Context, op string, fn func(txStore *Store) err
 		return fn(s)
 	}
 	return withTx(ctx, s.db, op, func(tx *sql.Tx) error {
-		return fn(&Store{db: s.db, tx: tx})
+		return fn(&Store{db: s.db, tx: tx, librarySeq: s.librarySeq})
 	})
 }
 
@@ -118,13 +135,15 @@ func (s *Store) Audit() AuditRepo { return &pgAuditRepo{db: s.conn()} }
 func (s *Store) Jobs() JobRepo { return &pgJobRepo{db: s.db} }
 
 // Artists returns the ArtistRepo backed by this Store.
-func (s *Store) Artists() ArtistRepo { return &pgArtistRepo{db: s.db} }
+func (s *Store) Artists() ArtistRepo { return &pgArtistRepo{db: s.db, librarySeq: s.librarySeq} }
 
 // Wanted returns the WantedRepo backed by this Store.
 func (s *Store) Wanted() WantedRepo { return &pgWantedRepo{db: s.db} }
 
 // Tracks returns the TrackRepo backed by this Store.
-func (s *Store) Tracks() TrackRepo { return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx} }
+func (s *Store) Tracks() TrackRepo {
+	return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx, librarySeq: s.librarySeq}
+}
 
 // Users returns the UserRepo backed by this Store.
 func (s *Store) Users() UserRepo { return &pgUserRepo{db: s.db} }

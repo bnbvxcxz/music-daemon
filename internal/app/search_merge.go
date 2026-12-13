@@ -63,14 +63,15 @@ func MergeUnifiedSearch(view *SearchView) {
 
 // MergeUnifiedArtists merges local and remote artist search hits.
 func MergeUnifiedArtists(view *SearchView) []UnifiedArtistHit {
+	isLocalScope := strings.EqualFold(strings.TrimSpace(view.Scope), "local")
 	byMBID := make(map[string]int, len(view.LocalArtists))
 	byName := make(map[string]int, len(view.LocalArtists)*2)
 	artists := make([]UnifiedArtistHit, 0, len(view.LocalArtists)+len(view.Result.Artists))
 
 	for _, la := range view.LocalArtists {
 		mbid := domain.NormalizeMBID(la.MBID)
-		detailURL := "/library?tab=albums&q=" + url.QueryEscape(la.Name)
-		if mbid != "" {
+		detailURL := "/artists/local?name=" + url.QueryEscape(la.Name)
+		if !isLocalScope && mbid != "" {
 			detailURL = "/artists/mbz/" + mbid
 		}
 		idx := len(artists)
@@ -93,6 +94,9 @@ func MergeUnifiedArtists(view *SearchView) []UnifiedArtistHit {
 				byName[rk] = idx
 			}
 		}
+	}
+	if isLocalScope {
+		return artists
 	}
 
 	for _, ra := range view.Result.Artists {
@@ -161,34 +165,47 @@ func enrichLocalArtistHit(hit *UnifiedArtistHit, idx int, mbid string, ra mb.Art
 	}
 }
 
+func buildLocalUnifiedAlbumHit(al LibraryAlbumRow, isLocalScope bool) UnifiedAlbumHit {
+	mbid := domain.NormalizeMBID(al.ReleaseMBID)
+	yearStr := ""
+	if al.Year > 0 {
+		yearStr = strings.TrimSpace(strconvItoa(al.Year))
+	}
+	detailURL := al.DetailURL
+	if detailURL == "" {
+		detailURL = localAlbumURL(al.FirstTrackID)
+	}
+	if !isLocalScope && al.RemoteDetailURL != "" {
+		detailURL = al.RemoteDetailURL
+	}
+	return UnifiedAlbumHit{
+		MBID:             mbid,
+		Title:            al.Title,
+		ArtistName:       al.AlbumArtist,
+		PrimaryType:      "Album",
+		FirstReleaseDate: yearStr,
+		CoverURL:         al.CoverURL,
+		DetailURL:        detailURL,
+		InLibrary:        true,
+		Quality:          al.Quality,
+		TrackCount:       al.TrackCount,
+		FirstTrackID:     al.FirstTrackID,
+		ReadOnly:         al.ReadOnly,
+	}
+}
+
 func mergeUnifiedAlbums(view *SearchView) []UnifiedAlbumHit {
+	isLocalScope := strings.EqualFold(strings.TrimSpace(view.Scope), "local")
 	byMBID := make(map[string]int, len(view.LocalAlbums))
 	byPair := make(map[string]int, len(view.LocalAlbums)*2)
 	albums := make([]UnifiedAlbumHit, 0, len(view.LocalAlbums)+len(view.Result.Albums)+len(view.Result.SinglesEPs))
 
 	for _, al := range view.LocalAlbums {
-		mbid := domain.NormalizeMBID(al.ReleaseMBID)
-		yearStr := ""
-		if al.Year > 0 {
-			yearStr = strings.TrimSpace(strconvItoa(al.Year))
-		}
+		hit := buildLocalUnifiedAlbumHit(al, isLocalScope)
 		idx := len(albums)
-		albums = append(albums, UnifiedAlbumHit{
-			MBID:             mbid,
-			Title:            al.Title,
-			ArtistName:       al.AlbumArtist,
-			PrimaryType:      "Album",
-			FirstReleaseDate: yearStr,
-			CoverURL:         al.CoverURL,
-			DetailURL:        al.DetailURL,
-			InLibrary:        true,
-			Quality:          al.Quality,
-			TrackCount:       al.TrackCount,
-			FirstTrackID:     al.FirstTrackID,
-			ReadOnly:         al.ReadOnly,
-		})
-		if mbid != "" {
-			byMBID[mbid] = idx
+		albums = append(albums, hit)
+		if hit.MBID != "" {
+			byMBID[hit.MBID] = idx
 		}
 		if pk := normPairKey(al.AlbumArtist, al.Title); pk != "" {
 			byPair[pk] = idx
@@ -198,6 +215,9 @@ func mergeUnifiedAlbums(view *SearchView) []UnifiedAlbumHit {
 				byPair[rpk] = idx
 			}
 		}
+	}
+	if isLocalScope {
+		return albums
 	}
 
 	for _, rg := range append(append([]mb.ReleaseGroupHit(nil), view.Result.Albums...), view.Result.SinglesEPs...) {
@@ -255,6 +275,7 @@ func lookupAlbumHitIdx(mbid, artist, title string, byMBID, byPair map[string]int
 }
 
 func mergeUnifiedTracks(view *SearchView) []UnifiedTrackHit {
+	isLocalScope := strings.EqualFold(strings.TrimSpace(view.Scope), "local")
 	byMBID := make(map[string]int, len(view.LocalTracks))
 	byTriple := make(map[string]int, len(view.LocalTracks)*2)
 	byPair := make(map[string]int, len(view.LocalTracks)*2)
@@ -292,6 +313,9 @@ func mergeUnifiedTracks(view *SearchView) []UnifiedTrackHit {
 				byPair[pk] = idx
 			}
 		}
+	}
+	if isLocalScope {
+		return tracks
 	}
 
 	for _, rr := range view.Result.Recordings {

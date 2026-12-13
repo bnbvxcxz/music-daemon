@@ -212,16 +212,31 @@ func (b *StoreBackend) TriggerLibraryScan(_ context.Context) error {
 
 	log.Printf("library scan started")
 	b.goTracked(func(bgCtx context.Context) {
-		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
-		defer cancel()
 		if b.st.HasDB() {
-			if snaps, sErr := b.st.Tracks().ListTrackFileSnapshots(ctx); sErr == nil && len(snaps) > 0 {
+			snapCtx, snapCancel := context.WithTimeout(bgCtx, 30*time.Second)
+			snaps, sErr := b.st.Tracks().ListTrackFileSnapshots(snapCtx)
+			snapCancel()
+			if sErr == nil && len(snaps) > 0 {
 				b.scanner.WithExistingTracks(snaps)
 			}
 		}
-		res, err := b.scanner.Scan(ctx)
+		const scanBatchSize = 300
+		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
+			if !b.st.HasDB() || len(batch) == 0 {
+				return nil
+			}
+			batchCtx, batchCancel := context.WithTimeout(scanCtx, 60*time.Second)
+			defer batchCancel()
+			if pErr := scanner.PersistTracks(batchCtx, b.st, batch); pErr != nil {
+				return pErr
+			}
+			if mErr := scanner.PersistTrackMeta(batchCtx, b.st, batch); mErr != nil {
+				log.Printf("WARN persist scanned track meta: %v", mErr)
+			}
+			return nil
+		})
 		if err == nil && b.st.HasDB() {
-			err = b.persistLibraryScanResult(ctx, res)
+			err = b.finalizeLibraryScan(bgCtx, res)
 		}
 		b.dupMu.Lock()
 		if err == nil {
@@ -230,6 +245,9 @@ func (b *StoreBackend) TriggerLibraryScan(_ context.Context) error {
 			b.dupHasCached = true
 		}
 		b.dupMu.Unlock()
+		if err == nil {
+			b.InvalidateCatalogCaches()
+		}
 
 		b.scanMu.Lock()
 		b.scanRunning = false
@@ -251,22 +269,25 @@ func (b *StoreBackend) TriggerLibraryScan(_ context.Context) error {
 	return nil
 }
 
-func (b *StoreBackend) persistLibraryScanResult(ctx context.Context, res scanner.ScanResult) error {
-	if err := scanner.PersistTracks(ctx, b.st, res.Tracks); err != nil {
-		return err
-	}
+func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.ScanResult) error {
+	finCtx, finCancel := context.WithTimeout(bgCtx, 90*time.Second)
+	defer finCancel()
 	if len(res.Errors) == 0 {
 		rc := b.scanner.Roots()
 		allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
-		_, _ = scanner.PruneMissingTracksForRoots(ctx, b.st, allRoots, res.Tracks)
+		if _, err := scanner.PruneMissingTracksForRoots(finCtx, b.st, allRoots, res.Tracks); err != nil {
+			return err
+		}
 	}
-	if mErr := scanner.PersistTrackMeta(ctx, b.st, res.Tracks); mErr != nil {
-		log.Printf("WARN persist scanned track meta: %v", mErr)
+	if len(res.Tracks) > 0 {
+		_ = b.st.Tracks().AnalyzeLibraryTables(finCtx)
 	}
-	if len(res.Tracks) > 500 {
-		_ = b.st.Tracks().AnalyzeLibraryTables(ctx)
-	}
-	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(ctx)
+	_, _ = b.st.EntityCache().Prune(finCtx, map[string]time.Duration{
+		"artist":        artistEntityCacheTTL,
+		"release_group": rgEntityCacheTTL,
+		"release":       releaseEntityCacheTTL,
+	}, artistEntityCacheTTL)
+	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(finCtx)
 	if len(res.Tracks) > 0 {
 		b.triggerSubsonicScan()
 	}

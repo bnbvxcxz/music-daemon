@@ -195,12 +195,49 @@ func (b *StoreBackend) extractEmbeddedCoverCached(ctx context.Context, audioPath
 		}
 	}
 	b.coverMu.Lock()
-	if len(b.coverCache) > 256 {
-		b.coverCache = make(map[string]cachedCover)
-	}
-	b.coverCache[dir] = cachedCover{data: data, ext: ext, checkedAt: time.Now()}
+	b.putCoverCacheLocked(dir, cachedCover{data: data, ext: ext, checkedAt: time.Now()})
 	b.coverMu.Unlock()
 	return data, ext
+}
+
+const maxCoverCacheEntries = 2048
+
+func (b *StoreBackend) putCoverCacheLocked(key string, entry cachedCover) {
+	if b.coverCache == nil {
+		b.coverCache = make(map[string]cachedCover)
+	}
+	if len(b.coverCache) >= maxCoverCacheEntries {
+		b.evictCoverCacheEntriesLocked(key)
+	}
+	b.coverCache[key] = entry
+}
+
+func (b *StoreBackend) evictCoverCacheEntriesLocked(keepKey string) {
+	now := time.Now()
+	deleted := 0
+	for k, v := range b.coverCache {
+		ttl := 24 * time.Hour
+		if len(v.data) == 0 {
+			ttl = 2 * time.Hour
+		}
+		if now.Sub(v.checkedAt) >= ttl {
+			delete(b.coverCache, k)
+			deleted++
+		}
+	}
+	if len(b.coverCache) < maxCoverCacheEntries {
+		return
+	}
+	for k := range b.coverCache {
+		if k == keepKey {
+			continue
+		}
+		delete(b.coverCache, k)
+		deleted++
+		if deleted >= 128 || len(b.coverCache) < maxCoverCacheEntries {
+			break
+		}
+	}
 }
 
 const (
@@ -420,6 +457,54 @@ func (b *StoreBackend) fetchRemoteCoverFromCAA(ctx context.Context, norm string)
 	return remoteCoverResult{}
 }
 
+// FetchRemoteCoverCachedAsync returns a cached/disk remote cover immediately or queues a
+// coalesced background CAA lookup without blocking HTTP requests on uncached 404s.
+func (b *StoreBackend) FetchRemoteCoverCachedAsync(ctx context.Context, mbid string) ([]byte, string) {
+	norm := domain.NormalizeMBID(mbid)
+	if !domain.IsValidMBID(norm) {
+		return nil, ""
+	}
+	key := "caa:" + norm
+	if data, ext, ok := b.getCachedRemoteCover(key); ok {
+		return data, ext
+	}
+	if lp, _ := b.readDiskCachedCover(ctx, "cover-"+norm); lp != "" {
+		if raw, err := os.ReadFile(lp); err == nil && len(raw) > 0 {
+			ct := http.DetectContentType(raw)
+			b.coverMu.Lock()
+			b.putCoverCacheLocked(key, cachedCover{data: raw, ext: ct, checkedAt: time.Now()})
+			b.coverMu.Unlock()
+			return raw, ct
+		}
+	}
+	if b.isCAAKnownMissing(ctx, norm) || b.isCAACooldownActive() {
+		return nil, ""
+	}
+	syncKey := "cover:" + norm
+	b.relSyncMu.Lock()
+	if b.relSyncRunning == nil {
+		b.relSyncRunning = make(map[string]bool)
+	}
+	if b.relSyncRunning[syncKey] {
+		b.relSyncMu.Unlock()
+		return nil, ""
+	}
+	b.relSyncRunning[syncKey] = true
+	b.relSyncMu.Unlock()
+
+	b.goTracked(func(bgCtx context.Context) {
+		defer func() {
+			b.relSyncMu.Lock()
+			delete(b.relSyncRunning, syncKey)
+			b.relSyncMu.Unlock()
+		}()
+		fetchCtx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteCoverTimeout)
+		defer cancel()
+		_, _ = b.FetchRemoteCover(fetchCtx, norm)
+	})
+	return nil, ""
+}
+
 // FetchRemoteCover implements FetchRemoteCover.
 func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byte, string) {
 	norm := domain.NormalizeMBID(mbid)
@@ -453,13 +538,7 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 	}
 
 	b.coverMu.Lock()
-	if b.coverCache == nil {
-		b.coverCache = make(map[string]cachedCover)
-	}
-	if len(b.coverCache) > 256 {
-		b.coverCache = make(map[string]cachedCover)
-	}
-	b.coverCache[key] = cachedCover{data: res.data, ext: res.ct, checkedAt: time.Now()}
+	b.putCoverCacheLocked(key, cachedCover{data: res.data, ext: res.ct, checkedAt: time.Now()})
 	b.coverMu.Unlock()
 	if res.notFound {
 		if b.st != nil && b.st.HasDB() {
@@ -850,12 +929,9 @@ func (b *StoreBackend) fetchRemoteArtistCoverCached(ctx context.Context, cacheSt
 		b.writeDiskCachedCover(ctx, cacheStem, res.data, res.ct)
 		return res.data, res.ct
 	}
-	if domain.IsValidMBID(normMBID) {
+	if negKey != "" {
 		b.coverMu.Lock()
-		if b.coverCache == nil {
-			b.coverCache = make(map[string]cachedCover)
-		}
-		b.coverCache[negKey] = cachedCover{checkedAt: time.Now()}
+		b.putCoverCacheLocked(negKey, cachedCover{checkedAt: time.Now()})
 		b.coverMu.Unlock()
 	}
 	return nil, ""

@@ -422,12 +422,14 @@ function collectScreenQueueForRow(targetRow) {
   const rows = Array.from(document.querySelectorAll("tr.track-row[data-track-id]")).filter(r => r.dataset.trackId && r.dataset.trackId !== "0" && (r.querySelector(".track-select") || r.querySelector("button[title='Play preview']")));
   const items = [];
   let startIdx = 0;
+  const isLocalView = window.location.pathname.startsWith("/library") || window.location.pathname.startsWith("/artists/local") || window.location.pathname.startsWith("/albums/local/");
   rows.forEach((r) => {
     if (r === targetRow) startIdx = items.length;
     const tid = r.dataset.trackId;
     const mbid = (r.dataset.mbid || "").trim();
     const rgMbid = (r.dataset.rgMbid || r.dataset.ctxRgMbid || "").trim();
-    const fallbackAlb = rgMbid ? ("/release-groups/mbz/" + encodeURIComponent(rgMbid) + (mbid ? ("?release=" + encodeURIComponent(mbid)) : "")) : (mbid ? ("/releases/mbz/" + encodeURIComponent(mbid)) : ("/albums/local/" + encodeURIComponent(tid)));
+    const rowLocal = isLocalView || r.dataset.localView === "1";
+    const fallbackAlb = rowLocal ? ("/albums/local/" + encodeURIComponent(tid)) : (rgMbid ? ("/release-groups/mbz/" + encodeURIComponent(rgMbid) + (mbid ? ("?release=" + encodeURIComponent(mbid)) : "")) : (mbid ? ("/releases/mbz/" + encodeURIComponent(mbid)) : ("/albums/local/" + encodeURIComponent(tid))));
     const albUrl = r.dataset.albumUrl || fallbackAlb;
     const covUrl = mbid ? ("/covers/" + encodeURIComponent(mbid)) : (tid ? ("/covers/track/" + encodeURIComponent(tid)) : "");
     items.push({
@@ -444,7 +446,8 @@ function collectScreenQueueForRow(targetRow) {
     const tid = targetRow.dataset.trackId;
     const mbid = (targetRow.dataset.mbid || "").trim();
     const rgMbid = (targetRow.dataset.rgMbid || targetRow.dataset.ctxRgMbid || "").trim();
-    const fallbackAlb = rgMbid ? ("/release-groups/mbz/" + encodeURIComponent(rgMbid) + (mbid ? ("?release=" + encodeURIComponent(mbid)) : "")) : (mbid ? ("/releases/mbz/" + encodeURIComponent(mbid)) : ("/albums/local/" + encodeURIComponent(tid)));
+    const rowLocal = isLocalView || targetRow.dataset.localView === "1";
+    const fallbackAlb = rowLocal ? ("/albums/local/" + encodeURIComponent(tid)) : (rgMbid ? ("/release-groups/mbz/" + encodeURIComponent(rgMbid) + (mbid ? ("?release=" + encodeURIComponent(mbid)) : "")) : (mbid ? ("/releases/mbz/" + encodeURIComponent(mbid)) : ("/albums/local/" + encodeURIComponent(tid))));
     const albUrl = targetRow.dataset.albumUrl || fallbackAlb;
     const covUrl = mbid ? ("/covers/" + encodeURIComponent(mbid)) : ("/covers/track/" + encodeURIComponent(tid));
     items.push({ trackId: tid, url: "/stream/track/" + encodeURIComponent(tid), title: targetRow.dataset.title || "Track", artist: targetRow.dataset.artist || "", album: targetRow.dataset.album || "", albumUrl: albUrl, coverUrl: covUrl });

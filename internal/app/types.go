@@ -305,11 +305,18 @@ type SearchView struct {
 
 // DiscographyCard represents DiscographyCard data.
 type DiscographyCard struct {
-	ReleaseGroup domain.ReleaseGroup
-	CoverURL     string
-	StatusLabel  string // Owned | Partial X/Y | Downloading | Missing | Failed
-	OwnedTracks  int
-	TotalTracks  int
+	ReleaseGroup    domain.ReleaseGroup
+	CoverURL        string
+	StatusLabel     string // Owned | Partial X/Y | Downloading | Not Downloaded | Failed
+	OwnedTracks     int
+	TotalTracks     int
+	ReleaseMBID     string
+	FirstTrackID    int64
+	Quality         string
+	ReadOnly        bool
+	LocalDetailURL  string
+	AlbumArtist     string
+	LocalTrackCount int
 }
 
 // ArtistMismatchedAlbum highlights a local album for an artist whose MusicBrainz
@@ -323,25 +330,27 @@ type ArtistMismatchedAlbum struct {
 
 // ArtistDetailView represents ArtistDetailView data.
 type ArtistDetailView struct {
-	Artist           ArtistRow
-	Profile          mb.ArtistProfile
-	Status           string
-	UpdatedAt        string
-	Error            string
-	Albums           []DiscographyCard
-	SinglesEPs       []DiscographyCard
-	Compilations     []DiscographyCard
-	LiveBootlegs     []DiscographyCard
-	AppearsOn        []DiscographyCard
-	LocalAlbums      []LibraryAlbumRow
-	MismatchedAlbums []ArtistMismatchedAlbum
-	PhotoURL         string
-	TrackCount       int
-	IsLocalOnly      bool
-	ArtistTracked    bool
-	ShowRemoteMB     bool
-	NavidromeSynced  bool
-	NavidromeURL     string
+	Artist               ArtistRow
+	Profile              mb.ArtistProfile
+	Status               string
+	UpdatedAt            string
+	Error                string
+	Albums               []DiscographyCard
+	SinglesEPs           []DiscographyCard
+	Compilations         []DiscographyCard
+	LiveBootlegs         []DiscographyCard
+	AppearsOn            []DiscographyCard
+	LocalAlbums          []LibraryAlbumRow
+	UnmatchedLocalAlbums []LibraryAlbumRow
+	MismatchedAlbums     []ArtistMismatchedAlbum
+	PhotoURL             string
+	TrackCount           int
+	IsLocalOnly          bool
+	ArtistTracked        bool
+	ShowRemoteMB         bool
+	RemoteArtistMBID     string
+	NavidromeSynced      bool
+	NavidromeURL         string
 }
 
 // TrackRow represents TrackRow data.
@@ -374,33 +383,37 @@ type TrackRow struct {
 
 // ReleaseDetailView represents ReleaseDetailView data.
 type ReleaseDetailView struct {
-	Release              domain.Release
-	ReleaseType          string
-	TotalDiscs           int
-	OriginalDate         string
-	Barcode              string
-	CoverURL             string
-	Editions             []domain.Release
-	ReleaseGroupMBID     string
-	IsReleaseGroupView   bool
-	SelectedEditionLabel string
-	LocalHasCover        bool
-	CAAHasCover          bool
-	CAAKnownMissing      bool
-	InLibraryEditions    map[string]bool
-	ProposedCovers       []CoverCandidate
-	Tracks               []TrackRow
-	HasReadOnly          bool
-	HasWritable          bool
-	LocalAlbum           bool
-	IgnoreMBMatching     bool
-	FirstTrackID         int64
-	DiskFiles            []string
-	Syncing              bool
-	NavidromeSynced      bool
-	NavidromeURL         string
-	HasAliases           bool
-	TracklistSeed        *worker.TracklistSeed
+	Release                domain.Release
+	ReleaseType            string
+	TotalDiscs             int
+	OriginalDate           string
+	Barcode                string
+	CoverURL               string
+	Editions               []domain.Release
+	ReleaseGroupMBID       string
+	IsReleaseGroupView     bool
+	SelectedEditionLabel   string
+	LocalHasCover          bool
+	CAAHasCover            bool
+	CAAKnownMissing        bool
+	InLibraryEditions      map[string]bool
+	ProposedCovers         []CoverCandidate
+	Tracks                 []TrackRow
+	HasReadOnly            bool
+	HasWritable            bool
+	LocalAlbum             bool
+	IgnoreMBMatching       bool
+	FirstTrackID           int64
+	LocalURL               string
+	RemoteURL              string
+	RemoteReleaseMBID      string
+	RemoteReleaseGroupMBID string
+	DiskFiles              []string
+	Syncing                bool
+	NavidromeSynced        bool
+	NavidromeURL           string
+	HasAliases             bool
+	TracklistSeed          *worker.TracklistSeed
 }
 
 // AlbumTagUpdate represents AlbumTagUpdate data.

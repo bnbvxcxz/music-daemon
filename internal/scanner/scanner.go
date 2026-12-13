@@ -204,6 +204,12 @@ func (s *Scanner) WithExistingTracks(snapshots map[string]store.TrackFileSnapsho
 // Scan walks all configured writable and read-only roots, indexes audio files
 // matching matcher.IsAudioFile, and flags duplicate copies for explicit user review.
 func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
+	return s.ScanProgressive(ctx, 0, nil)
+}
+
+// ScanProgressive walks all configured roots and inspects candidates in bounded chunks,
+// invoking onBatch after each chunk so large libraries can be persisted incrementally.
+func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch func(context.Context, []ScannedTrack) error) (ScanResult, error) {
 	s.mu.RLock()
 	roots := s.roots
 	guard := s.guard
@@ -225,9 +231,31 @@ func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
 			return res, err
 		}
 	}
-	tracks, errs := s.inspectCandidatesParallel(ctx, candidates, existing, artistLookup)
-	res.Tracks = tracks
-	res.Errors = append(res.Errors, errs...)
+
+	if batchSize <= 0 {
+		batchSize = len(candidates)
+	}
+	if len(candidates) > 0 {
+		res.Tracks = make([]ScannedTrack, 0, len(candidates))
+		for start := 0; start < len(candidates); start += batchSize {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			end := min(start+batchSize, len(candidates))
+			chunkTracks, chunkErrs := s.inspectCandidatesParallel(ctx, candidates[start:end], existing, artistLookup)
+			res.Tracks = append(res.Tracks, chunkTracks...)
+			res.Errors = append(res.Errors, chunkErrs...)
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			if onBatch != nil && len(chunkTracks) > 0 {
+				if err := onBatch(ctx, chunkTracks); err != nil {
+					return res, err
+				}
+			}
+		}
+	}
+
 	res.Duplicates = findDuplicates(res.Tracks, profile)
 	res.CrossReleaseDuplicates = findCrossReleaseDuplicates(res.Tracks, profile)
 	domain.Debugf("scanner: walk complete rw_roots=%d ro_roots=%d candidates=%d tracks=%d errs=%d dupes=%d cross_dupes=%d", len(roots.WritableRoots), len(roots.ReadOnlyRoots), len(candidates), len(res.Tracks), len(res.Errors), len(res.Duplicates), len(res.CrossReleaseDuplicates))

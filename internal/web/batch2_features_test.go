@@ -111,17 +111,17 @@ func TestArtistProfileLocalAndMismatchedRGs(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// Local-only artist profile route renders cleanly with View Remote MB Discography toggle.
+	// Local-only artist profile route renders cleanly with Local View / Remote MBZ View toggle.
 	lw := httptest.NewRecorder()
 	h.ServeHTTP(lw, httptest.NewRequest(http.MethodGet, "/artists/local?name=Midori", nil))
 	if lw.Code != http.StatusOK {
 		t.Fatalf("GET /artists/local = %d", lw.Code)
 	}
-	if !strings.Contains(lw.Body.String(), "View Remote MB Discography") || !strings.Contains(lw.Body.String(), "Midori") {
+	if !strings.Contains(lw.Body.String(), "Local View") || !strings.Contains(lw.Body.String(), "Remote MBZ View") || !strings.Contains(lw.Body.String(), "Midori") {
 		t.Fatalf("artist_detail local view missing expected toggle/title")
 	}
 
-	// Mismatch detector flags unmatched and wrong-RG local albums.
+	// Mismatch detector flags unmatched and wrong-RG local albums, while ignoring unhydrated stubs.
 	view := &ArtistDetailView{
 		Profile: mb.ArtistProfile{
 			Albums: []domain.ReleaseGroup{{MBID: "rg-official-1", Title: "Aratamemashite"}},
@@ -129,16 +129,19 @@ func TestArtistProfileLocalAndMismatchedRGs(t *testing.T) {
 		Albums: []DiscographyCard{{ReleaseGroup: domain.ReleaseGroup{MBID: "rg-official-1", Title: "Aratamemashite"}}},
 	}
 	localAlbums := []LibraryAlbumRow{
-		{Title: "Aratamemashite", ReleaseMBID: ""},            // unmatched
-		{Title: "Other Tribute", ReleaseMBID: "rel-wrong-rg"}, // filed under different RG
-		{Title: "Aratamemashite", ReleaseMBID: "rel-good-rg"}, // valid RG
+		{Title: "Aratamemashite", ReleaseMBID: ""},                                   // unmatched
+		{Title: "Other Tribute", ReleaseMBID: "rel-wrong-rg"},                        // filed under different RG
+		{Title: "Aratamemashite", ReleaseMBID: "rel-good-rg"},                        // valid RG
+		{Title: "Stub No RG", ReleaseMBID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},   // unhydrated empty RG stub
+		{Title: "Stub Self RG", ReleaseMBID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, // legacy self-referential stub
 	}
 	relToRG := map[string]string{
-		"rel-wrong-rg": "rg-different-99",
-		"rel-good-rg":  "rg-official-1",
+		"rel-wrong-rg":                         "rg-different-99",
+		"rel-good-rg":                          "rg-official-1",
+		"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 	}
 	mismatches := app.DetectArtistMismatchedAlbums(localAlbums, view, relToRG, nil)
 	if len(mismatches) != 2 {
-		t.Fatalf("expected 2 mismatched/unmatched albums, got %+v", mismatches)
+		t.Fatalf("expected 2 mismatched/unmatched albums (ignoring unhydrated stubs), got %+v", mismatches)
 	}
 }

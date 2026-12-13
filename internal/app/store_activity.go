@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 )
 
@@ -129,7 +131,21 @@ func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) 
 }
 
 func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) []LibraryTrackRow {
-	tracks, _ := b.loadAllLibraryTracks(ctx)
+	var tracks []LibraryTrackRow
+	if snap := b.peekLibrarySnapshot(); snap != nil {
+		tracks = snap.allTracks
+	} else if b.st != nil && b.st.HasDB() {
+		b.mu.RLock()
+		defRule := b.defaultRule
+		b.mu.RUnlock()
+		prof := QualityProfileForRule(defRule)
+		excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
+		qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(qCtx, fl, excludeLossless); err == nil {
+			tracks = mapStoreTracksToWeb(ctx, dbRows, prof)
+		}
+	}
 	var cutoffUnmet []LibraryTrackRow
 	for _, tr := range tracks {
 		if !tr.NeedsUpgrade {

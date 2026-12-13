@@ -41,9 +41,18 @@ func (b *StoreBackend) loadDBArtistsAndRGs(ctx context.Context, idx *matcher.Art
 	}
 	for _, a := range artists {
 		var aliases []string
-		var cached ArtistDetailView
-		if ok, _ := b.getStateJSON(ctx, "mb_artist_cache:"+a.MBID, &cached); ok {
+		b.mu.RLock()
+		if cached, ok := b.artistCache.Get(a.MBID); ok {
 			aliases = cached.Profile.Aliases
+		} else if st, ok := b.artistState[a.MBID]; ok {
+			aliases = st.Profile.Aliases
+		}
+		b.mu.RUnlock()
+		if len(aliases) == 0 && len(artists) <= 20 {
+			var cached ArtistDetailView
+			if ok, _ := b.getStateJSON(ctx, "mb_artist_cache:"+a.MBID, &cached); ok {
+				aliases = cached.Profile.Aliases
+			}
 		}
 		idx.Register(a.Name, a.MBID, aliases...)
 	}
@@ -56,7 +65,7 @@ func ComputeLibraryAlbumKey(tr LibraryTrackRow, groupByRG bool, releaseRGMap map
 		return "dir:" + tagger.AlbumGroupDir(tr.Path) + "|" + strings.ToLower(strings.TrimSpace(tr.AlbumTitle))
 	}
 	if groupByRG {
-		if rg := releaseRGMap[domain.NormalizeMBID(tr.ReleaseMBID)]; rg != "" {
+		if rg := releaseRGMap[domain.NormalizeMBID(tr.ReleaseMBID)]; rg != "" && rg != domain.NormalizeMBID(tr.ReleaseMBID) {
 			return "rg:" + rg
 		}
 	}
@@ -73,6 +82,7 @@ func NewLibraryAggregator() *LibraryAggregator {
 		albumExplicitAACount: make(map[string]int),
 		artistMap:            make(map[string]*LibraryArtistRow),
 		artistAlbums:         make(map[string]map[string]bool),
+		splitCache:           make(map[string][]string),
 		genreMap:             make(map[string]*LibraryGenreRow),
 		genreAlbums:          make(map[string]map[string]bool),
 	}
@@ -99,6 +109,13 @@ func (a *LibraryAggregator) finalizeDeferredArtists(ctx context.Context, artistM
 	}
 }
 
+func localAlbumURL(fallbackTrackID int64) string {
+	if fallbackTrackID > 0 {
+		return fmt.Sprintf("/albums/local/%d", fallbackTrackID)
+	}
+	return "/library?tab=albums"
+}
+
 func canonicalAlbumURL(rgMBID, relMBID string, fallbackTrackID int64) string {
 	rg := domain.NormalizeMBID(rgMBID)
 	rel := domain.NormalizeMBID(relMBID)
@@ -116,37 +133,45 @@ func canonicalAlbumURL(rgMBID, relMBID string, fallbackTrackID int64) string {
 	}
 }
 
+func newLibraryAlbumRow(tr LibraryTrackRow, identityIdx *matcher.ArtistIdentityIndex) *LibraryAlbumRow {
+	cover := fmt.Sprintf("/covers/track/%d", tr.ID)
+	if tr.ReleaseMBID != "" {
+		cover = "/covers/" + tr.ReleaseMBID
+	} else if domain.IsValidMBID(tr.ReleaseGroupMBID) {
+		cover = "/covers/" + tr.ReleaseGroupMBID
+	}
+	remoteDetailURL := ""
+	if domain.IsValidMBID(tr.ReleaseGroupMBID) || domain.IsValidMBID(tr.ReleaseMBID) {
+		remoteDetailURL = canonicalAlbumURL(tr.ReleaseGroupMBID, tr.ReleaseMBID, 0)
+	}
+	var artistMBID string
+	if identityIdx != nil && tr.AlbumArtist != "" {
+		if _, mbid, found := identityIdx.Resolve(tr.AlbumArtist); found {
+			artistMBID = mbid
+		}
+	}
+	return &LibraryAlbumRow{
+		ReleaseMBID:      tr.ReleaseMBID,
+		ReleaseGroupMBID: tr.ReleaseGroupMBID,
+		FirstTrackID:     tr.ID,
+		DetailURL:        localAlbumURL(tr.ID),
+		RemoteDetailURL:  remoteDetailURL,
+		AlbumArtist:      tr.AlbumArtist,
+		ArtistMBID:       artistMBID,
+		Title:            tr.AlbumTitle,
+		Year:             tr.Year,
+		CoverURL:         cover,
+		Quality:          tr.QualityLabel,
+		ReadOnly:         tr.ReadOnly,
+		LastAdded:        tr.LastAdded,
+		CTime:            tr.CTime,
+	}
+}
+
 func (a *LibraryAggregator) addAlbumTrack(tr LibraryTrackRow, albumKey string, identityIdx *matcher.ArtistIdentityIndex) {
 	alb, ok := a.albumMap[albumKey]
 	if !ok {
-		cover := fmt.Sprintf("/covers/track/%d", tr.ID)
-		detailURL := canonicalAlbumURL(tr.ReleaseGroupMBID, tr.ReleaseMBID, tr.ID)
-		if tr.ReleaseMBID != "" {
-			cover = "/covers/" + tr.ReleaseMBID
-		} else if domain.IsValidMBID(tr.ReleaseGroupMBID) {
-			cover = "/covers/" + tr.ReleaseGroupMBID
-		}
-		var artistMBID string
-		if identityIdx != nil && tr.AlbumArtist != "" {
-			if _, mbid, found := identityIdx.Resolve(tr.AlbumArtist); found {
-				artistMBID = mbid
-			}
-		}
-		alb = &LibraryAlbumRow{
-			ReleaseMBID:      tr.ReleaseMBID,
-			ReleaseGroupMBID: tr.ReleaseGroupMBID,
-			FirstTrackID:     tr.ID,
-			DetailURL:        detailURL,
-			AlbumArtist:      tr.AlbumArtist,
-			ArtistMBID:       artistMBID,
-			Title:            tr.AlbumTitle,
-			Year:             tr.Year,
-			CoverURL:         cover,
-			Quality:          tr.QualityLabel,
-			ReadOnly:         tr.ReadOnly,
-			LastAdded:        tr.LastAdded,
-			CTime:            tr.CTime,
-		}
+		alb = newLibraryAlbumRow(tr, identityIdx)
 		a.albumMap[albumKey] = alb
 		a.albumDiscs[albumKey] = make(map[int]bool)
 		a.albumArtistCounts[albumKey] = make(map[string]int)
@@ -200,7 +225,15 @@ func (a *LibraryAggregator) addAlbumTrack(tr LibraryTrackRow, albumKey string, i
 func (a *LibraryAggregator) addArtistTrack(ctx context.Context, tr LibraryTrackRow, albumKey, artistMode string, identityIdx *matcher.ArtistIdentityIndex) {
 	var artistNames []string
 	if artistMode == "track_artists" {
-		artistNames = matcher.SplitCreditedArtists(ctx, tr.ArtistCredit, nil, nil, identityIdx)
+		if a.splitCache == nil {
+			a.splitCache = make(map[string][]string)
+		}
+		if cached, ok := a.splitCache[tr.ArtistCredit]; ok {
+			artistNames = cached
+		} else {
+			artistNames = matcher.SplitCreditedArtists(ctx, tr.ArtistCredit, nil, nil, identityIdx)
+			a.splitCache[tr.ArtistCredit] = artistNames
+		}
 		if len(artistNames) == 0 && strings.TrimSpace(tr.ArtistCredit) != "" {
 			artistNames = []string{tr.ArtistCredit}
 		}

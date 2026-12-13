@@ -119,7 +119,7 @@
   <tbody>
     {{range .Activity.CutoffUnmet}}
     <tr>
-      <td>{{if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
+      <td>{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
       <td class="muted">{{.ArtistCredit}}</td>
       <td class="muted">{{.AlbumTitle}}</td>
       <td><span class="badge badge-warn">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>

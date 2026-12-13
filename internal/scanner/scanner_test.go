@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -311,6 +312,26 @@ func (c *scConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	return &scTx{}, nil
 }
 
+func parsePGArrayArg(v any) []string {
+	s, ok := v.(string)
+	if !ok {
+		return nil
+	}
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "{") || !strings.HasSuffix(s, "}") {
+		return []string{s}
+	}
+	inner := s[1 : len(s)-1]
+	if inner == "" {
+		return nil
+	}
+	parts := strings.Split(inner, ",")
+	for i := range parts {
+		parts[i] = strings.Trim(parts[i], `"`)
+	}
+	return parts
+}
+
 func (c *scConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
@@ -325,18 +346,23 @@ func (c *scConn) ExecContext(_ context.Context, query string, args []driver.Name
 	}
 	c.state.queries = append(c.state.queries, query)
 	switch {
-	case len(args) == 2:
-		if mbid, ok := args[0].Value.(string); ok {
-			c.state.relGroups[mbid] = true
+	case strings.Contains(query, "INSERT INTO release_groups") && len(args) >= 1:
+		for _, mbid := range parsePGArrayArg(args[0].Value) {
+			if mbid != "" && mbid != "NULL" {
+				c.state.relGroups[mbid] = true
+			}
 		}
-	case len(args) == 3:
-		if mbid, ok := args[0].Value.(string); ok {
-			c.state.releases[mbid] = true
+	case strings.Contains(query, "INSERT INTO releases") && len(args) >= 1:
+		for _, mbid := range parsePGArrayArg(args[0].Value) {
+			if mbid != "" && mbid != "NULL" {
+				c.state.releases[mbid] = true
+			}
 		}
-	case len(args) >= 11:
-		for base := 0; base+10 < len(args); base += 11 {
-			p, _ := args[base].Value.(string)
-			ro, _ := args[base+9].Value.(bool)
+	case strings.Contains(query, "INSERT INTO library_tracks") && len(args) >= 10:
+		paths := parsePGArrayArg(args[0].Value)
+		roVals := parsePGArrayArg(args[9].Value)
+		for i, p := range paths {
+			ro := i < len(roVals) && (roVals[i] == "true" || roVals[i] == "t")
 			c.state.rows[p] = ro
 		}
 	}
@@ -354,6 +380,7 @@ func TestPersistTracksEnsuresReleaseForeignKeys(t *testing.T) {
 	st := store.New(db)
 
 	relMBID := "11111111-1111-1111-1111-111111111111"
+	rgMBID := "22222222-2222-2222-2222-222222222222"
 	tracks := []ScannedTrack{
 		{
 			Path:         "/music/Excursions/01 - Excursions.flac",
@@ -365,21 +392,25 @@ func TestPersistTracksEnsuresReleaseForeignKeys(t *testing.T) {
 			TrackNumber:  1,
 		},
 		{
-			Path:         "/music/Excursions/02 - Cold Summer.flac",
-			ReleaseMBID:  relMBID,
-			ArtistCredit: "Artist",
-			AlbumTitle:   "Excursions",
-			TrackTitle:   "Cold Summer",
-			DiscNumber:   1,
-			TrackNumber:  2,
+			Path:             "/music/Excursions/02 - Cold Summer.flac",
+			ReleaseMBID:      relMBID,
+			ReleaseGroupMBID: rgMBID,
+			ArtistCredit:     "Artist",
+			AlbumTitle:       "Excursions",
+			TrackTitle:       "Cold Summer",
+			DiscNumber:       1,
+			TrackNumber:      2,
 		},
 	}
 
 	if err := PersistTracks(context.Background(), st, tracks); err != nil {
 		t.Fatalf("PersistTracks error: %v", err)
 	}
-	if !state.relGroups[relMBID] {
-		t.Fatalf("expected stub release_group %s to be ensured", relMBID)
+	if state.relGroups[relMBID] {
+		t.Fatalf("did not expect bogus stub release_group equal to release MBID %s", relMBID)
+	}
+	if !state.relGroups[rgMBID] {
+		t.Fatalf("expected valid release_group %s to be ensured", rgMBID)
 	}
 	if !state.releases[relMBID] {
 		t.Fatalf("expected stub release %s to be ensured", relMBID)
@@ -476,5 +507,41 @@ func TestIncrementalScanSkipsUnchangedFiles(t *testing.T) {
 	}
 	if len(res.Tracks) != 1 || res.Tracks[0].ArtistCredit != "Cached Artist" {
 		t.Fatalf("unexpected tracks: %+v", res.Tracks)
+	}
+}
+
+func TestScanProgressiveEmitsBoundedBatchesAndPersists(t *testing.T) {
+	root := t.TempDir()
+	albDir := filepath.Join(root, "Artist", "Album")
+	if err := os.MkdirAll(albDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		p := filepath.Join(albDir, string(rune('0'+i))+".flac")
+		if err := os.WriteFile(p, []byte("flac"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scn := New(RootConfig{WritableRoots: []string{root}}, &countingTagReader{})
+	state := &scannerStubDBState{}
+	st := store.New(openScannerStubDB(t, state))
+
+	var batchSizes []int
+	res, err := scn.ScanProgressive(context.Background(), 2, func(batchCtx context.Context, batch []ScannedTrack) error {
+		batchSizes = append(batchSizes, len(batch))
+		return PersistTracks(batchCtx, st, batch)
+	})
+	if err != nil {
+		t.Fatalf("ScanProgressive: %v", err)
+	}
+	if len(res.Tracks) != 5 {
+		t.Fatalf("unexpected progressive scan tracks = %d, want 5", len(res.Tracks))
+	}
+	if len(batchSizes) != 3 || batchSizes[0] != 2 || batchSizes[1] != 2 || batchSizes[2] != 1 {
+		t.Fatalf("batchSizes = %v, want [2 2 1]", batchSizes)
+	}
+	if len(state.rows) != 5 {
+		t.Fatalf("persisted rows = %d, want 5", len(state.rows))
 	}
 }

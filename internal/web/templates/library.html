@@ -95,12 +95,12 @@
 <h3>Recent Albums</h3>
 <div class="grid">
   {{range $i, $a := .Library.Albums}}{{if lt $i 12}}
-  <div class="grid-card album-card" data-ctx-type="album" data-ctx-mbid="{{$a.ReleaseMBID}}" data-ctx-rg-mbid="{{$a.ReleaseGroupMBID}}" data-ctx-artist="{{$a.AlbumArtist}}" data-ctx-artist-mbid="{{$a.ArtistMBID}}" data-href="{{$a.DetailURL}}" data-title="{{$a.Title}}" data-artist="{{$a.AlbumArtist}}" data-artist-mbid="{{$a.ArtistMBID}}" data-mbid="{{$a.ReleaseMBID}}" data-rg-mbid="{{$a.ReleaseGroupMBID}}" data-track-id="{{$a.FirstTrackID}}" data-cover="{{$a.CoverURL}}" data-ro="{{$a.ReadOnly}}">
+  <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{$a.ReleaseMBID}}" data-ctx-rg-mbid="{{$a.ReleaseGroupMBID}}" data-ctx-artist="{{$a.AlbumArtist}}" data-ctx-artist-mbid="{{$a.ArtistMBID}}" data-href="{{$a.DetailURL}}" data-title="{{$a.Title}}" data-artist="{{$a.AlbumArtist}}" data-artist-mbid="{{$a.ArtistMBID}}" data-mbid="{{$a.ReleaseMBID}}" data-rg-mbid="{{$a.ReleaseGroupMBID}}" data-track-id="{{$a.FirstTrackID}}" data-cover="{{$a.CoverURL}}" data-ro="{{$a.ReadOnly}}">
     <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
     <img class="thumb" src="{{$a.CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{$a.DetailURL}}">{{$a.Title}}</a></strong></div>
-    <div class="muted">{{template "artist_link" (dict "Name" $a.AlbumArtist "MBID" $a.ArtistMBID)}}{{if gt $a.Year 0}} · {{$a.Year}}{{end}}</div>
+    <div class="muted">{{template "artist_link" (dict "Name" $a.AlbumArtist "MBID" $a.ArtistMBID "LocalOnly" true)}}{{if gt $a.Year 0}} · {{$a.Year}}{{end}}</div>
     <div class="actions">
       <span class="badge">{{$a.TrackCount}} tracks</span>
       {{if gt $a.DiscCount 1}}<span class="badge">{{$a.DiscCount}} discs</span>{{end}}
@@ -114,12 +114,12 @@
 {{else if eq .Library.Query.Tab "albums"}}
 <div class="grid">
   {{range .Library.Albums}}
-  <div class="grid-card album-card" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
+  <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
     <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
     <img class="thumb" src="{{.CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{.DetailURL}}">{{.Title}}</a></strong></div>
-    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
+    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
     <div class="actions">
       <span class="badge">{{.TrackCount}} tracks</span>
       {{if gt .DiscCount 1}}<span class="badge">{{.DiscCount}} discs</span>{{end}}
@@ -148,11 +148,11 @@
   </tr></thead>
   <tbody>
     {{range .Library.Artists}}
-    <tr class="artist-row" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="{{if .MBID}}/artists/mbz/{{.MBID}}{{else}}/artists/local?name={{urlquery .Name}}{{end}}">
+    <tr class="artist-row" data-local-view="1" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="/artists/local?name={{urlquery .Name}}">
       <td class="col-check"><input type="checkbox" class="artist-lib-select" value="{{.Name}}" data-mbid="{{.MBID}}" aria-label="Select artist"></td>
-      <td>{{template "artist_link" (dict "Name" .Name "MBID" .MBID)}}</td>
-      <td>{{if .MBID}}<a href="/artists/mbz/{{.MBID}}">{{.AlbumCount}}</a>{{else}}<a href="/artists/local?name={{urlquery .Name}}">{{.AlbumCount}}</a>{{end}}</td>
-      <td>{{if .MBID}}<a href="/artists/mbz/{{.MBID}}">{{.TrackCount}}</a>{{else}}<a href="/artists/local?name={{urlquery .Name}}">{{.TrackCount}}</a>{{end}}</td>
+      <td>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "LocalOnly" true)}}</td>
+      <td><a href="/artists/local?name={{urlquery .Name}}">{{.AlbumCount}}</a></td>
+      <td><a href="/artists/local?name={{urlquery .Name}}">{{.TrackCount}}</a></td>
       <td class="muted">{{.LastAdded}}</td>
       <td class="muted">{{.CTime}}</td>
     </tr>
@@ -177,12 +177,12 @@
   </tr></thead>
   <tbody>
     {{range .Library.Tracks}}
-    <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-ctx-artist="{{.ArtistCredit}}" data-album="{{.AlbumTitle}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-ro="{{.ReadOnly}}">
+    <tr class="track-row" data-local-view="1" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-album-url="{{if gt .ID 0}}/albums/local/{{.ID}}{{end}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-ctx-artist="{{.ArtistCredit}}" data-album="{{.AlbumTitle}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-ro="{{.ReadOnly}}">
       <td class="col-check"><input type="checkbox" class="track-select" value="{{.ID}}" aria-label="Select track"></td>
       <td>{{if gt .DiscNumber 1}}{{.DiscNumber}}-{{end}}{{if gt .TrackNumber 0}}{{.TrackNumber}}{{else}}-{{end}}</td>
-      <td>{{if .Starred}}<span title="Starred" style="color:var(--warn);">★</span> {{end}}{{if and .ReleaseGroupMBID .ReleaseMBID}}<a href="/release-groups/mbz/{{.ReleaseGroupMBID}}?release={{.ReleaseMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
-      <td class="muted col-artist" title="{{.ArtistCredit}}">{{template "artist_link" (dict "Name" .ArtistCredit)}}{{if ne .AlbumArtist .ArtistCredit}} ({{template "artist_link" (dict "Name" .AlbumArtist)}}){{end}}</td>
-      <td class="muted">{{if .AlbumTitle}}{{if and .ReleaseGroupMBID .ReleaseMBID}}<a href="/release-groups/mbz/{{.ReleaseGroupMBID}}?release={{.ReleaseMBID}}">{{.AlbumTitle}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.AlbumTitle}}</a>{{else if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{else}}{{.AlbumTitle}}{{end}}{{end}}</td>
+      <td>{{if .Starred}}<span title="Starred" style="color:var(--warn);">★</span> {{end}}{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
+      <td class="muted col-artist" title="{{.ArtistCredit}}">{{template "artist_link" (dict "Name" .ArtistCredit "LocalOnly" true)}}{{if ne .AlbumArtist .ArtistCredit}} ({{template "artist_link" (dict "Name" .AlbumArtist "LocalOnly" true)}}){{end}}</td>
+      <td class="muted">{{if .AlbumTitle}}{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{else}}{{.AlbumTitle}}{{end}}{{end}}</td>
       <td>{{if gt .Year 0}}{{.Year}}{{else}}-{{end}}</td>
       <td>
         <span class="badge {{if .NeedsUpgrade}}badge-warn{{else}}badge-ok{{end}}">{{.QualityLabel}}</span>
@@ -248,12 +248,12 @@
 {{if .Library.Albums}}
 <div class="grid">
   {{range .Library.Albums}}
-  <div class="grid-card album-card" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
+  <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
     <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
     <img class="thumb" src="{{.CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{.DetailURL}}">{{.Title}}</a></strong></div>
-    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
+    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
     <div class="actions">
       <span class="badge">{{.TrackCount}} tracks</span>
       {{if gt .DiscCount 1}}<span class="badge">{{.DiscCount}} discs</span>{{end}}

@@ -10,6 +10,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -118,102 +119,178 @@ func (b *StoreBackend) enrichArtistDetailFromDB(ctx context.Context, view Artist
 		view.Artist.Name = view.Profile.Name
 	}
 
+	b.populateArtistLocalAlbumsOnly(ctx, &view)
+	resolvedRGMap, trackRGMap := b.resolveArtistReleaseGroupMap(ctx, &view, view.LocalAlbums)
+
+	allRGMBIDs := collectProfileRGMBIDs(view.Profile)
 	ownedByRG := make(map[string]int)
 	totalByRG := make(map[string]int)
 	wantedStatusByRG := make(map[string]string)
 	if b.st != nil && b.st.HasDB() {
-		if owned, total, err := b.st.Artists().ListRGOwnedAndTotalCounts(ctx); err == nil {
-			ownedByRG = owned
-			totalByRG = total
+		if len(allRGMBIDs) > 0 {
+			if owned, total, err := b.st.Artists().ListRGOwnedAndTotalCountsForRGs(ctx, allRGMBIDs); err == nil {
+				ownedByRG = owned
+				totalByRG = total
+			}
 		}
 		if ws, err := b.st.Wanted().ListWantedReleaseGroupStatuses(ctx); err == nil {
 			wantedStatusByRG = ws
 		}
 	}
 
-	classifyCards := func(groups []domain.ReleaseGroup) []DiscographyCard {
-		out := make([]DiscographyCard, 0, len(groups))
-		for _, rg := range groups {
-			owned := ownedByRG[rg.MBID]
-			total := totalByRG[rg.MBID]
-			label := "Missing"
-			if owned > 0 && total > 0 && owned >= total {
-				label = "Owned"
-			} else if owned > 0 && total > 0 {
-				label = fmt.Sprintf("Partial %d/%d", owned, total)
-			} else if owned > 0 {
-				label = "Owned"
-			} else if ws := wantedStatusByRG[rg.MBID]; ws == "downloading" || ws == "searching" || ws == "pending" {
-				label = "Downloading"
-			} else if ws == "failed" {
-				label = "Failed"
-			}
-			out = append(out, DiscographyCard{
-				ReleaseGroup: rg,
-				CoverURL:     "/covers/" + rg.MBID,
-				StatusLabel:  label,
-				OwnedTracks:  owned,
-				TotalTracks:  total,
-			})
-		}
-		return out
+	localByRG, matchedLocal := matchLocalAlbumsToProfileRGs(view.LocalAlbums, view.Profile, resolvedRGMap)
+	classify := func(groups []domain.ReleaseGroup) []DiscographyCard {
+		return classifyArtistDiscographyCards(groups, ownedByRG, totalByRG, wantedStatusByRG, localByRG)
 	}
 
-	view.Albums = classifyCards(view.Profile.Albums)
-	view.SinglesEPs = classifyCards(view.Profile.SinglesEPs)
-	view.Compilations = classifyCards(view.Profile.Compilations)
-	view.LiveBootlegs = classifyCards(view.Profile.LiveBootlegs)
-	view.AppearsOn = classifyCards(view.Profile.AppearsOn)
+	view.Albums = classify(view.Profile.Albums)
+	view.SinglesEPs = classify(view.Profile.SinglesEPs)
+	view.Compilations = classify(view.Profile.Compilations)
+	view.LiveBootlegs = classify(view.Profile.LiveBootlegs)
+	view.AppearsOn = classify(view.Profile.AppearsOn)
+	view.RemoteArtistMBID = mbid
+	view.UnmatchedLocalAlbums = filterUnmatchedLocalAlbums(view.LocalAlbums, matchedLocal)
+	view.MismatchedAlbums = DetectArtistMismatchedAlbums(view.LocalAlbums, &view, resolvedRGMap, trackRGMap)
 
 	view.PhotoURL = "/covers/artist?mbid=" + url.QueryEscape(mbid) + "&name=" + url.QueryEscape(view.Artist.Name)
-	b.populateArtistLocalAlbumsAndMismatches(ctx, &view)
 	return view
 }
 
-// GetLocalArtistDetail builds an Artist Profile view for a local-only artist (or redirects
-// transparently to an existing MBID profile when matched via identity aliases).
+func classifyArtistDiscographyCards(
+	groups []domain.ReleaseGroup,
+	ownedByRG, totalByRG map[string]int,
+	wantedStatusByRG map[string]string,
+	localByRG map[string]LibraryAlbumRow,
+) []DiscographyCard {
+	out := make([]DiscographyCard, 0, len(groups))
+	for _, rg := range groups {
+		locAlb, hasLocal := localByRG[domain.NormalizeMBID(rg.MBID)]
+		owned := ownedByRG[rg.MBID]
+		if hasLocal && owned == 0 {
+			owned = locAlb.TrackCount
+		}
+		total := totalByRG[rg.MBID]
+		card := DiscographyCard{
+			ReleaseGroup: rg,
+			CoverURL:     "/covers/" + rg.MBID,
+			StatusLabel:  discographyCardStatus(owned, total, wantedStatusByRG[rg.MBID]),
+			OwnedTracks:  owned,
+			TotalTracks:  total,
+		}
+		if hasLocal {
+			card.ReleaseMBID = locAlb.ReleaseMBID
+			card.FirstTrackID = locAlb.FirstTrackID
+			card.Quality = locAlb.Quality
+			card.ReadOnly = locAlb.ReadOnly
+			card.LocalDetailURL = locAlb.DetailURL
+			card.AlbumArtist = locAlb.AlbumArtist
+			card.LocalTrackCount = locAlb.TrackCount
+			if domain.IsValidMBID(locAlb.ReleaseMBID) {
+				card.CoverURL = "/covers/" + locAlb.ReleaseMBID
+			}
+		}
+		out = append(out, card)
+	}
+	return out
+}
+
+func discographyCardStatus(owned, total int, wantedStatus string) string {
+	switch {
+	case owned > 0 && total > 0 && owned < total:
+		return fmt.Sprintf("Partial %d/%d", owned, total)
+	case owned > 0:
+		return "Owned"
+	case wantedStatus == "downloading" || wantedStatus == "searching" || wantedStatus == "pending":
+		return "Downloading"
+	case wantedStatus == "failed":
+		return "Failed"
+	default:
+		return "Not Downloaded"
+	}
+}
+
+func (b *StoreBackend) resolveLocalArtistIdentity(ctx context.Context, name string, triggerRemote bool) (string, string) {
+	canonName := name
+	var resolvedMBID string
+
+	if snap := b.peekLibrarySnapshot(); snap != nil && snap.artistIdentity != nil {
+		canonName, resolvedMBID = resolveFromIdentityIndex(snap.artistIdentity, canonName)
+	} else if b.st != nil && b.st.HasDB() {
+		canonName, resolvedMBID = b.resolveArtistFromDB(ctx, canonName)
+	}
+	if resolvedMBID != "" || canonName == "" {
+		return canonName, resolvedMBID
+	}
+	candidateTracks, _, _ := b.loadArtistTracksAndRGMap(ctx, uniqueNonEmptyStrings(name, canonName))
+	if trackMBID := b.resolveArtistMBIDFromLocalTracks(ctx, canonName, candidateTracks, triggerRemote); domain.IsValidMBID(trackMBID) {
+		return canonName, domain.NormalizeMBID(trackMBID)
+	}
+	return canonName, ""
+}
+
+func resolveFromIdentityIndex(idx *matcher.ArtistIdentityIndex, name string) (string, string) {
+	cn, mbid, ok := idx.Resolve(name)
+	if !ok {
+		return name, ""
+	}
+	if cn != "" {
+		name = cn
+	}
+	if domain.IsValidMBID(mbid) {
+		return name, domain.NormalizeMBID(mbid)
+	}
+	return name, ""
+}
+
+func (b *StoreBackend) resolveArtistFromDB(ctx context.Context, name string) (string, string) {
+	dbArtists, err := b.st.Artists().ListArtists(ctx, "")
+	if err != nil {
+		return name, ""
+	}
+	idx := matcher.NewArtistIdentityIndex(nil)
+	for _, a := range dbArtists {
+		idx.Register(a.Name, a.MBID)
+	}
+	return resolveFromIdentityIndex(idx, name)
+}
+
+// GetLocalArtistDetail builds an Artist Profile view for a local-only artist (or switches
+// to the remote MBZ artist profile when triggerRemote is true and an MBID is resolved).
 func (b *StoreBackend) GetLocalArtistDetail(ctx context.Context, name string, triggerRemote bool) (ArtistDetailView, error) {
 	name = strings.TrimSpace(name)
-	allTracks, _ := b.loadAllLibraryTracks(ctx)
-	identityIdx, _ := b.buildLibraryArtistIndexAndRGMap(ctx, allTracks, false)
-	if canonName, mbid, ok := identityIdx.Resolve(name); ok {
-		if canonName != "" {
-			name = canonName
-		}
-		if domain.IsValidMBID(mbid) {
-			view, err := b.GetArtistDetail(ctx, mbid)
-			view.ShowRemoteMB = true
-			return view, err
-		}
-	}
+	canonName, resolvedMBID := b.resolveLocalArtistIdentity(ctx, name, triggerRemote)
 
-	if trackArtistMBID := b.resolveArtistMBIDFromLocalTracks(ctx, name, allTracks, triggerRemote); domain.IsValidMBID(trackArtistMBID) {
-		view, err := b.GetArtistDetail(ctx, trackArtistMBID)
-		if err == nil {
+	if triggerRemote && domain.IsValidMBID(resolvedMBID) {
+		if view, err := b.GetArtistDetail(ctx, resolvedMBID); err == nil {
 			if view.Artist.Name == "" {
-				view.Artist.Name = name
+				view.Artist.Name = canonName
 			}
-			view.ShowRemoteMB = triggerRemote
+			view.ShowRemoteMB = true
+			view.RemoteArtistMBID = resolvedMBID
 			return view, nil
 		}
 	}
-	if !triggerRemote {
-		b.triggerUncachedArtistReleaseSyncAsync(name, allTracks)
-	}
 
-	view := ArtistDetailView{
-		Artist:       ArtistRow{Name: name},
-		Status:       "local",
-		IsLocalOnly:  true,
-		ShowRemoteMB: triggerRemote,
-		PhotoURL:     "/covers/artist?name=" + url.QueryEscape(name),
+	photoURL := "/covers/artist?name=" + url.QueryEscape(canonName)
+	if domain.IsValidMBID(resolvedMBID) {
+		photoURL = "/covers/artist?mbid=" + url.QueryEscape(resolvedMBID) + "&name=" + url.QueryEscape(canonName)
 	}
-	if triggerRemote && name != "" {
-		if matched, ok := b.tryResolveLocalArtistRemote(ctx, name, &view); ok {
+	view := ArtistDetailView{
+		Artist:           ArtistRow{Name: canonName},
+		Status:           "local",
+		IsLocalOnly:      true,
+		ShowRemoteMB:     false,
+		RemoteArtistMBID: resolvedMBID,
+		PhotoURL:         photoURL,
+	}
+	if triggerRemote && canonName != "" {
+		if matched, ok := b.tryResolveLocalArtistRemote(ctx, canonName, &view); ok {
+			matched.ShowRemoteMB = true
+			matched.RemoteArtistMBID = domain.FirstNonEmpty(matched.RemoteArtistMBID, matched.Artist.MBID)
 			return matched, nil
 		}
 	}
-	b.populateArtistLocalAlbumsAndMismatches(ctx, &view)
+	b.populateArtistLocalAlbumsOnly(ctx, &view)
 	return view, nil
 }
 
@@ -229,7 +306,12 @@ func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, nam
 			seenRel[relMBID] = true
 			var cached cachedReleaseMeta
 			var rel domain.Release
-			if ok, _ := b.getCachedStateJSON(ctx, "mb_release_cache:"+relMBID, releaseCacheTTL, &cached); ok {
+			b.relSyncMu.Lock()
+			cMem, okMem := b.relCache[relMBID]
+			b.relSyncMu.Unlock()
+			if okMem {
+				rel = cMem.Release
+			} else if ok, _ := b.getCachedStateJSON(ctx, "mb_release_cache:"+relMBID, releaseCacheTTL, &cached); ok {
 				rel = cached.Release
 			} else if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release", relMBID, releaseEntityCacheTTL, &cached); found {
 				rel = cached.Release
@@ -256,39 +338,6 @@ func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, nam
 	return ""
 }
 
-func (b *StoreBackend) triggerUncachedArtistReleaseSyncAsync(name string, tracks []LibraryTrackRow) {
-	if b.catalog == nil {
-		return
-	}
-	candidates := []string{name}
-	var uncached []string
-	seen := make(map[string]bool)
-	for _, tr := range tracks {
-		if !artistMatchesTrack(tr, candidates) {
-			continue
-		}
-		relMBID := domain.NormalizeMBID(tr.ReleaseMBID)
-		if !domain.IsValidMBID(relMBID) || seen[relMBID] {
-			continue
-		}
-		seen[relMBID] = true
-		var cached cachedReleaseMeta
-		if ok, _ := b.getCachedStateJSON(context.Background(), "mb_release_cache:"+relMBID, releaseCacheTTL, &cached); ok {
-			continue
-		}
-		if found, _ := store.GetEntityCacheJSON(context.Background(), b.st, "release", relMBID, releaseEntityCacheTTL, &cached); found {
-			continue
-		}
-		uncached = append(uncached, relMBID)
-		if len(uncached) >= 3 {
-			break
-		}
-	}
-	for _, relMBID := range uncached {
-		b.triggerReleaseSyncAsync(relMBID)
-	}
-}
-
 // MatchLocalArtist links local tracks matching currentName to a MusicBrainz artist MBID.
 func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artistMBID, canonicalName string) error {
 	if b.st == nil || !b.st.HasDB() {
@@ -306,14 +355,15 @@ func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artist
 	if canonicalName == "" {
 		return fmt.Errorf("artist name required")
 	}
-	allTracks, err := b.loadAllLibraryTracks(ctx)
+	matchedTracks, _, err := b.loadArtistTracksAndRGMap(ctx, []string{currentName})
 	if err != nil {
 		return err
 	}
 	candidates := []string{currentName}
 	var matched []LibraryTrackRow
-	for _, tr := range allTracks {
-		if artistMatchesTrack(tr, candidates) {
+	splitCache := make(map[string][]string)
+	for _, tr := range matchedTracks {
+		if artistMatchesTrackCached(tr, candidates, splitCache) {
 			matched = append(matched, tr)
 		}
 	}
@@ -365,15 +415,9 @@ func (b *StoreBackend) MergeArtists(ctx context.Context, sourceArtists []string,
 	if len(sources) == 0 {
 		return 0, 0, fmt.Errorf("select at least one source artist")
 	}
-	allTracks, err := b.loadAllLibraryTracks(ctx)
+	matched, _, err := b.loadArtistTracksAndRGMap(ctx, sources)
 	if err != nil {
 		return 0, 0, err
-	}
-	var matched []LibraryTrackRow
-	for _, tr := range allTracks {
-		if artistMatchesTrack(tr, sources) {
-			matched = append(matched, tr)
-		}
 	}
 	tgr := tagger.New(b.guard, b.tagBackend)
 	skippedRO := 0
@@ -470,56 +514,323 @@ func (b *StoreBackend) tryResolveLocalArtistRemote(ctx context.Context, name str
 	return ArtistDetailView{}, false
 }
 
-func (b *StoreBackend) populateArtistLocalAlbumsAndMismatches(ctx context.Context, view *ArtistDetailView) {
-	if view == nil {
-		return
-	}
-	names := make([]string, 0, 1+len(view.Profile.Aliases))
-	if n := strings.TrimSpace(domain.FirstNonEmpty(view.Artist.Name, view.Profile.Name)); n != "" {
-		names = append(names, n)
-	}
-	names = append(names, view.Profile.Aliases...)
-	if len(names) == 0 {
-		return
-	}
-
-	allTracks, err := b.loadAllLibraryTracks(ctx)
-	if err != nil {
-		return
-	}
-	var releaseRGMap map[string]string
-	if b.st != nil && b.st.HasDB() {
-		releaseRGMap, _ = b.st.Artists().ListReleaseToRGMap(ctx)
-	}
-
-	agg := NewLibraryAggregator()
-	trackRGMap := make(map[string]string)
-	for _, tr := range allTracks {
-		if !artistMatchesTrack(tr, names) {
+func uniqueNonEmptyStrings(vals ...string) []string {
+	seen := make(map[string]bool, len(vals))
+	var out []string
+	for _, v := range vals {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
 			continue
 		}
-		view.TrackCount++
-		ak := ComputeLibraryAlbumKey(tr, false, releaseRGMap)
-		agg.addAlbumTrack(tr, ak, nil)
-		if tr.ReleaseMBID != "" && releaseRGMap != nil {
-			if rg := releaseRGMap[domain.NormalizeMBID(tr.ReleaseMBID)]; rg != "" {
-				trackRGMap[ak] = rg
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+func collectProfileRGMBIDs(prof mb.ArtistProfile) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(groups []domain.ReleaseGroup) {
+		for _, rg := range groups {
+			id := domain.NormalizeMBID(rg.MBID)
+			if domain.IsValidMBID(id) && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
 			}
 		}
 	}
+	add(prof.Albums)
+	add(prof.SinglesEPs)
+	add(prof.Compilations)
+	add(prof.LiveBootlegs)
+	add(prof.AppearsOn)
+	return out
+}
+
+func (b *StoreBackend) loadArtistTracksAndRGMap(ctx context.Context, names []string) ([]LibraryTrackRow, map[string]string, error) {
+	candidates := uniqueNonEmptyStrings(names...)
+	if len(candidates) == 0 {
+		return nil, nil, nil
+	}
+	var tracks []LibraryTrackRow
+	var releaseRGMap map[string]string
+	if snap := b.peekLibrarySnapshot(); snap != nil {
+		tracks = snap.lookupArtistTracks(candidates...)
+		releaseRGMap = snap.releaseRGMap
+	} else if b.st != nil && b.st.HasDB() {
+		qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
+		defer cancel()
+		dbRows, err := b.st.Tracks().ListTracksByArtistNames(qCtx, candidates)
+		if err != nil {
+			return nil, nil, err
+		}
+		b.mu.RLock()
+		defRule := b.defaultRule
+		b.mu.RUnlock()
+		tracks = mapStoreTracksToWeb(ctx, dbRows, QualityProfileForRule(defRule))
+		releaseRGMap, _ = b.st.Artists().ListReleaseToRGMap(qCtx)
+	}
+	splitCache := make(map[string][]string, len(tracks)/4+8)
+	matched := make([]LibraryTrackRow, 0, len(tracks))
+	for _, tr := range tracks {
+		if artistMatchesTrackCached(tr, candidates, splitCache) {
+			matched = append(matched, tr)
+		}
+	}
+	return matched, releaseRGMap, nil
+}
+
+func (b *StoreBackend) populateArtistLocalAlbumsOnly(ctx context.Context, view *ArtistDetailView) {
+	if view == nil {
+		return
+	}
+	names := make([]string, 0, 2+len(view.Profile.Aliases))
+	names = append(names, view.Artist.Name, view.Profile.Name)
+	names = append(names, view.Profile.Aliases...)
+	candidates := uniqueNonEmptyStrings(names...)
+	if len(candidates) == 0 {
+		return
+	}
+	tracks, releaseRGMap, err := b.loadArtistTracksAndRGMap(ctx, candidates)
+	if err != nil {
+		return
+	}
+	agg := NewLibraryAggregator()
+	view.TrackCount = 0
+	for _, tr := range tracks {
+		view.TrackCount++
+		ak := ComputeLibraryAlbumKey(tr, false, releaseRGMap)
+		agg.addAlbumTrack(tr, ak, nil)
+	}
 	albums, _, _ := agg.BuildSorted(LibraryQuery{Sort: "year", Dir: "desc"})
 	view.LocalAlbums = albums
-	view.MismatchedAlbums = DetectArtistMismatchedAlbums(albums, view, releaseRGMap, trackRGMap)
+}
+
+func (b *StoreBackend) loadDBReleaseRGMap(ctx context.Context) map[string]string {
+	out := make(map[string]string)
+	if b.st == nil || !b.st.HasDB() {
+		return out
+	}
+	dbMap, err := b.st.Artists().ListReleaseToRGMap(ctx)
+	if err != nil {
+		return out
+	}
+	for relID, rgID := range dbMap {
+		r := domain.NormalizeMBID(relID)
+		rg := domain.NormalizeMBID(rgID)
+		if domain.IsValidMBID(r) && domain.IsValidMBID(rg) && rg != r {
+			out[r] = rg
+		}
+	}
+	return out
+}
+
+func buildProfileRGsByTitle(view *ArtistDetailView) map[string][]domain.ReleaseGroup {
+	rgsByTitle := make(map[string][]domain.ReleaseGroup)
+	if view == nil {
+		return rgsByTitle
+	}
+	addTitle := func(groups []domain.ReleaseGroup) {
+		for _, rg := range groups {
+			if nt := matcher.NormalizeText(rg.Title); nt != "" {
+				rgsByTitle[nt] = append(rgsByTitle[nt], rg)
+			}
+		}
+	}
+	addTitle(view.Profile.Albums)
+	addTitle(view.Profile.SinglesEPs)
+	addTitle(view.Profile.Compilations)
+	addTitle(view.Profile.LiveBootlegs)
+	addTitle(view.Profile.AppearsOn)
+	return rgsByTitle
+}
+
+func (b *StoreBackend) lookupReleaseRGInCaches(ctx context.Context, relID, albumTitle string, rgsByTitle map[string][]domain.ReleaseGroup) string {
+	b.mu.RLock()
+	cachedMem, okMem := b.relCache[relID]
+	b.mu.RUnlock()
+	if okMem {
+		if rg := domain.NormalizeMBID(cachedMem.Release.ReleaseGroupMBID); domain.IsValidMBID(rg) && rg != relID {
+			return rg
+		}
+	}
+	if b.st == nil || !b.st.HasDB() {
+		return ""
+	}
+	var cached cachedReleaseMeta
+	if ok, _ := b.getCachedStateJSON(ctx, "mb_release_cache:"+relID, releaseCacheTTL, &cached); ok {
+		if rg := domain.NormalizeMBID(cached.Release.ReleaseGroupMBID); domain.IsValidMBID(rg) && rg != relID {
+			return rg
+		}
+	} else if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release", relID, releaseEntityCacheTTL, &cached); found {
+		if rg := domain.NormalizeMBID(cached.Release.ReleaseGroupMBID); domain.IsValidMBID(rg) && rg != relID {
+			return rg
+		}
+	}
+	for _, candidateRG := range rgsByTitle[matcher.NormalizeText(albumTitle)] {
+		var eds []domain.Release
+		if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release_group", candidateRG.MBID, rgEntityCacheTTL, &eds); found {
+			for _, ed := range eds {
+				if domain.NormalizeMBID(ed.MBID) == relID {
+					return domain.NormalizeMBID(candidateRG.MBID)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (b *StoreBackend) resolveArtistReleaseGroupMap(ctx context.Context, view *ArtistDetailView, albums []LibraryAlbumRow) (map[string]string, map[string]string) {
+	resolvedRGMap := b.loadDBReleaseRGMap(ctx)
+	trackRGMap := make(map[string]string)
+	rgsByTitle := buildProfileRGsByTitle(view)
+
+	bgSyncQueued := 0
+	for i := range albums {
+		alb := &albums[i]
+		relID := domain.NormalizeMBID(alb.ReleaseMBID)
+		if relID == "" {
+			continue
+		}
+		if rgID := domain.NormalizeMBID(alb.ReleaseGroupMBID); domain.IsValidMBID(rgID) && rgID != relID {
+			if resolvedRGMap[relID] == "" {
+				resolvedRGMap[relID] = rgID
+			}
+			trackRGMap[relID] = rgID
+		}
+		if resolvedRGMap[relID] == "" {
+			if rg := b.lookupReleaseRGInCaches(ctx, relID, alb.Title, rgsByTitle); rg != "" {
+				resolvedRGMap[relID] = rg
+			}
+		}
+		if resolvedRGMap[relID] == "" {
+			if bgSyncQueued < 6 && b.catalog != nil {
+				b.triggerReleaseSyncAsync(relID)
+				bgSyncQueued++
+			}
+			continue
+		}
+		alb.ReleaseGroupMBID = resolvedRGMap[relID]
+		alb.RemoteDetailURL = canonicalAlbumURL(alb.ReleaseGroupMBID, relID, 0)
+	}
+	return resolvedRGMap, trackRGMap
+}
+
+func indexProfileRGs(prof mb.ArtistProfile) (map[string]domain.ReleaseGroup, map[string]domain.ReleaseGroup) {
+	profileRGs := make(map[string]domain.ReleaseGroup)
+	rgByTitle := make(map[string]domain.ReleaseGroup)
+	add := func(groups []domain.ReleaseGroup) {
+		for _, rg := range groups {
+			id := domain.NormalizeMBID(rg.MBID)
+			if !domain.IsValidMBID(id) {
+				continue
+			}
+			profileRGs[id] = rg
+			if nt := matcher.NormalizeText(rg.Title); nt != "" {
+				if _, exists := rgByTitle[nt]; !exists {
+					rgByTitle[nt] = rg
+				}
+			}
+		}
+	}
+	add(prof.Albums)
+	add(prof.SinglesEPs)
+	add(prof.Compilations)
+	add(prof.LiveBootlegs)
+	add(prof.AppearsOn)
+	return profileRGs, rgByTitle
+}
+
+func localAlbumMatchKey(alb LibraryAlbumRow) string {
+	if alb.DetailURL != "" {
+		return alb.DetailURL
+	}
+	return fmt.Sprintf("%s|%s|%d", alb.ReleaseMBID, alb.Title, alb.FirstTrackID)
+}
+
+func matchLocalAlbumsToProfileRGs(albums []LibraryAlbumRow, prof mb.ArtistProfile, resolvedRGMap map[string]string) (map[string]LibraryAlbumRow, map[string]bool) {
+	profileRGs, rgByTitle := indexProfileRGs(prof)
+	localByRG := make(map[string]LibraryAlbumRow)
+	matchedLocal := make(map[string]bool)
+
+	for _, alb := range albums {
+		relID := domain.NormalizeMBID(alb.ReleaseMBID)
+		rgID := resolvedAlbumRG(alb, resolvedRGMap, nil)
+		matchedRG := ""
+		if rgID != "" {
+			if _, ok := profileRGs[rgID]; ok {
+				matchedRG = rgID
+			}
+		} else if relID != "" {
+			// Fallback: when a tagged release stub lacks hydrated release->RG metadata, match normalized title within the same artist's discography.
+			if candRG, titleHit := rgByTitle[matcher.NormalizeText(alb.Title)]; titleHit {
+				matchedRG = domain.NormalizeMBID(candRG.MBID)
+			}
+		}
+		if matchedRG == "" {
+			continue
+		}
+		matchedLocal[localAlbumMatchKey(alb)] = true
+		if existing, exists := localByRG[matchedRG]; !exists || alb.TrackCount > existing.TrackCount {
+			localByRG[matchedRG] = alb
+		}
+	}
+	return localByRG, matchedLocal
+}
+
+func filterUnmatchedLocalAlbums(albums []LibraryAlbumRow, matchedLocal map[string]bool) []LibraryAlbumRow {
+	var out []LibraryAlbumRow
+	for _, alb := range albums {
+		if !matchedLocal[localAlbumMatchKey(alb)] {
+			out = append(out, alb)
+		}
+	}
+	return out
+}
+
+func resolvedAlbumRG(alb LibraryAlbumRow, releaseRGMap, trackRGMap map[string]string) string {
+	relMBID := domain.NormalizeMBID(alb.ReleaseMBID)
+	if relMBID != "" && releaseRGMap != nil {
+		if cand := domain.NormalizeMBID(releaseRGMap[relMBID]); cand != "" && cand != relMBID {
+			return cand
+		}
+	}
+	if relMBID != "" && trackRGMap != nil {
+		if cand := domain.NormalizeMBID(trackRGMap[relMBID]); cand != "" && cand != relMBID {
+			return cand
+		}
+	}
+	if cand := domain.NormalizeMBID(alb.ReleaseGroupMBID); cand != "" && (relMBID == "" || cand != relMBID) {
+		return cand
+	}
+	return ""
 }
 
 func artistMatchesTrack(tr LibraryTrackRow, candidateNames []string) bool {
+	return artistMatchesTrackCached(tr, candidateNames, nil)
+}
+
+func artistMatchesTrackCached(tr LibraryTrackRow, candidateNames []string, splitCache map[string][]string) bool {
 	for _, name := range candidateNames {
 		if matcher.ArtistNamesEquivalent(tr.AlbumArtist, name) || matcher.ArtistNamesEquivalent(tr.ArtistCredit, name) {
 			return true
 		}
 	}
-	splitAA := matcher.SplitCreditedArtists(context.Background(), tr.AlbumArtist, nil, nil, nil)
-	splitAC := matcher.SplitCreditedArtists(context.Background(), tr.ArtistCredit, nil, nil, nil)
+	splitField := func(raw string) []string {
+		if splitCache != nil {
+			if cached, ok := splitCache[raw]; ok {
+				return cached
+			}
+		}
+		parts := matcher.SplitCreditedArtists(context.Background(), raw, nil, nil, nil)
+		if splitCache != nil {
+			splitCache[raw] = parts
+		}
+		return parts
+	}
+	splitAA := splitField(tr.AlbumArtist)
+	splitAC := splitField(tr.ArtistCredit)
 	for _, name := range candidateNames {
 		for _, part := range splitAA {
 			if matcher.ArtistNamesEquivalent(part, name) {
@@ -535,13 +846,17 @@ func artistMatchesTrack(tr LibraryTrackRow, candidateNames []string) bool {
 	return false
 }
 
-// DetectArtistMismatchedAlbums finds local albums whose release group differs from the artist profile.
+// DetectArtistMismatchedAlbums finds local albums whose verified release group differs from the artist profile.
 func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailView, releaseRGMap, trackRGMap map[string]string) []ArtistMismatchedAlbum {
 	expectedRGs := make(map[string]domain.ReleaseGroup)
 	rgByTitle := make(map[string]domain.ReleaseGroup)
 	registerSection := func(cards []DiscographyCard) {
 		for _, c := range cards {
-			expectedRGs[c.ReleaseGroup.MBID] = c.ReleaseGroup
+			id := domain.NormalizeMBID(c.ReleaseGroup.MBID)
+			if id == "" {
+				continue
+			}
+			expectedRGs[id] = c.ReleaseGroup
 			if nt := matcher.NormalizeText(c.ReleaseGroup.Title); nt != "" {
 				if _, exists := rgByTitle[nt]; !exists {
 					rgByTitle[nt] = c.ReleaseGroup
@@ -557,15 +872,11 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 	if len(expectedRGs) == 0 {
 		return nil
 	}
-	_ = trackRGMap
 
 	var out []ArtistMismatchedAlbum
 	for _, alb := range albums {
 		relMBID := domain.NormalizeMBID(alb.ReleaseMBID)
-		actualRG := ""
-		if relMBID != "" && releaseRGMap != nil {
-			actualRG = releaseRGMap[relMBID]
-		}
+		actualRG := resolvedAlbumRG(alb, releaseRGMap, trackRGMap)
 		if actualRG != "" {
 			if _, ok := expectedRGs[actualRG]; !ok {
 				expHint := ""
@@ -578,8 +889,8 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 					ExpectedRG: expHint,
 					Reason:     "Filed under a different MusicBrainz release group (" + actualRG + ")",
 				})
-				continue
 			}
+			continue
 		}
 		if relMBID == "" {
 			if expRG, titleHit := rgByTitle[matcher.NormalizeText(alb.Title)]; titleHit {

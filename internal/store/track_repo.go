@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -179,6 +180,7 @@ type TrackRepo interface {
 	ListTracks(ctx context.Context) ([]LibraryTrackRow, error)
 	ListRecentTracks(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error)
+	ListTracksByArtistNames(ctx context.Context, names []string) ([]LibraryTrackRow, error)
 	ListTracksByFolderPrefix(ctx context.Context, prefix string) ([]LibraryTrackRow, error)
 	ListTracksByReleaseMBID(ctx context.Context, releaseMBID string) ([]LibraryTrackRow, error)
 	ListTracksByReleaseMBIDs(ctx context.Context, releaseMBIDs []string) ([]LibraryTrackRow, error)
@@ -228,6 +230,8 @@ type TrackRepo interface {
 	ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	ListTracksWithZeroDuration(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	ListTracksMissingReleaseMBID(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error)
+	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
 
 	GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (gainDB, peak string, ok bool)
 	PutLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64, gainDB, peak string) error
@@ -254,9 +258,16 @@ type TrackRepo interface {
 }
 
 type pgTrackRepo struct {
-	db    dbConn
-	rawDB *sql.DB
-	inTx  *sql.Tx
+	db         dbConn
+	rawDB      *sql.DB
+	inTx       *sql.Tx
+	librarySeq *atomic.Uint64
+}
+
+func (r *pgTrackRepo) bumpSeq() {
+	if r != nil && r.librarySeq != nil {
+		r.librarySeq.Add(1)
+	}
 }
 
 func (r *pgTrackRepo) runTx(ctx context.Context, op string, fn func(tx dbConn) error) error {
@@ -302,23 +313,21 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanOneTrack(s rowScanner) (LibraryTrackRow, error) {
-	var tr LibraryTrackRow
-	var lca sql.NullTime
-	err := s.Scan(
+func trackScanDests(tr *LibraryTrackRow, lca *sql.NullTime) []any {
+	return []any{
 		&tr.ID, &tr.Path, &tr.ReleaseMBID, &tr.RecordingMBID,
 		&tr.ArtistCredit, &tr.AlbumTitle, &tr.TrackTitle,
 		&tr.DiscNumber, &tr.TrackNumber, &tr.DurationMS,
-		&tr.ReadOnly, &tr.IgnoreCutoff, &tr.Starred, &tr.LyricStatus, &lca,
+		&tr.ReadOnly, &tr.IgnoreCutoff, &tr.Starred, &tr.LyricStatus, lca,
 		&tr.SearchNorm, &tr.CreatedAt,
 		&tr.Format, &tr.BitrateKbps, &tr.BitDepth,
 		&tr.SampleRate, &tr.SizeBytes, &tr.Genres,
 		&tr.ReleaseGroupMBID, &tr.ReleaseTrackMBID,
 		&tr.AlbumArtist, &tr.Year, &tr.Ctime, &tr.IgnoreMBMatching,
-	)
-	if err != nil {
-		return LibraryTrackRow{}, err
 	}
+}
+
+func finalizeScannedTrack(tr *LibraryTrackRow, lca sql.NullTime) {
 	if lca.Valid {
 		t := lca.Time
 		tr.LyricCheckedAt = &t
@@ -327,6 +336,15 @@ func scanOneTrack(s rowScanner) (LibraryTrackRow, error) {
 	tr.RecordingMBID = domain.NormalizeMBID(tr.RecordingMBID)
 	tr.ReleaseGroupMBID = domain.NormalizeMBID(tr.ReleaseGroupMBID)
 	tr.ReleaseTrackMBID = domain.NormalizeMBID(tr.ReleaseTrackMBID)
+}
+
+func scanOneTrack(s rowScanner) (LibraryTrackRow, error) {
+	var tr LibraryTrackRow
+	var lca sql.NullTime
+	if err := s.Scan(trackScanDests(&tr, &lca)...); err != nil {
+		return LibraryTrackRow{}, err
+	}
+	finalizeScannedTrack(&tr, lca)
 	return tr, nil
 }
 
@@ -360,6 +378,42 @@ func (r *pgTrackRepo) SearchTracks(ctx context.Context, normQuery string) ([]Lib
 		   OR LOWER(COALESCE(lt.track_title, '')) LIKE $1 ESCAPE '\'
 		   OR LOWER(COALESCE(m.album_artist, '')) LIKE $1 ESCAPE '\'
 		ORDER BY lt.id ASC`, pat)
+}
+
+func (r *pgTrackRepo) ListTracksByArtistNames(ctx context.Context, names []string) ([]LibraryTrackRow, error) {
+	if r.db == nil || len(names) == 0 {
+		return nil, nil
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	seen := make(map[string]bool, len(names)*2)
+	var conds []string
+	var args []any
+	addPattern := func(colExpr, pat string) {
+		args = append(args, pat)
+		conds = append(conds, fmt.Sprintf(`%s LIKE $%d ESCAPE '\'`, colExpr, len(args)))
+	}
+	for _, raw := range names {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if folded := domain.FoldSearchText(t); folded != "" && !seen["fold:"+folded] {
+			seen["fold:"+folded] = true
+			addPattern(`lt.search_norm`, "%"+esc.Replace(folded)+"%")
+		}
+		low := strings.ToLower(t)
+		if !seen["low:"+low] {
+			seen["low:"+low] = true
+			pat := "%" + esc.Replace(low) + "%"
+			args = append(args, pat)
+			p := fmt.Sprintf("$%d", len(args))
+			conds = append(conds, fmt.Sprintf(`(LOWER(COALESCE(lt.artist_credit, '')) LIKE %s ESCAPE '\' OR LOWER(COALESCE(m.album_artist, '')) LIKE %s ESCAPE '\')`, p, p))
+		}
+	}
+	if len(conds) == 0 {
+		return nil, nil
+	}
+	return r.queryTracks(ctx, "list tracks by artist names", `WHERE `+strings.Join(conds, " OR ")+` ORDER BY lt.id ASC`, args...)
 }
 
 func (r *pgTrackRepo) ListTracksByFolderPrefix(ctx context.Context, prefix string) ([]LibraryTrackRow, error) {
@@ -799,6 +853,64 @@ func (r *pgTrackRepo) ListTracksMissingReleaseMBID(ctx context.Context, limit in
 		LIMIT $1`, limit)
 }
 
+func (r *pgTrackRepo) ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error) {
+	if r.db == nil {
+		return nil, nil, nil
+	}
+	q := `
+		WITH dir_agg AS (
+			SELECT regexp_replace(lt.path, '/[^/]+$', '') AS dir,
+			       COUNT(*)::int AS track_count,
+			       MIN(lt.id) AS first_id
+			FROM library_tracks lt
+			GROUP BY 1
+		)
+		SELECT ` + trackSelectCols + `, d.track_count
+		FROM dir_agg d
+		JOIN library_tracks lt ON lt.id = d.first_id
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		ORDER BY d.dir ASC`
+	rows, err := r.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ListAlbumDirReps: %w", err)
+	}
+	defer rows.Close()
+	var reps []LibraryTrackRow
+	var counts []int
+	for rows.Next() {
+		var tr LibraryTrackRow
+		var lca sql.NullTime
+		var cnt int
+		dests := append(trackScanDests(&tr, &lca), &cnt)
+		if err := rows.Scan(dests...); err != nil {
+			return nil, nil, fmt.Errorf("scan ListAlbumDirReps: %w", err)
+		}
+		finalizeScannedTrack(&tr, lca)
+		reps = append(reps, tr)
+		counts = append(counts, cnt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate ListAlbumDirReps: %w", err)
+	}
+	return reps, counts, nil
+}
+
+func (r *pgTrackRepo) ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error) {
+	var conds []string
+	var args []any
+	conds = append(conds, "NOT COALESCE(lt.ignore_cutoff, FALSE)")
+	if excludeStandardLossless {
+		conds = append(conds, `NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
+	}
+	if q := strings.TrimSpace(normQuery); q != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))
+		args = append(args, "%"+escaped+"%")
+		conds = append(conds, fmt.Sprintf(`(lt.search_norm LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.track_title, '')) LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.artist_credit, '')) LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.album_title, '')) LIKE $%d ESCAPE '\')`, len(args), len(args), len(args), len(args)))
+	}
+	tail := "WHERE " + strings.Join(conds, " AND ") + " ORDER BY lt.id ASC"
+	return r.queryTracks(ctx, "ListTracksCandidateCutoff", tail, args...)
+}
+
 func (r *pgTrackRepo) GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (string, string, bool) {
 	if r.db == nil || strings.TrimSpace(path) == "" {
 		return "", "", false
@@ -1005,6 +1117,9 @@ func (r *pgTrackRepo) AnalyzeLibraryTables(ctx context.Context) error {
 	}
 	if _, err := r.db.ExecContext(ctx, `ANALYZE library_track_meta`); err != nil {
 		return fmt.Errorf("analyze library_track_meta: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `ANALYZE releases`); err != nil {
+		return fmt.Errorf("analyze releases: %w", err)
 	}
 	return nil
 }

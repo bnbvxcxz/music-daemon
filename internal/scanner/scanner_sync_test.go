@@ -108,7 +108,7 @@ func TestPruneMissingTracksAndPersistTrackMeta(t *testing.T) {
 	if len(state.execs) != 1 || !strings.Contains(state.execs[0], "INSERT INTO library_track_meta") {
 		t.Fatalf("unexpected PersistTrackMeta execs: %+v", state.execs)
 	}
-	if genres, ok := state.args[0][6].Value.(string); !ok || genres != "Rock; Noise" {
+	if vals := parsePGArrayArg(state.args[0][6].Value); len(vals) != 1 || vals[0] != "Rock; Noise" {
 		t.Fatalf("genres arg = %v, want %q", state.args[0][6].Value, "Rock; Noise")
 	}
 }

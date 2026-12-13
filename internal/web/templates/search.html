@@ -72,7 +72,7 @@
     <thead><tr><th>Artist</th><th>Details</th><th class="col-actions">Actions</th></tr></thead>
     <tbody>
       {{range .UnifiedArtists}}
-      <tr class="artist-row" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="{{.DetailURL}}">
+      <tr class="artist-row"{{if eq $.Scope "local"}} data-local-view="1"{{end}} data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="{{.DetailURL}}">
         <td>
           <strong><a href="{{.DetailURL}}">{{.Name}}</a></strong>
           {{if .InLibrary}} <span class="badge badge-ok">In Library</span>{{end}}
@@ -113,7 +113,7 @@
   {{if $hasLocalAlb}}
   <div class="grid">
     {{range .UnifiedAlbums}}{{if .InLibrary}}
-    {{template "album_card" (dict "Href" .DetailURL "Title" .Title "Artist" .ArtistName "MBID" .MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Selectable" true "Date" .FirstReleaseDate "PrimaryType" .PrimaryType "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "In Library")}}
+    {{template "album_card" (dict "Href" .DetailURL "Title" .Title "Artist" .ArtistName "MBID" .MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Selectable" true "Date" .FirstReleaseDate "PrimaryType" .PrimaryType "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "In Library" "LocalOnly" (eq $.Scope "local"))}}
     {{end}}{{end}}
   </div>
   {{end}}
@@ -128,7 +128,7 @@
           {{if .PrimaryType}} <span class="badge">{{.PrimaryType}}</span>{{end}}
           {{if .MBID}}<div class="muted"><code>{{.MBID}}</code></div>{{end}}
         </td>
-        <td class="muted col-artist" title="{{.ArtistName}}">{{template "artist_link" (dict "Name" .ArtistName)}}</td>
+        <td class="muted col-artist" title="{{.ArtistName}}">{{template "artist_link" (dict "Name" .ArtistName "LocalOnly" (eq $.Scope "local"))}}</td>
         <td class="muted">{{.FirstReleaseDate}}</td>
         <td class="col-actions">
           <form method="post" action="/wanted" class="inline">
@@ -156,8 +156,8 @@
     <thead><tr><th class="col-check"><input type="checkbox" id="select-all-tracks" aria-label="Select all tracks"></th><th>Title</th><th class="col-artist">Artist</th><th>Album</th><th>Status / Quality</th><th class="col-actions">Actions</th></tr></thead>
     <tbody>
       {{range .UnifiedTracks}}
-      {{$href := ""}}{{if and .ReleaseGroupMBID .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroupMBID .ReleaseMBID}}{{else if .ReleaseMBID}}{{$href = printf "/releases/mbz/%s" .ReleaseMBID}}{{else if gt .ID 0}}{{$href = printf "/albums/local/%d" .ID}}{{end}}
-      {{template "track_row" (dict "Mode" "search" "ID" .ID "Title" .Title "Artist" .ArtistName "Album" .AlbumTitle "AlbumHref" $href "ReleaseMBID" .ReleaseMBID "RecordingMBID" .MBID "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .InLibrary "ReadOnly" .ReadOnly "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+      {{$href := ""}}{{if eq $.Scope "local"}}{{if gt .ID 0}}{{$href = printf "/albums/local/%d" .ID}}{{end}}{{else if and .ReleaseGroupMBID .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroupMBID .ReleaseMBID}}{{else if .ReleaseMBID}}{{$href = printf "/releases/mbz/%s" .ReleaseMBID}}{{else if gt .ID 0}}{{$href = printf "/albums/local/%d" .ID}}{{end}}
+      {{template "track_row" (dict "Mode" "search" "ID" .ID "Title" .Title "Artist" .ArtistName "Album" .AlbumTitle "AlbumHref" $href "ReleaseMBID" .ReleaseMBID "RecordingMBID" .MBID "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .InLibrary "ReadOnly" .ReadOnly "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" (eq $.Scope "local"))}}
       {{end}}
     </tbody>
   </table></div>

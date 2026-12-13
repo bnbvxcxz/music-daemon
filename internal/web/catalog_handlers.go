@@ -271,7 +271,7 @@ func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if view.ExactTargetURL != "" {
-		if r.Header.Get("HX-Request") == "true" {
+		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
 			w.Header().Set("HX-Redirect", view.ExactTargetURL)
 			w.WriteHeader(http.StatusOK)
 			return
@@ -287,7 +287,7 @@ func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
 	roOK, _ := s.rootsWritable(ctx)
 	view.RootsReadOnlyMode = !roOK
 	MergeUnifiedSearch(&view)
-	if r.Header.Get("HX-Request") == "true" {
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}
 	s.renderPage(w, r, "search", map[string]any{
@@ -545,14 +545,14 @@ func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) 
 	} else {
 		filter = "all"
 	}
-	if r.Header.Get("HX-Request") == "true" {
+	if strings.TrimSpace(r.URL.Query().Get("show_mb")) == "0" && title != "" {
+		http.Redirect(w, r, "/artists/local?name="+url.QueryEscape(title), http.StatusSeeOther)
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}
-	if strings.TrimSpace(r.URL.Query().Get("show_mb")) == "0" {
-		detail.ShowRemoteMB = false
-	} else {
-		detail.ShowRemoteMB = true
-	}
+	detail.ShowRemoteMB = true
 	nav := ""
 	if r.URL.Query().Get("from") == "monitored" {
 		nav = "artists"
@@ -580,7 +580,11 @@ func (s *Server) handleLocalArtistDetailPage(w http.ResponseWriter, r *http.Requ
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if r.Header.Get("HX-Request") == "true" {
+	if showMB && !detail.IsLocalOnly && domain.IsValidMBID(detail.Artist.MBID) {
+		http.Redirect(w, r, "/artists/mbz/"+detail.Artist.MBID, http.StatusSeeOther)
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}
 	title := domain.FirstNonEmpty(detail.Artist.Name, detail.Profile.Name, name, "Artist Profile")

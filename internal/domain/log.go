@@ -21,19 +21,10 @@ const (
 	LogLevelError LogLevel = 3
 )
 
-var (
-	activeLogLevel atomic.Int32
-	debugSinkVal   atomic.Value // stores func(string)
-)
+var activeLogLevel atomic.Int32
 
-// SetDebugSink registers an optional sink that always receives DEBUG log lines
-// (such as an in-memory ring buffer) even when stdout LOG_LEVEL is INFO+.
-func SetDebugSink(fn func(string)) {
-	if fn == nil {
-		return
-	}
-	debugSinkVal.Store(fn)
-}
+// SetDebugSink is kept as a backward-compatible no-op; debug lines now follow SetLogLevel directly.
+func SetDebugSink(func(string)) {}
 
 func init() {
 	activeLogLevel.Store(int32(LogLevelInfo))
@@ -84,19 +75,16 @@ func IsDebugEnabled() bool {
 	return activeLogLevel.Load() <= int32(LogLevelDebug)
 }
 
-// Debugf emits a DEBUG-prefixed log line when debug logging is enabled, or
-// forwards it to the registered debug sink for in-memory inspection.
+// AllowsLevel reports whether an entry with entryLevel passes the active process LogLevel.
+func AllowsLevel(entryLevel string) bool {
+	return ParseLogLevel(entryLevel) >= GetLogLevel()
+}
+
+// Debugf emits a DEBUG-prefixed log line when debug logging is enabled.
 // Callers must never pass API keys, passwords, cookies, or tokens.
 func Debugf(format string, args ...any) {
-	debugOn := IsDebugEnabled()
-	sink, hasSink := debugSinkVal.Load().(func(string))
-	if !debugOn && (!hasSink || sink == nil) {
+	if !IsDebugEnabled() {
 		return
 	}
-	msg := "DEBUG " + fmt.Sprintf(format, args...)
-	if debugOn {
-		log.Print(msg)
-		return
-	}
-	sink(msg)
+	log.Print("DEBUG " + fmt.Sprintf(format, args...))
 }

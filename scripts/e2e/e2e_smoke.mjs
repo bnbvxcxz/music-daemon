@@ -181,6 +181,102 @@ async function runForBrowser(browserName) {
       failures.push(`[${browserName}] /covers/{mbid} returned HTTP ${coverRes.status()}`);
     }
 
+    // Local <-> Remote toggle on artist page stays local by default and switches cleanly without reload
+    await page.goto(`${BASE_URL}/artists/local?name=E2EArtist`, { waitUntil: "networkidle" });
+    await assertLayoutClean("local artist view");
+    await page.evaluate(() => { window.__e2eSessionMarker = "alive"; });
+    const localViewText = await page.locator("#main-content").innerText();
+    if (!localViewText.includes("Local Artist Profile")) {
+      failures.push(`[${browserName}] /artists/local expected 'Local Artist Profile'`);
+    }
+    const remoteBtn = page.locator('a[href*="/artists/local"][href*="show_mb=1"] button, a[href^="/artists/mbz/"] button').first();
+    await remoteBtn.waitFor({ state: "visible", timeout: 10000 });
+    await Promise.all([
+      page.waitForLoadState("networkidle").catch(() => {}),
+      remoteBtn.click(),
+    ]);
+    await page.waitForTimeout(200);
+    await assertLayoutClean("artist remote toggle");
+    if (!page.url().includes("show_mb=1") && !page.url().includes("/artists/mbz/")) {
+      failures.push(`[${browserName}] expected remote toggle URL, got ${page.url()}`);
+    }
+    const localBtn = page.locator('a[href="/artists/local?name=E2EArtist"] button').first();
+    await localBtn.waitFor({ state: "visible", timeout: 10000 });
+    await Promise.all([
+      page.waitForLoadState("networkidle").catch(() => {}),
+      localBtn.click(),
+    ]);
+    await page.waitForTimeout(200);
+    await assertLayoutClean("artist local toggle back");
+    const backLocalText = await page.locator("#main-content").innerText();
+    if (!page.url().includes("/artists/local") || !backLocalText.includes("Local Artist Profile")) {
+      failures.push(`[${browserName}] expected return to Local Artist Profile, got url=${page.url()}`);
+    }
+
+    // Back / Forward navigation (page.goBack/goForward & Alt+ArrowLeft/Right) without full reload
+    await clickSidebarAndCheck("/library");
+    await page.evaluate(() => { window.__e2eNavMarker = "alive"; });
+    await page.locator('.tabs a[href^="/library?tab=artists"]').first().click();
+    await page.waitForTimeout(250);
+    await page.locator('.tabs a[href^="/library?tab=tracks"]').first().click();
+    await page.waitForTimeout(250);
+    if (!page.url().includes("tab=tracks")) {
+      failures.push(`[${browserName}] expected tab=tracks before back nav, got ${page.url()}`);
+    }
+
+    await page.goBack();
+    await page.waitForTimeout(300);
+    await assertLayoutClean("browser goBack -> tab=artists");
+    if (!page.url().includes("tab=artists")) {
+      failures.push(`[${browserName}] goBack expected tab=artists, got ${page.url()}`);
+    }
+    if ((await page.evaluate(() => window.__e2eNavMarker)) !== "alive") {
+      failures.push(`[${browserName}] goBack triggered full page reload instead of HTMX history restore`);
+    }
+
+    await page.goForward();
+    await page.waitForTimeout(300);
+    await assertLayoutClean("browser goForward -> tab=tracks");
+    if (!page.url().includes("tab=tracks")) {
+      failures.push(`[${browserName}] goForward expected tab=tracks, got ${page.url()}`);
+    }
+    if ((await page.evaluate(() => window.__e2eNavMarker)) !== "alive") {
+      failures.push(`[${browserName}] goForward triggered full page reload instead of HTMX history restore`);
+    }
+
+    const altArrowBlocked = await page.evaluate(() => {
+      let blocked = false;
+      for (const key of ["ArrowLeft", "ArrowRight"]) {
+        const ev = new KeyboardEvent("keydown", { key, altKey: true, cancelable: true, bubbles: true });
+        document.dispatchEvent(ev);
+        if (ev.defaultPrevented) blocked = true;
+      }
+      return blocked;
+    });
+    if (altArrowBlocked) {
+      failures.push(`[${browserName}] JS keydown listener called preventDefault() on Alt+ArrowLeft/Right`);
+    }
+
+    await page.evaluate(() => window.history.back());
+    await page.waitForTimeout(300);
+    await assertLayoutClean("history.back() -> tab=artists");
+    if (!page.url().includes("tab=artists")) {
+      failures.push(`[${browserName}] history.back() expected tab=artists, got ${page.url()}`);
+    }
+    if ((await page.evaluate(() => window.__e2eNavMarker)) !== "alive") {
+      failures.push(`[${browserName}] history.back() triggered full page reload instead of HTMX history restore`);
+    }
+
+    await page.evaluate(() => window.history.forward());
+    await page.waitForTimeout(300);
+    await assertLayoutClean("history.forward() -> tab=tracks");
+    if (!page.url().includes("tab=tracks")) {
+      failures.push(`[${browserName}] history.forward() expected tab=tracks, got ${page.url()}`);
+    }
+    if ((await page.evaluate(() => window.__e2eNavMarker)) !== "alive") {
+      failures.push(`[${browserName}] history.forward() triggered full page reload instead of HTMX history restore`);
+    }
+
     // Queue page polling container & HTMX delete safety
     await page.goto(`${BASE_URL}/queue`, { waitUntil: "networkidle" });
     await assertLayoutClean("queue page");

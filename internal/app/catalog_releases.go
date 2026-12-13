@@ -76,6 +76,9 @@ func (b *StoreBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, select
 	if detail.Release.ReleaseGroupMBID == "" {
 		detail.Release.ReleaseGroupMBID = rgMBID
 	}
+	detail.RemoteReleaseGroupMBID = rgMBID
+	detail.RemoteReleaseMBID = chosenMBID
+	detail.RemoteURL = canonicalAlbumURL(rgMBID, chosenMBID, 0)
 	if len(editions) > 0 {
 		detail.Editions = editions
 	}
@@ -273,6 +276,20 @@ func (b *StoreBackend) GetReleaseDetail(ctx context.Context, mbid string) (Relea
 	sortReleaseDetailTracks(detail.Tracks)
 	b.populateReleaseEditionsAndDisk(ctx, &detail)
 	detail.ReleaseGroupMBID = detail.Release.ReleaseGroupMBID
+	detail.RemoteReleaseMBID = mbid
+	detail.RemoteReleaseGroupMBID = detail.ReleaseGroupMBID
+	detail.RemoteURL = canonicalAlbumURL(detail.ReleaseGroupMBID, mbid, 0)
+	if detail.FirstTrackID == 0 {
+		for _, tr := range detail.Tracks {
+			if tr.Owned && tr.ID > 0 {
+				detail.FirstTrackID = tr.ID
+				break
+			}
+		}
+	}
+	if detail.FirstTrackID > 0 {
+		detail.LocalURL = localAlbumURL(detail.FirstTrackID)
+	}
 	if lp, cov, _ := b.ResolveCover(ctx, detail.Release.MBID); lp != "" || len(cov) > 0 {
 		detail.LocalHasCover = true
 	}
@@ -707,6 +724,9 @@ func (b *StoreBackend) triggerReleaseSyncAsync(mbid string) bool {
 		b.relSyncMu.Unlock()
 		_ = b.setStateJSON(ctx, "mb_release_cache:"+mbid, meta)
 		_ = store.PutEntityCacheJSON(ctx, b.st, "release", mbid, meta)
+		if rel.MBID != "" && b.st != nil && b.st.HasDB() && domain.IsValidMBID(rel.ReleaseGroupMBID) {
+			_ = b.st.Artists().UpsertRelease(ctx, rel, rel.ReleaseGroupMBID)
+		}
 		if domain.IsValidMBID(rel.ReleaseGroupMBID) && len(eds) > 0 {
 			_ = b.setStateJSON(ctx, "mb_rg_editions:"+rel.ReleaseGroupMBID, eds)
 			_ = store.PutEntityCacheJSON(ctx, b.st, "release_group", rel.ReleaseGroupMBID, eds)
@@ -732,6 +752,7 @@ func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, trackID int64) (
 	var detail ReleaseDetailView
 	detail.LocalAlbum = true
 	detail.FirstTrackID = trackID
+	detail.LocalURL = localAlbumURL(trackID)
 	detail.CoverURL = fmt.Sprintf("/covers/track/%d", trackID)
 	if b.st == nil || !b.st.HasDB() {
 		return detail, fmt.Errorf("store unavailable")
@@ -759,21 +780,48 @@ func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, trackID int64) (
 		detail.Release.ArtistCredit = "Unknown Artist"
 	}
 
-	allTracks, err := b.loadAllLibraryTracks(ctx)
+	dirPrefix := ensureTrailingSlash(filepath.ToSlash(dir))
+	rows, err := b.st.Tracks().ListTracksByFolderPrefix(ctx, dirPrefix)
+	if err == nil && len(rows) == 0 {
+		rows, err = b.st.Tracks().ListTracksByFolderPrefix(ctx, ensureTrailingSlash(filepath.ToSlash(filepath.Dir(seedPath))))
+	}
 	if err != nil {
 		return detail, err
 	}
-	for _, tr := range allTracks {
+	b.populateLocalAlbumTracks(ctx, dir, seedRow, rows, &detail)
+	b.resolveLocalAlbumRemoteMeta(ctx, &detail, seedRow)
+	sortLocalAlbumTracks(detail.Tracks)
+	return detail, nil
+}
+
+func ensureTrailingSlash(p string) string {
+	if !strings.HasSuffix(p, "/") {
+		return p + "/"
+	}
+	return p
+}
+
+func (b *StoreBackend) populateLocalAlbumTracks(ctx context.Context, dir string, seedRow store.LibraryTrackRow, rows []store.LibraryTrackRow, detail *ReleaseDetailView) {
+	b.mu.RLock()
+	defRule := b.defaultRule
+	b.mu.RUnlock()
+	for _, tr := range mapStoreTracksToWeb(ctx, rows, QualityProfileForRule(defRule)) {
 		if tagger.AlbumGroupDir(tr.Path) != dir {
 			continue
 		}
-		if seedAlbum != "" && tr.AlbumTitle != "" && !strings.EqualFold(tr.AlbumTitle, seedAlbum) {
+		if seedRow.AlbumTitle != "" && tr.AlbumTitle != "" && !strings.EqualFold(tr.AlbumTitle, seedRow.AlbumTitle) {
 			continue
 		}
 		if tr.ReadOnly {
 			detail.HasReadOnly = true
 		} else {
 			detail.HasWritable = true
+		}
+		if detail.RemoteReleaseMBID == "" && domain.IsValidMBID(tr.ReleaseMBID) {
+			detail.RemoteReleaseMBID = domain.NormalizeMBID(tr.ReleaseMBID)
+		}
+		if detail.RemoteReleaseGroupMBID == "" && domain.IsValidMBID(tr.ReleaseGroupMBID) && domain.NormalizeMBID(tr.ReleaseGroupMBID) != detail.RemoteReleaseMBID {
+			detail.RemoteReleaseGroupMBID = domain.NormalizeMBID(tr.ReleaseGroupMBID)
 		}
 		detail.Tracks = append(detail.Tracks, tr.TrackRow)
 	}
@@ -787,16 +835,38 @@ func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, trackID int64) (
 		}
 		detail.IgnoreMBMatching = allIgnored
 	}
-	sort.Slice(detail.Tracks, func(i, j int) bool {
-		if detail.Tracks[i].DiscNumber != detail.Tracks[j].DiscNumber {
-			return detail.Tracks[i].DiscNumber < detail.Tracks[j].DiscNumber
+}
+
+func (b *StoreBackend) resolveLocalAlbumRemoteMeta(ctx context.Context, detail *ReleaseDetailView, seedRow store.LibraryTrackRow) {
+	if detail.RemoteReleaseMBID == "" && domain.IsValidMBID(seedRow.ReleaseMBID) {
+		detail.RemoteReleaseMBID = domain.NormalizeMBID(seedRow.ReleaseMBID)
+	}
+	if detail.RemoteReleaseGroupMBID == "" && domain.IsValidMBID(seedRow.ReleaseGroupMBID) && domain.NormalizeMBID(seedRow.ReleaseGroupMBID) != detail.RemoteReleaseMBID {
+		detail.RemoteReleaseGroupMBID = domain.NormalizeMBID(seedRow.ReleaseGroupMBID)
+	}
+	if detail.RemoteReleaseMBID != "" && detail.RemoteReleaseGroupMBID == "" {
+		if relRow, found, rErr := b.st.Artists().GetRelease(ctx, detail.RemoteReleaseMBID); rErr == nil && found {
+			rg := domain.NormalizeMBID(relRow.ReleaseGroupMBID)
+			if domain.IsValidMBID(rg) && rg != detail.RemoteReleaseMBID {
+				detail.RemoteReleaseGroupMBID = rg
+			}
 		}
-		if detail.Tracks[i].TrackNumber != detail.Tracks[j].TrackNumber {
-			return detail.Tracks[i].TrackNumber < detail.Tracks[j].TrackNumber
+	}
+	if domain.IsValidMBID(detail.RemoteReleaseGroupMBID) || domain.IsValidMBID(detail.RemoteReleaseMBID) {
+		detail.RemoteURL = canonicalAlbumURL(detail.RemoteReleaseGroupMBID, detail.RemoteReleaseMBID, 0)
+	}
+}
+
+func sortLocalAlbumTracks(tracks []TrackRow) {
+	sort.Slice(tracks, func(i, j int) bool {
+		if tracks[i].DiscNumber != tracks[j].DiscNumber {
+			return tracks[i].DiscNumber < tracks[j].DiscNumber
 		}
-		return detail.Tracks[i].ID < detail.Tracks[j].ID
+		if tracks[i].TrackNumber != tracks[j].TrackNumber {
+			return tracks[i].TrackNumber < tracks[j].TrackNumber
+		}
+		return tracks[i].ID < tracks[j].ID
 	})
-	return detail, nil
 }
 
 const maxRelCacheEntries = 256

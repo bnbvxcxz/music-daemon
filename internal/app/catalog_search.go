@@ -4,13 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
-	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 )
 
@@ -30,7 +28,6 @@ func (b *StoreBackend) GetSearch(ctx context.Context, rawQuery string) (SearchVi
 		view.LocalArtists = libView.Artists
 		view.LocalTracks = libView.Tracks
 	}
-	view.LocalMatches = b.buildLocalSearchMatchMap(ctx)
 	view.Query = q
 	return view, nil
 }
@@ -246,41 +243,6 @@ func (b *StoreBackend) loadCachedSearchView(ctx context.Context, q string) Searc
 		return persisted
 	}
 	return SearchView{Query: q, Status: "idle"}
-}
-
-func (b *StoreBackend) buildLocalSearchMatchMap(ctx context.Context) map[string]string {
-	localMap := make(map[string]string)
-	allLib, err := b.GetLibrary(ctx, LibraryQuery{Tab: "overview", Sort: "album", Dir: "asc"})
-	if err != nil {
-		return localMap
-	}
-	for _, a := range allLib.Artists {
-		urlTarget := "/library?tab=albums&q=" + url.QueryEscape(a.Name)
-		if a.MBID != "" {
-			localMap["artist_mbid:"+domain.NormalizeMBID(a.MBID)] = "/artists/mbz/" + a.MBID
-			urlTarget = "/artists/mbz/" + a.MBID
-		}
-		registerSearchAliases(localMap, "artist:", a.Name, urlTarget)
-	}
-	for _, al := range allLib.Albums {
-		if al.ReleaseMBID != "" {
-			localMap["rel_mbid:"+domain.NormalizeMBID(al.ReleaseMBID)] = al.DetailURL
-		}
-		registerSearchAliases(localMap, "album:", al.Title, al.DetailURL)
-	}
-	return localMap
-}
-
-func registerSearchAliases(dst map[string]string, prefix, name, target string) {
-	if n := matcher.NormalizeText(name); n != "" {
-		dst[prefix+n] = target
-	}
-	if f := domain.FoldSearchText(name); f != "" {
-		dst[prefix+f] = target
-	}
-	if r := matcher.NormalizeText(matcher.KanaToRomaji(name)); r != "" {
-		dst[prefix+r] = target
-	}
 }
 
 // RefreshSearch implements RefreshSearch.

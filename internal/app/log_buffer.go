@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"sync"
@@ -23,13 +25,7 @@ type LogBuffer struct {
 	count   int
 }
 
-var defaultLogBuf = func() *LogBuffer {
-	lb := NewLogBuffer(defaultLogCapacity)
-	domain.SetDebugSink(func(line string) {
-		_, _ = lb.Write([]byte(line))
-	})
-	return lb
-}()
+var defaultLogBuf = NewLogBuffer(defaultLogCapacity)
 
 // DefaultLogBuffer returns the process-wide ring buffer wired to Go's standard logger.
 func DefaultLogBuffer() *LogBuffer {
@@ -47,7 +43,8 @@ func NewLogBuffer(capacity int) *LogBuffer {
 	}
 }
 
-// Write implements io.Writer by splitting incoming bytes into lines and appending parsed entries.
+// Write implements io.Writer by splitting incoming bytes into lines, filtering by active
+// LOG_LEVEL, and appending parsed entries.
 func (lb *LogBuffer) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -59,9 +56,50 @@ func (lb *LogBuffer) Write(p []byte) (int, error) {
 		if line == "" {
 			continue
 		}
-		lb.appendLocked(parseLogLine(line))
+		entry := parseLogLine(line)
+		if !domain.AllowsLevel(entry.Level) {
+			continue
+		}
+		lb.appendLocked(entry)
 	}
 	lb.mu.Unlock()
+	return len(p), nil
+}
+
+type levelFilteredWriter struct {
+	dst io.Writer
+}
+
+// NewLevelFilteredWriter wraps dst so log lines below domain.GetLogLevel() (such as DEBUG
+// lines when LOG_LEVEL=info) are suppressed without rewriting every log.Printf call site.
+func NewLevelFilteredWriter(dst io.Writer) io.Writer {
+	return levelFilteredWriter{dst: dst}
+}
+
+func (w levelFilteredWriter) Write(p []byte) (int, error) {
+	if w.dst == nil || len(p) == 0 {
+		return len(p), nil
+	}
+	lines := strings.SplitAfter(string(p), "\n")
+	var keep strings.Builder
+	for _, raw := range lines {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if domain.AllowsLevel(parseLogLine(trimmed).Level) {
+			keep.WriteString(raw)
+			if !strings.HasSuffix(raw, "\n") {
+				keep.WriteByte('\n')
+			}
+		}
+	}
+	if keep.Len() == 0 {
+		return len(p), nil
+	}
+	if _, err := io.WriteString(w.dst, keep.String()); err != nil {
+		return 0, fmt.Errorf("write filtered log: %w", err)
+	}
 	return len(p), nil
 }
 

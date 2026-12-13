@@ -16,6 +16,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
@@ -342,14 +343,28 @@ func (b *StoreBackend) CheckTrackTranscode(ctx context.Context, trackID int64) (
 // GetLibraryHealth implements GetLibraryHealth.
 func (b *StoreBackend) GetLibraryHealth(ctx context.Context) (LibraryHealthView, error) {
 	var out LibraryHealthView
-	all, err := b.loadAllLibraryTracks(ctx)
-	if err != nil {
-		return out, err
-	}
 	dirRep := make(map[string]LibraryTrackRow)
 	dirCounts := make(map[string]int)
 	var dirs []string
-	for _, tr := range all {
+
+	if snap := b.peekLibrarySnapshot(); snap != nil {
+		dirs = collectHealthFromSnapshot(snap, &out, dirRep, dirCounts)
+	} else if b.st != nil && b.st.HasDB() {
+		var err error
+		dirs, err = b.collectHealthFromDB(ctx, &out, dirRep, dirCounts)
+		if err != nil {
+			return out, err
+		}
+	}
+	out.MissingCovers = b.collectMissingCovers(ctx, dirs, dirRep, dirCounts)
+	out.Diagnostics = b.collectHealthDiagnostics(ctx)
+	b.populateHealthJobs(ctx, &out)
+	return out, nil
+}
+
+func collectHealthFromSnapshot(snap *librarySnapshot, out *LibraryHealthView, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) []string {
+	var dirs []string
+	for _, tr := range snap.allTracks {
 		if tr.DurationMS <= 0 {
 			out.CorruptTracks = append(out.CorruptTracks, tr)
 		}
@@ -366,35 +381,86 @@ func (b *StoreBackend) GetLibraryHealth(ctx context.Context) (LibraryHealthView,
 			dirs = append(dirs, dir)
 		}
 	}
-	out.MissingCovers = b.collectMissingCovers(ctx, dirs, dirRep, dirCounts)
-	out.Diagnostics = b.collectHealthDiagnostics(ctx)
-	if b.st != nil && b.st.HasDB() {
-		if jobRows, jErr := b.st.Jobs().ListFailedOrStale(ctx, 100); jErr == nil {
-			now := time.Now().UTC()
-			out.Jobs = make([]HealthJobRow, 0, len(jobRows))
-			for _, j := range jobRows {
-				stale := j.Status == "running" && j.LeaseExpiresAt != nil && j.LeaseExpiresAt.Before(now)
-				leaseStr := ""
-				if j.LeaseExpiresAt != nil {
-					leaseStr = FormatTimeInCtx(ctx, *j.LeaseExpiresAt, "2006-01-02 15:04:05")
-				}
-				out.Jobs = append(out.Jobs, HealthJobRow{
-					ID:             j.ID,
-					Kind:           j.Kind,
-					Summary:        summarizeJobPayload(j.Payload),
-					Status:         j.Status,
-					Attempts:       j.Attempts,
-					MaxAttempts:    j.MaxAttempts,
-					Error:          j.LastError,
-					RunAt:          FormatTimeInCtx(ctx, j.RunAt, "2006-01-02 15:04:05"),
-					LeaseExpiresAt: leaseStr,
-					UpdatedAt:      FormatTimeInCtx(ctx, j.UpdatedAt, "2006-01-02 15:04:05"),
-					IsStale:        stale,
-				})
-			}
+	return dirs
+}
+
+func (b *StoreBackend) collectHealthFromDB(ctx context.Context, out *LibraryHealthView, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) ([]string, error) {
+	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
+	defer cancel()
+	b.mu.RLock()
+	defRule := b.defaultRule
+	b.mu.RUnlock()
+	prof := QualityProfileForRule(defRule)
+
+	const healthTrackLimit = 500
+	corruptRows, err := b.st.Tracks().ListTracksWithZeroDuration(qCtx, healthTrackLimit)
+	if err != nil {
+		return nil, err
+	}
+	out.CorruptTracks = mapStoreTracksToWeb(ctx, corruptRows, prof)
+
+	missingTagRows, err := b.st.Tracks().ListTracksWithMissingTags(qCtx, healthTrackLimit)
+	if err != nil {
+		return nil, err
+	}
+	out.MissingTags = mapStoreTracksToWeb(ctx, missingTagRows, prof)
+
+	missingMBIDRows, err := b.st.Tracks().ListTracksMissingReleaseMBID(qCtx, healthTrackLimit)
+	if err != nil {
+		return nil, err
+	}
+	out.MissingMBIDs = mapStoreTracksToWeb(ctx, missingMBIDRows, prof)
+
+	repRows, repCounts, err := b.st.Tracks().ListAlbumDirReps(qCtx)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for i, tr := range mapStoreTracksToWeb(ctx, repRows, prof) {
+		dir := filepath.Dir(tr.Path)
+		cnt := 1
+		if i < len(repCounts) {
+			cnt = repCounts[i]
+		}
+		dirCounts[dir] += cnt
+		if _, exists := dirRep[dir]; !exists {
+			dirRep[dir] = tr
+			dirs = append(dirs, dir)
 		}
 	}
-	return out, nil
+	return dirs, nil
+}
+
+func (b *StoreBackend) populateHealthJobs(ctx context.Context, out *LibraryHealthView) {
+	if b.st == nil || !b.st.HasDB() {
+		return
+	}
+	jobRows, jErr := b.st.Jobs().ListFailedOrStale(ctx, 100)
+	if jErr != nil {
+		return
+	}
+	now := time.Now().UTC()
+	out.Jobs = make([]HealthJobRow, 0, len(jobRows))
+	for _, j := range jobRows {
+		stale := j.Status == "running" && j.LeaseExpiresAt != nil && j.LeaseExpiresAt.Before(now)
+		leaseStr := ""
+		if j.LeaseExpiresAt != nil {
+			leaseStr = FormatTimeInCtx(ctx, *j.LeaseExpiresAt, "2006-01-02 15:04:05")
+		}
+		out.Jobs = append(out.Jobs, HealthJobRow{
+			ID:             j.ID,
+			Kind:           j.Kind,
+			Summary:        summarizeJobPayload(j.Payload),
+			Status:         j.Status,
+			Attempts:       j.Attempts,
+			MaxAttempts:    j.MaxAttempts,
+			Error:          j.LastError,
+			RunAt:          FormatTimeInCtx(ctx, j.RunAt, "2006-01-02 15:04:05"),
+			LeaseExpiresAt: leaseStr,
+			UpdatedAt:      FormatTimeInCtx(ctx, j.UpdatedAt, "2006-01-02 15:04:05"),
+			IsStale:        stale,
+		})
+	}
 }
 
 // RetryHealthJob re-queues a failed or stale background job for immediate execution.

@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -352,5 +354,71 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 	}
 	if err := st.EntityCache().Put(ctx, "", artistMBID, `{}`); err != nil {
 		t.Fatalf("EntityCache.Put empty kind should be no-op, got: %v", err)
+	}
+
+	// 8. Chunked PersistScannedTracks: >250 rows across multiple transactions + NULL stub release_group_mbid.
+	const chunkRelMBID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	var chunkTracks []ScannedTrackInput
+	for i := 0; i < 520; i++ {
+		chunkTracks = append(chunkTracks, ScannedTrackInput{
+			Path:         filepath.Join("/tmp/music_root_chunk", fmt.Sprintf("track-%03d.flac", i)),
+			ReleaseMBID:  chunkRelMBID,
+			ArtistCredit: "Chunk Artist",
+			AlbumTitle:   "Chunk Stub Album",
+			TrackTitle:   fmt.Sprintf("Track %03d", i),
+			DiscNumber:   1,
+			TrackNumber:  i + 1,
+		})
+	}
+	if err := st.Tracks().PersistScannedTracks(ctx, chunkTracks); err != nil {
+		t.Fatalf("PersistScannedTracks chunked: %v", err)
+	}
+	var chunkCount int
+	if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks WHERE release_mbid = $1::uuid`, chunkRelMBID).Scan(&chunkCount); err != nil {
+		t.Fatalf("count chunk tracks: %v", err)
+	}
+	if chunkCount != 520 {
+		t.Fatalf("chunk track count = %d, want 520", chunkCount)
+	}
+	var stubRG string
+	if err := st.DB().QueryRowContext(ctx, `SELECT COALESCE(release_group_mbid::text, '') FROM releases WHERE mbid = $1::uuid`, chunkRelMBID).Scan(&stubRG); err != nil {
+		t.Fatalf("query stub release rg: %v", err)
+	}
+	if stubRG != "" {
+		t.Fatalf("unhydrated stub release should have NULL release_group_mbid, got %q", stubRG)
+	}
+
+	// 9. ListAlbumDirReps, ListTracksCandidateCutoff, AnalyzeLibraryTables, and migration 015 indexes.
+	reps, repCounts, err := st.Tracks().ListAlbumDirReps(ctx)
+	if err != nil || len(reps) < 2 {
+		t.Fatalf("ListAlbumDirReps = (%d, %v), want >= 2 dirs", len(reps), err)
+	}
+	foundChunkDir := false
+	for i, rp := range reps {
+		if strings.HasPrefix(rp.Path, "/tmp/music_root_chunk/") && repCounts[i] == 520 {
+			foundChunkDir = true
+		}
+	}
+	if !foundChunkDir {
+		t.Fatalf("expected /tmp/music_root_chunk dir with count=520 in ListAlbumDirReps")
+	}
+	if candRows, err := st.Tracks().ListTracksCandidateCutoff(ctx, "chunk", false); err != nil || len(candRows) != 520 {
+		t.Fatalf("ListTracksCandidateCutoff = (%d, %v), want 520", len(candRows), err)
+	}
+	if err := st.Tracks().AnalyzeLibraryTables(ctx); err != nil {
+		t.Fatalf("AnalyzeLibraryTables: %v", err)
+	}
+	var idxCnt int
+	if err := st.DB().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM pg_indexes
+		WHERE indexname IN (
+			'idx_library_tracks_lower_artist_credit',
+			'idx_library_tracks_lower_album_title',
+			'idx_library_tracks_artist_credit_trgm',
+			'idx_library_tracks_album_title_trgm',
+			'idx_library_track_meta_lower_album_artist',
+			'idx_library_track_meta_album_artist_trgm'
+		)`).Scan(&idxCnt); err != nil || idxCnt != 6 {
+		t.Fatalf("migration 015 index count = (%d, %v), want 6", idxCnt, err)
 	}
 }

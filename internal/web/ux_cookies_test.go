@@ -258,7 +258,7 @@ func TestStatsLayoutLogsSeverityTimezoneAndFooter(t *testing.T) {
 	recStats := httptest.NewRecorder()
 	h.ServeHTTP(recStats, httptest.NewRequest(http.MethodGet, "/stats", nil))
 	statsBody := recStats.Body.String()
-	for _, want := range []string{`class="stats-breakdown-grid"`, `stats-genres-card`, `stats-genre-pills`, `"historyCacheSize":0`, `md_tz=`} {
+	for _, want := range []string{`class="stats-breakdown-grid"`, `stats-genres-card`, `stats-genre-pills`, `"historyCacheSize":10`, `"refreshOnHistoryMiss":false`, `md_tz=`} {
 		if !strings.Contains(statsBody, want) {
 			t.Fatalf("/stats missing %q", want)
 		}

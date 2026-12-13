@@ -598,7 +598,7 @@ func runSubcommand(ctx context.Context, subcmd string, cfg appConfig, db *sql.DB
 }
 
 func main() {
-	log.SetOutput(io.MultiWriter(os.Stderr, web.DefaultLogBuffer()))
+	log.SetOutput(io.MultiWriter(app.NewLevelFilteredWriter(os.Stderr), web.DefaultLogBuffer()))
 	cfg, err := loadConfig(os.Args[1:], os.Getenv)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {

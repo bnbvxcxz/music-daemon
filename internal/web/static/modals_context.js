@@ -137,9 +137,22 @@ document.addEventListener("DOMContentLoaded", () => {
     }, danger);
   };
 
+  const isLocalPageView = (el) => {
+    if (el && (el.dataset.localView === "1" || (el.closest && el.closest("[data-local-view='1']")))) return true;
+    const p = window.location.pathname;
+    if (p.startsWith("/library") || p.startsWith("/artists/local") || p.startsWith("/albums/local/")) return true;
+    if (p === "/search") {
+      const sp = new URLSearchParams(window.location.search).get("scope") || "local";
+      return sp !== "remote" && sp !== "unified";
+    }
+    return false;
+  };
+
   const openCtx = (card, x, y) => {
     if (!ctxMenu || !card) return;
+    const localOnly = isLocalPageView(card);
     const href = card.dataset.href || "";
+    const localHref = card.dataset.localHref || "";
     const title = card.dataset.title || "Album";
     const artist = card.dataset.artist || "";
     const artistMbid = card.dataset.artistMbid || "";
@@ -159,15 +172,24 @@ document.addEventListener("DOMContentLoaded", () => {
     if (trackId) {
       addCtxBtn(ctxMenu, "Play Preview", () => playAudioPreview("/stream/track/" + encodeURIComponent(trackId), title));
     }
-    if (href) {
-      addCtxLink(ctxMenu, rgMbid && !mbid ? "Open Release Group" : "Open Album", href);
-    } else if (rgMbid) {
-      addCtxLink(ctxMenu, "Open Release Group", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
-    }
-    if (artistMbid) {
-      addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
-    } else if (artist) {
-      addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    if (localOnly) {
+      const localAlbumTarget = href || (trackId ? ("/albums/local/" + encodeURIComponent(trackId)) : "");
+      if (localAlbumTarget) addCtxLink(ctxMenu, "Open Album", localAlbumTarget);
+      if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    } else {
+      if (href) {
+        addCtxLink(ctxMenu, rgMbid && !mbid ? "Open Release Group" : "Open Album", href);
+      } else if (rgMbid) {
+        addCtxLink(ctxMenu, "Open Release Group", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
+      }
+      if (localHref && localHref !== href) {
+        addCtxLink(ctxMenu, "Open Local Album", localHref);
+      }
+      if (artistMbid) {
+        addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
+      } else if (artist) {
+        addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+      }
     }
     if (trackId) {
       addCtxBtn(ctxMenu, "Play Album", () => {
@@ -233,13 +255,20 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (recMbid) {
       addCtxPost(ctxMenu, "Grab Track", "/wanted", false, "", { kind: "recording", mbid: recMbid, artist_name: artist, title: title, redirect: curLoc });
     }
+    const localOnly = isLocalPageView(row);
     const rgMbid = (row.dataset.ctxRgMbid || row.dataset.rgMbid || "").trim();
-    if (rgMbid && mbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid) + "?release=" + encodeURIComponent(mbid));
-    else if (rgMbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
-    else if (mbid) addCtxLink(ctxMenu, "Open Album", "/releases/mbz/" + encodeURIComponent(mbid));
-    else if (tid) addCtxLink(ctxMenu, "Open Album", "/albums/local/" + encodeURIComponent(tid));
-    if (artistMbid) addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
-    else if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    const explicitAlbumUrl = (row.dataset.albumUrl || "").trim();
+    if (localOnly && tid) {
+      addCtxLink(ctxMenu, "Open Album", explicitAlbumUrl || ("/albums/local/" + encodeURIComponent(tid)));
+      if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    } else {
+      if (rgMbid && mbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid) + "?release=" + encodeURIComponent(mbid));
+      else if (rgMbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
+      else if (mbid) addCtxLink(ctxMenu, "Open Album", "/releases/mbz/" + encodeURIComponent(mbid));
+      else if (tid) addCtxLink(ctxMenu, "Open Album", explicitAlbumUrl || ("/albums/local/" + encodeURIComponent(tid)));
+      if (artistMbid) addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
+      else if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+    }
     if (recMbid) addCtxLink(ctxMenu, "Open Recording on MusicBrainz ↗", "https://musicbrainz.org/recording/" + encodeURIComponent(recMbid));
 
     if (tid) {
@@ -269,9 +298,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const openArtistCtx = (el, x, y) => {
     if (!ctxMenu || !el) return;
+    const localOnly = isLocalPageView(el);
     const name = el.dataset.ctxArtist || el.dataset.artist || el.dataset.title || "Artist";
     const mbid = el.dataset.ctxArtistMbid || el.dataset.artistMbid || el.dataset.mbid || "";
-    const href = el.dataset.href || (mbid ? ("/artists/mbz/" + encodeURIComponent(mbid)) : ("/artists/local?name=" + encodeURIComponent(name)));
+    const href = el.dataset.href || (localOnly || !mbid ? ("/artists/local?name=" + encodeURIComponent(name)) : ("/artists/mbz/" + encodeURIComponent(mbid)));
     const curLoc = window.location.pathname + window.location.search;
     ctxMenu.innerHTML = "";
     const hdr = document.createElement("div");
@@ -405,6 +435,30 @@ document.addEventListener("DOMContentLoaded", () => {
     if (editTrkBtn) { openEditTrackModal(editTrkBtn.dataset.editTrack); return; }
     const inspectTrkBtn = e.target.closest("[data-inspect-track]");
     if (inspectTrkBtn) { openInspectModal(inspectTrkBtn.dataset.inspectTrack); return; }
+
+    const playCardBtn = e.target.closest(".card-play-btn[data-play-track]");
+    if (playCardBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const tid = playCardBtn.dataset.playTrack || "";
+      const title = playCardBtn.dataset.title || "Track";
+      if (tid) {
+        if (typeof playAudioQueue === "function") {
+          playAudioQueue([{
+            trackId: tid,
+            url: "/stream/track/" + encodeURIComponent(tid),
+            title: title,
+            artist: playCardBtn.dataset.artist || "",
+            album: title,
+            albumUrl: playCardBtn.dataset.albumUrl || "",
+            coverUrl: playCardBtn.dataset.cover || ""
+          }], 0);
+        } else if (typeof playAudioPreview === "function") {
+          playAudioPreview("/stream/track/" + encodeURIComponent(tid), title);
+        }
+      }
+      return;
+    }
 
     const moreBtn = e.target.closest(".card-more");
     if (moreBtn) {

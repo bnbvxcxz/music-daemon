@@ -6,9 +6,25 @@
 <div class="page-header page-header-card">
   <div class="page-header-text">
     <h1>{{.Detail.Release.Title}}</h1>
-    <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
+    <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
   </div>
   <div class="actions page-header-actions">
+    {{$localURL := .Detail.LocalURL}}{{if and (not $localURL) .Detail.LocalAlbum (gt .Detail.FirstTrackID 0)}}{{$localURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
+    {{$remoteURL := .Detail.RemoteURL}}{{if and (not $remoteURL) (not .Detail.LocalAlbum)}}{{$remoteURL = $curURL}}{{end}}
+    {{if or $localURL $remoteURL}}
+    <div class="btn-group" role="group" aria-label="View mode">
+      {{if $localURL}}
+      <a href="{{$localURL}}"><button type="button" {{if .Detail.LocalAlbum}}class="btn-primary"{{end}}>Local View</button></a>
+      {{else}}
+      <button type="button" disabled title="No owned local tracks for this release">Local View</button>
+      {{end}}
+      {{if $remoteURL}}
+      <a href="{{$remoteURL}}"><button type="button" {{if not .Detail.LocalAlbum}}class="btn-primary"{{end}}>Remote MBZ View</button></a>
+      {{else}}
+      <button type="button" onclick="openMatchAlbumModal()">Remote MBZ View (Match)</button>
+      {{end}}
+    </div>
+    {{end}}
     {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}<a href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}"><button type="button">All Pressings</button></a>{{end}}
     <a href="/library?tab=albums"><button type="button">← Albums</button></a>
   </div>
@@ -19,7 +35,7 @@
     <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" onclick="openCoverLightbox(this.src, this.alt)" style="width:96px;height:96px;cursor:zoom-in;">
     <div>
       <h2 style="margin:0;">{{.Detail.Release.Title}}</h2>
-      <div>{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID)}}</div>
+      <div>{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}</div>
       <div class="muted">
         {{if .Detail.Release.ReleaseDate}}Date: {{.Detail.Release.ReleaseDate}} · {{end}}
         {{if .Detail.Release.Label}}Label: {{if .Detail.Release.LabelMBID}}<a href="/labels/{{.Detail.Release.LabelMBID}}">{{.Detail.Release.Label}}</a>{{else}}{{.Detail.Release.Label}}{{end}} · {{end}}
@@ -195,7 +211,7 @@
   <tbody>
     {{range .Detail.Tracks}}
     {{if .ShowDiscHeader}}<tr class="disc-header-row"><td colspan="7"><strong>Disc {{.DiscNumber}}</strong></td></tr>{{end}}
-    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" $.Detail.LocalAlbum "AlbumHref" $curURL)}}
     {{else}}
     <tr><td colspan="7" class="muted">No tracks indexed for this release yet.</td></tr>
     {{end}}

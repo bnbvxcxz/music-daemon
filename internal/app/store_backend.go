@@ -108,6 +108,10 @@ type StoreBackend struct {
 	belowCutoffCached   int
 	belowCutoffCachedAt time.Time
 
+	libCacheMu sync.RWMutex
+	libCache   *librarySnapshot
+	libCacheSF singleflight.Group
+
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
@@ -213,6 +217,17 @@ func (b *StoreBackend) InvalidateCatalogCaches(releaseMBIDs ...string) {
 		b.searchCache.Clear()
 	}
 	b.mu.Unlock()
+	b.InvalidateLibraryCache()
+}
+
+// InvalidateLibraryCache clears the cached library track/aggregation snapshot.
+func (b *StoreBackend) InvalidateLibraryCache() {
+	if b == nil {
+		return
+	}
+	b.libCacheMu.Lock()
+	b.libCache = nil
+	b.libCacheMu.Unlock()
 }
 
 func (b *StoreBackend) applySavedDirectoryConfig(ctx context.Context) {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+  <meta name="htmx-config" content='{"historyCacheSize":10,"refreshOnHistoryMiss":false}'>
   <script>(function(){try{var tz=Intl.DateTimeFormat().resolvedOptions().timeZone;if(tz&&document.cookie.indexOf("md_tz="+encodeURIComponent(tz))===-1){document.cookie="md_tz="+encodeURIComponent(tz)+"; path=/; max-age=31536000; SameSite=Lax";}}catch(_){}})();</script>
   <title>music-daemon — {{.Title}}</title>
   <script>(function(){try{var r=document.documentElement,m=localStorage.getItem("md_theme_mode")||"system",p=localStorage.getItem("md_theme_preset")||"default",d=m==="system"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):m;r.dataset.themeMode=m;if(p==="custom"){var raw=JSON.parse(localStorage.getItem("md_theme_custom")||"{}"),ks=["--bg","--fg","--muted","--card","--sidebar","--border","--accent","--danger","--ok","--warn"],re=/^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(\s*[0-9.%\s,/+-]+\))$/i;ks.forEach(function(k){var v=typeof raw[k]==="string"?raw[k].trim():"";if(v&&re.test(v))r.style.setProperty(k,v);});r.dataset.theme="custom";}else{r.dataset.theme=(d==="light"?"default-light":"default-dark");}}catch(_){}})();</script>

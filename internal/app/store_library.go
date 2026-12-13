@@ -2,13 +2,17 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 
 	"golang.org/x/text/unicode/norm"
@@ -173,6 +177,222 @@ func applySortDir(cmp int, dir string) bool {
 	return cmp < 0
 }
 
+type libraryAggKey struct {
+	artistMode string
+	groupByRG  bool
+}
+
+type libraryAggResult struct {
+	albums         []LibraryAlbumRow
+	artists        []LibraryArtistRow
+	genres         []LibraryGenreRow
+	albumMap       map[string]*LibraryAlbumRow
+	trackAlbumKeys []string
+	albumCount     int
+	artistCount    int
+	genreCount     int
+	readOnlyCnt    int
+	writableCnt    int
+}
+
+type librarySnapshot struct {
+	seq            uint64
+	allTracks      []LibraryTrackRow
+	artistIdentity *matcher.ArtistIdentityIndex
+	releaseRGMap   map[string]string
+	byNormArtist   map[string][]int
+
+	aggMu sync.Mutex
+	aggs  map[libraryAggKey]*libraryAggResult
+}
+
+func (b *StoreBackend) currentLibrarySeq() uint64 {
+	if b != nil && b.st != nil {
+		return b.st.LibrarySeq()
+	}
+	return 0
+}
+
+func (b *StoreBackend) peekLibrarySnapshot() *librarySnapshot {
+	if b == nil {
+		return nil
+	}
+	seq := b.currentLibrarySeq()
+	b.libCacheMu.RLock()
+	snap := b.libCache
+	b.libCacheMu.RUnlock()
+	if snap != nil && snap.seq == seq {
+		return snap
+	}
+	return nil
+}
+
+func (b *StoreBackend) getOrBuildLibrarySnapshot(ctx context.Context) (*librarySnapshot, error) {
+	if snap := b.peekLibrarySnapshot(); snap != nil {
+		return snap, nil
+	}
+	seq := b.currentLibrarySeq()
+	key := fmt.Sprintf("lib:%d", seq)
+	v, err, _ := b.libCacheSF.Do(key, func() (any, error) {
+		if snap := b.peekLibrarySnapshot(); snap != nil {
+			return snap, nil
+		}
+		allTracks, err := b.loadAllLibraryTracks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		identity, releaseRGMap := b.buildLibraryArtistIndexAndRGMap(ctx, allTracks, true)
+		splitCache := make(map[string][]string, len(allTracks)/8+16)
+		byNormArtist := make(map[string][]int, len(allTracks)/4+16)
+		addNormKey := func(normKey string, idx int, seen map[string]bool) {
+			if normKey == "" || seen[normKey] {
+				return
+			}
+			seen[normKey] = true
+			byNormArtist[normKey] = append(byNormArtist[normKey], idx)
+		}
+		splitCached := func(raw string) []string {
+			if cached, ok := splitCache[raw]; ok {
+				return cached
+			}
+			parts := matcher.SplitCreditedArtists(ctx, raw, nil, nil, identity)
+			splitCache[raw] = parts
+			return parts
+		}
+		for idx, tr := range allTracks {
+			seen := make(map[string]bool, 4)
+			for _, field := range []string{tr.AlbumArtist, tr.ArtistCredit} {
+				if strings.TrimSpace(field) == "" {
+					continue
+				}
+				addNormKey(matcher.NormalizeText(field), idx, seen)
+				if canon, _, ok := identity.Resolve(field); ok {
+					addNormKey(matcher.NormalizeText(canon), idx, seen)
+				}
+				for _, part := range splitCached(field) {
+					addNormKey(matcher.NormalizeText(part), idx, seen)
+					if canon, _, ok := identity.Resolve(part); ok {
+						addNormKey(matcher.NormalizeText(canon), idx, seen)
+					}
+				}
+			}
+		}
+		snap := &librarySnapshot{
+			seq:            seq,
+			allTracks:      allTracks,
+			artistIdentity: identity,
+			releaseRGMap:   releaseRGMap,
+			byNormArtist:   byNormArtist,
+			aggs:           make(map[libraryAggKey]*libraryAggResult, 4),
+		}
+		b.libCacheMu.Lock()
+		b.libCache = snap
+		b.libCacheMu.Unlock()
+		return snap, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build library snapshot: %w", err)
+	}
+	return v.(*librarySnapshot), nil
+}
+
+func (s *librarySnapshot) getOrBuildAgg(ctx context.Context, artistMode string, groupByRG bool) *libraryAggResult {
+	key := libraryAggKey{artistMode: artistMode, groupByRG: groupByRG}
+	s.aggMu.Lock()
+	if res, ok := s.aggs[key]; ok {
+		s.aggMu.Unlock()
+		return res
+	}
+	s.aggMu.Unlock()
+
+	agg := NewLibraryAggregator()
+	trackAlbumKeys := make([]string, len(s.allTracks))
+	var roCnt, rwCnt int
+	for idx, tr := range s.allTracks {
+		if tr.ReadOnly {
+			roCnt++
+		} else {
+			rwCnt++
+		}
+		albumKey := ComputeLibraryAlbumKey(tr, groupByRG, s.releaseRGMap)
+		trackAlbumKeys[idx] = albumKey
+		agg.AddTrack(ctx, tr, albumKey, artistMode, s.artistIdentity)
+	}
+	agg.finalizeDeferredArtists(ctx, artistMode, s.artistIdentity)
+
+	albums := make([]LibraryAlbumRow, 0, len(agg.albumMap))
+	for _, alb := range agg.albumMap {
+		albums = append(albums, *alb)
+	}
+	artists := make([]LibraryArtistRow, 0, len(agg.artistMap))
+	for _, art := range agg.artistMap {
+		artists = append(artists, *art)
+	}
+	genres := make([]LibraryGenreRow, 0, len(agg.genreMap))
+	for _, g := range agg.genreMap {
+		genres = append(genres, *g)
+	}
+	sort.Slice(genres, func(i, j int) bool {
+		if genres[i].TrackCount != genres[j].TrackCount {
+			return genres[i].TrackCount > genres[j].TrackCount
+		}
+		return cmpFold(genres[i].Name, genres[j].Name) < 0
+	})
+	res := &libraryAggResult{
+		albums:         albums,
+		artists:        artists,
+		genres:         genres,
+		albumMap:       agg.albumMap,
+		trackAlbumKeys: trackAlbumKeys,
+		albumCount:     len(agg.albumMap),
+		artistCount:    len(agg.artistMap),
+		genreCount:     len(agg.genreMap),
+		readOnlyCnt:    roCnt,
+		writableCnt:    rwCnt,
+	}
+	s.aggMu.Lock()
+	if existing, ok := s.aggs[key]; ok {
+		s.aggMu.Unlock()
+		return existing
+	}
+	s.aggs[key] = res
+	s.aggMu.Unlock()
+	return res
+}
+
+func (s *librarySnapshot) lookupArtistTracks(names ...string) []LibraryTrackRow {
+	if s == nil {
+		return nil
+	}
+	seenIdx := make(map[int]bool)
+	var indices []int
+	addKey := func(normKey string) {
+		if normKey == "" {
+			return
+		}
+		for _, idx := range s.byNormArtist[normKey] {
+			if !seenIdx[idx] {
+				seenIdx[idx] = true
+				indices = append(indices, idx)
+			}
+		}
+	}
+	for _, name := range names {
+		addKey(matcher.NormalizeText(name))
+		if s.artistIdentity != nil {
+			if canon, _, ok := s.artistIdentity.Resolve(name); ok {
+				addKey(matcher.NormalizeText(canon))
+			}
+		}
+	}
+	slices.Sort(indices)
+	out := make([]LibraryTrackRow, 0, len(indices))
+	for _, idx := range indices {
+		out = append(out, s.allTracks[idx])
+	}
+	return out
+}
+
 // GetLibrary implements GetLibrary.
 func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryView, error) {
 	q = NormalizeSortQuery(q)
@@ -184,18 +404,64 @@ func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryV
 		}
 	}
 
+	view := LibraryView{Query: q, Scan: scan}
+	if q.Query == "" {
+		snap, err := b.getOrBuildLibrarySnapshot(ctx)
+		if err != nil {
+			return view, err
+		}
+		if q.Genre == "" && !q.Starred && !q.StarredCutoff {
+			return b.buildLibraryViewFromSnapshot(ctx, view, q, snap), nil
+		}
+		return b.buildLibraryViewFromTracks(ctx, view, q, snap.allTracks, snap.artistIdentity, snap.releaseRGMap), nil
+	}
+
 	allTracks, err := b.loadLibraryTracksFiltered(ctx, q.Query)
 	if err != nil {
-		return LibraryView{Query: q, Scan: scan}, err
+		return view, err
 	}
-	scan.TrackCount = len(allTracks)
-
 	artistIdentity, releaseRGMap := b.buildLibraryArtistIndexAndRGMap(ctx, allTracks, q.GroupByRG)
-	view := LibraryView{Query: q, Scan: scan}
+	return b.buildLibraryViewFromTracks(ctx, view, q, allTracks, artistIdentity, releaseRGMap), nil
+}
+
+func (b *StoreBackend) buildLibraryViewFromSnapshot(ctx context.Context, view LibraryView, q LibraryQuery, snap *librarySnapshot) LibraryView {
+	view.Scan.TrackCount = len(snap.allTracks)
+	view.TrackCount = len(snap.allTracks)
+
+	res := snap.getOrBuildAgg(ctx, q.ArtistMode, q.GroupByRG)
+	view.AlbumCount = res.albumCount
+	view.ArtistCount = res.artistCount
+	view.GenreCount = res.genreCount
+	view.ReadOnlyCnt = res.readOnlyCnt
+	view.WritableCnt = res.writableCnt
+
+	albums := slices.Clone(res.albums)
+	SortLibraryAlbums(albums, q.Sort, q.Dir)
+	artists := slices.Clone(res.artists)
+	sortLibraryArtists(artists, q.Sort, q.Dir)
+	genres := slices.Clone(res.genres)
+	var filteredTracks []LibraryTrackRow
+	if q.Tab == "tracks" {
+		filteredTracks = slices.Clone(snap.allTracks)
+	}
+	b.paginateLibraryView(ctx, &view, q, snap.allTracks, res.trackAlbumKeys, res.albumMap, albums, artists, filteredTracks, genres)
+	return view
+}
+
+func (b *StoreBackend) buildLibraryViewFromTracks(
+	ctx context.Context,
+	view LibraryView,
+	q LibraryQuery,
+	allTracks []LibraryTrackRow,
+	artistIdentity *matcher.ArtistIdentityIndex,
+	releaseRGMap map[string]string,
+) LibraryView {
+	view.Scan.TrackCount = len(allTracks)
+	view.TrackCount = len(allTracks)
+
 	agg := NewLibraryAggregator()
 	trackAlbumKeys := make([]string, len(allTracks))
 	var filteredTracks []LibraryTrackRow
-
 	for idx, tr := range allTracks {
 		if tr.ReadOnly {
 			view.ReadOnlyCnt++
@@ -214,9 +480,23 @@ func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryV
 	albums, artists, genres := agg.BuildSorted(q)
 	view.AlbumCount = len(agg.albumMap)
 	view.ArtistCount = len(agg.artistMap)
-	view.TrackCount = len(allTracks)
 	view.GenreCount = len(agg.genreMap)
+	b.paginateLibraryView(ctx, &view, q, allTracks, trackAlbumKeys, agg.albumMap, albums, artists, filteredTracks, genres)
+	return view
+}
 
+func (b *StoreBackend) paginateLibraryView(
+	ctx context.Context,
+	view *LibraryView,
+	q LibraryQuery,
+	allTracks []LibraryTrackRow,
+	trackAlbumKeys []string,
+	albumMap map[string]*LibraryAlbumRow,
+	albums []LibraryAlbumRow,
+	artists []LibraryArtistRow,
+	filteredTracks []LibraryTrackRow,
+	genres []LibraryGenreRow,
+) {
 	switch q.Tab {
 	case "albums":
 		albums, view.Pagination = PaginateSlice(albums, q.Page, q.Limit, 48)
@@ -228,14 +508,13 @@ func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryV
 	case "genres":
 		genres, view.Pagination = PaginateSlice(genres, q.Page, q.Limit, 50)
 	case "folders":
-		b.PopulateLibraryFolders(ctx, &view, q, allTracks, trackAlbumKeys, agg.albumMap)
+		b.PopulateLibraryFolders(ctx, view, q, allTracks, trackAlbumKeys, albumMap)
 		albums = view.Albums
 	}
 	view.Albums = albums
 	view.Artists = artists
 	view.Tracks = filteredTracks
 	view.Genres = genres
-	return view, nil
 }
 
 func (b *StoreBackend) currentScanStatus(ctx context.Context) LibraryScanStatus {
@@ -296,6 +575,7 @@ type LibraryAggregator struct {
 	artistMap            map[string]*LibraryArtistRow
 	artistAlbums         map[string]map[string]bool
 	deferredArtists      []deferredArtistTrack
+	splitCache           map[string][]string
 	genreMap             map[string]*LibraryGenreRow
 	genreAlbums          map[string]map[string]bool
 }

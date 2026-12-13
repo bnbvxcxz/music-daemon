@@ -20,6 +20,7 @@ func (r *pgTrackRepo) UpdateTrackPath(ctx context.Context, id int64, newPath str
 	if err != nil {
 		return fmt.Errorf("UpdateTrackPath: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -31,6 +32,7 @@ func (r *pgTrackRepo) UpdateTrackPathByOldPath(ctx context.Context, oldPath, new
 	if err != nil {
 		return fmt.Errorf("UpdateTrackPathByOldPath: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -56,6 +58,7 @@ func (r *pgTrackRepo) UpdateTrackMetadata(ctx context.Context, id int64, artist,
 	if err != nil {
 		return fmt.Errorf("UpdateTrackMetadata: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -76,6 +79,7 @@ func (r *pgTrackRepo) UpdateTrackTagsByPath(ctx context.Context, path, title, ar
 	if err != nil {
 		return fmt.Errorf("UpdateTrackTagsByPath: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -97,6 +101,7 @@ func (r *pgTrackRepo) UpdateTrackPartialTags(ctx context.Context, trackID int64,
 	if err != nil {
 		return fmt.Errorf("UpdateTrackPartialTags: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -115,6 +120,7 @@ func (r *pgTrackRepo) MatchTrackMBIDs(ctx context.Context, trackID int64, record
 	if err != nil {
 		return fmt.Errorf("MatchTrackMBIDs: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -126,6 +132,7 @@ func (r *pgTrackRepo) UpdateTrackReleaseMBIDByPath(ctx context.Context, path, re
 	if err != nil {
 		return fmt.Errorf("UpdateTrackReleaseMBIDByPath: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -140,6 +147,7 @@ func (r *pgTrackRepo) ClearReleaseMBID(ctx context.Context, releaseMBID string) 
 	if err != nil {
 		return fmt.Errorf("ClearReleaseMBID: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -151,6 +159,7 @@ func (r *pgTrackRepo) SetTrackCutoffLock(ctx context.Context, id int64, locked b
 	if err != nil {
 		return fmt.Errorf("SetTrackCutoffLock: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -200,7 +209,7 @@ func (r *pgTrackRepo) DeleteTrackByID(ctx context.Context, id int64) error {
 	if r.db == nil {
 		return nil
 	}
-	return r.runTx(ctx, "delete track by id", func(tx dbConn) error {
+	if err := r.runTx(ctx, "delete track by id", func(tx dbConn) error {
 		var p string
 		if err := tx.QueryRowContext(ctx, `DELETE FROM library_tracks WHERE id = $1 RETURNING path`, id).Scan(&p); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("DeleteTrackByID: %w", err)
@@ -214,14 +223,18 @@ func (r *pgTrackRepo) DeleteTrackByID(ctx context.Context, id int64) error {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	r.bumpSeq()
+	return nil
 }
 
 func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error {
 	if r.db == nil {
 		return nil
 	}
-	return r.runTx(ctx, "delete track by path", func(tx dbConn) error {
+	if err := r.runTx(ctx, "delete track by path", func(tx dbConn) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_tracks WHERE path = $1`, path); err != nil {
 			return fmt.Errorf("DeleteTrackByPath: %w", err)
 		}
@@ -232,14 +245,18 @@ func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error 
 			return fmt.Errorf("DeleteTrackByPath loudness: %w", err)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	r.bumpSeq()
+	return nil
 }
 
 func (r *pgTrackRepo) DeleteTracksByPaths(ctx context.Context, paths []string) error {
 	if r.db == nil || len(paths) == 0 {
 		return nil
 	}
-	return r.runTx(ctx, "delete tracks by paths", func(tx dbConn) error {
+	if err := r.runTx(ctx, "delete tracks by paths", func(tx dbConn) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_tracks WHERE path = ANY($1)`, pq.Array(paths)); err != nil {
 			return fmt.Errorf("DeleteTracksByPaths: %w", err)
 		}
@@ -250,7 +267,11 @@ func (r *pgTrackRepo) DeleteTracksByPaths(ctx context.Context, paths []string) e
 			return fmt.Errorf("DeleteTracksByPaths loudness: %w", err)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	r.bumpSeq()
+	return nil
 }
 
 func (r *pgTrackRepo) DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID string) error {
@@ -258,7 +279,7 @@ func (r *pgTrackRepo) DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID
 		return nil
 	}
 	norm := domain.NormalizeMBID(releaseMBID)
-	return r.runTx(ctx, "delete tracks by release", func(tx dbConn) error {
+	if err := r.runTx(ctx, "delete tracks by release", func(tx dbConn) error {
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM library_track_meta
 			WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`, norm); err != nil {
@@ -273,7 +294,11 @@ func (r *pgTrackRepo) DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID
 			return fmt.Errorf("DeleteTracksByReleaseMBID: %w", err)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	r.bumpSeq()
+	return nil
 }
 
 func (r *pgTrackRepo) UpsertTrackMeta(ctx context.Context, meta TrackMetaRow) error {
@@ -308,6 +333,7 @@ func (r *pgTrackRepo) UpsertTrackMeta(ctx context.Context, meta TrackMetaRow) er
 	if err != nil {
 		return fmt.Errorf("UpsertTrackMeta: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -375,6 +401,7 @@ func (r *pgTrackRepo) UpdateTrackAlbumTitleByPath(ctx context.Context, path, alb
 	if err != nil {
 		return fmt.Errorf("UpdateTrackAlbumTitleByPath: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -386,6 +413,7 @@ func (r *pgTrackRepo) UpdateTrackDiscNumberByPath(ctx context.Context, path stri
 	if err != nil {
 		return fmt.Errorf("UpdateTrackDiscNumberByPath: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -400,6 +428,7 @@ func (r *pgTrackRepo) UpsertTrackAlbumArtist(ctx context.Context, path, albumArt
 	if err != nil {
 		return fmt.Errorf("UpsertTrackAlbumArtist: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -418,6 +447,7 @@ func (r *pgTrackRepo) UpsertTrackMetaBatchEdit(ctx context.Context, path, albumA
 	if err != nil {
 		return fmt.Errorf("UpsertTrackMetaBatchEdit: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -478,6 +508,7 @@ func (r *pgTrackRepo) UpdateTrackBatchEdit(ctx context.Context, id int64, title,
 			return fmt.Errorf("update release_mbid for track %d: %w", id, err)
 		}
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -489,6 +520,7 @@ func (r *pgTrackRepo) ClearTrackReleaseMBID(ctx context.Context, id int64) error
 	if err != nil {
 		return fmt.Errorf("ClearTrackReleaseMBID: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -505,6 +537,7 @@ func (r *pgTrackRepo) ToggleTrackCutoffLock(ctx context.Context, id int64) (bool
 	if err != nil {
 		return false, fmt.Errorf("toggle cutoff lock: %w", err)
 	}
+	r.bumpSeq()
 	return locked, nil
 }
 
@@ -521,6 +554,7 @@ func (r *pgTrackRepo) ToggleTrackIgnoreMBMatching(ctx context.Context, id int64)
 	if err != nil {
 		return false, fmt.Errorf("toggle ignore mb matching: %w", err)
 	}
+	r.bumpSeq()
 	return ignored, nil
 }
 
@@ -535,6 +569,7 @@ func (r *pgTrackRepo) SetTracksIgnoreMBMatching(ctx context.Context, ids []int64
 	if err != nil {
 		return fmt.Errorf("set tracks ignore mb matching: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -549,6 +584,7 @@ func (r *pgTrackRepo) UpdateTrackReplaced(ctx context.Context, id int64, newPath
 	if err != nil {
 		return fmt.Errorf("UpdateTrackReplaced: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -589,84 +625,174 @@ func (r *pgTrackRepo) UpsertReassignedTrack(ctx context.Context, path, releaseMB
 	if err != nil {
 		return fmt.Errorf("UpsertReassignedTrack: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
-const scanPersistBatchSize = 250
+const scanPersistBatchSize = 500
 
 func (r *pgTrackRepo) PersistScannedTracks(ctx context.Context, tracks []ScannedTrackInput) error {
 	if r.db == nil || len(tracks) == 0 {
 		return nil
 	}
-	const ensureReleaseGroupSQL = `
-		INSERT INTO release_groups (mbid, title, monitored)
-		SELECT $1, $2, FALSE
-		WHERE NOT EXISTS (SELECT 1 FROM releases WHERE mbid = $1)
-		ON CONFLICT (mbid) DO NOTHING`
-	const ensureReleaseSQL = `
-		INSERT INTO releases (mbid, release_group_mbid, title, artist_credit)
-		VALUES ($1, $1, $2, $3)
-		ON CONFLICT (mbid) DO NOTHING`
-
-	return r.runTx(ctx, "library_tracks upsert", func(tx dbConn) error {
-		seenReleases := make(map[string]bool)
-		for _, tr := range tracks {
-			relMBID := domain.NormalizeMBID(tr.ReleaseMBID)
-			if !domain.IsValidMBID(relMBID) || seenReleases[relMBID] {
-				continue
-			}
-			seenReleases[relMBID] = true
-			albumTitle := domain.FirstNonEmpty(tr.AlbumTitle, "Unknown Album")
-			artistCredit := domain.FirstNonEmpty(tr.ArtistCredit, tr.AlbumArtist, "Unknown Artist")
-			if _, err := tx.ExecContext(ctx, ensureReleaseGroupSQL, relMBID, albumTitle); err != nil {
-				return fmt.Errorf("ensure release_group for %s: %w", relMBID, err)
-			}
-			if _, err := tx.ExecContext(ctx, ensureReleaseSQL, relMBID, albumTitle, artistCredit); err != nil {
-				return fmt.Errorf("ensure release for %s: %w", relMBID, err)
-			}
-		}
-
-		for start := 0; start < len(tracks); start += scanPersistBatchSize {
-			end := min(start+scanPersistBatchSize, len(tracks))
-			if err := upsertTrackBatch(ctx, tx, tracks[start:end]); err != nil {
+	for start := 0; start < len(tracks); start += scanPersistBatchSize {
+		end := min(start+scanPersistBatchSize, len(tracks))
+		chunk := tracks[start:end]
+		if err := r.runTx(ctx, "library_tracks upsert", func(tx dbConn) error {
+			if err := ensureStubReleasesForChunk(ctx, tx, chunk); err != nil {
 				return err
 			}
+			return upsertTrackBatch(ctx, tx, chunk)
+		}); err != nil {
+			return err
 		}
-		return nil
-	})
+		r.bumpSeq()
+	}
+	return nil
+}
+
+func ensureStubReleasesForChunk(ctx context.Context, tx dbConn, chunk []ScannedTrackInput) error {
+	type rgStub struct {
+		mbid  string
+		title string
+	}
+	type relStub struct {
+		mbid         string
+		rgMBID       string
+		title        string
+		artistCredit string
+	}
+	seenRGs := make(map[string]int)
+	var rgs []rgStub
+	seenRels := make(map[string]int)
+	var rels []relStub
+
+	for _, tr := range chunk {
+		relMBID := domain.NormalizeMBID(tr.ReleaseMBID)
+		if !domain.IsValidMBID(relMBID) {
+			continue
+		}
+		rgMBID := domain.NormalizeMBID(tr.ReleaseGroupMBID)
+		if !domain.IsValidMBID(rgMBID) || rgMBID == relMBID {
+			rgMBID = ""
+		}
+		albumTitle := domain.FirstNonEmpty(tr.AlbumTitle, "Unknown Album")
+		artistCredit := domain.FirstNonEmpty(tr.ArtistCredit, tr.AlbumArtist, "Unknown Artist")
+		if rgMBID != "" {
+			if _, ok := seenRGs[rgMBID]; !ok {
+				seenRGs[rgMBID] = len(rgs)
+				rgs = append(rgs, rgStub{mbid: rgMBID, title: albumTitle})
+			}
+		}
+		if idx, ok := seenRels[relMBID]; !ok {
+			seenRels[relMBID] = len(rels)
+			rels = append(rels, relStub{
+				mbid:         relMBID,
+				rgMBID:       rgMBID,
+				title:        albumTitle,
+				artistCredit: artistCredit,
+			})
+		} else if rels[idx].rgMBID == "" && rgMBID != "" {
+			rels[idx].rgMBID = rgMBID
+		}
+	}
+
+	if len(rgs) > 0 {
+		rgMBIDs := make([]string, len(rgs))
+		rgTitles := make([]string, len(rgs))
+		for i, rg := range rgs {
+			rgMBIDs[i] = rg.mbid
+			rgTitles[i] = rg.title
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO release_groups (mbid, title, monitored)
+			SELECT u.mbid, u.title, FALSE
+			FROM UNNEST($1::uuid[], $2::text[]) AS u(mbid, title)
+			ON CONFLICT (mbid) DO NOTHING`,
+			pq.Array(rgMBIDs), pq.Array(rgTitles)); err != nil {
+			return fmt.Errorf("ensure release_groups batch (%d): %w", len(rgs), err)
+		}
+	}
+
+	if len(rels) > 0 {
+		relMBIDs := make([]string, len(rels))
+		relRGMBIDs := make([]sql.NullString, len(rels))
+		relTitles := make([]string, len(rels))
+		relArtists := make([]string, len(rels))
+		for i, rel := range rels {
+			relMBIDs[i] = rel.mbid
+			if domain.IsValidMBID(rel.rgMBID) {
+				relRGMBIDs[i] = sql.NullString{String: domain.NormalizeMBID(rel.rgMBID), Valid: true}
+			}
+			relTitles[i] = rel.title
+			relArtists[i] = rel.artistCredit
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO releases (mbid, release_group_mbid, title, artist_credit)
+			SELECT u.mbid, u.rg_mbid, u.title, u.artist_credit
+			FROM UNNEST($1::uuid[], $2::uuid[], $3::text[], $4::text[]) AS u(mbid, rg_mbid, title, artist_credit)
+			ON CONFLICT (mbid) DO UPDATE SET
+				release_group_mbid = COALESCE(EXCLUDED.release_group_mbid, NULLIF(releases.release_group_mbid, releases.mbid))`,
+			pq.Array(relMBIDs), pq.Array(relRGMBIDs), pq.Array(relTitles), pq.Array(relArtists)); err != nil {
+			return fmt.Errorf("ensure releases batch (%d): %w", len(rels), err)
+		}
+	}
+	return nil
+}
+
+func nullableUUIDNullString(raw string) sql.NullString {
+	norm := domain.NormalizeMBID(raw)
+	if !domain.IsValidMBID(norm) {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: norm, Valid: true}
 }
 
 func upsertTrackBatch(ctx context.Context, tx dbConn, batch []ScannedTrackInput) error {
-	const colsPerRow = 11
-	var sb strings.Builder
-	sb.WriteString(`INSERT INTO library_tracks (
+	n := len(batch)
+	paths := make([]string, n)
+	relMBIDs := make([]sql.NullString, n)
+	recMBIDs := make([]sql.NullString, n)
+	artists := make([]string, n)
+	albums := make([]string, n)
+	titles := make([]string, n)
+	discs := make([]int32, n)
+	trackNums := make([]int32, n)
+	durations := make([]sql.NullInt32, n)
+	readOnlies := make([]bool, n)
+	searchNorms := make([]string, n)
+
+	for i, tr := range batch {
+		paths[i] = tr.Path
+		relMBIDs[i] = nullableUUIDNullString(tr.ReleaseMBID)
+		recMBIDs[i] = nullableUUIDNullString(tr.RecordingMBID)
+		artists[i] = tr.ArtistCredit
+		albums[i] = tr.AlbumTitle
+		titles[i] = tr.TrackTitle
+		discs[i] = int32(tr.DiscNumber)
+		trackNums[i] = int32(tr.TrackNumber)
+		if tr.DurationMS > 0 {
+			durations[i] = sql.NullInt32{Int32: int32(tr.DurationMS), Valid: true}
+		}
+		readOnlies[i] = tr.ReadOnly
+		searchNorms[i] = domain.FoldSearchText(tr.ArtistCredit + " " + tr.AlbumArtist + " " + tr.AlbumTitle + " " + tr.TrackTitle)
+	}
+
+	const q = `
+		INSERT INTO library_tracks (
 			path, release_mbid, recording_mbid, artist_credit,
 			album_title, track_title, disc_number, track_number,
 			duration_ms, read_only, search_norm, updated_at
-		) VALUES `)
-	args := make([]any, 0, len(batch)*colsPerRow)
-	for i, tr := range batch {
-		if i > 0 {
-			sb.WriteByte(',')
-		}
-		base := i * colsPerRow
-		fmt.Fprintf(&sb, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NOW())",
-			base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8, base+9, base+10, base+11)
-		args = append(args,
-			tr.Path,
-			nullableUUIDVal(tr.ReleaseMBID),
-			nullableUUIDVal(tr.RecordingMBID),
-			tr.ArtistCredit,
-			tr.AlbumTitle,
-			tr.TrackTitle,
-			tr.DiscNumber,
-			tr.TrackNumber,
-			nullablePositiveIntVal(tr.DurationMS),
-			tr.ReadOnly,
-			domain.FoldSearchText(tr.ArtistCredit+" "+tr.AlbumArtist+" "+tr.AlbumTitle+" "+tr.TrackTitle),
 		)
-	}
-	sb.WriteString(` ON CONFLICT (path) DO UPDATE SET
+		SELECT u.path, u.release_mbid, u.recording_mbid, u.artist_credit,
+		       u.album_title, u.track_title, u.disc_number, u.track_number,
+		       u.duration_ms, u.read_only, u.search_norm, NOW()
+		FROM UNNEST(
+			$1::text[], $2::uuid[], $3::uuid[], $4::text[],
+			$5::text[], $6::text[], $7::integer[], $8::integer[],
+			$9::integer[], $10::boolean[], $11::text[]
+		) AS u(path, release_mbid, recording_mbid, artist_credit, album_title, track_title, disc_number, track_number, duration_ms, read_only, search_norm)
+		ON CONFLICT (path) DO UPDATE SET
 			release_mbid   = EXCLUDED.release_mbid,
 			recording_mbid = EXCLUDED.recording_mbid,
 			artist_credit  = EXCLUDED.artist_credit,
@@ -677,8 +803,13 @@ func upsertTrackBatch(ctx context.Context, tx dbConn, batch []ScannedTrackInput)
 			duration_ms    = EXCLUDED.duration_ms,
 			read_only      = EXCLUDED.read_only,
 			search_norm    = EXCLUDED.search_norm,
-			updated_at     = NOW()`)
-	if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
+			updated_at     = NOW()`
+
+	if _, err := tx.ExecContext(ctx, q,
+		pq.Array(paths), pq.Array(relMBIDs), pq.Array(recMBIDs), pq.Array(artists),
+		pq.Array(albums), pq.Array(titles), pq.Array(discs), pq.Array(trackNums),
+		pq.Array(durations), pq.Array(readOnlies), pq.Array(searchNorms),
+	); err != nil {
 		return fmt.Errorf("upsert library_tracks batch (%d): %w", len(batch), err)
 	}
 	return nil
@@ -694,31 +825,52 @@ func (r *pgTrackRepo) PersistScannedTrackMeta(ctx context.Context, tracks []Scan
 			return err
 		}
 	}
+	r.bumpSeq()
 	return nil
 }
 
 func upsertTrackMetaBatch(ctx context.Context, db dbConn, batch []ScannedTrackInput) error {
-	const colsPerRow = 12
-	var sb strings.Builder
-	sb.WriteString(`INSERT INTO library_track_meta (
+	n := len(batch)
+	paths := make([]string, n)
+	formats := make([]string, n)
+	bitrates := make([]int32, n)
+	bitDepths := make([]int32, n)
+	sampleRates := make([]int32, n)
+	sizeBytes := make([]int64, n)
+	genres := make([]string, n)
+	rgMBIDs := make([]string, n)
+	rtMBIDs := make([]string, n)
+	albumArtists := make([]string, n)
+	years := make([]int32, n)
+	mtimeNs := make([]int64, n)
+
+	for i, tr := range batch {
+		paths[i] = tr.Path
+		formats[i] = tr.Format
+		bitrates[i] = int32(tr.BitrateKbps)
+		bitDepths[i] = int32(tr.BitDepth)
+		sampleRates[i] = int32(tr.SampleRate)
+		sizeBytes[i] = tr.SizeBytes
+		genres[i] = tr.Genres
+		rgMBIDs[i] = tr.ReleaseGroupMBID
+		rtMBIDs[i] = tr.ReleaseTrackMBID
+		albumArtists[i] = strings.TrimSpace(tr.AlbumArtist)
+		years[i] = int32(tr.Year)
+		mtimeNs[i] = tr.MtimeNs
+	}
+
+	const q = `
+		INSERT INTO library_track_meta (
 			path, format, bitrate_kbps, bit_depth, sample_rate, size_bytes,
 			genres, release_group_mbid, release_track_mbid, album_artist, year, mtime_ns, updated_at
-		) VALUES `)
-	args := make([]any, 0, len(batch)*colsPerRow)
-	for i, tr := range batch {
-		if i > 0 {
-			sb.WriteByte(',')
-		}
-		base := i * colsPerRow
-		fmt.Fprintf(&sb, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NOW())",
-			base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8, base+9, base+10, base+11, base+12)
-		args = append(args,
-			tr.Path, tr.Format, tr.BitrateKbps, tr.BitDepth, tr.SampleRate, tr.SizeBytes,
-			tr.Genres, tr.ReleaseGroupMBID, tr.ReleaseTrackMBID,
-			strings.TrimSpace(tr.AlbumArtist), tr.Year, tr.MtimeNs,
 		)
-	}
-	sb.WriteString(` ON CONFLICT (path) DO UPDATE SET
+		SELECT u.path, u.format, u.bitrate_kbps, u.bit_depth, u.sample_rate, u.size_bytes,
+		       u.genres, u.release_group_mbid, u.release_track_mbid, u.album_artist, u.year, u.mtime_ns, NOW()
+		FROM UNNEST(
+			$1::text[], $2::text[], $3::integer[], $4::integer[], $5::integer[], $6::bigint[],
+			$7::text[], $8::text[], $9::text[], $10::text[], $11::integer[], $12::bigint[]
+		) AS u(path, format, bitrate_kbps, bit_depth, sample_rate, size_bytes, genres, release_group_mbid, release_track_mbid, album_artist, year, mtime_ns)
+		ON CONFLICT (path) DO UPDATE SET
 			format             = EXCLUDED.format,
 			bitrate_kbps       = EXCLUDED.bitrate_kbps,
 			bit_depth          = EXCLUDED.bit_depth,
@@ -730,8 +882,12 @@ func upsertTrackMetaBatch(ctx context.Context, db dbConn, batch []ScannedTrackIn
 			album_artist       = COALESCE(NULLIF(EXCLUDED.album_artist, ''), library_track_meta.album_artist),
 			year               = CASE WHEN EXCLUDED.year > 0 THEN EXCLUDED.year ELSE library_track_meta.year END,
 			mtime_ns           = CASE WHEN EXCLUDED.mtime_ns > 0 THEN EXCLUDED.mtime_ns ELSE library_track_meta.mtime_ns END,
-			updated_at         = NOW()`)
-	if _, err := db.ExecContext(ctx, sb.String(), args...); err != nil {
+			updated_at         = NOW()`
+
+	if _, err := db.ExecContext(ctx, q,
+		pq.Array(paths), pq.Array(formats), pq.Array(bitrates), pq.Array(bitDepths), pq.Array(sampleRates), pq.Array(sizeBytes),
+		pq.Array(genres), pq.Array(rgMBIDs), pq.Array(rtMBIDs), pq.Array(albumArtists), pq.Array(years), pq.Array(mtimeNs),
+	); err != nil {
 		return fmt.Errorf("upsert library_track_meta batch (%d): %w", len(batch), err)
 	}
 	return nil
@@ -752,6 +908,7 @@ func (r *pgTrackRepo) PruneMissingTracks(ctx context.Context, paths []string) (i
 	if _, err := r.db.ExecContext(ctx, `DELETE FROM loudness_cache WHERE NOT (path = ANY($1))`, pq.Array(paths)); err != nil {
 		return n, fmt.Errorf("prune missing loudness_cache: %w", err)
 	}
+	r.bumpSeq()
 	return n, nil
 }
 
@@ -781,6 +938,7 @@ func (r *pgTrackRepo) PruneMissingTracksForRoot(ctx context.Context, root string
 		root, escapedPrefix, pq.Array(rootPaths)); err != nil {
 		return n, fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
 	}
+	r.bumpSeq()
 	return n, nil
 }
 
@@ -790,11 +948,4 @@ func nullableUUIDVal(raw string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: n, Valid: true}
-}
-
-func nullablePositiveIntVal(v int) sql.NullInt32 {
-	if v <= 0 {
-		return sql.NullInt32{}
-	}
-	return sql.NullInt32{Int32: int32(v), Valid: true}
 }

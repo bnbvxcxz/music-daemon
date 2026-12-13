@@ -105,6 +105,9 @@ if [[ "${RUN_E2E}" == "true" ]]; then
   fi
   if [[ -z "${BASE_URL:-}" ]]; then
     start_ephemeral_pg
+    if [[ "${RUN_PG}" == "true" && -n "${PG_CONTAINER}" ]]; then
+      docker exec "${PG_CONTAINER}" psql -U music -d music_test -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null
+    fi
     echo "==> Starting music-daemon for E2E smoke tests"
     "${GO_BIN}" build -buildvcs=false -o "${WORK_TMP}/music-daemon" ./cmd/music-daemon
     DATABASE_URL="${PG_TEST_DSN}" \

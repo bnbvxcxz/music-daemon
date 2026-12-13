@@ -52,6 +52,7 @@ type LibraryAlbumRow struct {
 	ReleaseGroupMBID string
 	FirstTrackID     int64
 	DetailURL        string
+	RemoteDetailURL  string
 	AlbumArtist      string
 	ArtistMBID       string
 	Title            string

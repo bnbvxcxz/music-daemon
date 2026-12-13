@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -91,6 +92,7 @@ type ArtistRepo interface {
 	ListReleasesByMBIDs(ctx context.Context, mbids []string) ([]ReleaseRow, error)
 	ListReleaseToRGMap(ctx context.Context) (map[string]string, error)
 	ListRGOwnedAndTotalCounts(ctx context.Context) (map[string]int, map[string]int, error)
+	ListRGOwnedAndTotalCountsForRGs(ctx context.Context, rgMBIDs []string) (map[string]int, map[string]int, error)
 	CountCatalogEntities(ctx context.Context) (int, int, int, error)
 	GetReleaseWithTrackCount(ctx context.Context, mbid string) (string, int, bool, error)
 }
@@ -108,7 +110,16 @@ type ReleaseGroupWithCounts struct {
 	OwnedTracks      int
 }
 
-type pgArtistRepo struct{ db *sql.DB }
+type pgArtistRepo struct {
+	db         *sql.DB
+	librarySeq *atomic.Uint64
+}
+
+func (r *pgArtistRepo) bumpSeq() {
+	if r != nil && r.librarySeq != nil {
+		r.librarySeq.Add(1)
+	}
+}
 
 func (r *pgArtistRepo) ListArtists(ctx context.Context, query string) ([]ArtistRow, error) {
 	if r.db == nil {
@@ -214,6 +225,7 @@ func (r *pgArtistRepo) UpsertArtist(ctx context.Context, mbid, name string, moni
 	if err != nil {
 		return fmt.Errorf("upsert artist: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -476,6 +488,7 @@ func (r *pgArtistRepo) UpsertReleaseGroup(ctx context.Context, rg domain.Release
 	if err != nil {
 		return fmt.Errorf("upsert release group: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -684,27 +697,34 @@ func (r *pgArtistRepo) EnsureRelease(ctx context.Context, releaseMBID, rgMBID, t
 	}
 	relID := domain.NormalizeMBID(releaseMBID)
 	rg := domain.NormalizeMBID(rgMBID)
-	if !domain.IsValidMBID(rg) {
-		rg = relID
+	if rg == relID {
+		rg = ""
 	}
 	t := strings.TrimSpace(title)
 	if t == "" {
 		t = "Release " + relID[:8]
 	}
 	ac := strings.TrimSpace(artistCredit)
-	if _, err := r.db.ExecContext(ctx, `
-		INSERT INTO release_groups (mbid, title, monitored)
-		VALUES ($1::uuid, $2, FALSE)
-		ON CONFLICT (mbid) DO NOTHING`, rg, t); err != nil {
-		return fmt.Errorf("seed release group for release: %w", err)
+	var rgArg any
+	if domain.IsValidMBID(rg) {
+		rgArg = rg
+		if _, err := r.db.ExecContext(ctx, `
+			INSERT INTO release_groups (mbid, title, monitored)
+			VALUES ($1::uuid, $2, FALSE)
+			ON CONFLICT (mbid) DO NOTHING`, rg, t); err != nil {
+			return fmt.Errorf("seed release group for release: %w", err)
+		}
 	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO releases (mbid, release_group_mbid, title, artist_credit, track_count)
 		VALUES ($1::uuid, $2::uuid, $3, $4, 0)
-		ON CONFLICT (mbid) DO NOTHING`, relID, rg, t, ac)
+		ON CONFLICT (mbid) DO UPDATE SET
+			release_group_mbid = COALESCE(EXCLUDED.release_group_mbid, NULLIF(releases.release_group_mbid, releases.mbid)),
+			updated_at = NOW()`, relID, rgArg, t, ac)
 	if err != nil {
 		return fmt.Errorf("ensure release: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -717,14 +737,18 @@ func (r *pgArtistRepo) UpsertRelease(ctx context.Context, rel domain.Release, rg
 	if !domain.IsValidMBID(rg) {
 		rg = domain.NormalizeMBID(rel.ReleaseGroupMBID)
 	}
-	if !domain.IsValidMBID(rg) {
-		rg = relID
+	if rg == relID {
+		rg = ""
 	}
-	if _, err := r.db.ExecContext(ctx, `
-		INSERT INTO release_groups (mbid, title, monitored)
-		VALUES ($1::uuid, $2, FALSE)
-		ON CONFLICT (mbid) DO NOTHING`, rg, rel.Title); err != nil {
-		return fmt.Errorf("seed release group: %w", err)
+	var rgArg any
+	if domain.IsValidMBID(rg) {
+		rgArg = rg
+		if _, err := r.db.ExecContext(ctx, `
+			INSERT INTO release_groups (mbid, title, monitored)
+			VALUES ($1::uuid, $2, FALSE)
+			ON CONFLICT (mbid) DO NOTHING`, rg, rel.Title); err != nil {
+			return fmt.Errorf("seed release group: %w", err)
+		}
 	}
 	var pseudoArg any
 	if domain.IsValidMBID(rel.PseudoReleaseMBID) {
@@ -741,6 +765,7 @@ func (r *pgArtistRepo) UpsertRelease(ctx context.Context, rel domain.Release, rg
 		)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid, $12)
 		ON CONFLICT (mbid) DO UPDATE SET
+			release_group_mbid = COALESCE(EXCLUDED.release_group_mbid, NULLIF(releases.release_group_mbid, releases.mbid)),
 			title = EXCLUDED.title,
 			artist_credit = EXCLUDED.artist_credit,
 			country = EXCLUDED.country,
@@ -752,11 +777,12 @@ func (r *pgArtistRepo) UpsertRelease(ctx context.Context, rel domain.Release, rg
 			pseudo_release_mbid = EXCLUDED.pseudo_release_mbid,
 			track_count = GREATEST(EXCLUDED.track_count, releases.track_count),
 			updated_at = NOW()`,
-		relID, rg, rel.Title, rel.ArtistCredit, rel.Country, rel.Status, rel.Format,
+		relID, rgArg, rel.Title, rel.ArtistCredit, rel.Country, rel.Status, rel.Format,
 		rel.ReleaseDate, rel.CatalogNumber, rel.Label, pseudoArg, tc)
 	if err != nil {
 		return fmt.Errorf("upsert release: %w", err)
 	}
+	r.bumpSeq()
 	return nil
 }
 
@@ -766,7 +792,7 @@ func (r *pgArtistRepo) GetRelease(ctx context.Context, releaseMBID string) (Rele
 	}
 	var rel ReleaseRow
 	err := r.db.QueryRowContext(ctx, `
-		SELECT mbid::text, release_group_mbid::text, title, artist_credit,
+		SELECT mbid::text, COALESCE(release_group_mbid::text, ''), title, artist_credit,
 		       COALESCE(country, ''), COALESCE(status, ''), COALESCE(format, ''),
 		       COALESCE(release_date, ''), COALESCE(catalog_number, ''), COALESCE(label, ''),
 		       COALESCE(pseudo_release_mbid::text, ''), track_count
@@ -792,7 +818,7 @@ func (r *pgArtistRepo) ListEditionsByReleaseGroup(ctx context.Context, rgMBID st
 		return nil, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT mbid::text, release_group_mbid::text, title, artist_credit,
+		SELECT mbid::text, COALESCE(release_group_mbid::text, ''), title, artist_credit,
 		       COALESCE(country, ''), COALESCE(status, ''), COALESCE(format, ''),
 		       COALESCE(release_date, ''), COALESCE(catalog_number, ''), COALESCE(label, ''),
 		       COALESCE(pseudo_release_mbid::text, ''), track_count
@@ -815,7 +841,7 @@ func (r *pgArtistRepo) ListReleasesByMBIDs(ctx context.Context, mbids []string) 
 		return nil, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT mbid::text, release_group_mbid::text, title, artist_credit,
+		SELECT mbid::text, COALESCE(release_group_mbid::text, ''), title, artist_credit,
 		       COALESCE(country, ''), COALESCE(status, ''), COALESCE(format, ''),
 		       COALESCE(release_date, ''), COALESCE(catalog_number, ''), COALESCE(label, ''),
 		       COALESCE(pseudo_release_mbid::text, ''), track_count
@@ -833,7 +859,7 @@ func (r *pgArtistRepo) ListReleaseToRGMap(ctx context.Context) (map[string]strin
 	if r.db == nil {
 		return out, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT mbid::text, COALESCE(release_group_mbid::text, '') FROM releases WHERE release_group_mbid IS NOT NULL`)
+	rows, err := r.db.QueryContext(ctx, `SELECT mbid::text, COALESCE(release_group_mbid::text, '') FROM releases WHERE release_group_mbid IS NOT NULL AND release_group_mbid <> mbid`)
 	if err != nil {
 		return out, fmt.Errorf("list release to rg map: %w", err)
 	}
@@ -860,6 +886,8 @@ func (r *pgArtistRepo) ListRGOwnedAndTotalCounts(ctx context.Context) (map[strin
 		SELECT r.release_group_mbid::text, COUNT(lt.id), COALESCE(MAX(r.track_count), 0)
 		FROM releases r
 		LEFT JOIN library_tracks lt ON lt.release_mbid = r.mbid
+		WHERE r.release_group_mbid IS NOT NULL
+		  AND r.release_group_mbid <> r.mbid
 		GROUP BY r.release_group_mbid`)
 	if err != nil {
 		return owned, total, fmt.Errorf("query rg total counts: %w", err)
@@ -875,6 +903,40 @@ func (r *pgArtistRepo) ListRGOwnedAndTotalCounts(ctx context.Context) (map[strin
 	}
 	if err := rows.Err(); err != nil {
 		return owned, total, fmt.Errorf("iterate rg counts: %w", err)
+	}
+	return owned, total, nil
+}
+
+func (r *pgArtistRepo) ListRGOwnedAndTotalCountsForRGs(ctx context.Context, rgMBIDs []string) (map[string]int, map[string]int, error) {
+	owned := make(map[string]int)
+	total := make(map[string]int)
+	if r.db == nil {
+		return owned, total, nil
+	}
+	clean := normalizeValidMBIDs(rgMBIDs)
+	if len(clean) == 0 {
+		return owned, total, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT r.release_group_mbid::text, COUNT(lt.id), COALESCE(MAX(r.track_count), 0)
+		FROM releases r
+		LEFT JOIN library_tracks lt ON lt.release_mbid = r.mbid
+		WHERE r.release_group_mbid = ANY($1::uuid[])
+		GROUP BY r.release_group_mbid`, pq.Array(clean))
+	if err != nil {
+		return owned, total, fmt.Errorf("query scoped rg total counts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rgID string
+		var o, t int
+		if rows.Scan(&rgID, &o, &t) == nil && rgID != "" {
+			owned[domain.NormalizeMBID(rgID)] = o
+			total[domain.NormalizeMBID(rgID)] = t
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return owned, total, fmt.Errorf("iterate scoped rg counts: %w", err)
 	}
 	return owned, total, nil
 }

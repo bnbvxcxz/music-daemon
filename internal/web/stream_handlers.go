@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -204,7 +205,16 @@ func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
 		serveRawCoverBytes(w, r, raw)
 		return
 	}
-	if remoteRaw, ct := s.backend.FetchRemoteCover(r.Context(), mbid); len(remoteRaw) > 0 {
+	var remoteRaw []byte
+	var ct string
+	if asyncFetcher, ok := s.backend.(interface {
+		FetchRemoteCoverCachedAsync(context.Context, string) ([]byte, string)
+	}); ok {
+		remoteRaw, ct = asyncFetcher.FetchRemoteCoverCachedAsync(r.Context(), mbid)
+	} else {
+		remoteRaw, ct = s.backend.FetchRemoteCover(r.Context(), mbid)
+	}
+	if len(remoteRaw) > 0 {
 		if ct != "" {
 			serveRawCoverBytesWithCT(w, r, remoteRaw, ct)
 			return
