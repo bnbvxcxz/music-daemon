@@ -27,7 +27,7 @@ To point it at your own music folder instead of Docker volumes, copy `.env.examp
 
 If you're using `slskd`, keep its `incomplete` and `downloads` directories on the same filesystem. Mounting `/downloads:ro` in `music-daemon` is fine—files are staged before tagging and promotion.
 
-For a local test stack with auth disabled and a bundled `slskd` container, see [`dev/README.md`](https://www.google.com/search?q=dev/README.md):
+For a local test stack with auth disabled and a bundled `slskd` container, see [dev/README.md](dev/README.md):
 
 ```bash
 docker compose -f dev/compose.yml up -d --build
@@ -76,4 +76,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for package layout and [STYLEGUIDE.md](ST
 
 ## License
 
-`AGPL-3.0-or-later` — see [LICENSE](https://www.google.com/search?q=LICENSE).
+`AGPL-3.0-or-later` — see [LICENSE](LICENSE.md).
