@@ -42,12 +42,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg libchromaprint-tools
 
-      - name: Install golangci-lint
+      - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
           version: latest
-          skip-pkg-cache: true
-          args: --version
 
       - name: Run check.sh and drift_check.sh
         run: |
