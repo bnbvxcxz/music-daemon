@@ -80,20 +80,9 @@
       </td>
       <td class="col-actions">
         {{if and .Partial .ReleaseMBID}}
-        <form method="post" action="/releases/mbz/{{.ReleaseMBID}}/grab-missing" class="inline">
-          <input type="hidden" name="redirect" value="/activity?tab=queue">
-          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Missing Tracks</button>
-        </form>
+        <button type="button" hx-post="/releases/mbz/{{.ReleaseMBID}}/grab-missing" hx-vals='{"redirect":"/activity?tab=queue"}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Missing Tracks</button>
         {{else}}
-        <form method="post" action="/wanted" class="inline">
-          <input type="hidden" name="kind" value="release_group">
-          <input type="hidden" name="mbid" value="{{.ReleaseGroupMBID}}">
-          <input type="hidden" name="artist_name" value="{{.ArtistName}}">
-          <input type="hidden" name="title" value="{{.Title}}">
-          <input type="hidden" name="mode" value="grab_now">
-          <input type="hidden" name="redirect" value="/activity?tab=queue">
-          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Now</button>
-        </form>
+        <button type="button" hx-post="/wanted" hx-vals='{"kind":"release_group","mbid":"{{.ReleaseGroupMBID}}","artist_name":{{printf "%q" .ArtistName}},"title":{{printf "%q" .Title}},"mode":"grab_now","redirect":"/activity?tab=queue"}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Now</button>
         {{end}}
       </td>
     </tr>
@@ -128,10 +117,7 @@
       <td><span class="badge badge-warn">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
       <td class="muted">Below quality cutoff</td>
       <td class="col-actions">
-        <form method="post" action="/tracks/{{.ID}}/toggle-cutoff-lock" class="inline">
-          <input type="hidden" name="redirect" value="/activity?tab=cutoff">
-          <button type="submit">Keep as-is</button>
-        </form>
+        <button type="button" hx-post="/tracks/{{.ID}}/toggle-cutoff-lock" hx-vals='{"redirect":"/activity?tab=cutoff"}'>Keep as-is</button>
       </td>
     </tr>
     {{else}}
@@ -139,5 +125,14 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} items)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/activity?tab={{.Activity.Tab}}{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/activity?tab={{.Activity.Tab}}{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
 {{end}}
 {{end}}

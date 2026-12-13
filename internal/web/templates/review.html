@@ -9,8 +9,8 @@
 </div>
 
 <div class="tabs">
-  <a href="/review?tab=failed" {{if ne .Tab "quarantine"}}class="active"{{end}}>Failed Grabs ({{len .Items}})</a>
-  <a href="/review?tab=quarantine" {{if eq .Tab "quarantine"}}class="active"{{end}}>Quarantined Files ({{len .Quarantine}})</a>
+  <a href="/review?tab=failed" {{if ne .Tab "quarantine"}}class="active"{{end}}>Failed Grabs ({{.ItemsTotal}})</a>
+  <a href="/review?tab=quarantine" {{if eq .Tab "quarantine"}}class="active"{{end}}>Quarantined Files ({{.QuarantineTotal}})</a>
 </div>
 
 {{if ne .Tab "quarantine"}}
@@ -31,23 +31,19 @@
       <td class="muted">{{.FailedPeersJoined}}</td>
       <td>
         <div class="actions">
-          <form method="post" action="/wanted/{{.ID}}/blacklist-retry" class="inline">
-            <button type="submit">Blacklist Peer &amp; Retry</button>
-          </form>
+          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
           {{if or (eq .Kind "release") (eq .Kind "recording")}}
           <details class="menu">
             <summary title="More options">⋯</summary>
             <div class="menu-pop">
               {{if eq .Kind "recording"}}
-              <form method="post" action="/wanted/{{.ID}}/ytdlp">
-                <button type="submit">Grab via yt-dlp</button>
-              </form>
+              <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
               {{end}}
               {{if eq .Kind "release"}}
-              <form method="post" action="/wanted/{{.ID}}/release-mbid" style="display:flex;flex-direction:column;gap:0.25rem;">
+              <div style="display:flex;flex-direction:column;gap:0.25rem;">
                 <input type="text" name="release_mbid" placeholder="Override Release MBID">
-                <button type="submit">Set MBID</button>
-              </form>
+                <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest div">Set MBID</button>
+              </div>
               {{end}}
             </div>
           </details>
@@ -78,27 +74,18 @@
       <td class="muted">{{formatBytes .SizeBytes}}<br>{{.ModifiedAt}}</td>
       <td class="col-actions">
         <div class="actions">
-          <form method="post" action="/quarantine/retry" class="inline">
-            <input type="hidden" name="path" value="{{.Path}}">
-            <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Validate &amp; Recover</button>
-          </form>
+          <button type="button" hx-post="/quarantine/retry" hx-vals='{"path":{{printf "%q" .Path}}}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Validate &amp; Recover</button>
           <details class="menu">
             <summary title="More quarantine actions">⋯</summary>
             <div class="menu-pop">
               <button type="button" class="identify-quarantine-btn" data-path="{{.Path}}">Identify (AcoustID)</button>
-              <form method="post" action="/quarantine/force-import" onsubmit="return confirm('Bypass strict validation and force-import this file?');">
-                <input type="hidden" name="path" value="{{.Path}}">
-                <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Force Import</button>
-              </form>
-              <form method="post" action="/quarantine/force-import" style="display:flex;flex-direction:column;gap:0.25rem;">
+              <button type="button" hx-post="/quarantine/force-import" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Bypass strict validation and force-import this file?" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Force Import</button>
+              <div style="display:flex;flex-direction:column;gap:0.25rem;">
                 <input type="hidden" name="path" value="{{.Path}}">
                 <input type="text" name="release_mbid" placeholder="Release MBID">
-                <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
-              </form>
-              <form method="post" action="/quarantine/purge" onsubmit="return confirm('Permanently delete this quarantined file?');">
-                <input type="hidden" name="path" value="{{.Path}}">
-                <button type="submit" class="danger">Purge</button>
-              </form>
+                <button type="button" hx-post="/quarantine/force-import" hx-include="closest div" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
+              </div>
+              <button type="button" class="danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file?">Purge</button>
             </div>
           </details>
         </div>
@@ -109,6 +96,15 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} items)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/review?tab={{.Tab}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/review?tab={{.Tab}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
 {{end}}
 
 <script>

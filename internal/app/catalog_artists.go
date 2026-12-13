@@ -938,6 +938,23 @@ func (b *StoreBackend) RefreshArtistDetail(_ context.Context, mbid string) error
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if err != nil {
+			stale := prev
+			if stale.Profile.Name == "" && len(stale.Profile.Albums) == 0 && b.st != nil && b.st.HasDB() {
+				var cached ArtistDetailView
+				if ok, _ := store.GetEntityCacheJSON(context.Background(), b.st, "artist", mbid, 0, &cached); ok && (cached.Profile.Name != "" || len(cached.Profile.Albums) > 0) {
+					stale = cached
+				}
+			}
+			if stale.Profile.Name != "" || len(stale.Profile.Albums) > 0 {
+				b.artistState[mbid] = ArtistDetailView{
+					Artist:    ArtistRow{MBID: mbid, Name: domain.FirstNonEmpty(stale.Artist.Name, stale.Profile.Name)},
+					Profile:   stale.Profile,
+					Status:    "ready",
+					Error:     "Showing cached profile (MusicBrainz unavailable: " + err.Error() + ")",
+					UpdatedAt: stale.UpdatedAt,
+				}
+				return
+			}
 			b.artistState[mbid] = ArtistDetailView{
 				Artist: ArtistRow{MBID: mbid, Name: prev.Artist.Name}, Profile: prev.Profile, Status: "error", Error: err.Error(), UpdatedAt: prev.UpdatedAt,
 			}

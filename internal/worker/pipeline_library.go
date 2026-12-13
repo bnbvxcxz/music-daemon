@@ -28,10 +28,12 @@ type cadenceTracker struct {
 	LastMissingAt    time.Time `json:"last_missing_at"`
 	LastCleanupAt    time.Time `json:"last_cleanup_at"`
 	LastImportSyncAt time.Time `json:"last_import_sync_at"`
+	LastUpgradeAt    time.Time `json:"last_upgrade_at"`
 	lastScanAt       time.Time
 	lastMissingAt    time.Time
 	lastCleanupAt    time.Time
 	lastImportSyncAt time.Time
+	lastUpgradeAt    time.Time
 }
 
 const cadenceStateKey = "cadence_tracker"
@@ -60,6 +62,9 @@ func (w *Worker) loadCadenceTracker(ctx context.Context, now time.Time) cadenceT
 		if !saved.LastImportSyncAt.IsZero() {
 			st.lastImportSyncAt = saved.LastImportSyncAt
 		}
+		if !saved.LastUpgradeAt.IsZero() {
+			st.lastUpgradeAt = saved.LastUpgradeAt
+		}
 	}
 	return st
 }
@@ -72,6 +77,7 @@ func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
 	st.LastMissingAt = st.lastMissingAt
 	st.LastCleanupAt = st.lastCleanupAt
 	st.LastImportSyncAt = st.lastImportSyncAt
+	st.LastUpgradeAt = st.lastUpgradeAt
 	_ = w.st.State().SetJSON(ctx, cadenceStateKey, st)
 }
 
@@ -97,6 +103,13 @@ func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cade
 	if cfg.MissingHours > 0 && now.Sub(st.lastImportSyncAt) >= time.Duration(cfg.MissingHours)*time.Hour {
 		_ = w.SyncAllImportLists(ctx)
 		st.lastImportSyncAt = now
+	}
+	if w.isUpgradePolicyEnabled(ctx) {
+		interval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
+		if now.Sub(st.lastUpgradeAt) >= interval {
+			_, _ = w.queue.Enqueue(ctx, JobKindUpgradePass, map[string]any{"source": "cadence"}, now)
+			st.lastUpgradeAt = now
+		}
 	}
 	if cfg.CleanupHours > 0 && now.Sub(st.lastCleanupAt) >= time.Duration(cfg.CleanupHours)*time.Hour {
 		_, _ = w.queue.SweepExpiredLeases(ctx)
@@ -374,8 +387,54 @@ func MergeCanonicalTracklist(rel, official domain.Release) domain.Release {
 	return rel
 }
 
+func (w *Worker) hasReadableRoots() bool {
+	if w.guard != nil {
+		for _, r := range append(append([]string(nil), w.guard.WritableRoots...), w.guard.ReadOnlyRoots...) {
+			if strings.TrimSpace(r) == "" {
+				continue
+			}
+			if info, err := os.Stat(r); err == nil && info.IsDir() {
+				return true
+			}
+		}
+	}
+	if w.scanner != nil {
+		rc := w.scanner.Roots()
+		for _, r := range append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...) {
+			if strings.TrimSpace(r) == "" {
+				continue
+			}
+			if info, err := os.Stat(r); err == nil && info.IsDir() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *Worker) isUpgradePolicyEnabled(ctx context.Context) bool {
+	if w.st == nil || !w.st.HasDB() {
+		return false
+	}
+	var pol struct {
+		Enabled bool `json:"enabled"`
+	}
+	ok, err := w.st.State().GetJSON(ctx, "upgrade_policy", &pol)
+	return err == nil && ok && pol.Enabled
+}
+
+func (w *Worker) handleUpgradePass(ctx context.Context) error {
+	w.mu.RLock()
+	fn := w.upgradePassFn
+	w.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx)
+}
+
 func (w *Worker) handleLibraryScan(ctx context.Context) error {
-	if ok, reason := w.rootsWritable(); !ok {
+	if ok, reason := w.rootsWritable(); !ok && !w.hasReadableRoots() {
 		return fmt.Errorf("worker paused: %s", reason)
 	}
 	if w.scanner == nil {
@@ -406,13 +465,32 @@ func (w *Worker) handleLibraryScan(ctx context.Context) error {
 	return nil
 }
 
+func hasRootWalkError(roots []string, errs []scanner.ScanError) bool {
+	if len(errs) == 0 {
+		return false
+	}
+	rootSet := make(map[string]struct{}, len(roots))
+	for _, r := range roots {
+		if clean := filepath.Clean(strings.TrimSpace(r)); clean != "" && clean != "." {
+			rootSet[clean] = struct{}{}
+		}
+	}
+	for _, se := range errs {
+		if _, isRoot := rootSet[filepath.Clean(strings.TrimSpace(se.Path))]; isRoot {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult) error {
 	if err := scanner.PersistTracks(ctx, w.st, res.Tracks); err != nil {
 		return err
 	}
-	if len(res.Errors) == 0 {
-		rc := w.scanner.Roots()
-		allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
+	rc := w.scanner.Roots()
+	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
+	rootErr := hasRootWalkError(allRoots, res.Errors)
+	if !rootErr {
 		if _, pErr := scanner.PruneMissingTracksForRoots(ctx, w.st, allRoots, res.Tracks); pErr != nil {
 			log.Printf("WARN prune missing tracks: %v", pErr)
 		}
@@ -971,19 +1049,11 @@ func (w *Worker) loadOwnedRGAndTitles(ctx context.Context, artistName string) (m
 	if !w.st.HasDB() {
 		return ownedRGs, ownedTitles
 	}
-	tracks, err := w.st.Tracks().ListTracks(ctx)
-	if err != nil {
-		return ownedRGs, ownedTitles
+	if rgs, err := w.st.Tracks().ListDistinctOwnedReleaseGroupMBIDs(ctx); err == nil {
+		ownedRGs = rgs
 	}
-	normArt := strings.ToLower(strings.TrimSpace(artistName))
-	for _, tr := range tracks {
-		if rgID := domain.NormalizeMBID(tr.ReleaseGroupMBID); rgID != "" {
-			ownedRGs[rgID] = true
-		}
-		trArt := strings.ToLower(strings.TrimSpace(domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit)))
-		if normArt != "" && trArt == normArt && strings.TrimSpace(tr.AlbumTitle) != "" {
-			ownedTitles[strings.ToLower(strings.TrimSpace(tr.AlbumTitle))] = true
-		}
+	if titles, err := w.st.Tracks().ListOwnedAlbumTitlesByArtist(ctx, artistName); err == nil {
+		ownedTitles = titles
 	}
 	return ownedRGs, ownedTitles
 }

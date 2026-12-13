@@ -356,23 +356,34 @@ func (b *StoreBackend) GetLibraryHealth(ctx context.Context) (LibraryHealthView,
 			return out, err
 		}
 	}
-	out.MissingCovers = b.collectMissingCovers(ctx, dirs, dirRep, dirCounts)
+	out.MissingCovers, out.MissingCoversTotal = b.collectMissingCovers(ctx, dirs, dirRep, dirCounts)
 	out.Diagnostics = b.collectHealthDiagnostics(ctx)
 	b.populateHealthJobs(ctx, &out)
 	return out, nil
 }
 
+const healthTrackLimit = 500
+
 func collectHealthFromSnapshot(snap *librarySnapshot, out *LibraryHealthView, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) []string {
 	var dirs []string
 	for _, tr := range snap.allTracks {
 		if tr.DurationMS <= 0 {
-			out.CorruptTracks = append(out.CorruptTracks, tr)
+			out.CorruptTotal++
+			if len(out.CorruptTracks) < healthTrackLimit {
+				out.CorruptTracks = append(out.CorruptTracks, tr)
+			}
 		}
 		if tr.ArtistCredit == "Unknown Artist" || tr.AlbumTitle == "Unknown Album" || tr.TrackNumber <= 0 {
-			out.MissingTags = append(out.MissingTags, tr)
+			out.MissingTagsTotal++
+			if len(out.MissingTags) < healthTrackLimit {
+				out.MissingTags = append(out.MissingTags, tr)
+			}
 		}
 		if tr.ReleaseMBID == "" && !tr.IgnoreMBMatching {
-			out.MissingMBIDs = append(out.MissingMBIDs, tr)
+			out.MissingMBIDsTotal++
+			if len(out.MissingMBIDs) < healthTrackLimit {
+				out.MissingMBIDs = append(out.MissingMBIDs, tr)
+			}
 		}
 		dir := filepath.Dir(tr.Path)
 		dirCounts[dir]++
@@ -410,6 +421,9 @@ func (b *StoreBackend) collectHealthFromDB(ctx context.Context, out *LibraryHeal
 		return nil, err
 	}
 	out.MissingMBIDs = mapStoreTracksToWeb(ctx, missingMBIDRows, prof)
+	out.CorruptTotal = len(out.CorruptTracks)
+	out.MissingTagsTotal = len(out.MissingTags)
+	out.MissingMBIDsTotal = len(out.MissingMBIDs)
 
 	repRows, repCounts, err := b.st.Tracks().ListAlbumDirReps(qCtx)
 	if err != nil {
@@ -600,10 +614,11 @@ func (b *StoreBackend) HasCachedRemoteCoverForIDs(ctx context.Context, relMBID, 
 	return false
 }
 
-func (b *StoreBackend) collectMissingCovers(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) []LibraryAlbumRow {
+func (b *StoreBackend) collectMissingCovers(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) ([]LibraryAlbumRow, int) {
 	hasCover := b.checkCoverSidecarsBatch(ctx, dirs)
 	embedChecks := 0
 	var missing []LibraryAlbumRow
+	total := 0
 	for _, dir := range dirs {
 		if hasCover[dir] {
 			continue
@@ -628,17 +643,20 @@ func (b *StoreBackend) collectMissingCovers(ctx context.Context, dirs []string, 
 		if hasEmbedded || hasCached {
 			continue
 		}
-		missing = append(missing, LibraryAlbumRow{
-			ReleaseMBID:      tr.ReleaseMBID,
-			ReleaseGroupMBID: tr.ReleaseGroupMBID,
-			FirstTrackID:     tr.ID,
-			DetailURL:        canonicalAlbumURL(rgMBID, relMBID, tr.ID),
-			CoverURL:         coverURL,
-			AlbumArtist:      tr.AlbumArtist,
-			Title:            tr.AlbumTitle,
-			TrackCount:       dirCounts[dir],
-			ReadOnly:         tr.ReadOnly,
-		})
+		total++
+		if len(missing) < healthTrackLimit {
+			missing = append(missing, LibraryAlbumRow{
+				ReleaseMBID:      tr.ReleaseMBID,
+				ReleaseGroupMBID: tr.ReleaseGroupMBID,
+				FirstTrackID:     tr.ID,
+				DetailURL:        canonicalAlbumURL(rgMBID, relMBID, tr.ID),
+				CoverURL:         coverURL,
+				AlbumArtist:      tr.AlbumArtist,
+				Title:            tr.AlbumTitle,
+				TrackCount:       dirCounts[dir],
+				ReadOnly:         tr.ReadOnly,
+			})
+		}
 	}
-	return missing
+	return missing, total
 }

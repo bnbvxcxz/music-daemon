@@ -35,8 +35,22 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 	}
 
 	queueItems, historyItems := splitActivityWantedItems(allWanted, fl)
-	missing := b.loadActivityMissingItems(ctx, fl)
-	cutoffUnmet := b.loadActivityCutoffUnmet(ctx, fl)
+	var missing []MissingItemRow
+	missingCount := 0
+	if tab == "missing" {
+		missing = b.loadActivityMissingItems(ctx, fl)
+		missingCount = len(missing)
+	} else {
+		missingCount = b.countActivityMissingItems(ctx, fl)
+	}
+	var cutoffUnmet []LibraryTrackRow
+	cutoffCount := 0
+	if tab == "cutoff" {
+		cutoffUnmet = b.loadActivityCutoffUnmet(ctx, fl)
+		cutoffCount = len(cutoffUnmet)
+	} else {
+		cutoffCount = b.cachedBelowCutoffCount(ctx)
+	}
 
 	view := ActivityView{
 		Tab:          tab,
@@ -44,8 +58,8 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		Paused:       paused,
 		QueueCount:   len(queueItems),
 		HistoryCount: len(historyItems),
-		MissingCount: len(missing),
-		CutoffCount:  len(cutoffUnmet),
+		MissingCount: missingCount,
+		CutoffCount:  cutoffCount,
 		Missing:      missing,
 		CutoffUnmet:  cutoffUnmet,
 	}
@@ -76,6 +90,29 @@ func splitActivityWantedItems(allWanted []WantedRow, fl string) (queueItems, his
 		}
 	}
 	return queueItems, historyItems
+}
+
+func (b *StoreBackend) countActivityMissingItems(ctx context.Context, fl string) int {
+	if !b.st.HasDB() {
+		return 0
+	}
+	if fl != "" {
+		return len(b.loadActivityMissingItems(ctx, fl))
+	}
+	seen := make(map[string]bool)
+	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwned(ctx); err == nil {
+		for _, rg := range rgs {
+			seen[rg.MBID] = true
+		}
+	}
+	if partials, err := b.st.Artists().ListMonitoredReleaseGroupsWithCounts(ctx); err == nil {
+		for _, rg := range partials {
+			if rg.ExpectedTracks > 0 && rg.OwnedTracks > 0 && rg.OwnedTracks < rg.ExpectedTracks {
+				seen[rg.ReleaseGroupMBID] = true
+			}
+		}
+	}
+	return len(seen)
 }
 
 func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) []MissingItemRow {

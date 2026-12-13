@@ -226,6 +226,11 @@ type TrackRepo interface {
 	ListGenreCounts(ctx context.Context) (map[string]int, error)
 	ListFormatCounts(ctx context.Context) (map[string]int, error)
 	ListQualityCounts(ctx context.Context) ([]QualityCountRow, error)
+	ListUpgradeableQualityCounts(ctx context.Context) ([]QualityCountRow, error)
+	CountSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool) (int, error)
+	ListSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
+	ListDistinctOwnedReleaseGroupMBIDs(ctx context.Context) (map[string]bool, error)
+	ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error)
 	ListRootCounts(ctx context.Context, roots []string) (map[string]int, error)
 	ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	ListTracksWithZeroDuration(ctx context.Context, limit int) ([]LibraryTrackRow, error)
@@ -741,8 +746,20 @@ func (r *pgTrackRepo) ListFormatCounts(ctx context.Context) (map[string]int, err
 }
 
 func (r *pgTrackRepo) ListQualityCounts(ctx context.Context) ([]QualityCountRow, error) {
+	return r.listQualityCounts(ctx, false)
+}
+
+func (r *pgTrackRepo) ListUpgradeableQualityCounts(ctx context.Context) ([]QualityCountRow, error) {
+	return r.listQualityCounts(ctx, true)
+}
+
+func (r *pgTrackRepo) listQualityCounts(ctx context.Context, onlyUpgradeable bool) ([]QualityCountRow, error) {
 	if r.db == nil {
 		return nil, nil
+	}
+	where := ""
+	if onlyUpgradeable {
+		where = "WHERE NOT COALESCE(lt.ignore_cutoff, FALSE)"
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT LOWER(COALESCE(NULLIF(m.format, ''), '')),
@@ -752,6 +769,7 @@ func (r *pgTrackRepo) ListQualityCounts(ctx context.Context) ([]QualityCountRow,
 		       COUNT(*)
 		FROM library_tracks lt
 		LEFT JOIN library_track_meta m ON m.path = lt.path
+		`+where+`
 		GROUP BY 1, 2, 3, 4`)
 	if err != nil {
 		return nil, fmt.Errorf("ListQualityCounts: %w", err)
@@ -768,6 +786,99 @@ func (r *pgTrackRepo) ListQualityCounts(ctx context.Context) ([]QualityCountRow,
 		return nil, fmt.Errorf("iterate quality counts: %w", err)
 	}
 	return out, nil
+}
+
+func smartViewWhereClause(smartView string, excludeStandardLossless bool) string {
+	switch strings.ToLower(strings.TrimSpace(smartView)) {
+	case "lossless":
+		return `WHERE (LOWER(COALESCE(NULLIF(m.format, ''), '')) IN ('flac','alac','wav','aiff','aif','wv','ape','dsf','dff') OR LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff' OR LOWER(lt.path) LIKE '%.aif' OR LOWER(lt.path) LIKE '%.wv' OR LOWER(lt.path) LIKE '%.ape' OR LOWER(lt.path) LIKE '%.dsf' OR LOWER(lt.path) LIKE '%.dff')`
+	case "missing_lyrics":
+		return `WHERE COALESCE(lt.lyric_status, '') IN ('', 'not_found')`
+	case "missing_mbid":
+		return `WHERE NOT COALESCE(lt.ignore_mb_matching, FALSE) AND (COALESCE(lt.release_mbid, '') = '' OR COALESCE(lt.recording_mbid, '') = '')`
+	case "read_only":
+		return `WHERE COALESCE(lt.read_only, FALSE)`
+	case "below_cutoff":
+		if excludeStandardLossless {
+			return `WHERE NOT COALESCE(lt.ignore_cutoff, FALSE) AND NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`
+		}
+		return `WHERE NOT COALESCE(lt.ignore_cutoff, FALSE)`
+	default:
+		return ""
+	}
+}
+
+func (r *pgTrackRepo) CountSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	where := smartViewWhereClause(smartView, excludeStandardLossless)
+	var cnt int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) `+trackFromJoin+` `+where).Scan(&cnt); err != nil {
+		return 0, fmt.Errorf("CountSmartViewTracks(%s): %w", smartView, err)
+	}
+	return cnt, nil
+}
+
+func (r *pgTrackRepo) ListSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	where := smartViewWhereClause(smartView, excludeStandardLossless)
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	tail := where + " ORDER BY lt.id DESC LIMIT $1 OFFSET $2"
+	return r.queryTracks(ctx, "ListSmartViewTracks", tail, limit, offset)
+}
+
+func (r *pgTrackRepo) ListDistinctOwnedReleaseGroupMBIDs(ctx context.Context) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if r.db == nil {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT LOWER(TRIM(release_group_mbid)) FROM library_track_meta WHERE COALESCE(release_group_mbid, '') <> ''`)
+	if err != nil {
+		return out, fmt.Errorf("ListDistinctOwnedReleaseGroupMBIDs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mbid string
+		if rows.Scan(&mbid) == nil {
+			if norm := domain.NormalizeMBID(mbid); norm != "" {
+				out[norm] = true
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+func (r *pgTrackRepo) ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	normArt := strings.ToLower(strings.TrimSpace(artistName))
+	if r.db == nil || normArt == "" {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT LOWER(TRIM(lt.album_title))
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		WHERE LOWER(TRIM(COALESCE(NULLIF(m.album_artist, ''), lt.artist_credit))) = $1
+		  AND COALESCE(lt.album_title, '') <> ''`, normArt)
+	if err != nil {
+		return out, fmt.Errorf("ListOwnedAlbumTitlesByArtist: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var title string
+		if rows.Scan(&title) == nil && title != "" {
+			out[title] = true
+		}
+	}
+	return out, rows.Err()
 }
 
 func (r *pgTrackRepo) ListRootCounts(ctx context.Context, roots []string) (map[string]int, error) {

@@ -349,50 +349,57 @@ func (b *StoreBackend) restoreWantedRow(ctx context.Context, w WantedRow) error 
 
 // GetStats implements GetStats.
 func (b *StoreBackend) GetStats(ctx context.Context, smartView string) (StatsView, error) {
-	var artists, rgs, rels int
-	var inputs []worker.StatTrackInput
-	var rowsOut []TrackRow
+	view, _, err := b.GetStatsPaged(ctx, smartView, 1, 500)
+	return view, err
+}
 
+// GetStatsPaged returns library statistics and a SQL-paginated smart-view track slice.
+func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page, limit int) (StatsView, int, error) {
+	var artists, rgs, rels int
 	b.mu.RLock()
 	defRule := b.defaultRule
 	b.mu.RUnlock()
 	prof := QualityProfileForRule(defRule)
 	if b.st == nil || !b.st.HasDB() {
 		return StatsView{
-			Stats:     worker.AggregateLibraryStats(artists, rgs, rels, inputs, 0),
+			Stats:     worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
 			SmartView: smartView,
-			Tracks:    rowsOut,
-		}, nil
+		}, 0, nil
 	}
 	artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(ctx)
+	view, ok := b.getStatsSummaryView(ctx, artists, rgs, rels, prof)
+	if !ok {
+		return StatsView{
+			Stats:     worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
+			SmartView: smartView,
+		}, 0, nil
+	}
+	view.SmartView = smartView
 	if smartView == "" {
-		if view, ok := b.getStatsSummaryView(ctx, artists, rgs, rels, prof); ok {
-			return view, nil
-		}
+		return view, len(view.Tracks), nil
 	}
-	if rows, err := b.st.Tracks().ListTracks(ctx); err == nil {
-		for _, r := range rows {
-			tr := mapStoreTrackToWebTrackRow(r, prof)
-			ext := r.Format
-			if ext == "" {
-				ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(tr.Path)), ".")
-			}
-			tier := judge.ClassifyAdvertisedQuality(tr.Path, r.BitrateKbps, r.BitDepth, r.SampleRate)
-			inputs = append(inputs, worker.StatTrackInput{
-				Path: tr.Path, Root: b.rootForPath(tr.Path), Format: ext, Tier: tier,
-				DurationMS: tr.DurationMS, SizeBytes: r.SizeBytes, ReadOnly: tr.ReadOnly,
-			})
-			if matchesSmartView(smartView, tr, tier, r.LyricStatus) {
-				rowsOut = append(rowsOut, tr)
-			}
-		}
+	if page < 1 {
+		page = 1
 	}
-
-	return StatsView{
-		Stats:     worker.AggregateLibraryStats(artists, rgs, rels, inputs, 0),
-		SmartView: smartView,
-		Tracks:    rowsOut,
-	}, nil
+	if limit <= 0 {
+		limit = 50
+	}
+	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
+	total, err := b.st.Tracks().CountSmartViewTracks(ctx, smartView, excludeLossless)
+	if err != nil {
+		return view, 0, err
+	}
+	offset := (page - 1) * limit
+	dbRows, err := b.st.Tracks().ListSmartViewTracks(ctx, smartView, excludeLossless, limit, offset)
+	if err != nil {
+		return view, 0, err
+	}
+	rowsOut := make([]TrackRow, 0, len(dbRows))
+	for _, r := range dbRows {
+		rowsOut = append(rowsOut, mapStoreTrackToWebTrackRow(r, prof))
+	}
+	view.Tracks = rowsOut
+	return view, total, nil
 }
 
 func (b *StoreBackend) getStatsSummaryView(ctx context.Context, artists, rgs, rels int, prof judge.QualityProfile) (StatsView, bool) {
@@ -700,26 +707,52 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 	maxRun := min(max(pol.MaxPerRun, 1), 25)
 	cooldown := max(pol.CooldownHours, 1)
 
-	allStats, err := b.GetStats(ctx, "")
+	b.mu.RLock()
+	defProf := QualityProfileForRule(b.defaultRule)
+	b.mu.RUnlock()
+	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
+	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)
 	if err != nil {
 		return 0, err
 	}
 	monitoredReleases := b.loadMonitoredReleaseSet(ctx)
-	b.mu.RLock()
-	defProf := QualityProfileForRule(b.defaultRule)
-	b.mu.RUnlock()
-	okTitleArtist := buildCutoffSatisfiedTrackSet(allStats.Tracks)
+	activeWanted := make(map[string]bool)
+	if wanted, wErr := b.ListWanted(ctx, ""); wErr == nil {
+		for _, w := range wanted {
+			if w.Status == domain.WantedStatusPending || w.Status == domain.WantedStatusSearching || w.Status == domain.WantedStatusDownloading {
+				if mbid := domain.NormalizeMBID(w.ActiveMBID()); mbid != "" {
+					activeWanted[mbid] = true
+				}
+			}
+		}
+	}
+	minAgeCutoff := time.Time{}
+	if pol.MinAgeDays > 0 {
+		minAgeCutoff = time.Now().UTC().AddDate(0, 0, -pol.MinAgeDays)
+	}
+	tracks := make([]TrackRow, 0, len(dbRows))
+	for _, r := range dbRows {
+		if !minAgeCutoff.IsZero() && !r.CreatedAt.IsZero() && r.CreatedAt.After(minAgeCutoff) {
+			continue
+		}
+		tracks = append(tracks, mapStoreTrackToWebTrackRow(r, defProf))
+	}
+	okTitleArtist := buildCutoffSatisfiedTrackSet(tracks)
 
 	queued := 0
 	seenRel := make(map[string]bool)
-	for _, tr := range allStats.Tracks {
+	for _, tr := range tracks {
 		if queued >= maxRun {
 			break
 		}
 		if !tr.NeedsUpgrade {
 			continue
 		}
-		if b.ShouldSkipUpgradeTrack(ctx, tr, pol, defProf, seenRel, okTitleArtist) || !monitoredReleases[domain.NormalizeMBID(tr.ReleaseMBID)] {
+		relNorm := domain.NormalizeMBID(tr.ReleaseMBID)
+		if relNorm == "" || activeWanted[relNorm] || !monitoredReleases[relNorm] {
+			continue
+		}
+		if b.ShouldSkipUpgradeTrack(ctx, tr, pol, defProf, seenRel, okTitleArtist) {
 			continue
 		}
 		seenRel[tr.ReleaseMBID] = true
@@ -727,7 +760,7 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 		if _, err := b.AddWanted(ctx, domain.WantedKindRelease, tr.ReleaseMBID, tr.ArtistCredit, wantTitle); err == nil {
 			now := time.Now().UTC()
 			_ = b.setStateJSON(ctx, "upgrade_attempt:"+tr.ReleaseMBID, now)
-			for _, relTr := range allStats.Tracks {
+			for _, relTr := range tracks {
 				if relTr.NeedsUpgrade && strings.EqualFold(relTr.ReleaseMBID, tr.ReleaseMBID) {
 					if relTr.ID > 0 {
 						_ = b.setStateJSON(ctx, "upgrade_attempt_track:"+strconv.FormatInt(relTr.ID, 10), now)
@@ -1177,8 +1210,21 @@ func (b *StoreBackend) cachedBelowCutoffCount(ctx context.Context) int {
 	b.belowCutoffMu.Unlock()
 
 	cnt := 0
-	if stView, sErr := b.GetStats(ctx, "below_cutoff"); sErr == nil {
-		cnt = len(stView.Tracks)
+	b.mu.RLock()
+	defRule := b.defaultRule
+	b.mu.RUnlock()
+	prof := QualityProfileForRule(defRule)
+	if qRows, qErr := b.st.Tracks().ListUpgradeableQualityCounts(ctx); qErr == nil {
+		for _, qr := range qRows {
+			fakePath := "track"
+			if qr.Format != "" {
+				fakePath += "." + qr.Format
+			}
+			tier := judge.ClassifyAdvertisedQuality(fakePath, qr.BitrateKbps, qr.BitDepth, qr.SampleRate)
+			if !MeetsQualityCutoff(tier, prof) {
+				cnt += qr.Count
+			}
+		}
 	}
 	b.belowCutoffMu.Lock()
 	b.belowCutoffCached = cnt

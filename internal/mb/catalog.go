@@ -650,6 +650,9 @@ func classifyExternalLink(relType, rawURL string) ExternalLink {
 }
 
 func (c *Client) fetchArtistBio(ctx context.Context, wikiURL, wikidataURL string) (string, string) {
+	if httpclient.IsInteractivePriority(ctx) {
+		return "", wikiURL
+	}
 	if wikiURL == "" && wikidataURL != "" {
 		wikiURL = c.resolveWikidataWikipediaURL(ctx, wikidataURL)
 	}

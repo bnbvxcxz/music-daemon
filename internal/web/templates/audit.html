@@ -71,9 +71,7 @@
         {{if .Reverted}}
           <span class="badge">Reverted</span>
         {{else if .UndoKind}}
-          <form method="post" action="/audit/{{.ID}}/undo" class="inline">
-            <button type="submit">Safe Undo ({{.UndoKind}})</button>
-          </form>
+          <button type="button" hx-post="/audit/{{.ID}}/undo">Safe Undo ({{.UndoKind}})</button>
         {{else}}
           <span class="muted">—</span>
         {{end}}
@@ -85,4 +83,13 @@
   </tbody>
 </table>
 </div>
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} entries)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/audit?action={{urlquery .Audit.ActionFilter}}&actor={{urlquery .Audit.ActorFilter}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/audit?action={{urlquery .Audit.ActionFilter}}&actor={{urlquery .Audit.ActorFilter}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
+{{end}}
 {{end}}

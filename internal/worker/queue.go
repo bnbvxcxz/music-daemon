@@ -22,6 +22,7 @@ const (
 	JobKindRecordingAcquire = "recording_acquire"
 	JobKindLibraryScan      = "library_scan"
 	JobKindLyricsBackfill   = "lyrics_backfill"
+	JobKindUpgradePass      = "upgrade_pass"
 
 	defaultLeaseDuration = 5 * time.Minute
 	defaultBaseBackoff   = 30 * time.Second

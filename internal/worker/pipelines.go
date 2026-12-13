@@ -189,6 +189,7 @@ type Worker struct {
 	coverHTTP      *http.Client
 	probeMu        sync.Mutex
 	onHygieneWrite func()
+	upgradePassFn  func(context.Context) error
 	albumLockMu    sync.Mutex
 	albumLocks     map[string]*sync.Mutex
 }
@@ -269,18 +270,30 @@ func (w *Worker) Start(ctx context.Context) error {
 	defer healthTicker.Stop()
 
 	cadenceState := w.loadCadenceTracker(ctx, time.Now())
-	w.probeServices(ctx)
+	var bgWG sync.WaitGroup
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		w.probeServices(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sweepTicker.C:
+				_, _ = w.queue.SweepExpiredLeases(ctx)
+			case <-healthTicker.C:
+				w.probeServices(ctx)
+			case t := <-cadenceTicker.C:
+				w.runPeriodicCadence(ctx, t, &cadenceState)
+			}
+		}
+	}()
+	defer bgWG.Wait()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-sweepTicker.C:
-			_, _ = w.queue.SweepExpiredLeases(ctx)
-		case <-healthTicker.C:
-			w.probeServices(ctx)
-		case t := <-cadenceTicker.C:
-			w.runPeriodicCadence(ctx, t, &cadenceState)
 		default:
 			worked, err := w.RunOnce(ctx)
 			if err != nil && ctx.Err() != nil {
@@ -290,12 +303,6 @@ func (w *Worker) Start(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-sweepTicker.C:
-					_, _ = w.queue.SweepExpiredLeases(ctx)
-				case <-healthTicker.C:
-					w.probeServices(ctx)
-				case t := <-cadenceTicker.C:
-					w.runPeriodicCadence(ctx, t, &cadenceState)
 				case <-time.After(w.cfg.PollInterval):
 				}
 			}
@@ -427,9 +434,18 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 			_ = json.Unmarshal(job.Payload, &p)
 		}
 		return w.handleLyricsBackfill(ctx, p)
+	case JobKindUpgradePass:
+		return w.handleUpgradePass(ctx)
 	default:
 		return fmt.Errorf("unknown job kind %q", job.Kind)
 	}
+}
+
+// SetUpgradePassFn configures the callback executed by JobKindUpgradePass.
+func (w *Worker) SetUpgradePassFn(fn func(context.Context) error) {
+	w.mu.Lock()
+	w.upgradePassFn = fn
+	w.mu.Unlock()
 }
 
 // SetValidator overrides the quarantine validator used before importing audio.

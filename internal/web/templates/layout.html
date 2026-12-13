@@ -518,7 +518,7 @@
     {{if .Footer.SlskdNotSharing}}<a href="/health" class="badge badge-warn" style="text-decoration:none;" title="slskd has 0 shared files/directories. Peers may block or deprioritize transfers.">slskd: not sharing</a><button type="button" hx-post="/maintenance/health/slskd/refresh?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;" title="Refresh slskd share counts">Refresh</button>{{end}}
     {{if .Footer.SlskdUpdateAvailable}}<a href="/health" class="badge" style="text-decoration:none;" title="slskd {{.Footer.SlskdLatestVersion}} available (running {{.Footer.SlskdVersion}})">slskd update: {{.Footer.SlskdLatestVersion}}</a>{{end}}
     <a id="footer-upload-pill" href="/import" class="badge badge-warn" style="display:none;text-decoration:none;"></a>
-    <button type="button" hx-post="/library/scan?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Scan Library</button>
+    <button type="button" hx-post="/library/scan?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>
   </div>
   <div>
     {{if gt .Footer.TotalBytes 0}}Storage Free: <strong>{{formatBytes .Footer.FreeBytes}}</strong> / {{formatBytes .Footer.TotalBytes}}{{else}}Storage: configured{{end}}

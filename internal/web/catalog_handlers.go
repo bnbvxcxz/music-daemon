@@ -22,12 +22,23 @@ func (s *Server) handleQueuePage(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	page, limit := parsePageParams(r, 50)
+	var pg PageMeta
+	switch act.Tab {
+	case "missing":
+		act.Missing, pg = PaginateSlice(act.Missing, page, limit, 50)
+	case "cutoff":
+		act.CutoffUnmet, pg = PaginateSlice(act.CutoffUnmet, page, limit, 50)
+	default:
+		act.Items, pg = PaginateSlice(act.Items, page, limit, 50)
+	}
 	s.renderPage(w, r, "queue", map[string]any{
-		"Title":    "Activity",
-		"Nav":      "queue",
-		"Activity": act,
-		"Items":    act.Items,
-		"Paused":   act.Paused,
+		"Title":      "Activity",
+		"Nav":        "queue",
+		"Activity":   act,
+		"Items":      act.Items,
+		"Paused":     act.Paused,
+		"Pagination": pg,
 	})
 }
 
@@ -37,7 +48,9 @@ func (s *Server) handleQueueRows(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	renderPartialTemplate(w, s.rowsTmpl, "queue_rows", act.Items)
+	page, limit := parsePageParams(r, 50)
+	items, _ := PaginateSlice(act.Items, page, limit, 50)
+	renderPartialTemplate(w, s.rowsTmpl, "queue_rows", items)
 }
 
 func (s *Server) handlePauseQueue(w http.ResponseWriter, r *http.Request) {

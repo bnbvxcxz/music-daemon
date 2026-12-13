@@ -10,7 +10,7 @@
     </p>
   </div>
   <div class="actions page-header-actions">
-    <form method="post" action="/library/scan" class="inline"><button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Scan Library</button></form>
+    <form method="post" action="/library/scan" class="inline"><button type="submit" class="btn-primary" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button></form>
     <a href="/library"><button type="button">Open Library</button></a>
   </div>
 </div>

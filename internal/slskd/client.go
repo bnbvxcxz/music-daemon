@@ -888,6 +888,63 @@ func TranslateDownloadPath(slskdDownloadRoot, localDownloadRoot, remotePath stri
 	return fullSubpath, nil
 }
 
+type downloadWalkCacheEntry struct {
+	builtAt time.Time
+	index   map[[2]string]string
+}
+
+var downloadWalkCache struct {
+	mu    sync.Mutex
+	roots map[string]downloadWalkCacheEntry
+}
+
+func lookupCachedDownloadPath(cleanLocal, leaf, file string) string {
+	const cacheTTL = 60 * time.Second
+	key := [2]string{leaf, file}
+	now := time.Now()
+
+	downloadWalkCache.mu.Lock()
+	entry, ok := downloadWalkCache.roots[cleanLocal]
+	if ok && now.Sub(entry.builtAt) < cacheTTL {
+		p := entry.index[key]
+		downloadWalkCache.mu.Unlock()
+		if p != "" {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return p
+			}
+		}
+		return ""
+	}
+	downloadWalkCache.mu.Unlock()
+
+	idx := make(map[[2]string]string)
+	_ = filepath.WalkDir(cleanLocal, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fs.SkipDir
+		}
+		if d == nil || d.IsDir() {
+			return nil
+		}
+		k := [2]string{filepath.Base(filepath.Dir(p)), d.Name()}
+		if _, exists := idx[k]; !exists {
+			idx[k] = filepath.Clean(p)
+		}
+		return nil
+	})
+
+	downloadWalkCache.mu.Lock()
+	if downloadWalkCache.roots == nil {
+		downloadWalkCache.roots = make(map[string]downloadWalkCacheEntry)
+	}
+	if len(downloadWalkCache.roots) > 16 {
+		downloadWalkCache.roots = make(map[string]downloadWalkCacheEntry)
+	}
+	downloadWalkCache.roots[cleanLocal] = downloadWalkCacheEntry{builtAt: now, index: idx}
+	downloadWalkCache.mu.Unlock()
+
+	return idx[key]
+}
+
 func probeExistingDownloadPath(cleanLocal string, safe []string, fullSubpath string) string {
 	var probes []string
 	if len(safe) >= 2 {
@@ -912,22 +969,7 @@ func probeExistingDownloadPath(cleanLocal string, safe []string, fullSubpath str
 	if len(safe) < 2 {
 		return ""
 	}
-	leaf, file := safe[len(safe)-2], safe[len(safe)-1]
-	var found string
-	_ = filepath.WalkDir(cleanLocal, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return fs.SkipDir
-		}
-		if d == nil || d.IsDir() {
-			return nil
-		}
-		if d.Name() == file && filepath.Base(filepath.Dir(p)) == leaf {
-			found = filepath.Clean(p)
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found
+	return lookupCachedDownloadPath(cleanLocal, safe[len(safe)-2], safe[len(safe)-1])
 }
 
 // TranslatePath implements TranslatePath.

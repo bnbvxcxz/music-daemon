@@ -6,7 +6,7 @@
   </div>
   <div class="actions page-header-actions">
     <form method="post" action="/library/scan" class="inline">
-      <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Scan Library</button>
+      <button type="submit" class="btn-primary" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>
     </form>
   </div>
 </div>
@@ -168,7 +168,7 @@
   </tbody>
 </table></div>
 
-<h3>Missing Core Tags ({{len .Health.MissingTags}})</h3>
+<h3>Missing Core Tags ({{if .Health.MissingTagsTotal}}{{.Health.MissingTagsTotal}}{{else}}{{len .Health.MissingTags}}{{end}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
   <tbody>
@@ -189,7 +189,7 @@
   </tbody>
 </table></div>
 
-<h3>Albums Missing Cover Art ({{len .Health.MissingCovers}})</h3>
+<h3>Albums Missing Cover Art ({{if .Health.MissingCoversTotal}}{{.Health.MissingCoversTotal}}{{else}}{{len .Health.MissingCovers}}{{end}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Album</th><th>Artist</th><th>Tracks</th><th>Cover Status</th><th>Actions</th></tr></thead>
   <tbody>
@@ -213,7 +213,7 @@
   </tbody>
 </table></div>
 
-<h3>Tracks Missing Release MBID ({{len .Health.MissingMBIDs}})</h3>
+<h3>Tracks Missing Release MBID ({{if .Health.MissingMBIDsTotal}}{{.Health.MissingMBIDsTotal}}{{else}}{{len .Health.MissingMBIDs}}{{end}})</h3>
 <div class="table-wrap"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Actions</th></tr></thead>
   <tbody>
@@ -225,10 +225,7 @@
       <td class="actions">
         <a href="/albums/local/{{.ID}}"><button type="button">Open Album</button></a>
         <button type="button" data-edit-track="{{.ID}}">Edit / Match</button>
-        <form method="post" action="/tracks/{{.ID}}/toggle-ignore-mb" class="inline">
-          <input type="hidden" name="redirect" value="/maintenance/health">
-          <button type="submit" title="Mark local-only and exclude from Missing Release MBID">Ignore MB</button>
-        </form>
+        <button type="button" hx-post="/tracks/{{.ID}}/toggle-ignore-mb" hx-vals='{"redirect":"/maintenance/health"}' title="Mark local-only and exclude from Missing Release MBID">Ignore MB</button>
       </td>
     </tr>
     {{else}}

@@ -35,12 +35,15 @@ func (s *Server) handleDuplicatesPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		tab = "same"
 	}
+	page, limit := parsePageParams(r, 50)
+	shown, pg := PaginateSlice(shown, page, limit, 50)
 	s.renderPage(w, r, "duplicates", map[string]any{
 		"Title":      "Duplicate Review",
 		"Nav":        "duplicates",
 		"Duplicates": shown,
 		"DupTab":     tab,
 		"DupView":    dv,
+		"Pagination": pg,
 		"Message":    dv.Message,
 		"Error":      r.URL.Query().Get("err"),
 	})
@@ -120,14 +123,26 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	qItems, _ := s.backend.ListQuarantine(r.Context())
+	itemsTotal := len(items)
+	quarantineTotal := len(qItems)
+	page, limit := parsePageParams(r, 50)
+	var pg PageMeta
+	if tab == "quarantine" {
+		qItems, pg = PaginateSlice(qItems, page, limit, 50)
+	} else {
+		items, pg = PaginateSlice(items, page, limit, 50)
+	}
 	s.renderPage(w, r, "review", map[string]any{
-		"Title":      "Manual Review",
-		"Nav":        "review",
-		"Tab":        tab,
-		"Items":      items,
-		"Quarantine": qItems,
-		"Message":    r.URL.Query().Get("msg"),
-		"Error":      r.URL.Query().Get("err"),
+		"Title":           "Manual Review",
+		"Nav":             "review",
+		"Tab":             tab,
+		"Items":           items,
+		"Quarantine":      qItems,
+		"ItemsTotal":      itemsTotal,
+		"QuarantineTotal": quarantineTotal,
+		"Pagination":      pg,
+		"Message":         r.URL.Query().Get("msg"),
+		"Error":           r.URL.Query().Get("err"),
 	})
 }
 
@@ -224,10 +239,18 @@ func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cols := tagger.PlanOrganizeCollisions(plan)
+		statusCounts := make(map[string]int)
+		for _, act := range plan.Actions {
+			statusCounts[act.Status]++
+		}
 		b.WriteString(`<div class="card" style="margin-top:0.75rem;">`)
 		b.WriteString(`<div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">`)
 		b.WriteString(`<h4 style="margin:0;">Organize Preview (` + fmt.Sprintf("%d", len(plan.Actions)) + ` evaluated)</h4>`)
-		b.WriteString(`<span class="badge badge-ok">Dry-run complete</span>`)
+		b.WriteString(`<div class="actions">`)
+		for st, cnt := range statusCounts {
+			b.WriteString(`<span class="badge">` + html.EscapeString(st) + `: ` + fmt.Sprintf("%d", cnt) + `</span>`)
+		}
+		b.WriteString(`<span class="badge badge-ok">Dry-run complete</span></div>`)
 		b.WriteString(`</div>`)
 		if len(cols) > 0 {
 			b.WriteString(`<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">` + fmt.Sprintf("Detected %d destination collision(s); Execute Organize will abort until templates/tags are unique.", len(cols)) + `</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>`)
@@ -236,11 +259,19 @@ func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 		if len(plan.Actions) == 0 {
 			b.WriteString(`<tr><td colspan="4" class="muted">No files evaluated.</td></tr>`)
 		} else {
-			for _, act := range plan.Actions {
+			const previewCap = 200
+			shown := plan.Actions
+			if len(shown) > previewCap {
+				shown = shown[:previewCap]
+			}
+			for _, act := range shown {
 				b.WriteString(`<tr><td><span class="badge">` + html.EscapeString(act.Status) + `</span></td>`)
 				b.WriteString(`<td><code>` + html.EscapeString(act.Src) + `</code></td>`)
 				b.WriteString(`<td><code>` + html.EscapeString(act.Dst) + `</code></td>`)
 				b.WriteString(`<td class="muted">` + html.EscapeString(act.Reason) + `</td></tr>`)
+			}
+			if len(plan.Actions) > previewCap {
+				b.WriteString(`<tr><td colspan="4" class="muted">Showing first ` + fmt.Sprintf("%d of %d", previewCap, len(plan.Actions)) + ` actions.</td></tr>`)
 			}
 		}
 		b.WriteString(`</tbody></table></div></div>`)
@@ -376,19 +407,51 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, "/settings", "Backup restored")
 }
 
+type statsPager interface {
+	GetStatsPaged(ctx context.Context, smartView string, page, limit int) (StatsView, int, error)
+}
+
 func (s *Server) handleStatsPage(w http.ResponseWriter, r *http.Request) {
 	smart := strings.TrimSpace(r.URL.Query().Get("smart"))
 	if smart == "" {
 		smart = strings.TrimSpace(r.URL.Query().Get("view"))
 	}
-	view, err := s.backend.GetStats(r.Context(), smart)
+	page, limit := parsePageParams(r, 50)
+	var view StatsView
+	var pg PageMeta
+	var err error
+	if pager, ok := s.backend.(statsPager); ok {
+		var total int
+		view, total, err = pager.GetStatsPaged(r.Context(), smart, page, limit)
+		if err == nil {
+			totalPages := 1
+			if total > 0 && limit > 0 {
+				totalPages = (total + limit - 1) / limit
+			}
+			if page > totalPages {
+				page = totalPages
+			}
+			pg = PageMeta{
+				Page:       page,
+				Limit:      limit,
+				Total:      total,
+				TotalPages: totalPages,
+				HasPrev:    page > 1,
+				HasNext:    page < totalPages,
+				PrevPage:   page - 1,
+				NextPage:   page + 1,
+			}
+		}
+	} else {
+		view, err = s.backend.GetStats(r.Context(), smart)
+		if err == nil {
+			view.Tracks, pg = PaginateSlice(view.Tracks, page, limit, 50)
+		}
+	}
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	page, limit := parsePageParams(r, 50)
-	var pg PageMeta
-	view.Tracks, pg = PaginateSlice(view.Tracks, page, limit, 50)
 	s.renderPage(w, r, "stats", map[string]any{
 		"Title":      "Library Stats",
 		"Nav":        "stats",
@@ -479,9 +542,12 @@ func (s *Server) handleAuditPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	page, limit := parsePageParams(r, 50)
+	entries, pg := PaginateSlice(entries, page, limit, 50)
 	s.renderPage(w, r, "audit", map[string]any{
-		"Title": "Audit Log",
-		"Nav":   "audit",
+		"Title":      "Audit Log",
+		"Nav":        "audit",
+		"Pagination": pg,
 		"Audit": AuditView{
 			Entries:      entries,
 			Actors:       actors,

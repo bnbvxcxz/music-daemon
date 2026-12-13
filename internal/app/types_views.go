@@ -387,12 +387,16 @@ type HealthJobRow struct {
 
 // LibraryHealthView represents LibraryHealthView data.
 type LibraryHealthView struct {
-	CorruptTracks []LibraryTrackRow
-	MissingTags   []LibraryTrackRow
-	MissingMBIDs  []LibraryTrackRow
-	MissingCovers []LibraryAlbumRow
-	Jobs          []HealthJobRow
-	Diagnostics   HealthDiagnostics
+	CorruptTracks      []LibraryTrackRow
+	MissingTags        []LibraryTrackRow
+	MissingMBIDs       []LibraryTrackRow
+	MissingCovers      []LibraryAlbumRow
+	CorruptTotal       int
+	MissingTagsTotal   int
+	MissingMBIDsTotal  int
+	MissingCoversTotal int
+	Jobs               []HealthJobRow
+	Diagnostics        HealthDiagnostics
 }
 
 // TrackAssignment represents TrackAssignment data.

@@ -38,22 +38,16 @@
   <td class="col-actions">
     <div class="actions">
       {{if eq .Kind "release"}}
-      <form method="post" action="/wanted/{{.ID}}/release-mbid" class="inline">
+      <span class="inline" style="display:inline-flex;gap:0.25rem;align-items:center;">
         <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
-        <button type="submit">Set MBID</button>
-      </form>
+        <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest span">Set MBID</button>
+      </span>
       {{end}}
-      <form method="post" action="/wanted/{{.ID}}/blacklist-retry" class="inline">
-        <button type="submit">Blacklist Peer &amp; Retry</button>
-      </form>
+      <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
       {{if eq .Kind "recording"}}
-      <form method="post" action="/wanted/{{.ID}}/ytdlp" class="inline">
-        <button type="submit">Grab via yt-dlp</button>
-      </form>
+      <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
       {{end}}
-      <form method="post" action="/queue/{{.ID}}/delete" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" class="inline">
-        <button type="submit" class="danger">Delete</button>
-      </form>
+      <button type="button" class="danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
     </div>
   </td>
 </tr>

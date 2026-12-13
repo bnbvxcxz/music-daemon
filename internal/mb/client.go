@@ -65,11 +65,12 @@ type Client struct {
 	now             func() time.Time
 	budget          ProviderBudget
 
-	sf                singleflight.Group
-	activeInteractive atomic.Int32
-	outageMu          sync.Mutex
-	failures          int
-	pausedUntil       time.Time
+	sf                  singleflight.Group
+	activeInteractive   atomic.Int32
+	lastInteractiveUnix atomic.Int64
+	outageMu            sync.Mutex
+	failures            int
+	pausedUntil         time.Time
 
 	artistNameCache    *Cache[string, string]
 	tagArtistsCache    *Cache[string, domain.TagArtistSearchResult]
@@ -234,6 +235,12 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 			if backoff <= 0 {
 				backoff = 1500 * time.Millisecond
 			}
+			if httpclient.IsInteractivePriority(ctx) {
+				jitter := time.Duration(c.now().UnixNano()%300) * time.Millisecond
+				if backoff+jitter <= sfTimeout {
+					backoff += jitter
+				}
+			}
 			if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
 				c.recordFailure(sleepErr)
 				return nil, sleepErr
@@ -263,9 +270,18 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([]byte, error) {
 	if httpclient.IsInteractivePriority(ctx) {
 		c.activeInteractive.Add(1)
-		defer c.activeInteractive.Add(-1)
+		defer func() {
+			c.lastInteractiveUnix.Store(c.now().UnixNano())
+			c.activeInteractive.Add(-1)
+		}()
 	} else {
-		for waited := 0; waited < 20 && c.activeInteractive.Load() > 0; waited++ {
+		const interactiveCooldown = 750 * time.Millisecond
+		for {
+			lastNs := c.lastInteractiveUnix.Load()
+			inCooldown := lastNs > 0 && c.now().Sub(time.Unix(0, lastNs)) < interactiveCooldown
+			if c.activeInteractive.Load() == 0 && !inCooldown {
+				break
+			}
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()

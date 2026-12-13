@@ -66,9 +66,9 @@ func (b *StoreBackend) RefreshLabelDetail(_ context.Context, rawMBID string) err
 	b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "loading", Releases: prev.Releases, Links: prev.Links}
 	b.mu.Unlock()
 
-	go func() {
+	b.goTracked(func(bgCtx context.Context) {
 		v, err, _ := b.labelSF.Do(mbid, func() (any, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), remoteFetchTimeout)
+			ctx, cancel := context.WithTimeout(bgCtx, remoteFetchTimeout)
 			defer cancel()
 			return fetcher.GetLabelProfile(ctx, mbid)
 		})
@@ -79,14 +79,14 @@ func (b *StoreBackend) RefreshLabelDetail(_ context.Context, rawMBID string) err
 			return
 		}
 		prof := v.(mb.LabelProfile)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
 		defer cancel()
 		_ = b.setStateJSON(ctx, "mb_label:"+mbid, prof)
 		view := b.buildLabelView(ctx, prof, "ready", "")
 		b.mu.Lock()
 		b.labelState[mbid] = view
 		b.mu.Unlock()
-	}()
+	})
 	return nil
 }
 

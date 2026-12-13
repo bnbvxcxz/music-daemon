@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -303,7 +304,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 
 	// Library
 	mux.HandleFunc("GET /library", s.handleLibraryPage)
-	mux.HandleFunc("POST /library/scan", s.requireWritable(s.handleLibraryScan))
+	mux.HandleFunc("POST /library/scan", s.requireScannable(s.handleLibraryScan))
 	mux.HandleFunc("GET /library/merge/preview", s.handleMergePreview)
 	mux.HandleFunc("POST /library/merge", s.handleMergeAlbums)
 	mux.HandleFunc("POST /library/tracks/split", s.handleSplitTracks)
@@ -778,6 +779,32 @@ func (s *Server) rootsWritable(ctx context.Context) (bool, string) {
 	return s.backend.RootsWritableStatus(ctx)
 }
 
+func (s *Server) hasReadableRoots() bool {
+	if s.guard == nil {
+		return false
+	}
+	wRoots, rRoots := s.guard.Roots()
+	for _, r := range append(append([]string(nil), wRoots...), rRoots...) {
+		if strings.TrimSpace(r) == "" {
+			continue
+		}
+		if info, err := os.Stat(r); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) requireScannable(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ok, _ := s.rootsWritable(r.Context()); ok || s.hasReadableRoots() {
+			next(w, r)
+			return
+		}
+		_ = s.requireWritableRoots(w, r)
+	}
+}
+
 func (s *Server) requireWritable(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.requireWritableRoots(w, r) {
@@ -903,6 +930,11 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 		okRoots, reason := s.rootsWritable(r.Context())
 		data["RootsReadOnlyMode"] = !okRoots
 		data["RootsReadOnlyReason"] = reason
+		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots()
+	}
+	if _, ok := data["ScanDisabled"]; !ok {
+		okRoots, _ := s.rootsWritable(r.Context())
+		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots()
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", data); err != nil {
@@ -994,6 +1026,7 @@ func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"Footer":            s.backend.FooterStatus(r.Context()),
 		"RootsReadOnlyMode": !okRoots,
+		"ScanDisabled":      !okRoots && !s.hasReadableRoots(),
 	}
 	renderPartialTemplate(w, t, "status_footer", data)
 }

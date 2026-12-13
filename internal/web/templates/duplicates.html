@@ -89,5 +89,14 @@
   <button type="submit" class="danger">Delete Selected</button>
 </div>
 </form>
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} groups)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/duplicates?tab={{.DupTab}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/duplicates?tab={{.DupTab}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
+{{end}}
 </div>
 {{end}}

@@ -343,6 +343,10 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	wrk.SetScheduler(sched)
 
 	webBackend := app.NewStoreBackend(st, queue, scn, guard)
+	wrk.SetUpgradePassFn(func(ctx context.Context) error {
+		_, err := webBackend.QueueQualityUpgrades(ctx)
+		return err
+	})
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
 	webBackend.SetOnDownloaderChange(func(dc app.DownloaderConfig) {
