@@ -1075,7 +1075,7 @@ func (r *pgWantedRepo) ScheduleWantedRetry(ctx context.Context, id int64, lastEr
 		UPDATE wanted_items
 		SET retry_count = retry_count + 1,
 		    status = CASE WHEN retry_count + 1 >= $2 THEN 'failed' ELSE 'pending' END,
-		    next_retry_at = CASE WHEN retry_count + 1 >= $2 THEN NULL ELSE $3 END,
+		    next_retry_at = CASE WHEN retry_count + 1 >= $2 THEN NULL::timestamptz ELSE $3::timestamptz END,
 		    last_error = $4,
 		    updated_at = NOW()
 		WHERE id = $1`, id, maxRetries, nextRetry, lastErr)
