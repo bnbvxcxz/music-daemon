@@ -83,7 +83,7 @@ start_ephemeral_pg() {
   pg_port="$(docker port "${PG_CONTAINER}" 5432/tcp | head -n1 | awk -F: '{print $NF}')"
   export PG_TEST_DSN="postgres://music:music@127.0.0.1:${pg_port}/music_test?sslmode=disable"
   for _ in $(seq 1 30); do
-    if docker exec "${PG_CONTAINER}" pg_isready -U music -d music_test >/dev/null 2>&1; then
+    if docker exec "${PG_CONTAINER}" pg_isready -h 127.0.0.1 -U music -d music_test >/dev/null 2>&1; then
       return 0
     fi
     sleep 1

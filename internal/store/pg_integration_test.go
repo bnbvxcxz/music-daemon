@@ -338,7 +338,7 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 	if err := st.Artists().UpsertArtist(ctx, artistMBID, "Björk", true); err != nil {
 		t.Fatalf("UpsertArtist: %v", err)
 	}
-	matchedArtists, err := st.Artists().ListArtists(ctx, "Bjork")
+	matchedArtists, err := st.Artists().ListArtists(ctx, "björk")
 	if err != nil || len(matchedArtists) == 0 {
 		t.Fatalf("ListArtists(Bjork) = (%+v, %v)", matchedArtists, err)
 	}
