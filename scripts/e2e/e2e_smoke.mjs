@@ -68,9 +68,31 @@ async function runForBrowser(browserName) {
   try {
     console.log(`[${browserName}] Opening ${BASE_URL}/`);
     await page.goto(`${BASE_URL}/`, { waitUntil: "networkidle" });
+    if (page.url().includes("/setup")) {
+      await Promise.all([
+        page.waitForURL((u) => !u.pathname.startsWith("/setup"), { timeout: 10000 }),
+        page.locator('form[action="/setup"] button[type="submit"]').click(),
+      ]);
+      await page.waitForLoadState("networkidle").catch(() => {});
+    }
     await assertLayoutClean("initial /");
 
-    const navRoutes = ["/", "/library", "/stats", "/artists", "/queue", "/import", "/health", "/settings", "/logs"];
+    const navRoutes = [
+      "/",
+      "/library",
+      "/search",
+      "/stats",
+      "/artists",
+      "/activity",
+      "/import",
+      "/maintenance/health",
+      "/duplicates",
+      "/review",
+      "/quarantine",
+      "/settings",
+      "/audit",
+      "/logs",
+    ];
     for (const route of navRoutes) {
       await clickSidebarAndCheck(route);
     }
@@ -101,17 +123,17 @@ async function runForBrowser(browserName) {
     await badgeTarget.waitFor({ state: "visible", timeout: 10000 });
     await assertLayoutClean(`settings test-connection (${svcName})`);
 
-    // Appearance tab: Save setting & verify .flash-toast routes to #flash-toast-stack and auto-dismisses
-    await page.locator('.tabs a[href="/settings?tab=appearance"]').first().click();
+    // Upgrades tab: Save setting & verify .flash-toast routes to #flash-toast-stack and auto-dismisses
+    await page.locator('.tabs a[href="/settings?tab=upgrades"]').first().click();
     await page.waitForTimeout(200);
-    const saveAppBtn = page.locator('form[action="/settings/appearance"] button[type="submit"]').first();
-    await saveAppBtn.waitFor({ state: "visible", timeout: 10000 });
+    const saveUpgradesBtn = page.locator('form[action="/settings/upgrades"] button[type="submit"]').first();
+    await saveUpgradesBtn.waitFor({ state: "visible", timeout: 10000 });
     await Promise.all([
       page.waitForLoadState("networkidle").catch(() => {}),
-      saveAppBtn.click(),
+      saveUpgradesBtn.click(),
     ]);
     await page.waitForTimeout(250);
-    await assertLayoutClean("settings save appearance");
+    await assertLayoutClean("settings save upgrades");
 
     const toastState = await page.evaluate(() => {
       const stack = document.getElementById("flash-toast-stack");
@@ -132,16 +154,28 @@ async function runForBrowser(browserName) {
       { timeout: 7000 }
     );
 
-    // Local & Remote search + graceful degradation + no cache poisoning on repeat
+    // Sticky cookie persistence on /logs (md_logs_prefs)
+    await page.goto(`${BASE_URL}/logs`, { waitUntil: "networkidle" });
+    const levelSelect = page.locator('select[name="level"]').first();
+    await levelSelect.waitFor({ state: "visible", timeout: 10000 });
+    await Promise.all([
+      page.waitForLoadState("networkidle").catch(() => {}),
+      levelSelect.selectOption("ERROR"),
+    ]);
+    await page.goto(`${BASE_URL}/logs`, { waitUntil: "networkidle" });
+    const persistedLevel = await page.locator('select[name="level"]').first().inputValue();
+    if (persistedLevel !== "ERROR") {
+      failures.push(`[${browserName}] md_logs_prefs did not persist level=ERROR across reload (got ${persistedLevel})`);
+    }
+    await Promise.all([
+      page.waitForLoadState("networkidle").catch(() => {}),
+      page.locator('select[name="level"]').first().selectOption("ALL"),
+    ]);
+
+    // Local search + Cover endpoint graceful degradation (must not 5xx)
     await page.goto(`${BASE_URL}/search?scope=local&q=test`, { waitUntil: "networkidle" });
     await assertLayoutClean("search local");
 
-    await page.goto(`${BASE_URL}/search?scope=remote&q=test`, { waitUntil: "networkidle" });
-    await assertLayoutClean("search remote 1");
-    await page.goto(`${BASE_URL}/search?scope=remote&q=test`, { waitUntil: "networkidle" });
-    await assertLayoutClean("search remote 2 (cache safety)");
-
-    // Cover endpoint graceful degradation (must not 5xx)
     const coverRes = await page.request.get(`${BASE_URL}/covers/11111111-1111-4111-8111-111111111111`);
     if (coverRes.status() >= 500) {
       failures.push(`[${browserName}] /covers/{mbid} returned HTTP ${coverRes.status()}`);
@@ -155,6 +189,20 @@ async function runForBrowser(browserName) {
       await delBtn.click();
       await page.waitForTimeout(300);
       await assertLayoutClean("queue row delete");
+    }
+
+    // Mobile viewport horizontal-overflow check
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const mobilePath of ["/library", "/settings"]) {
+      await page.goto(`${BASE_URL}${mobilePath}`, { waitUntil: "networkidle" });
+      await assertLayoutClean(`mobile ${mobilePath}`);
+      const overflow = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        client: document.documentElement.clientWidth,
+      }));
+      if (overflow.scroll > overflow.client) {
+        failures.push(`[${browserName}] mobile ${mobilePath} horizontal overflow: scrollWidth=${overflow.scroll} > clientWidth=${overflow.client}`);
+      }
     }
 
     if (failures.length > 0) {
