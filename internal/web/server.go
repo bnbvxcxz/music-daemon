@@ -293,6 +293,9 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /status/footer", s.handleFooterStatus)
 	mux.HandleFunc("GET /static/{file}", s.handleStaticAsset)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleLoginSubmit)
 	mux.HandleFunc("POST /logout", s.handleLogout)
@@ -661,7 +664,7 @@ func (s *Server) isSetupRequired(ctx context.Context) bool {
 
 func (s *Server) enforceSetupAndAuth(w http.ResponseWriter, r *http.Request, needSetup bool) bool {
 	p := r.URL.Path
-	if p == "/healthz" || strings.HasPrefix(p, "/static/") {
+	if p == "/healthz" || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") {
 		return true
 	}
 	authEnabled := s.auth != nil && s.auth.Enabled()
