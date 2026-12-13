@@ -1,0 +1,105 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+type healthViewBackend struct {
+	*fakeWebBackend
+	hv LibraryHealthView
+}
+
+func (b *healthViewBackend) GetLibraryHealth(context.Context) (LibraryHealthView, error) {
+	return b.hv, nil
+}
+
+func TestPhase4TabAwareDefaultSortAndStatsAlias(t *testing.T) {
+	artQ := app.NormalizeSortQuery(app.LibraryQuery{Tab: "artists"})
+	if artQ.Sort != "alb_artist" || artQ.Dir != "asc" {
+		t.Fatalf("artists default sort = (%q, %q), want (alb_artist, asc)", artQ.Sort, artQ.Dir)
+	}
+	trkQ := app.NormalizeSortQuery(app.LibraryQuery{Tab: "tracks"})
+	if trkQ.Sort != "last_added" || trkQ.Dir != "desc" {
+		t.Fatalf("tracks default sort = (%q, %q), want (last_added, desc)", trkQ.Sort, trkQ.Dir)
+	}
+
+	guard := tagger.NewPathGuard([]string{t.TempDir(), t.TempDir()}, nil)
+	be := &healthViewBackend{
+		fakeWebBackend: &fakeWebBackend{guard: guard},
+		hv: LibraryHealthView{
+			MissingMBIDs:      []app.LibraryTrackRow{{ID: 1, Title: "T", ArtistCredit: "A", AlbumTitle: "Al"}},
+			MissingMBIDsTotal: 1,
+		},
+	}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stats?view=below_cutoff", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /stats?view=below_cutoff status = %d", rec.Code)
+	}
+
+	recH := httptest.NewRecorder()
+	h.ServeHTTP(recH, httptest.NewRequest(http.MethodGet, "/maintenance/health", nil))
+	if recH.Code != http.StatusOK {
+		t.Fatalf("GET /maintenance/health status = %d", recH.Code)
+	}
+	body := recH.Body.String()
+	if strings.Contains(body, `action="/tracks/`) && strings.Contains(body, `>Ignore MB<`) {
+		t.Fatalf("/maintenance/health should not render per-row <form> for Ignore MB")
+	}
+}
+
+func TestPhase4ReadOnlyRootsAllowScan(t *testing.T) {
+	roDir := t.TempDir()
+	be := roWebBackend{&fakeWebBackend{}}
+	guard := tagger.NewPathGuard(nil, []string{roDir})
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/library/scan", nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /library/scan with READ_ONLY_ROOTS status = %d, want 303 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPhase4HealthRowBounds(t *testing.T) {
+	guard := tagger.NewPathGuard([]string{t.TempDir(), t.TempDir()}, nil)
+	var hv LibraryHealthView
+	for i := 0; i < 600; i++ {
+		hv.MissingMBIDs = append(hv.MissingMBIDs, app.LibraryTrackRow{
+			ID:           int64(i + 1),
+			Title:        fmt.Sprintf("Track %d", i+1),
+			ArtistCredit: "Artist",
+			AlbumTitle:   "Album",
+		})
+	}
+	hv.MissingMBIDsTotal = 600
+	be := &healthViewBackend{
+		fakeWebBackend: &fakeWebBackend{guard: guard},
+		hv:             hv,
+	}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/maintenance/health", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Tracks Missing Release MBID (600)") {
+		t.Fatalf("expected total count 600 in /maintenance/health heading, status=%d", rec.Code)
+	}
+}

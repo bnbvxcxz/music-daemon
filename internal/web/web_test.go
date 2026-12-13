@@ -1502,6 +1502,8 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 				return []string{"path"}, [][]driver.Value{{rgOnlyPath}}, nil
 			case strings.Contains(q, "release_mbid = $1") && strings.Contains(q, "SELECT lt.path"):
 				return []string{"path"}, nil, nil
+			case strings.Contains(q, "SELECT COUNT(*)") && strings.Contains(q, "FROM library_tracks lt"):
+				return []string{"count"}, [][]driver.Value{{int64(1)}}, nil
 			case strings.Contains(q, "FROM library_tracks lt"):
 				now := time.Now().UTC().Add(-48 * time.Hour)
 				return trackCols, [][]driver.Value{

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -140,8 +141,23 @@ func resolveScanRedirectTarget(r *http.Request) string {
 	return u.Path
 }
 
+type fullLibraryScanner interface {
+	TriggerFullLibraryScan(ctx context.Context) error
+}
+
 func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
-	if err := s.backend.TriggerLibraryScan(r.Context()); err != nil {
+	full := r.URL.Query().Get("full") == "1" || r.FormValue("full") == "1"
+	var err error
+	if full {
+		if fs, ok := s.backend.(fullLibraryScanner); ok {
+			err = fs.TriggerFullLibraryScan(r.Context())
+		} else {
+			err = s.backend.TriggerLibraryScan(r.Context())
+		}
+	} else {
+		err = s.backend.TriggerLibraryScan(r.Context())
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

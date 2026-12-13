@@ -322,3 +322,38 @@ func TestSortReleasesForCoverArt(t *testing.T) {
 		}
 	}
 }
+
+func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"11111111-1111-4111-8111-111111111111","name":"Artist"}`))
+	}))
+	defer srv.Close()
+
+	cli := NewClient(
+		WithBaseURL(srv.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithBusyBackoff(10*time.Millisecond),
+	)
+	cli.activeInteractive.Store(1)
+	bgCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	var out map[string]any
+	err := cli.getJSON(bgCtx, "/artist/bg", nil, &out)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected background request to pause while interactive is active, got %v", err)
+	}
+	cli.activeInteractive.Store(0)
+
+	intCtx := httpclient.WithInteractivePriority(context.Background())
+	if err := cli.getJSON(intCtx, "/artist/int", nil, &out); err != nil {
+		t.Fatalf("interactive 503 retry failed: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 2 calls for interactive 503 retry, got %d", calls.Load())
+	}
+}

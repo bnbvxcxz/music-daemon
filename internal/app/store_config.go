@@ -196,8 +196,33 @@ func (b *StoreBackend) MarkInitialSetupDone(ctx context.Context) error {
 	return b.setStateJSON(ctx, "initial_setup_done", true)
 }
 
+func (b *StoreBackend) prepareScanSnapshots(bgCtx context.Context, full bool) {
+	if full {
+		b.scanner.WithExistingTracks(nil)
+		return
+	}
+	if !b.st.HasDB() {
+		return
+	}
+	snapCtx, snapCancel := context.WithTimeout(bgCtx, 30*time.Second)
+	snaps, sErr := b.st.Tracks().ListTrackFileSnapshots(snapCtx)
+	snapCancel()
+	if sErr == nil && len(snaps) > 0 {
+		b.scanner.WithExistingTracks(snaps)
+	}
+}
+
 // TriggerLibraryScan implements TriggerLibraryScan.
-func (b *StoreBackend) TriggerLibraryScan(_ context.Context) error {
+func (b *StoreBackend) TriggerLibraryScan(ctx context.Context) error {
+	return b.triggerLibraryScan(ctx, false)
+}
+
+// TriggerFullLibraryScan forces a full tag re-read across all files, bypassing cached snapshots.
+func (b *StoreBackend) TriggerFullLibraryScan(ctx context.Context) error {
+	return b.triggerLibraryScan(ctx, true)
+}
+
+func (b *StoreBackend) triggerLibraryScan(_ context.Context, full bool) error {
 	if b.scanner == nil {
 		return fmt.Errorf("library scanner is not configured")
 	}
@@ -210,16 +235,9 @@ func (b *StoreBackend) TriggerLibraryScan(_ context.Context) error {
 	b.lastScanErr = ""
 	b.scanMu.Unlock()
 
-	log.Printf("library scan started")
+	log.Printf("library scan started (full=%v)", full)
 	b.goTracked(func(bgCtx context.Context) {
-		if b.st.HasDB() {
-			snapCtx, snapCancel := context.WithTimeout(bgCtx, 30*time.Second)
-			snaps, sErr := b.st.Tracks().ListTrackFileSnapshots(snapCtx)
-			snapCancel()
-			if sErr == nil && len(snaps) > 0 {
-				b.scanner.WithExistingTracks(snaps)
-			}
-		}
+		b.prepareScanSnapshots(bgCtx, full)
 		const scanBatchSize = 300
 		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
 			if !b.st.HasDB() || len(batch) == 0 {

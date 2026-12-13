@@ -2,8 +2,11 @@ package web
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -27,11 +30,15 @@ func (s *Server) logsViewFromRequest(w http.ResponseWriter, r *http.Request) Log
 	readJSONCookie(r, cookieLogsPrefs, &prefs)
 
 	qParams := r.URL.Query()
+	tab := strings.ToLower(strings.TrimSpace(qParams.Get("tab")))
+	if tab != "problems" {
+		tab = "all"
+	}
 	reset := qParams.Get("reset") == "1"
 	level := strings.ToUpper(strings.TrimSpace(qParams.Get("level")))
 	query := strings.TrimSpace(qParams.Get("q"))
 	if reset {
-		level = "ALL"
+		level = "INFO+"
 		query = ""
 	} else {
 		if !qParams.Has("level") {
@@ -42,7 +49,7 @@ func (s *Server) logsViewFromRequest(w http.ResponseWriter, r *http.Request) Log
 		}
 	}
 	if !IsValidLogLevel(level) {
-		level = "ALL"
+		level = "INFO+"
 	}
 	if w != nil && (reset || qParams.Has("level") || qParams.Has("q")) {
 		prefs.Level = level
@@ -50,18 +57,26 @@ func (s *Server) logsViewFromRequest(w http.ResponseWriter, r *http.Request) Log
 		setJSONCookie(w, cookieLogsPrefs, prefs, prefsCookieMaxAge)
 	}
 
-	entries := lb.Entries(level, query, 250)
 	loc := locationFromContext(r.Context())
+	entries := lb.Entries(level, query, 250)
 	for i := range entries {
 		if !entries[i].Time.IsZero() {
 			entries[i].Timestamp = entries[i].Time.In(loc).Format("2006-01-02 15:04:05")
 		}
 	}
+	problems := lb.Problems(100)
+	for i := range problems {
+		if !problems[i].LastTime.IsZero() {
+			problems[i].LastSeen = problems[i].LastTime.In(loc).Format("2006-01-02 15:04:05")
+		}
+	}
 	return LogsView{
+		Tab:          tab,
 		Level:        level,
 		Query:        query,
 		Total:        lb.Total(),
 		Entries:      entries,
+		Problems:     problems,
 		DebugEnabled: domain.IsDebugEnabled(),
 		Paused:       prefs.Paused,
 	}
@@ -87,6 +102,80 @@ func (s *Server) handleLogsRows(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	lb := s.logBuf
+	if lb == nil {
+		lb = DefaultLogBuffer()
+	}
+	level := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("level")))
+	if !IsValidLogLevel(level) {
+		level = "INFO+"
+	}
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	loc := locationFromContext(r.Context())
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	_, _ = w.Write([]byte(": connected\n\n"))
+	flusher.Flush()
+
+	ch, cancel := lb.Subscribe()
+	defer cancel()
+
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-heartbeat.C:
+			_, _ = w.Write([]byte(": keepalive\n\n"))
+			flusher.Flush()
+		case entry, open := <-ch:
+			if !open {
+				return
+			}
+			if !logEntryMatchesFilter(entry, level, query) {
+				continue
+			}
+			if !entry.Time.IsZero() {
+				entry.Timestamp = entry.Time.In(loc).Format("2006-01-02 15:04:05")
+			}
+			raw, err := json.Marshal(entry)
+			if err != nil {
+				continue
+			}
+			_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", entry.ID, raw)
+			flusher.Flush()
+		}
+	}
+}
+
+func logEntryMatchesFilter(e app.LogEntry, level, query string) bool {
+	switch level {
+	case "INFO+":
+		if e.Level == "DEBUG" {
+			return false
+		}
+	case "", "ALL":
+	default:
+		if e.Level != level {
+			return false
+		}
+	}
+	if query != "" && !strings.Contains(strings.ToLower(e.Message), query) && !strings.Contains(strings.ToLower(e.Timestamp), query) {
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 	lb := s.logBuf
 	if lb == nil {
@@ -94,6 +183,15 @@ func (s *Server) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 	}
 	lb.Clear()
 	http.Redirect(w, r, "/logs", http.StatusSeeOther)
+}
+
+func (s *Server) handleLogsProblemsAck(w http.ResponseWriter, r *http.Request) {
+	lb := s.logBuf
+	if lb == nil {
+		lb = DefaultLogBuffer()
+	}
+	lb.AckProblems()
+	redirectWithFlash(w, r, "/logs?tab=problems", "Problems list cleared")
 }
 
 func (s *Server) handleToggleDebugLogs(w http.ResponseWriter, r *http.Request) {

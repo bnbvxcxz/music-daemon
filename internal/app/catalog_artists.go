@@ -284,6 +284,7 @@ func (b *StoreBackend) GetLocalArtistDetail(ctx context.Context, name string, tr
 		PhotoURL:         photoURL,
 	}
 	if triggerRemote && canonName != "" {
+		view.ShowRemoteMB = true
 		if matched, ok := b.tryResolveLocalArtistRemote(ctx, canonName, &view); ok {
 			matched.ShowRemoteMB = true
 			matched.RemoteArtistMBID = domain.FirstNonEmpty(matched.RemoteArtistMBID, matched.Artist.MBID)

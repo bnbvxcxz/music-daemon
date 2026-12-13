@@ -136,11 +136,11 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 		t.Fatalf("expected /library to restore sort=album from cookie")
 	}
 
-	// 2. /logs defaults to ALL and persists md_logs_prefs.
+	// 2. /logs defaults to INFO+ and persists md_logs_prefs.
 	recLogs1 := httptest.NewRecorder()
 	h.ServeHTTP(recLogs1, httptest.NewRequest(http.MethodGet, "/logs", nil))
-	if !strings.Contains(recLogs1.Body.String(), `<option value="ALL" selected>`) {
-		t.Fatalf("expected /logs to default to ALL")
+	if !strings.Contains(recLogs1.Body.String(), `<option value="INFO+" selected>`) {
+		t.Fatalf("expected /logs to default to INFO+")
 	}
 	recLogs2 := httptest.NewRecorder()
 	h.ServeHTTP(recLogs2, httptest.NewRequest(http.MethodGet, "/logs?level=WARN&q=retry", nil))

@@ -513,6 +513,7 @@ func (b *StoreBackend) paginateLibraryView(
 	case "albums":
 		albums, view.Pagination = PaginateSlice(albums, q.Page, q.Limit, 48)
 	case "artists":
+		view.MergeSuggestions = b.suggestOfflineArtistMerges(ctx, artists, allTracks)
 		artists, view.Pagination = PaginateSlice(artists, q.Page, q.Limit, 48)
 	case "tracks":
 		SortLibraryTracks(filteredTracks, q.Sort, q.Dir)
@@ -803,6 +804,146 @@ func sortLibraryArtists(artists []LibraryArtistRow, sortKey, dir string) {
 		}
 		return cmpFold(artists[i].Name, artists[j].Name) < 0
 	})
+}
+
+func (b *StoreBackend) loadAliasToMBIDMap(ctx context.Context) map[string]string {
+	aliasToMBID := make(map[string]string)
+	if b.st != nil && b.st.HasDB() {
+		if dbArtists, err := b.st.Artists().ListArtists(ctx, ""); err == nil {
+			for _, a := range dbArtists {
+				mbid := domain.NormalizeMBID(a.MBID)
+				if mbid == "" {
+					continue
+				}
+				if k := matcher.CrossScriptArtistKey(a.Name); k != "" {
+					aliasToMBID[k] = mbid
+				}
+			}
+		}
+	}
+	b.mu.RLock()
+	for mbid, view := range b.artistState {
+		normMBID := domain.NormalizeMBID(mbid)
+		if normMBID == "" {
+			continue
+		}
+		if k := matcher.CrossScriptArtistKey(view.Profile.Name); k != "" {
+			aliasToMBID[k] = normMBID
+		}
+		for _, al := range view.Profile.Aliases {
+			if k := matcher.CrossScriptArtistKey(al); k != "" {
+				aliasToMBID[k] = normMBID
+			}
+		}
+		for _, ae := range view.Profile.AliasEntries {
+			if k := matcher.CrossScriptArtistKey(ae.Name); k != "" {
+				aliasToMBID[k] = normMBID
+			}
+		}
+	}
+	b.mu.RUnlock()
+	return aliasToMBID
+}
+
+func (b *StoreBackend) suggestOfflineArtistMerges(ctx context.Context, artists []LibraryArtistRow, allTracks []LibraryTrackRow) []ArtistMergeSuggestion {
+	if len(artists) < 2 {
+		return nil
+	}
+	byScriptKey := make(map[string][]LibraryArtistRow)
+	byAliasKey := make(map[string][]LibraryArtistRow)
+	aliasToMBID := b.loadAliasToMBIDMap(ctx)
+	for _, a := range artists {
+		k := matcher.CrossScriptArtistKey(a.Name)
+		if k == "" {
+			continue
+		}
+		byScriptKey[k] = append(byScriptKey[k], a)
+		if mbid := aliasToMBID[k]; mbid != "" {
+			byAliasKey[mbid] = append(byAliasKey[mbid], a)
+		}
+	}
+
+	var out []ArtistMergeSuggestion
+	seenGroup := make(map[string]bool)
+	addGroup := func(group []LibraryArtistRow, reason string) {
+		if len(group) < 2 {
+			return
+		}
+		sort.SliceStable(group, func(i, j int) bool {
+			if (group[i].MBID != "") != (group[j].MBID != "") {
+				return group[i].MBID != ""
+			}
+			return group[i].TrackCount > group[j].TrackCount
+		})
+		names := make([]string, 0, len(group))
+		var targetMBID string
+		for _, g := range group {
+			names = append(names, g.Name)
+			if targetMBID == "" && g.MBID != "" {
+				targetMBID = g.MBID
+			}
+		}
+		key := strings.Join(names, "\x00")
+		if seenGroup[key] {
+			return
+		}
+		seenGroup[key] = true
+		out = append(out, ArtistMergeSuggestion{
+			SourceArtists: names,
+			TargetName:    group[0].Name,
+			TargetMBID:    targetMBID,
+			Reason:        reason,
+		})
+	}
+
+	for _, grp := range byAliasKey {
+		addGroup(grp, "Cached MusicBrainz alias match")
+	}
+	for _, grp := range byScriptKey {
+		addGroup(grp, "Cross-script / Kana-Romaji match")
+	}
+	appendSharedReleaseSuggestions(artists, allTracks, addGroup, len(out))
+	if len(out) > 25 {
+		out = out[:25]
+	}
+	return out
+}
+
+func appendSharedReleaseSuggestions(artists []LibraryArtistRow, allTracks []LibraryTrackRow, addGroup func([]LibraryArtistRow, string), current int) {
+	if len(allTracks) == 0 || current >= 25 {
+		return
+	}
+	artistByName := make(map[string]LibraryArtistRow, len(artists))
+	for _, a := range artists {
+		artistByName[a.Name] = a
+	}
+	byRel := make(map[string]map[string]bool)
+	for _, tr := range allTracks {
+		art := strings.TrimSpace(domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit))
+		if art == "" {
+			continue
+		}
+		relKey := domain.FirstNonEmpty(domain.NormalizeMBID(tr.ReleaseMBID), filepath.Dir(tr.Path))
+		if relKey == "" || relKey == "." {
+			continue
+		}
+		if byRel[relKey] == nil {
+			byRel[relKey] = make(map[string]bool)
+		}
+		byRel[relKey][art] = true
+	}
+	for _, set := range byRel {
+		if len(set) < 2 || len(set) > 4 {
+			continue
+		}
+		var grp []LibraryArtistRow
+		for name := range set {
+			if row, ok := artistByName[name]; ok {
+				grp = append(grp, row)
+			}
+		}
+		addGroup(grp, "Shared release / album directory")
+	}
 }
 
 // GetActivity implements GetActivity.

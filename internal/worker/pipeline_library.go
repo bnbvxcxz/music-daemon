@@ -434,15 +434,21 @@ func (w *Worker) handleUpgradePass(ctx context.Context) error {
 }
 
 func (w *Worker) handleLibraryScan(ctx context.Context) error {
+	return w.handleLibraryScanMode(ctx, false)
+}
+
+func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	if ok, reason := w.rootsWritable(); !ok && !w.hasReadableRoots() {
 		return fmt.Errorf("worker paused: %s", reason)
 	}
 	if w.scanner == nil {
 		return fmt.Errorf("scanner is nil")
 	}
-	log.Printf("worker library_scan started")
+	log.Printf("worker library_scan started (full=%v)", full)
 	w.cleanupOrphanedTempRoots(ctx, 10*time.Minute)
-	if w.st.HasDB() {
+	if full {
+		w.scanner.WithExistingTracks(nil)
+	} else if w.st.HasDB() {
 		if snaps, sErr := w.st.Tracks().ListTrackFileSnapshots(ctx); sErr == nil && len(snaps) > 0 {
 			w.scanner.WithExistingTracks(snaps)
 		}

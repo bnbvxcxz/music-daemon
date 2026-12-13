@@ -503,7 +503,9 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /stats/queue-upgrades", s.requireWritable(s.handleQueueUpgrades))
 	mux.HandleFunc("GET /logs", s.handleLogsPage)
 	mux.HandleFunc("GET /logs/rows", s.handleLogsRows)
+	mux.HandleFunc("GET /logs/stream", s.handleLogsStream)
 	mux.HandleFunc("POST /logs/clear", s.handleLogsClear)
+	mux.HandleFunc("POST /logs/problems/ack", s.handleLogsProblemsAck)
 	mux.HandleFunc("POST /logs/debug", s.handleToggleDebugLogs)
 }
 

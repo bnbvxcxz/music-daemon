@@ -853,7 +853,10 @@ func (r *pgTrackRepo) ListDistinctOwnedReleaseGroupMBIDs(ctx context.Context) (m
 			}
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("ListDistinctOwnedReleaseGroupMBIDs rows: %w", err)
+	}
+	return out, nil
 }
 
 func (r *pgTrackRepo) ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error) {
@@ -878,7 +881,10 @@ func (r *pgTrackRepo) ListOwnedAlbumTitlesByArtist(ctx context.Context, artistNa
 			out[title] = true
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("ListDistinctOwnedReleaseGroupMBIDs rows: %w", err)
+	}
+	return out, nil
 }
 
 func (r *pgTrackRepo) ListRootCounts(ctx context.Context, roots []string) (map[string]int, error) {

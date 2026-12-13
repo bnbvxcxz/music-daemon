@@ -6,6 +6,15 @@
 
 ## v0.2.0
 
+### Health Checking & Maintenance Simplification
+
+- Add a built-in `music-daemon --healthcheck` CLI flag (exiting `0`/`1` via `/healthz`) so Docker/OCI `HEALTHCHECK` probes don't depend on `wget`/`curl` in minimal container images.
+- Refactor `/maintenance/health` into a lightweight System Status strip + tabbed, paginated Library Hygiene queues (grouped by album/folder) loading one tab at a time.
+
+### Incremental Library Scan Folder-Mtime Caching
+
+- Add folder-level `mtime` skip caching in `internal/scanner` so unchanged album directories can skip `os.Stat` fan-outs on large NFS mounts during routine incremental scans.
+
 ### Per-User DB Preferences (Multi-Device Sync)
 
 - Add a `preferences` JSONB column on `users` (new migration + `schema.sql`) to store UI preferences server-side when auth is enabled.

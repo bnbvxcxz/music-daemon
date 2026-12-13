@@ -15,6 +15,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 )
 
@@ -128,7 +129,7 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 	searchCtx, cancel := context.WithTimeout(mb.WithMaxBusyRetries(httpclient.WithInteractivePriority(r.Context()), 1), 6*time.Second)
 	defer cancel()
 	if kind == "artist" {
-		s.handleMatchArtistSearch(w, searchCtx, q, r.URL.Query().Get("albums"))
+		s.handleMatchArtistSearch(searchCtx, w, q, r.URL.Query().Get("albums"))
 		return
 	}
 	rels, recs, err := s.backend.SearchMatchCandidates(searchCtx, kind, q)
@@ -161,7 +162,7 @@ type artistMatchCandidate struct {
 	Score          int    `json:"score"`
 }
 
-func (s *Server) handleMatchArtistSearch(w http.ResponseWriter, ctx context.Context, q, albumsParam string) {
+func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWriter, q, albumsParam string) {
 	if q == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"artists": []artistMatchCandidate{}, "unambiguous": false})
 		return
@@ -181,6 +182,50 @@ func (s *Server) handleMatchArtistSearch(w http.ResponseWriter, ctx context.Cont
 			albumSet[norm] = struct{}{}
 		}
 	}
+	candidates, unambiguous := scoreArtistMatchCandidates(q, view.Result, albumSet)
+	if !unambiguous && (len(candidates) == 0 || candidates[0].Score < 100) {
+		candidates, unambiguous = s.mergeSplitArtistFallback(ctx, q, albumSet, candidates, unambiguous)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"artists":     candidates,
+		"unambiguous": unambiguous,
+	})
+}
+
+func (s *Server) mergeSplitArtistFallback(ctx context.Context, q string, albumSet map[string]struct{}, candidates []artistMatchCandidate, unambiguous bool) ([]artistMatchCandidate, bool) {
+	parts := matcher.SplitCreditedArtists(matcher.WithSplitterDebugLog(ctx), q, nil, nil, nil)
+	if len(parts) <= 1 || strings.EqualFold(parts[0], q) {
+		return candidates, unambiguous
+	}
+	pView, pErr := s.backend.GetSearch(ctx, parts[0])
+	if pErr != nil {
+		return candidates, unambiguous
+	}
+	if pView.Status == "idle" || len(pView.Result.Artists) == 0 {
+		_ = s.backend.RefreshSearch(ctx, parts[0])
+		pView, pErr = s.backend.GetSearch(ctx, parts[0])
+	}
+	if pErr != nil || len(pView.Result.Artists) == 0 {
+		return candidates, unambiguous
+	}
+	pCands, pUnamb := scoreArtistMatchCandidates(parts[0], pView.Result, albumSet)
+	seen := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		seen[c.MBID] = true
+	}
+	for _, c := range pCands {
+		if !seen[c.MBID] {
+			candidates = append(candidates, c)
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].Score > candidates[j].Score })
+	if pUnamb && len(candidates) > 0 && candidates[0].Score >= 100 {
+		unambiguous = true
+	}
+	return candidates, unambiguous
+}
+
+func scoreArtistMatchCandidates(q string, res mb.CatalogSearchResult, albumSet map[string]struct{}) ([]artistMatchCandidate, bool) {
 	rgByArtist := make(map[string]map[string]struct{})
 	addRGs := func(hits []mb.ReleaseGroupHit) {
 		for _, rg := range hits {
@@ -195,13 +240,13 @@ func (s *Server) handleMatchArtistSearch(w http.ResponseWriter, ctx context.Cont
 			}
 		}
 	}
-	addRGs(view.Result.Albums)
-	addRGs(view.Result.SinglesEPs)
+	addRGs(res.Albums)
+	addRGs(res.SinglesEPs)
 
 	normQ := domain.FoldSearchText(q)
-	candidates := make([]artistMatchCandidate, 0, len(view.Result.Artists))
+	candidates := make([]artistMatchCandidate, 0, len(res.Artists))
 	exactCount := 0
-	for _, a := range view.Result.Artists {
+	for _, a := range res.Artists {
 		if a.MBID == "" {
 			continue
 		}
@@ -214,14 +259,12 @@ func (s *Server) handleMatchArtistSearch(w http.ResponseWriter, ctx context.Cont
 			score += 30
 		}
 		matchedAlbums := 0
-		if len(albumSet) > 0 {
-			for title := range rgByArtist[a.MBID] {
-				if _, ok := albumSet[title]; ok {
-					matchedAlbums++
-				}
+		for title := range rgByArtist[a.MBID] {
+			if _, ok := albumSet[title]; ok {
+				matchedAlbums++
 			}
-			score += matchedAlbums * 80
 		}
+		score += matchedAlbums * 80
 		candidates = append(candidates, artistMatchCandidate{
 			MBID:           a.MBID,
 			Name:           a.Name,
@@ -238,16 +281,9 @@ func (s *Server) handleMatchArtistSearch(w http.ResponseWriter, ctx context.Cont
 	if len(candidates) == 1 && candidates[0].Score >= 30 {
 		unambiguous = true
 	} else if len(candidates) > 1 {
-		if candidates[0].MatchedAlbums > 0 && candidates[1].MatchedAlbums == 0 {
-			unambiguous = true
-		} else if exactCount == 1 && candidates[0].Score >= 100 {
-			unambiguous = true
-		}
+		unambiguous = (candidates[0].MatchedAlbums > 0 && candidates[1].MatchedAlbums == 0) || (exactCount == 1 && candidates[0].Score >= 100)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"artists":     candidates,
-		"unambiguous": unambiguous,
-	})
+	return candidates, unambiguous
 }
 
 func writeRecordingMatchListHTML(b *strings.Builder, recs []mb.RecordingSearchHit) {

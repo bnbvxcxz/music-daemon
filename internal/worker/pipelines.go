@@ -142,6 +142,7 @@ type RecordingAcquirePayload struct {
 // LibraryScanPayload represents LibraryScanPayload data.
 type LibraryScanPayload struct {
 	Reason string `json:"reason,omitempty"`
+	Full   bool   `json:"full,omitempty"`
 }
 
 // LyricsBackfillPayload represents LyricsBackfillPayload data.
@@ -427,7 +428,11 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 		}
 		return w.handleRecordingAcquire(ctx, p)
 	case JobKindLibraryScan:
-		return w.handleLibraryScan(ctx)
+		var p LibraryScanPayload
+		if len(job.Payload) > 0 {
+			_ = json.Unmarshal(job.Payload, &p)
+		}
+		return w.handleLibraryScanMode(ctx, p.Full)
 	case JobKindLyricsBackfill:
 		var p LyricsBackfillPayload
 		if len(job.Payload) > 0 {

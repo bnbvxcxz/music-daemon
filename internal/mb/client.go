@@ -222,24 +222,11 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 
 		maxRetries := maxBusyRetriesFromContext(ctx, 2)
 		body, reqErr := c.doBytes(sfCtx, path, params)
-		var apiErr *APIError
-		for attempt := 1; attempt <= maxRetries && errors.As(reqErr, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests); attempt++ {
-			backoff := c.busyBackoff * time.Duration(attempt)
-			if apiErr.RetryAfter > backoff {
-				backoff = apiErr.RetryAfter
-			}
-			if backoff > sfTimeout {
+		for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
+			backoff := c.computeBusyBackoff(ctx, attempt, reqErr, sfTimeout)
+			if backoff < 0 {
 				c.recordFailure(reqErr)
 				return nil, reqErr
-			}
-			if backoff <= 0 {
-				backoff = 1500 * time.Millisecond
-			}
-			if httpclient.IsInteractivePriority(ctx) {
-				jitter := time.Duration(c.now().UnixNano()%300) * time.Millisecond
-				if backoff+jitter <= sfTimeout {
-					backoff += jitter
-				}
 			}
 			if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
 				c.recordFailure(sleepErr)
@@ -265,6 +252,32 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 		return fmt.Errorf("decode musicbrainz response %s: %w", path, err)
 	}
 	return nil
+}
+
+func isRetryableStatus(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests)
+}
+
+func (c *Client) computeBusyBackoff(ctx context.Context, attempt int, reqErr error, sfTimeout time.Duration) time.Duration {
+	backoff := c.busyBackoff * time.Duration(attempt)
+	var apiErr *APIError
+	if errors.As(reqErr, &apiErr) && apiErr.RetryAfter > backoff {
+		backoff = apiErr.RetryAfter
+	}
+	if backoff > sfTimeout {
+		return -1
+	}
+	if backoff <= 0 {
+		backoff = 1500 * time.Millisecond
+	}
+	if httpclient.IsInteractivePriority(ctx) {
+		jitter := time.Duration(c.now().UnixNano()%300) * time.Millisecond
+		if backoff+jitter <= sfTimeout {
+			backoff += jitter
+		}
+	}
+	return backoff
 }
 
 func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([]byte, error) {

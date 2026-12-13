@@ -508,6 +508,9 @@ func TestIncrementalScanSkipsUnchangedFiles(t *testing.T) {
 	if len(res.Tracks) != 1 || res.Tracks[0].ArtistCredit != "Cached Artist" {
 		t.Fatalf("unexpected tracks: %+v", res.Tracks)
 	}
+	if !res.Tracks[0].FromSnapshot || len(filterDirtyTracks(res.Tracks)) != 0 {
+		t.Fatalf("expected unchanged snapshot track to be skipped from DB upsert (FromSnapshot=%v, dirty=%d)", res.Tracks[0].FromSnapshot, len(filterDirtyTracks(res.Tracks)))
+	}
 }
 
 func TestScanProgressiveEmitsBoundedBatchesAndPersists(t *testing.T) {

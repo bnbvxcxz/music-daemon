@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -341,12 +342,8 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	_, _ = st.State().GetJSON(ctx, store.StateKeySleepConfig, &sleepCfg)
 	sched := worker.NewUsageScheduler(sleepCfg, time.Now())
 	wrk.SetScheduler(sched)
-
 	webBackend := app.NewStoreBackend(st, queue, scn, guard)
-	wrk.SetUpgradePassFn(func(ctx context.Context) error {
-		_, err := webBackend.QueueQualityUpgrades(ctx)
-		return err
-	})
+	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
 	webBackend.SetOnDownloaderChange(func(dc app.DownloaderConfig) {
@@ -601,6 +598,56 @@ func runSubcommand(ctx context.Context, subcmd string, cfg appConfig, db *sql.DB
 	}
 }
 
+var (
+	version   = "dev"
+	gitCommit = "unknown"
+)
+
+func resolveBuildMeta() (string, string) {
+	v, c := version, gitCommit
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v == "dev" && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			v = info.Main.Version
+		}
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && c == "unknown" && s.Value != "" {
+				if len(s.Value) > 12 {
+					c = s.Value[:12]
+				} else {
+					c = s.Value
+				}
+			}
+		}
+	}
+	return v, c
+}
+
+func setupProcessLogging(cfg appConfig) func() {
+	stderrLvl := domain.ParseLogLevel(cfg.LogLevel)
+	// Keep DEBUG recording always-on in the rotating log & ring buffer.
+	domain.SetLogLevel("debug")
+	writers := []io.Writer{
+		app.NewLevelFilteredWriterFor(os.Stderr, stderrLvl),
+		web.DefaultLogBuffer(),
+	}
+	var rot *app.RotatingFileWriter
+	if strings.TrimSpace(cfg.StagingRoot) != "" {
+		if rw, err := app.NewRotatingFileWriter(filepath.Join(cfg.StagingRoot, "logs"), 5<<20, 2); err == nil {
+			rot = rw
+			writers = append(writers, rw)
+		}
+	}
+	log.SetOutput(io.MultiWriter(writers...))
+	v, c := resolveBuildMeta()
+	log.Printf("[STARTUP] version=%s git_commit=%s pid=%d log_level=%s", v, c, os.Getpid(), stderrLvl.String())
+	return func() {
+		log.Printf("[SHUTDOWN] pid=%d", os.Getpid())
+		if rot != nil {
+			_ = rot.Close()
+		}
+	}
+}
+
 func main() {
 	log.SetOutput(io.MultiWriter(app.NewLevelFilteredWriter(os.Stderr), web.DefaultLogBuffer()))
 	cfg, err := loadConfig(os.Args[1:], os.Getenv)
@@ -610,12 +657,23 @@ func main() {
 		}
 		log.Fatalf("config: %v", err)
 	}
-	domain.SetLogLevel(cfg.LogLevel)
 	if cfg.DatabaseURL == "" {
 		log.Fatal("DATABASE_URL or --database-url is required")
 	}
-	if err := execute(cfg); err != nil {
-		log.Fatal(err)
+	cleanupLog := setupProcessLogging(cfg)
+	var exitErr error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("ERROR [PANIC] pid=%d err=%v\n%s", os.Getpid(), r, debug.Stack())
+				exitErr = fmt.Errorf("panic: %v", r)
+			}
+			cleanupLog()
+		}()
+		exitErr = execute(cfg)
+	}()
+	if exitErr != nil {
+		log.Fatal(exitErr)
 	}
 }
 

@@ -115,6 +115,14 @@ type LibraryFolderRow struct {
 	SampleCoverURL string
 }
 
+// ArtistMergeSuggestion represents an offline candidate merge of duplicate local artists.
+type ArtistMergeSuggestion struct {
+	SourceArtists []string
+	TargetName    string
+	TargetMBID    string
+	Reason        string
+}
+
 // LibraryView represents LibraryView data.
 type LibraryView struct {
 	Query             LibraryQuery
@@ -127,6 +135,7 @@ type LibraryView struct {
 	WritableCnt       int
 	Albums            []LibraryAlbumRow
 	Artists           []LibraryArtistRow
+	MergeSuggestions  []ArtistMergeSuggestion
 	Tracks            []LibraryTrackRow
 	Genres            []LibraryGenreRow
 	Folders           []LibraryFolderRow
@@ -226,18 +235,33 @@ type AuditView struct {
 
 // LogEntry represents LogEntry data.
 type LogEntry struct {
+	ID        int64     `json:"id"`
 	Timestamp string    `json:"timestamp"`
 	Level     string    `json:"level"`
 	Message   string    `json:"message"`
+	Boundary  bool      `json:"boundary,omitempty"`
 	Time      time.Time `json:"-"`
+}
+
+// ProblemGroup represents deduplicated warning/error log entries.
+type ProblemGroup struct {
+	Key      string
+	Level    string
+	Message  string
+	Sample   string
+	Count    int
+	LastSeen string
+	LastTime time.Time
 }
 
 // LogsView represents LogsView data.
 type LogsView struct {
+	Tab          string // all | problems
 	Level        string
 	Query        string
 	Total        int
 	Entries      []LogEntry
+	Problems     []ProblemGroup
 	DebugEnabled bool
 	Paused       bool
 }

@@ -61,7 +61,7 @@ func TestUIContractTemplatesJSAndRoutes(t *testing.T) {
 			t.Fatalf("app.css missing overlay/z-index contract snippet %q", want)
 		}
 	}
-	for _, wantJS := range []string{"window.OverlayManager", "positionMenuPop", "closeTop", "data-ctx-type"} {
+	for _, wantJS := range []string{"window.OverlayManager", "openModal", "positionMenuPop", "closeTop", "data-ctx-type"} {
 		if !strings.Contains(allJS.String(), wantJS) {
 			t.Fatalf("static JS missing OverlayManager/delegation symbol %q", wantJS)
 		}
@@ -216,7 +216,7 @@ func TestUIContractTemplatesJSAndRoutes(t *testing.T) {
 		// 5. Polling containers with hx-select="unset" inside #main-content must set hx-disinherit.
 		switch base {
 		case "queue.html", "artist_detail.html", "search.html", "label_detail.html", "logs.html":
-			if !strings.Contains(html, `hx-disinherit="hx-select hx-target hx-swap"`) {
+			if strings.Contains(html, `hx-select="unset"`) && !strings.Contains(html, `hx-disinherit="hx-select hx-target hx-swap"`) {
 				t.Fatalf("%s polling container with hx-select=\"unset\" missing hx-disinherit", base)
 			}
 		case "queue_rows.html":

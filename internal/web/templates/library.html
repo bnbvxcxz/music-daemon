@@ -7,6 +7,7 @@
   <div class="actions page-header-actions">
     <form method="post" action="/library/scan" class="inline">
       <button type="submit" class="btn-primary" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>
+      <button type="submit" formaction="/library/scan?full=1" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Full Rescan</button>
     </form>
   </div>
 </div>
@@ -174,6 +175,22 @@
 
 
 {{else if eq .Library.Query.Tab "artists"}}
+{{if .Library.MergeSuggestions}}
+<details class="card" style="margin-bottom:0.75rem;">
+  <summary style="cursor:pointer;font-weight:600;">Suggested Artist Merges ({{len .Library.MergeSuggestions}})</summary>
+  <div style="margin-top:0.6rem;display:flex;flex-direction:column;gap:0.45rem;">
+    {{range .Library.MergeSuggestions}}
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.35rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+      <div>
+        <strong>{{join .SourceArtists " + "}}</strong> → <strong>{{.TargetName}}</strong>
+        <span class="badge">{{.Reason}}</span>
+      </div>
+      <button type="button" class="js-suggested-merge-btn" data-sources="{{join .SourceArtists "|"}}" data-target="{{.TargetName}}" data-mbid="{{.TargetMBID}}">Merge...</button>
+    </div>
+    {{end}}
+  </div>
+</details>
+{{end}}
 <div class="actions" style="justify-content:flex-end;margin-bottom:0.5rem;">
   <button type="button" onclick="openSelectedArtistsMergeModal()">Merge Selected Artists...</button>
 </div>

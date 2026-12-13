@@ -11,6 +11,24 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+type splitterDebugKey struct{}
+
+// WithSplitterDebugLog enables splitter DEBUG logging for scan/match contexts.
+func WithSplitterDebugLog(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, splitterDebugKey{}, true)
+}
+
+func isSplitterDebugLog(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(splitterDebugKey{}).(bool)
+	return v
+}
+
 // ArtistLookup verifies whether a candidate artist string corresponds to a known
 // single local or remote (MusicBrainz) artist entity without relying on static allowlists.
 type ArtistLookup interface {
@@ -312,7 +330,7 @@ func SplitCreditedArtists(ctx context.Context, artist string, multiTags, structu
 		}
 		appendUnique(seg)
 	}
-	if len(out) > 1 || (len(unambig) > 0 && ambigSepRe.MatchString(trimmed)) {
+	if isSplitterDebugLog(ctx) && (len(out) > 1 || (len(unambig) > 0 && ambigSepRe.MatchString(trimmed))) {
 		domain.Debugf("splitter: input=%q parts=%v", artist, out)
 	}
 	return out
@@ -356,7 +374,9 @@ func maybeSplitAmbiguousSegment(ctx context.Context, seg string, lookup ArtistLo
 	}
 	if canonical, ok := lookup.ArtistExists(ctx, seg); ok && canonical != "" {
 		// Unsplit segment itself is a verified single artist (e.g. "t+pazolite", "Pens+", "yes, mama ok_").
-		domain.Debugf("splitter: kept unsplit artist %q -> canonical %q", seg, canonical)
+		if isSplitterDebugLog(ctx) {
+			domain.Debugf("splitter: kept unsplit artist %q -> canonical %q", seg, canonical)
+		}
 		return []string{canonical}
 	}
 	candidates := ambigSepRe.Split(seg, -1)

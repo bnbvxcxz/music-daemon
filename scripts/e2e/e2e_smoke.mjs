@@ -212,6 +212,11 @@ async function runForBrowser(browserName) {
       failures.push(`[${browserName}] expected return to Local Artist Profile, got url=${page.url()}`);
     }
 
+    const hasOpenModal = await page.evaluate(() => typeof window.OverlayManager?.openModal === "function");
+    if (!hasOpenModal) {
+      failures.push(`[${browserName}] window.OverlayManager.openModal is not a function`);
+    }
+
     // Back / Forward navigation (page.goBack/goForward & Alt+ArrowLeft/Right) without full reload
     await clickSidebarAndCheck("/library");
     await page.evaluate(() => { window.__e2eNavMarker = "alive"; });

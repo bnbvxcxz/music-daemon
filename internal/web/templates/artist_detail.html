@@ -15,7 +15,7 @@
       <button type="button" class="js-match-artist-btn" data-artist="{{$artName}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Match to MB</button>
     {{end}}
     <div class="btn-group view-toggle" role="group" aria-label="View mode">
-      {{if .Detail.IsLocalOnly}}
+      {{if and .Detail.IsLocalOnly (not .Detail.ShowRemoteMB)}}
         {{if $remoteMBID}}
           <a href="/artists/mbz/{{$remoteMBID}}?view={{or .View "grid"}}&filter={{or .Filter "all"}}"><button type="button">Remote MBZ View</button></a>
         {{else}}

@@ -243,8 +243,15 @@ if (!window.__mdMatchArtistDelegated) {
   window.__mdMatchArtistDelegated = true;
   document.addEventListener("click", (e) => {
     const btn = e.target.closest(".js-match-artist-btn");
-    if (!btn) return;
-    openMatchArtistModal(btn.dataset.artist || "", btn.dataset.albums || "");
+    if (btn) {
+      openMatchArtistModal(btn.dataset.artist || "", btn.dataset.albums || "");
+      return;
+    }
+    const mergeBtn = e.target.closest(".js-suggested-merge-btn");
+    if (mergeBtn) {
+      const sources = (mergeBtn.dataset.sources || "").split("|").map(s => s.trim()).filter(Boolean);
+      openArtistMergeModal(sources, mergeBtn.dataset.target || "", mergeBtn.dataset.mbid || "");
+    }
   });
 }
 

@@ -5,8 +5,15 @@
     <p class="page-subtitle">Live in-memory log stream ({{.Logs.Total}} buffered, newest first).</p>
   </div>
   <div class="actions page-header-actions">
-    <button type="button" id="logs-pause-btn" onclick="toggleLogsPause()">{{if .Logs.Paused}}Resume Live Tail{{else}}Pause Live Tail{{end}}</button>
-    <button type="button" id="logs-copy-btn" onclick="copyVisibleLogs(this)">Copy Visible</button>
+    {{if ne .Logs.Tab "problems"}}
+      <button type="button" id="logs-pause-btn" onclick="toggleLogsPause()">{{if .Logs.Paused}}Resume Live Tail{{else}}Pause Live Tail{{end}}</button>
+      <button type="button" id="logs-copy-btn" onclick="copyVisibleLogs(this)">Copy Visible</button>
+    {{else}}
+      <button type="button" id="logs-copy-btn" onclick="copyVisibleLogs(this)">Copy Problems</button>
+      <form method="post" action="/logs/problems/ack" class="inline">
+        <button type="submit">Start fresh</button>
+      </form>
+    {{end}}
     <button type="button" onclick="downloadVisibleLogs()">Download .log</button>
     <form method="post" action="/logs/debug" class="inline">
       <button type="submit">{{if .Logs.DebugEnabled}}Debug Logging: ON{{else}}Debug Logging: OFF{{end}}</button>
@@ -17,11 +24,44 @@
   </div>
 </div>
 
+<div class="tabs">
+  <a href="/logs?tab=all&level={{.Logs.Level | urlquery}}&q={{.Logs.Query | urlquery}}" {{if ne .Logs.Tab "problems"}}class="active"{{end}}>All</a>
+  <a href="/logs?tab=problems" {{if eq .Logs.Tab "problems"}}class="active"{{end}}>Problems ({{len .Logs.Problems}})</a>
+</div>
+
+{{if eq .Logs.Tab "problems"}}
+<div class="table-wrap"><table>
+  <thead>
+    <tr>
+      <th style="width:6rem;">Level</th>
+      <th style="width:5rem;">Count</th>
+      <th style="width:12rem;">Last Seen</th>
+      <th>Problem (click row to copy)</th>
+    </tr>
+  </thead>
+  <tbody id="log-rows">
+    {{range .Logs.Problems}}
+    <tr>
+      <td>
+        {{if eq .Level "ERROR"}}<span class="badge badge-err">ERROR</span>
+        {{else}}<span class="badge badge-warn">WARN</span>{{end}}
+      </td>
+      <td><span class="badge">{{.Count}}×</span></td>
+      <td class="muted"><code>{{.LastSeen}}</code></td>
+      <td><code>{{.Sample}}</code></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">No warnings or errors recorded since last reset.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{else}}
 <div class="card">
   <form method="get" action="/logs" class="inline">
+    <input type="hidden" name="tab" value="all">
     <select name="level" onchange="saveLogsPrefsCookie();this.form.requestSubmit()">
-      <option value="ALL" {{if or (eq .Logs.Level "ALL") (eq .Logs.Level "")}}selected{{end}}>All (Default)</option>
-      <option value="INFO+" {{if eq .Logs.Level "INFO+"}}selected{{end}}>INFO+</option>
+      <option value="INFO+" {{if or (eq .Logs.Level "INFO+") (eq .Logs.Level "")}}selected{{end}}>INFO+ (Default)</option>
+      <option value="ALL" {{if eq .Logs.Level "ALL"}}selected{{end}}>All (incl. DEBUG)</option>
       <option value="DEBUG" {{if eq .Logs.Level "DEBUG"}}selected{{end}}>DEBUG</option>
       <option value="INFO" {{if eq .Logs.Level "INFO"}}selected{{end}}>INFO</option>
       <option value="WARN" {{if eq .Logs.Level "WARN"}}selected{{end}}>WARN</option>
@@ -29,11 +69,11 @@
     </select>
     <input type="search" name="q" value="{{.Logs.Query}}" placeholder="Filter log messages..." size="28" onchange="saveLogsPrefsCookie()">
     <button type="submit" onclick="saveLogsPrefsCookie()">Filter</button>
-    {{if or (and (ne .Logs.Level "ALL") (ne .Logs.Level "")) .Logs.Query}}
+    {{if or (and (ne .Logs.Level "INFO+") (ne .Logs.Level "")) .Logs.Query}}
       <a href="/logs?reset=1"><button type="button">Reset</button></a>
     {{end}}
   </form>
-  <div class="muted">Updating live every 3s</div>
+  <div id="logs-sse-status" class="muted">Live SSE stream</div>
 </div>
 
 <div class="table-wrap"><table>
@@ -44,17 +84,18 @@
       <th>Message (click row to copy)</th>
     </tr>
   </thead>
-  <tbody id="log-rows" hx-get="/logs/rows?level={{.Logs.Level | urlquery}}&q={{.Logs.Query | urlquery}}" hx-trigger="every 3s [document.visibilityState === 'visible' && !window.logsPaused]" hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disinherit="hx-select hx-target hx-swap">
+  <tbody id="log-rows">
     {{template "log_rows" .Logs.Entries}}
   </tbody>
 </table></div>
+{{end}}
 
 <script>
   window.logsPaused = {{if .Logs.Paused}}true{{else}}false{{end}};
   function saveLogsPrefsCookie() {
     try {
       const form = document.querySelector('form[action="/logs"]');
-      const lvl = form ? (form.querySelector('[name="level"]') || {}).value || "ALL" : "ALL";
+      const lvl = form ? (form.querySelector('[name="level"]') || {}).value || "INFO+" : "INFO+";
       const q = form ? (form.querySelector('[name="q"]') || {}).value || "" : "";
       const payload = { level: lvl, q: q, paused: !!window.logsPaused };
       document.cookie = "md_logs_prefs=" + encodeURIComponent(JSON.stringify(payload)) + "; path=/; max-age=2592000; SameSite=Lax";
@@ -95,13 +136,61 @@
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
   }
-  document.addEventListener("click", (e) => {
-    const row = e.target.closest("#log-rows tr");
-    if (!row || !navigator.clipboard) return;
-    const cells = Array.from(row.querySelectorAll("td")).map(td => td.textContent.trim().replace(/\s+/g, " "));
-    if (cells.length >= 3) {
-      navigator.clipboard.writeText(cells.join(" | "));
-    }
-  });
+  (function connectLogStream() {
+    if (window.__mdLogES) { try { window.__mdLogES.close(); } catch (_) {} window.__mdLogES = null; }
+    const tbody = document.getElementById("log-rows");
+    const statusEl = document.getElementById("logs-sse-status");
+    if (!tbody || !statusEl || typeof EventSource === "undefined") return;
+    const form = document.querySelector('form[action="/logs"]');
+    const lvl = form ? (form.querySelector('[name="level"]') || {}).value || "INFO+" : "INFO+";
+    const q = form ? (form.querySelector('[name="q"]') || {}).value || "" : "";
+    const es = new EventSource("/logs/stream?level=" + encodeURIComponent(lvl) + "&q=" + encodeURIComponent(q));
+    window.__mdLogES = es;
+    es.onopen = () => { if (statusEl) statusEl.textContent = "Live SSE connected"; };
+    es.onerror = () => { if (statusEl) statusEl.textContent = "Reconnecting SSE..."; };
+    es.onmessage = (ev) => {
+      if (window.logsPaused) return;
+      try {
+        const entry = JSON.parse(ev.data);
+        const tr = document.createElement("tr");
+        if (entry.boundary) {
+          tr.style.borderLeft = "3px solid var(--accent)";
+          tr.style.background = "var(--accent-soft)";
+        }
+        const tdTs = document.createElement("td");
+        tdTs.className = "muted";
+        const cTs = document.createElement("code");
+        cTs.textContent = entry.timestamp || "";
+        tdTs.appendChild(cTs);
+        const tdLvl = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = entry.level === "ERROR" ? "badge badge-err" : (entry.level === "WARN" ? "badge badge-warn" : (entry.level === "DEBUG" ? "badge" : "badge badge-ok"));
+        badge.textContent = entry.level || "INFO";
+        tdLvl.appendChild(badge);
+        const tdMsg = document.createElement("td");
+        const cMsg = document.createElement("code");
+        cMsg.textContent = entry.message || "";
+        tdMsg.appendChild(cMsg);
+        tr.append(tdTs, tdLvl, tdMsg);
+        const emptyRow = tbody.querySelector('td[colspan="3"]');
+        if (emptyRow) tbody.innerHTML = "";
+        tbody.insertBefore(tr, tbody.firstChild);
+        while (tbody.children.length > 250) {
+          tbody.removeChild(tbody.lastChild);
+        }
+      } catch (_) {}
+    };
+  })();
+  if (!window.__mdLogRowCopyWired) {
+    window.__mdLogRowCopyWired = true;
+    document.addEventListener("click", (e) => {
+      const row = e.target.closest("#log-rows tr");
+      if (!row || !navigator.clipboard) return;
+      const cells = Array.from(row.querySelectorAll("td")).map(td => td.textContent.trim().replace(/\s+/g, " "));
+      if (cells.length >= 3) {
+        navigator.clipboard.writeText(cells.join(" | "));
+      }
+    });
+  }
 </script>
 {{end}}

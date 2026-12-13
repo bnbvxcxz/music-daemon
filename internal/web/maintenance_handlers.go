@@ -228,54 +228,61 @@ func (s *Server) handlePathPreview(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("<code>" + html.EscapeString(rendered) + "</code>"))
 }
 
+func writeOrganizePreviewHTMX(w http.ResponseWriter, plan tagger.OrganizePlan, err error) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	var b strings.Builder
+	if err != nil {
+		b.WriteString(`<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">` + html.EscapeString(FormatUserError(err)) + `</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>`)
+		_, _ = w.Write([]byte(b.String()))
+		return
+	}
+	cols := tagger.PlanOrganizeCollisions(plan)
+	statusCounts := make(map[string]int)
+	for _, act := range plan.Actions {
+		statusCounts[act.Status]++
+	}
+	b.WriteString(`<div class="card" style="margin-top:0.75rem;">`)
+	b.WriteString(`<div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">`)
+	b.WriteString(`<h4 style="margin:0;">Organize Preview (` + fmt.Sprintf("%d", len(plan.Actions)) + ` evaluated)</h4>`)
+	b.WriteString(`<div class="actions">`)
+	for st, cnt := range statusCounts {
+		b.WriteString(`<span class="badge">` + html.EscapeString(st) + `: ` + fmt.Sprintf("%d", cnt) + `</span>`)
+	}
+	b.WriteString(`<span class="badge badge-ok">Dry-run complete</span></div></div>`)
+	if len(cols) > 0 {
+		b.WriteString(`<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">` + fmt.Sprintf("Detected %d destination collision(s); Execute Organize will abort until templates/tags are unique.", len(cols)) + `</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>`)
+	}
+	b.WriteString(`<div class="table-wrap"><table><thead><tr><th>Status</th><th>Source</th><th>Destination</th><th>Reason</th></tr></thead><tbody>`)
+	writeOrganizePreviewRows(&b, plan.Actions)
+	b.WriteString(`</tbody></table></div></div>`)
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func writeOrganizePreviewRows(b *strings.Builder, actions []tagger.OrganizeAction) {
+	if len(actions) == 0 {
+		b.WriteString(`<tr><td colspan="4" class="muted">No files evaluated.</td></tr>`)
+		return
+	}
+	const previewCap = 200
+	shown := actions
+	if len(shown) > previewCap {
+		shown = shown[:previewCap]
+	}
+	for _, act := range shown {
+		b.WriteString(`<tr><td><span class="badge">` + html.EscapeString(act.Status) + `</span></td>`)
+		b.WriteString(`<td><code>` + html.EscapeString(act.Src) + `</code></td>`)
+		b.WriteString(`<td><code>` + html.EscapeString(act.Dst) + `</code></td>`)
+		b.WriteString(`<td class="muted">` + html.EscapeString(act.Reason) + `</td></tr>`)
+	}
+	if len(actions) > previewCap {
+		b.WriteString(`<tr><td colspan="4" class="muted">Showing first ` + fmt.Sprintf("%d of %d", previewCap, len(actions)) + ` actions.</td></tr>`)
+	}
+}
+
 func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 	plan, err := s.backend.PreviewOrganize(r.Context())
 	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		var b strings.Builder
-		if err != nil {
-			b.WriteString(`<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">` + html.EscapeString(FormatUserError(err)) + `</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>`)
-			_, _ = w.Write([]byte(b.String()))
-			return
-		}
-		cols := tagger.PlanOrganizeCollisions(plan)
-		statusCounts := make(map[string]int)
-		for _, act := range plan.Actions {
-			statusCounts[act.Status]++
-		}
-		b.WriteString(`<div class="card" style="margin-top:0.75rem;">`)
-		b.WriteString(`<div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">`)
-		b.WriteString(`<h4 style="margin:0;">Organize Preview (` + fmt.Sprintf("%d", len(plan.Actions)) + ` evaluated)</h4>`)
-		b.WriteString(`<div class="actions">`)
-		for st, cnt := range statusCounts {
-			b.WriteString(`<span class="badge">` + html.EscapeString(st) + `: ` + fmt.Sprintf("%d", cnt) + `</span>`)
-		}
-		b.WriteString(`<span class="badge badge-ok">Dry-run complete</span></div>`)
-		b.WriteString(`</div>`)
-		if len(cols) > 0 {
-			b.WriteString(`<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">` + fmt.Sprintf("Detected %d destination collision(s); Execute Organize will abort until templates/tags are unique.", len(cols)) + `</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>`)
-		}
-		b.WriteString(`<div class="table-wrap"><table><thead><tr><th>Status</th><th>Source</th><th>Destination</th><th>Reason</th></tr></thead><tbody>`)
-		if len(plan.Actions) == 0 {
-			b.WriteString(`<tr><td colspan="4" class="muted">No files evaluated.</td></tr>`)
-		} else {
-			const previewCap = 200
-			shown := plan.Actions
-			if len(shown) > previewCap {
-				shown = shown[:previewCap]
-			}
-			for _, act := range shown {
-				b.WriteString(`<tr><td><span class="badge">` + html.EscapeString(act.Status) + `</span></td>`)
-				b.WriteString(`<td><code>` + html.EscapeString(act.Src) + `</code></td>`)
-				b.WriteString(`<td><code>` + html.EscapeString(act.Dst) + `</code></td>`)
-				b.WriteString(`<td class="muted">` + html.EscapeString(act.Reason) + `</td></tr>`)
-			}
-			if len(plan.Actions) > previewCap {
-				b.WriteString(`<tr><td colspan="4" class="muted">Showing first ` + fmt.Sprintf("%d of %d", previewCap, len(plan.Actions)) + ` actions.</td></tr>`)
-			}
-		}
-		b.WriteString(`</tbody></table></div></div>`)
-		_, _ = w.Write([]byte(b.String()))
+		writeOrganizePreviewHTMX(w, plan, err)
 		return
 	}
 	view, vErr := s.backend.GetSettings(r.Context())
@@ -411,43 +418,52 @@ type statsPager interface {
 	GetStatsPaged(ctx context.Context, smartView string, page, limit int) (StatsView, int, error)
 }
 
+func buildPageMeta(total, page, limit int) PageMeta {
+	totalPages := 1
+	if total > 0 && limit > 0 {
+		totalPages = (total + limit - 1) / limit
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	return PageMeta{
+		Page:       page,
+		Limit:      limit,
+		Total:      total,
+		TotalPages: totalPages,
+		HasPrev:    page > 1,
+		HasNext:    page < totalPages,
+		PrevPage:   page - 1,
+		NextPage:   page + 1,
+	}
+}
+
+func (s *Server) loadStatsPageData(r *http.Request, smart string, page, limit int) (StatsView, PageMeta, error) {
+	if smart != "" {
+		if pager, ok := s.backend.(statsPager); ok {
+			view, total, err := pager.GetStatsPaged(r.Context(), smart, page, limit)
+			if err != nil {
+				return view, PageMeta{}, err
+			}
+			return view, buildPageMeta(total, page, limit), nil
+		}
+	}
+	view, err := s.backend.GetStats(r.Context(), smart)
+	if err != nil {
+		return view, PageMeta{}, err
+	}
+	var pg PageMeta
+	view.Tracks, pg = PaginateSlice(view.Tracks, page, limit, 50)
+	return view, pg, nil
+}
+
 func (s *Server) handleStatsPage(w http.ResponseWriter, r *http.Request) {
 	smart := strings.TrimSpace(r.URL.Query().Get("smart"))
 	if smart == "" {
 		smart = strings.TrimSpace(r.URL.Query().Get("view"))
 	}
 	page, limit := parsePageParams(r, 50)
-	var view StatsView
-	var pg PageMeta
-	var err error
-	if pager, ok := s.backend.(statsPager); ok {
-		var total int
-		view, total, err = pager.GetStatsPaged(r.Context(), smart, page, limit)
-		if err == nil {
-			totalPages := 1
-			if total > 0 && limit > 0 {
-				totalPages = (total + limit - 1) / limit
-			}
-			if page > totalPages {
-				page = totalPages
-			}
-			pg = PageMeta{
-				Page:       page,
-				Limit:      limit,
-				Total:      total,
-				TotalPages: totalPages,
-				HasPrev:    page > 1,
-				HasNext:    page < totalPages,
-				PrevPage:   page - 1,
-				NextPage:   page + 1,
-			}
-		}
-	} else {
-		view, err = s.backend.GetStats(r.Context(), smart)
-		if err == nil {
-			view.Tracks, pg = PaginateSlice(view.Tracks, page, limit, 50)
-		}
-	}
+	view, pg, err := s.loadStatsPageData(r, smart, page, limit)
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return

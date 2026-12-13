@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -369,10 +368,9 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 	artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(ctx)
 	view, ok := b.getStatsSummaryView(ctx, artists, rgs, rels, prof)
 	if !ok {
-		return StatsView{
-			Stats:     worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
-			SmartView: smartView,
-		}, 0, nil
+		view = StatsView{
+			Stats: worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
+		}
 	}
 	view.SmartView = smartView
 	if smartView == "" {
@@ -396,7 +394,11 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 	}
 	rowsOut := make([]TrackRow, 0, len(dbRows))
 	for _, r := range dbRows {
-		rowsOut = append(rowsOut, mapStoreTrackToWebTrackRow(r, prof))
+		tr := mapStoreTrackToWebTrackRow(r, prof)
+		if smartView == "below_cutoff" && !tr.NeedsUpgrade {
+			continue
+		}
+		rowsOut = append(rowsOut, tr)
 	}
 	view.Tracks = rowsOut
 	return view, total, nil
@@ -492,36 +494,6 @@ func mapCountsToBuckets(m map[string]int, limit int) []worker.StatBucket {
 		out = out[:limit]
 	}
 	return out
-}
-
-func (b *StoreBackend) rootForPath(p string) string {
-	if b.guard == nil {
-		return ""
-	}
-	wRoots, rRoots := b.guard.Roots()
-	for _, r := range append(wRoots, rRoots...) {
-		if r != "" && strings.HasPrefix(filepath.Clean(p), filepath.Clean(r)) {
-			return r
-		}
-	}
-	return ""
-}
-
-func matchesSmartView(view string, tr TrackRow, tier judge.QualityTier, lyricStatus string) bool {
-	switch view {
-	case "lossless":
-		return tier.IsLossless()
-	case "missing_lyrics":
-		return lyricStatus == "" || lyricStatus == "not_found"
-	case "missing_mbid":
-		return !tr.IgnoreMBMatching && (tr.ReleaseMBID == "" || tr.RecordingMBID == "")
-	case "read_only":
-		return tr.ReadOnly
-	case "below_cutoff":
-		return tr.NeedsUpgrade
-	default:
-		return true
-	}
 }
 
 // ExportPlaylistM3U implements ExportPlaylistM3U.
@@ -710,33 +682,12 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 	b.mu.RLock()
 	defProf := QualityProfileForRule(b.defaultRule)
 	b.mu.RUnlock()
-	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
-	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)
+	tracks, err := b.loadUpgradeCandidateTracks(ctx, pol, defProf)
 	if err != nil {
 		return 0, err
 	}
 	monitoredReleases := b.loadMonitoredReleaseSet(ctx)
-	activeWanted := make(map[string]bool)
-	if wanted, wErr := b.ListWanted(ctx, ""); wErr == nil {
-		for _, w := range wanted {
-			if w.Status == domain.WantedStatusPending || w.Status == domain.WantedStatusSearching || w.Status == domain.WantedStatusDownloading {
-				if mbid := domain.NormalizeMBID(w.ActiveMBID()); mbid != "" {
-					activeWanted[mbid] = true
-				}
-			}
-		}
-	}
-	minAgeCutoff := time.Time{}
-	if pol.MinAgeDays > 0 {
-		minAgeCutoff = time.Now().UTC().AddDate(0, 0, -pol.MinAgeDays)
-	}
-	tracks := make([]TrackRow, 0, len(dbRows))
-	for _, r := range dbRows {
-		if !minAgeCutoff.IsZero() && !r.CreatedAt.IsZero() && r.CreatedAt.After(minAgeCutoff) {
-			continue
-		}
-		tracks = append(tracks, mapStoreTrackToWebTrackRow(r, defProf))
-	}
+	activeWanted := b.loadActiveWantedMBIDSet(ctx)
 	okTitleArtist := buildCutoffSatisfiedTrackSet(tracks)
 
 	queued := 0
@@ -758,23 +709,64 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 		seenRel[tr.ReleaseMBID] = true
 		wantTitle := domain.FirstNonEmpty(tr.AlbumTitle, tr.Title)
 		if _, err := b.AddWanted(ctx, domain.WantedKindRelease, tr.ReleaseMBID, tr.ArtistCredit, wantTitle); err == nil {
-			now := time.Now().UTC()
-			_ = b.setStateJSON(ctx, "upgrade_attempt:"+tr.ReleaseMBID, now)
-			for _, relTr := range tracks {
-				if relTr.NeedsUpgrade && strings.EqualFold(relTr.ReleaseMBID, tr.ReleaseMBID) {
-					if relTr.ID > 0 {
-						_ = b.setStateJSON(ctx, "upgrade_attempt_track:"+strconv.FormatInt(relTr.ID, 10), now)
-					}
-					if domain.IsValidMBID(relTr.RecordingMBID) {
-						_ = b.setStateJSON(ctx, "upgrade_attempt_rec:"+domain.NormalizeMBID(relTr.RecordingMBID), now)
-					}
-				}
-			}
+			b.recordUpgradeAttempt(ctx, tr.ReleaseMBID, tracks)
 			queued++
 		}
 	}
 	log.Printf("upgrade queue pass: queued %d release(s) (cap %d, min_age=%dd, cooldown=%dh)", queued, maxRun, pol.MinAgeDays, cooldown)
 	return queued, nil
+}
+
+func (b *StoreBackend) loadUpgradeCandidateTracks(ctx context.Context, pol UpgradePolicy, defProf judge.QualityProfile) ([]TrackRow, error) {
+	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
+	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)
+	if err != nil {
+		return nil, err
+	}
+	var minAgeCutoff time.Time
+	if pol.MinAgeDays > 0 {
+		minAgeCutoff = time.Now().UTC().AddDate(0, 0, -pol.MinAgeDays)
+	}
+	tracks := make([]TrackRow, 0, len(dbRows))
+	for _, r := range dbRows {
+		if !minAgeCutoff.IsZero() && !r.CreatedAt.IsZero() && r.CreatedAt.After(minAgeCutoff) {
+			continue
+		}
+		tracks = append(tracks, mapStoreTrackToWebTrackRow(r, defProf))
+	}
+	return tracks, nil
+}
+
+func (b *StoreBackend) loadActiveWantedMBIDSet(ctx context.Context) map[string]bool {
+	activeWanted := make(map[string]bool)
+	wanted, err := b.ListWanted(ctx, "")
+	if err != nil {
+		return activeWanted
+	}
+	for _, w := range wanted {
+		if w.Status == domain.WantedStatusPending || w.Status == domain.WantedStatusSearching || w.Status == domain.WantedStatusDownloading {
+			if mbid := domain.NormalizeMBID(w.ActiveMBID()); mbid != "" {
+				activeWanted[mbid] = true
+			}
+		}
+	}
+	return activeWanted
+}
+
+func (b *StoreBackend) recordUpgradeAttempt(ctx context.Context, releaseMBID string, tracks []TrackRow) {
+	now := time.Now().UTC()
+	_ = b.setStateJSON(ctx, "upgrade_attempt:"+releaseMBID, now)
+	for _, relTr := range tracks {
+		if !relTr.NeedsUpgrade || !strings.EqualFold(relTr.ReleaseMBID, releaseMBID) {
+			continue
+		}
+		if relTr.ID > 0 {
+			_ = b.setStateJSON(ctx, "upgrade_attempt_track:"+strconv.FormatInt(relTr.ID, 10), now)
+		}
+		if domain.IsValidMBID(relTr.RecordingMBID) {
+			_ = b.setStateJSON(ctx, "upgrade_attempt_rec:"+domain.NormalizeMBID(relTr.RecordingMBID), now)
+		}
+	}
 }
 
 func (b *StoreBackend) loadMonitoredReleaseSet(ctx context.Context) map[string]bool {

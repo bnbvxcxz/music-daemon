@@ -73,6 +73,7 @@ type ScannedTrack struct {
 	ReleaseGroupMBID string
 	ReleaseTrackMBID string
 	CreditedArtists  []string
+	FromSnapshot     bool `json:"-"`
 }
 
 // ListingFile builds a judge.ListingFile with Path and Filename always populated
@@ -434,7 +435,7 @@ func scannedTrackFromSnapshot(snap store.TrackFileSnapshot, readOnly bool, artis
 	}
 	var credited []string
 	if strings.TrimSpace(snap.ArtistCredit) != "" {
-		credited = matcher.SplitCreditedArtists(context.Background(), snap.ArtistCredit, nil, nil, artistLookup)
+		credited = matcher.SplitCreditedArtists(matcher.WithSplitterDebugLog(context.Background()), snap.ArtistCredit, nil, nil, artistLookup)
 	}
 	return ScannedTrack{
 		Path:             snap.Path,
@@ -460,6 +461,7 @@ func scannedTrackFromSnapshot(snap store.TrackFileSnapshot, readOnly bool, artis
 		ReleaseGroupMBID: snap.ReleaseGroupMBID,
 		ReleaseTrackMBID: snap.ReleaseTrackMBID,
 		CreditedArtists:  credited,
+		FromSnapshot:     true,
 	}
 }
 
@@ -613,11 +615,26 @@ func toStoreScannedTracks(tracks []ScannedTrack) []store.ScannedTrackInput {
 }
 
 // PersistTracks upserts scanned tracks into library_tracks, preserving read_only status.
+func filterDirtyTracks(tracks []ScannedTrack) []ScannedTrack {
+	dirty := make([]ScannedTrack, 0, len(tracks))
+	for _, tr := range tracks {
+		if !tr.FromSnapshot {
+			dirty = append(dirty, tr)
+		}
+	}
+	return dirty
+}
+
+// PersistTracks upserts new or modified scanned tracks into PostgreSQL, skipping unchanged snapshots.
 func PersistTracks(ctx context.Context, st *store.Store, tracks []ScannedTrack) error {
 	if !st.HasDB() {
 		return fmt.Errorf("store is nil")
 	}
-	return st.Tracks().PersistScannedTracks(ctx, toStoreScannedTracks(tracks))
+	dirty := filterDirtyTracks(tracks)
+	if len(dirty) == 0 {
+		return nil
+	}
+	return st.Tracks().PersistScannedTracks(ctx, toStoreScannedTracks(dirty))
 }
 
 // PruneMissingTracksForRoots scopes pruning per-root and skips any root that yielded
@@ -698,10 +715,11 @@ func PersistTrackMeta(ctx context.Context, st *store.Store, tracks []ScannedTrac
 	if !st.HasDB() {
 		return fmt.Errorf("store is nil")
 	}
-	if len(tracks) == 0 {
+	dirty := filterDirtyTracks(tracks)
+	if len(dirty) == 0 {
 		return nil
 	}
-	return st.Tracks().PersistScannedTrackMeta(ctx, toStoreScannedTracks(tracks))
+	return st.Tracks().PersistScannedTrackMeta(ctx, toStoreScannedTracks(dirty))
 }
 
 // findDuplicates groups tracks strictly by RecordingMBID or {AlbumKey, DiscNumber, TrackNumber}
