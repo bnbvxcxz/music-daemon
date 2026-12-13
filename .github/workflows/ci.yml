@@ -70,6 +70,7 @@ jobs:
           BASE_URL: http://127.0.0.1:8080
           BROWSER: all
         run: |
+          PGPASSWORD=music psql -h 127.0.0.1 -U music -d music_test -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
           mkdir -p /tmp/md-e2e-music /tmp/md-e2e-staging
           go build -buildvcs=false -o /tmp/music-daemon ./cmd/music-daemon
           MUSIC_ROOT=/tmp/md-e2e-music STAGING_ROOT=/tmp/md-e2e-staging /tmp/music-daemon >/tmp/md-e2e.log 2>&1 &

@@ -28,7 +28,7 @@ async function runForBrowser(browserName) {
   });
   page.on("response", (res) => {
     const req = res.request();
-    if (monitoredTypes.has(req.resourceType()) && res.status() >= 400) {
+    if (res.status() >= 400) {
       failures.push(`[${browserName}] HTTP ${res.status()} on ${req.method()} ${res.url()} (${req.resourceType()})`);
     }
   });
