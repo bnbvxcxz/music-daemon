@@ -8,6 +8,7 @@ RUN_UNIT=true
 RUN_LINT=true
 RUN_PG=false
 RUN_E2E=false
+RUN_SOAK=false
 PKGS=()
 PG_CONTAINER=""
 DAEMON_PID=""
@@ -17,6 +18,7 @@ usage() {
 Usage: $0 [options]
   --pg             Run PostgreSQL integration tests
   --e2e            Run Playwright E2E smoke tests
+  --soak           Run TestOvernightSoakStability (SOAK_DURATION=30s)
   --all            Run full suite (unit, lint, compose, pg, e2e)
   --no-lint        Skip golangci-lint
   --no-unit        Skip go build, go vet, and unit go test
@@ -31,6 +33,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --pg) RUN_PG=true; shift ;;
     --e2e) RUN_E2E=true; shift ;;
+    --soak) RUN_SOAK=true; shift ;;
     --all) RUN_PG=true; RUN_E2E=true; shift ;;
     --no-lint) RUN_LINT=false; shift ;;
     --no-unit) RUN_UNIT=false; shift ;;
@@ -176,6 +179,11 @@ if [[ "${RUN_E2E}" == "true" ]]; then
   fi
   echo "==> Running Playwright E2E smoke suite (BROWSER=${BROWSER:-firefox})"
   BASE_URL="${BASE_URL}" BROWSER="${BROWSER:-firefox}" node "${ROOT_DIR}/scripts/e2e/e2e_smoke.mjs"
+fi
+
+if [[ "${RUN_SOAK}" == "true" ]]; then
+  echo "==> Running overnight soak stability test (SOAK_DURATION=${SOAK_DURATION:-30s})"
+  SOAK_DURATION="${SOAK_DURATION:-30s}" "${GO_BIN}" test -race -v -count=1 -run TestOvernightSoakStability ./internal/web/...
 fi
 
 echo "==> All checks passed"
