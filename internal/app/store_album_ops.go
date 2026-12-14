@@ -508,17 +508,36 @@ func (b *StoreBackend) MergePreview(ctx context.Context, firstTrackIDs []int64, 
 }
 
 func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int64, seenPath map[string]bool, posMap map[string][]string, out *MergePreview) (MergeAlbumSummary, bool) {
-	aps, err := b.localAlbumPaths(ctx, firstTrackID)
-	if err != nil || len(aps) == 0 {
+	anchor, ok, err := b.st.Tracks().GetTrackByID(ctx, firstTrackID)
+	if err != nil || !ok || anchor.Path == "" {
 		return MergeAlbumSummary{}, false
 	}
-	sum := MergeAlbumSummary{FirstTrackID: firstTrackID}
-	minDisc, maxDisc := 999, 0
-	for _, p := range aps {
-		row, ok, err := b.st.Tracks().GetTrackByPath(ctx, p)
-		if err != nil || !ok {
+	albumDir := filepath.Dir(anchor.Path)
+	dirRows, err := b.st.Tracks().ListTracksByFolderPrefix(ctx, albumDir)
+	if err != nil {
+		return MergeAlbumSummary{}, false
+	}
+	var cardRows []store.LibraryTrackRow
+	for _, r := range dirRows {
+		if filepath.Dir(r.Path) != albumDir {
 			continue
 		}
+		if anchor.AlbumTitle != "" && r.AlbumTitle != "" && !strings.EqualFold(r.AlbumTitle, anchor.AlbumTitle) {
+			continue
+		}
+		cardRows = append(cardRows, r)
+	}
+	if len(cardRows) == 0 {
+		cardRows = append(cardRows, anchor)
+	}
+	sum := MergeAlbumSummary{
+		FirstTrackID: firstTrackID,
+		FolderPath:   albumDir,
+	}
+	formats := make(map[string]bool)
+	minDisc, maxDisc := 999, 0
+	for _, row := range cardRows {
+		p := row.Path
 		if sum.Title == "" {
 			sum.Title = row.AlbumTitle
 		}
@@ -530,6 +549,9 @@ func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int
 		}
 		if sum.Year == 0 && row.Year > 0 {
 			sum.Year = row.Year
+		}
+		if ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(p), ".")); ext != "" {
+			formats[ext] = true
 		}
 		sum.TrackCount++
 		if row.ReadOnly {
@@ -547,6 +569,14 @@ func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int
 			posKey := fmt.Sprintf("%d:%d", d, row.TrackNumber)
 			posMap[posKey] = append(posMap[posKey], row.TrackTitle)
 		}
+	}
+	if len(formats) > 0 {
+		fmts := make([]string, 0, len(formats))
+		for f := range formats {
+			fmts = append(fmts, f)
+		}
+		sort.Strings(fmts)
+		sum.Format = strings.Join(fmts, "/")
 	}
 	if minDisc <= maxDisc {
 		if minDisc == maxDisc {

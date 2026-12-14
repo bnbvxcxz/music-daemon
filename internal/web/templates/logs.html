@@ -67,7 +67,7 @@
       <option value="WARN" {{if eq .Logs.Level "WARN"}}selected{{end}}>WARN</option>
       <option value="ERROR" {{if eq .Logs.Level "ERROR"}}selected{{end}}>ERROR</option>
     </select>
-    <input type="search" name="q" value="{{.Logs.Query}}" placeholder="Filter log messages..." size="28" onchange="saveLogsPrefsCookie()">
+    <input type="search" name="q" value="{{.Logs.Query}}" placeholder="Filter log messages..." size="28" onchange="saveLogsPrefsCookie()" hx-get="/logs" hx-trigger="input changed delay:250ms, search" hx-target="#logs-results" hx-select="#logs-results" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
     <button type="submit" onclick="saveLogsPrefsCookie()">Filter</button>
     {{if or (and (ne .Logs.Level "INFO+") (ne .Logs.Level "")) .Logs.Query}}
       <a href="/logs?reset=1"><button type="button">Reset</button></a>
@@ -76,6 +76,7 @@
   <div id="logs-sse-status" class="muted">Live SSE stream</div>
 </div>
 
+<div id="logs-results">
 <div class="table-wrap"><table>
   <thead>
     <tr>
@@ -88,6 +89,7 @@
     {{template "log_rows" .Logs.Entries}}
   </tbody>
 </table></div>
+</div>
 {{end}}
 
 <script>

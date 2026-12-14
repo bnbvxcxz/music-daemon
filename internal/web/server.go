@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -48,6 +49,15 @@ type Server struct {
 	trustedProxyCIDRs  []*net.IPNet
 	prometheusMetrics  bool
 	webhookClient      *http.Client
+	slowMu             sync.Mutex
+	slowReqs           []slowRequestRecord
+}
+
+type slowRequestRecord struct {
+	at     time.Time
+	method string
+	path   string
+	dur    time.Duration
 }
 
 // EnableSetupPrompt implements EnableSetupPrompt.
@@ -553,7 +563,8 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		switch {
 		case rec.status >= http.StatusInternalServerError:
 			log.Printf("ERROR http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
-		case dur >= time.Second && !strings.HasPrefix(p, "/stream/") && !strings.HasPrefix(p, "/static/") && !strings.HasSuffix(p, "/chunk"):
+		case dur >= time.Second && !strings.HasPrefix(p, "/stream/") && !strings.HasPrefix(p, "/static/") && !strings.HasSuffix(p, "/chunk") && p != "/logs/stream":
+			s.recordSlowRequest(r.Method, p, dur)
 			log.Printf("WARN slow http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
 		}
 	})
@@ -901,7 +912,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 		data["View"] = resolveViewMode(w, r)
 	}
 	if _, ok := data["Footer"]; !ok {
-		data["Footer"] = s.backend.FooterStatus(r.Context())
+		data["Footer"] = s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
 	}
 	if _, ok := data["NavSections"]; !ok {
 		if ft, okFt := data["Footer"].(FooterStatus); okFt {
@@ -1014,6 +1025,50 @@ func hasAdminMutationSuffix(path string) bool {
 	return false
 }
 
+func (s *Server) recordSlowRequest(method, path string, dur time.Duration) {
+	now := time.Now()
+	cutoff := now.Add(-60 * time.Second)
+	s.slowMu.Lock()
+	defer s.slowMu.Unlock()
+	kept := s.slowReqs[:0]
+	for _, rec := range s.slowReqs {
+		if rec.at.After(cutoff) {
+			kept = append(kept, rec)
+		}
+	}
+	kept = append(kept, slowRequestRecord{at: now, method: method, path: path, dur: dur})
+	if len(kept) > 50 {
+		kept = kept[len(kept)-50:]
+	}
+	s.slowReqs = kept
+}
+
+func (s *Server) applyRuntimeSaturation(ft FooterStatus) FooterStatus {
+	cutoff := time.Now().Add(-60 * time.Second)
+	s.slowMu.Lock()
+	kept := s.slowReqs[:0]
+	for _, rec := range s.slowReqs {
+		if rec.at.After(cutoff) {
+			kept = append(kept, rec)
+		}
+	}
+	s.slowReqs = kept
+	slowCnt := len(kept)
+	var last slowRequestRecord
+	if slowCnt > 0 {
+		last = kept[slowCnt-1]
+	}
+	s.slowMu.Unlock()
+
+	ft.SlowRequestCount = slowCnt
+	if slowCnt > 0 {
+		ft.HighLoad = true
+		ft.SaturationLabel = fmt.Sprintf("Slow responses (%d)", slowCnt)
+		ft.SaturationDetail = fmt.Sprintf("Last slow: %s %s (%s) · %d goroutines · %d MiB heap", last.method, last.path, last.dur.Round(time.Millisecond), ft.Goroutines, ft.HeapAllocMB)
+	}
+	return ft
+}
+
 func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	t := s.templates["home"]
 	if t == nil {
@@ -1026,7 +1081,7 @@ func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	okRoots, _ := s.rootsWritable(r.Context())
 	data := map[string]any{
-		"Footer":            s.backend.FooterStatus(r.Context()),
+		"Footer":            s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context())),
 		"RootsReadOnlyMode": !okRoots,
 		"ScanDisabled":      !okRoots && !s.hasReadableRoots(),
 	}

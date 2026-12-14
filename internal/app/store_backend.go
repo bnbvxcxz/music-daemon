@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -517,7 +518,37 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	b.scanMu.Lock()
 	scanning := b.scanRunning
 	b.scanMu.Unlock()
-	st := FooterStatus{QueuePaused: paused, Scanning: scanning, PendingJobs: pending, FailedWanted: failed, QuarantineCnt: len(qItems), ReviewCnt: reviewCnt, HealthCnt: healthCnt}
+	b.dupMu.RLock()
+	dupScanning := b.dupRunning
+	b.dupMu.RUnlock()
+	activeHeavy := 0
+	if scanning {
+		activeHeavy++
+	}
+	if dupScanning {
+		activeHeavy++
+	}
+	goroutines := runtime.NumGoroutine()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	heapMB := ms.HeapAlloc / (1024 * 1024)
+	st := FooterStatus{
+		QueuePaused:     paused,
+		Scanning:        scanning,
+		PendingJobs:     pending,
+		FailedWanted:    failed,
+		QuarantineCnt:   len(qItems),
+		ReviewCnt:       reviewCnt,
+		HealthCnt:       healthCnt,
+		Goroutines:      goroutines,
+		HeapAllocMB:     heapMB,
+		ActiveHeavyJobs: activeHeavy,
+		HighLoad:        activeHeavy >= 2 || goroutines > 250 || heapMB > 1024,
+	}
+	if st.HighLoad {
+		st.SaturationLabel = fmt.Sprintf("High load (%d workers)", activeHeavy)
+		st.SaturationDetail = fmt.Sprintf("%d goroutines · %d MiB heap", goroutines, heapMB)
+	}
 	b.mu.RLock()
 	hReg := b.health
 	b.mu.RUnlock()

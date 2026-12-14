@@ -323,6 +323,8 @@ type MergeAlbumSummary struct {
 	Title        string `json:"title"`
 	AlbumArtist  string `json:"album_artist"`
 	ReleaseMBID  string `json:"release_mbid"`
+	FolderPath   string `json:"folder_path"`
+	Format       string `json:"format"`
 	Year         int    `json:"year"`
 	TrackCount   int    `json:"track_count"`
 	DiscRange    string `json:"disc_range"`

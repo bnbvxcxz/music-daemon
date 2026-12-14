@@ -300,6 +300,9 @@ type SearchView struct {
 	UnifiedArtists    []UnifiedArtistHit
 	UnifiedAlbums     []UnifiedAlbumHit
 	UnifiedTracks     []UnifiedTrackHit
+	ArtistPagination  PageMeta
+	AlbumPagination   PageMeta
+	TrackPagination   PageMeta
 	RootsReadOnlyMode bool
 }
 
@@ -462,6 +465,13 @@ type FooterStatus struct {
 	SlskdVersion         string
 	SlskdLatestVersion   string
 	SlskdUpdateAvailable bool
+	Goroutines           int
+	HeapAllocMB          uint64
+	ActiveHeavyJobs      int
+	SlowRequestCount     int
+	HighLoad             bool
+	SaturationLabel      string
+	SaturationDetail     string
 }
 
 // HealthCheckItem represents HealthCheckItem data.

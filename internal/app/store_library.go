@@ -21,7 +21,7 @@ import (
 // NormalizeSortQuery normalizes pagination and sort fields on a LibraryQuery.
 func NormalizeSortQuery(q LibraryQuery) LibraryQuery {
 	switch strings.ToLower(strings.TrimSpace(q.Tab)) {
-	case "albums", "artists", "tracks", "genres", "folders":
+	case "albums", "artists", "tracks", "genres", "folders", "search":
 		q.Tab = strings.ToLower(strings.TrimSpace(q.Tab))
 	case "alb_artists":
 		q.Tab = "artists"
@@ -510,6 +510,13 @@ func (b *StoreBackend) paginateLibraryView(
 	genres []LibraryGenreRow,
 ) {
 	switch q.Tab {
+	case "overview":
+		if len(albums) > 12 {
+			albums = albums[:12]
+		}
+		artists = nil
+		filteredTracks = nil
+		genres = nil
 	case "albums":
 		albums, view.Pagination = PaginateSlice(albums, q.Page, q.Limit, 48)
 	case "artists":
@@ -522,7 +529,12 @@ func (b *StoreBackend) paginateLibraryView(
 		genres, view.Pagination = PaginateSlice(genres, q.Page, q.Limit, 50)
 	case "folders":
 		b.PopulateLibraryFolders(ctx, view, q, allTracks, trackAlbumKeys, albumMap)
-		albums = view.Albums
+		if len(view.Albums) > 0 {
+			albums, view.Pagination = PaginateSlice(view.Albums, q.Page, q.Limit, 48)
+		} else {
+			albums = nil
+			view.Folders, view.Pagination = PaginateSlice(view.Folders, q.Page, q.Limit, 48)
+		}
 	}
 	view.Albums = albums
 	view.Artists = artists

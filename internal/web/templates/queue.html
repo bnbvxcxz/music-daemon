@@ -26,7 +26,7 @@
 <div class="card">
   <form method="get" action="/activity" class="inline">
     <input type="hidden" name="tab" value="{{.Activity.Tab}}">
-    <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24">
+    <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24" hx-get="/activity" hx-trigger="input changed delay:250ms, search" hx-target="#activity-results" hx-select="#activity-results" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
     <button type="submit">Filter</button>
   </form>
   <div class="actions">
@@ -35,6 +35,7 @@
   </div>
 </div>
 
+<div id="activity-results">
 {{if or (eq .Activity.Tab "queue") (eq .Activity.Tab "history")}}
 <details class="card">
   <summary style="cursor:pointer;font-weight:600;">Add by MusicBrainz ID</summary>
@@ -170,4 +171,5 @@
   </div>
 </div>
 {{end}}
+</div>
 {{end}}

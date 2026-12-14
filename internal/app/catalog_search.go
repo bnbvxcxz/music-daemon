@@ -23,7 +23,7 @@ func (b *StoreBackend) GetSearch(ctx context.Context, rawQuery string) (SearchVi
 		return localView, nil
 	}
 	view := b.loadCachedSearchView(ctx, q)
-	if libView, err := b.GetLibrary(ctx, LibraryQuery{Query: q, Tab: "overview", Sort: "album", Dir: "asc"}); err == nil {
+	if libView, err := b.GetLibrary(ctx, LibraryQuery{Query: q, Tab: "search", Sort: "album", Dir: "asc"}); err == nil {
 		view.LocalAlbums = libView.Albums
 		view.LocalArtists = libView.Artists
 		view.LocalTracks = libView.Tracks

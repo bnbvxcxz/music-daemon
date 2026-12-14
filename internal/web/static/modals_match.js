@@ -7,9 +7,11 @@ function loadMergePreview(ids, compareMbid) {
   fetch("/library/merge/preview?album_ids=" + encodeURIComponent(ids.join(",")) + "&compare_mbid=" + encodeURIComponent(compareMbid || ""))
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(p => {
-      let html = '<div class="table-wrap" style="margin-bottom:0.55rem;"><table><thead><tr><th>Album</th><th>Artist</th><th>Year</th><th>Tracks</th><th>Discs</th><th>RO</th><th style="width:2.5rem;"></th></tr></thead><tbody>';
+      let html = '<div class="table-wrap" style="margin-bottom:0.55rem;"><table><thead><tr><th>Album</th><th>Folder</th><th>Format</th><th>Artist</th><th>Year</th><th>Tracks</th><th>Discs</th><th>RO</th><th style="width:2.5rem;"></th></tr></thead><tbody>';
       for (const a of (p.albums || [])) {
         html += "<tr><td><strong>" + escHtml(a.title) + "</strong>" + (a.release_mbid ? '<div class="muted"><code>' + escHtml(a.release_mbid) + "</code></div>" : "") + "</td>"
+          + '<td class="muted"><code>' + escHtml(a.folder_path || "-") + "</code></td>"
+          + "<td>" + (a.format ? '<span class="badge">' + escHtml(a.format) + "</span>" : "-") + "</td>"
           + '<td class="muted">' + escHtml(a.album_artist) + "</td>"
           + "<td>" + (a.year || "-") + "</td>"
           + "<td>" + a.track_count + "</td>"

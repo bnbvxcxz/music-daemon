@@ -69,7 +69,7 @@
   {{end}}
 
   {{if .UnifiedArtists}}
-  <h3>Artists ({{len .UnifiedArtists}})</h3>
+  <h3>Artists ({{.ArtistPagination.Total}})</h3>
   <div class="table-wrap"><table>
     <thead><tr><th>Artist</th><th>Details</th><th class="col-actions">Actions</th></tr></thead>
     <tbody>
@@ -109,7 +109,7 @@
   {{end}}
 
   {{if .UnifiedAlbums}}
-  <h3>Albums &amp; Releases ({{len .UnifiedAlbums}})</h3>
+  <h3>Albums &amp; Releases ({{.AlbumPagination.Total}})</h3>
   {{$hasLocalAlb := false}}{{$hasRemoteAlb := false}}
   {{range .UnifiedAlbums}}{{if .InLibrary}}{{$hasLocalAlb = true}}{{else}}{{$hasRemoteAlb = true}}{{end}}{{end}}
   {{if $hasLocalAlb}}
@@ -150,10 +150,19 @@
     </tbody>
   </table></div>
   {{end}}
+  {{if gt .AlbumPagination.TotalPages 1}}
+  <div class="card actions" style="justify-content:space-between;margin-top:0.5rem;margin-bottom:0.75rem;">
+    <span class="muted">Albums page {{.AlbumPagination.Page}} of {{.AlbumPagination.TotalPages}} ({{.AlbumPagination.Total}} total)</span>
+    <div class="actions">
+      {{if .AlbumPagination.HasPrev}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.PrevPage}}&tpage={{.TrackPagination.Page}}"><button type="button">← Prev</button></a>{{end}}
+      {{if .AlbumPagination.HasNext}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.NextPage}}&tpage={{.TrackPagination.Page}}"><button type="button">Next →</button></a>{{end}}
+    </div>
+  </div>
+  {{end}}
   {{end}}
 
   {{if .UnifiedTracks}}
-  <h3>Tracks ({{len .UnifiedTracks}})</h3>
+  <h3>Tracks ({{.TrackPagination.Total}})</h3>
   <div class="table-wrap"><table>
     <thead><tr><th class="col-check"><input type="checkbox" id="select-all-tracks" aria-label="Select all tracks"></th><th>Title</th><th class="col-artist">Artist</th><th>Album</th><th>Status / Quality</th><th class="col-actions">Actions</th></tr></thead>
     <tbody>
@@ -163,6 +172,15 @@
       {{end}}
     </tbody>
   </table></div>
+  {{if gt .TrackPagination.TotalPages 1}}
+  <div class="card actions" style="justify-content:space-between;margin-top:0.5rem;">
+    <span class="muted">Tracks page {{.TrackPagination.Page}} of {{.TrackPagination.TotalPages}} ({{.TrackPagination.Total}} total)</span>
+    <div class="actions">
+      {{if .TrackPagination.HasPrev}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.Page}}&tpage={{.TrackPagination.PrevPage}}"><button type="button">← Prev</button></a>{{end}}
+      {{if .TrackPagination.HasNext}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.Page}}&tpage={{.TrackPagination.NextPage}}"><button type="button">Next →</button></a>{{end}}
+    </div>
+  </div>
+  {{end}}
   {{end}}
 
   {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks)}}

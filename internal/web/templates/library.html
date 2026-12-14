@@ -24,7 +24,7 @@
   <form method="get" action="/library" class="inline">
     <input type="hidden" name="tab" value="{{.Library.Query.Tab}}">
     {{if .Library.Query.FolderPath}}<input type="hidden" name="folder" value="{{.Library.Query.FolderPath}}">{{end}}
-    <input type="search" name="q" value="{{.Library.Query.Query}}" placeholder="Filter library..." size="22" hx-get="/library" hx-trigger="input changed delay:250ms, search" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
+    <input type="search" name="q" value="{{.Library.Query.Query}}" placeholder="Filter library..." size="22" hx-get="/library" hx-trigger="input changed delay:250ms, search" hx-target="#library-results" hx-select="#library-results" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
     {{if .Library.Query.Genre}}<input type="hidden" name="genre" value="{{.Library.Query.Genre}}"><span class="badge">Genre: {{.Library.Query.Genre}} <a href="/library?tab={{.Library.Query.Tab}}">×</a></span>{{end}}
     {{if eq .Library.Query.Tab "artists"}}
     <label class="muted">Display:</label>
@@ -86,6 +86,7 @@
   </div>
 </div>
 
+<div id="library-results">
 {{if eq .Library.Query.Tab "overview"}}
 <div class="grid">
   <div class="grid-card"><div class="muted">Albums</div><strong>{{.Library.AlbumCount}}</strong></div>
@@ -339,4 +340,5 @@
   </div>
 </div>
 {{end}}
+</div>
 {{end}}

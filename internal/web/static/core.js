@@ -208,6 +208,24 @@ window.OverlayManager = (function() {
       closeElement(modals[modals.length - 1]);
       return true;
     }
+    const albumBar = document.getElementById("album-bulk-bar");
+    if (albumBar && albumBar.classList.contains("open")) {
+      if (typeof window.clearAlbumSelection === "function") window.clearAlbumSelection();
+      else albumBar.classList.remove("open");
+      return true;
+    }
+    const trackBar = document.getElementById("track-bulk-bar");
+    if (trackBar && trackBar.classList.contains("open")) {
+      if (typeof window.clearTrackSelection === "function") window.clearTrackSelection();
+      else trackBar.classList.remove("open");
+      return true;
+    }
+    const artistBar = document.getElementById("artist-bulk-bar");
+    if (artistBar && artistBar.classList.contains("open")) {
+      if (typeof window.clearArtistSelection === "function") window.clearArtistSelection();
+      else artistBar.classList.remove("open");
+      return true;
+    }
     return false;
   }
 

@@ -305,6 +305,7 @@ func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
 	roOK, _ := s.rootsWritable(ctx)
 	view.RootsReadOnlyMode = !roOK
 	MergeUnifiedSearch(&view)
+	paginateSearchView(&view, r)
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}
@@ -344,12 +345,29 @@ func (s *Server) handleSearchResults(w http.ResponseWriter, r *http.Request) {
 	roOK, _ := s.rootsWritable(ctx)
 	view.RootsReadOnlyMode = !roOK
 	MergeUnifiedSearch(&view)
+	paginateSearchView(&view, r)
 	t := s.templates["search"]
 	if t == nil {
 		http.Error(w, "template not found", http.StatusInternalServerError)
 		return
 	}
 	renderPartialTemplate(w, t, "search_results", view)
+}
+
+func paginateSearchView(view *SearchView, r *http.Request) {
+	if view == nil || r == nil {
+		return
+	}
+	parseNum := func(key string) int {
+		v, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get(key)))
+		if err != nil || v < 1 {
+			return 1
+		}
+		return v
+	}
+	view.UnifiedArtists, view.ArtistPagination = PaginateSlice(view.UnifiedArtists, parseNum("artpage"), 48, 48)
+	view.UnifiedAlbums, view.AlbumPagination = PaginateSlice(view.UnifiedAlbums, parseNum("apage"), 48, 48)
+	view.UnifiedTracks, view.TrackPagination = PaginateSlice(view.UnifiedTracks, parseNum("tpage"), 50, 50)
 }
 
 func (s *Server) handleSearchRefresh(w http.ResponseWriter, r *http.Request) {
