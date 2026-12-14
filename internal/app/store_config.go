@@ -242,25 +242,7 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		const scanBatchSize = 300
 		dirtyCount := 0
 		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
-			if !b.st.HasDB() || len(batch) == 0 {
-				return nil
-			}
-			for _, tr := range batch {
-				if !tr.FromSnapshot {
-					dirtyCount++
-				}
-			}
-			batchCtx, batchCancel := context.WithTimeout(scanCtx, 60*time.Second)
-			defer batchCancel()
-			return b.st.InTx(batchCtx, "persist scan batch", func(txSt *store.Store) error {
-				if pErr := scanner.PersistTracks(batchCtx, txSt, batch); pErr != nil {
-					return pErr
-				}
-				if mErr := scanner.PersistTrackMeta(batchCtx, txSt, batch); mErr != nil {
-					log.Printf("WARN persist scanned track meta: %v", mErr)
-				}
-				return nil
-			})
+			return b.persistScanBatch(scanCtx, batch, &dirtyCount)
 		})
 		if err == nil && b.st.HasDB() {
 			err = b.finalizeLibraryScan(bgCtx, res, dirtyCount)
@@ -295,6 +277,28 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		b.scanMu.Unlock()
 	})
 	return nil
+}
+
+func (b *StoreBackend) persistScanBatch(scanCtx context.Context, batch []scanner.ScannedTrack, dirtyCount *int) error {
+	if !b.st.HasDB() || len(batch) == 0 {
+		return nil
+	}
+	for _, tr := range batch {
+		if !tr.FromSnapshot {
+			*dirtyCount++
+		}
+	}
+	batchCtx, batchCancel := context.WithTimeout(scanCtx, 60*time.Second)
+	defer batchCancel()
+	return b.st.InTx(batchCtx, "persist scan batch", func(txSt *store.Store) error {
+		if pErr := scanner.PersistTracks(batchCtx, txSt, batch); pErr != nil {
+			return pErr
+		}
+		if mErr := scanner.PersistTrackMeta(batchCtx, txSt, batch); mErr != nil {
+			log.Printf("WARN persist scanned track meta: %v", mErr)
+		}
+		return nil
+	})
 }
 
 func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.ScanResult, dirtyCount int) error {

@@ -256,38 +256,47 @@ func serveCoverFileWithCache(w http.ResponseWriter, r *http.Request, localPath s
 	serveCoverFileWithDiskCache(w, r, localPath, "", nil)
 }
 
+func tryWriteThumbToDisk(ctx context.Context, thumbsDir, thumbPath string, thumb []byte, guard *tagger.PathGuard) bool {
+	if guard == nil {
+		return false
+	}
+	if _, gErr := guard.AssertWritablePath(thumbPath); gErr != nil {
+		return false
+	}
+	if os.MkdirAll(thumbsDir, 0o755) != nil || tagger.AtomicWriteFile(ctx, thumbPath, thumb, 0o644, guard) != nil {
+		return false
+	}
+	pruneThumbDir(thumbsDir, 256<<20, 30*24*time.Hour)
+	return true
+}
+
 func serveDiskThumbOrBuild(w http.ResponseWriter, r *http.Request, thumbsDir string, guard *tagger.PathGuard, hashKey, etag string, load func() ([]byte, error)) bool {
-	if thumbsDir != "" {
-		thumbPath := filepath.Join(thumbsDir, hashKey+".jpg")
-		if info, err := os.Stat(thumbPath); err == nil && !info.IsDir() && info.Size() > 0 {
-			w.Header().Set("Content-Type", "image/jpeg")
-			http.ServeFile(w, r, thumbPath)
-			return true
-		}
+	if thumbsDir == "" {
 		thumb := getOrBuildCoverThumb(etag, load)
 		if len(thumb) == 0 {
 			return false
 		}
-		if guard != nil {
-			if _, gErr := guard.AssertWritablePath(thumbPath); gErr == nil {
-				if os.MkdirAll(thumbsDir, 0o755) == nil && tagger.AtomicWriteFile(r.Context(), thumbPath, thumb, 0o644, guard) == nil {
-					pruneThumbDir(thumbsDir, 256<<20, 30*24*time.Hour)
-					w.Header().Set("Content-Type", "image/jpeg")
-					http.ServeFile(w, r, thumbPath)
-					return true
-				}
-			}
-		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write(thumb)
 		return true
 	}
-	if thumb := getOrBuildCoverThumb(etag, load); len(thumb) > 0 {
+	thumbPath := filepath.Join(thumbsDir, hashKey+".jpg")
+	if info, err := os.Stat(thumbPath); err == nil && !info.IsDir() && info.Size() > 0 {
 		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(thumb)
+		http.ServeFile(w, r, thumbPath)
 		return true
 	}
-	return false
+	thumb := getOrBuildCoverThumb(etag, load)
+	if len(thumb) == 0 {
+		return false
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	if tryWriteThumbToDisk(r.Context(), thumbsDir, thumbPath, thumb, guard) {
+		http.ServeFile(w, r, thumbPath)
+		return true
+	}
+	_, _ = w.Write(thumb)
+	return true
 }
 
 func pruneThumbDir(dir string, maxBytes int64, maxAge time.Duration) {
@@ -360,10 +369,6 @@ func serveCoverFileWithDiskCache(w http.ResponseWriter, r *http.Request, localPa
 		}
 	}
 	http.ServeFile(w, r, localPath)
-}
-
-func serveRawCoverBytes(w http.ResponseWriter, r *http.Request, raw []byte) {
-	serveRawCoverBytesWithDiskCache(w, r, raw, "", nil)
 }
 
 func serveRawCoverBytesWithDiskCache(w http.ResponseWriter, r *http.Request, raw []byte, thumbsDir string, guard *tagger.PathGuard) {

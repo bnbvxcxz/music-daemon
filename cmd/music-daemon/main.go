@@ -357,7 +357,29 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
-	webBackend.SetOnDownloaderChange(func(dc app.DownloaderConfig) {
+	webBackend.SetOnDownloaderChange(makeDownloaderChangeHook(ctx, &subMu, &subNotifier, wrk, webBackend))
+	webBackend.SetOnDirectoryChange(func(dc app.DirectoryConfig) {
+		wrk.SetDirectoryConfig(dc.MusicRoot, dc.StagingRoot, dc.ReadOnlyRoots)
+	})
+	configureWebBackend(webBackend, cfg, readOnlyRoots, mbClient, tagBackend, budget, healthReg)
+
+	webSrv, err := buildWebServer(ctx, cfg, webBackend, guard)
+	if err != nil {
+		stopSub()
+		return nil, err
+	}
+	return &daemonRuntime{
+		wrk:         wrk,
+		webSrv:      webSrv,
+		queue:       queue,
+		scanRoots:   append([]string{cfg.MusicRoot}, readOnlyRoots...),
+		stagingRoot: cfg.StagingRoot,
+		stopSub:     stopSub,
+	}, nil
+}
+
+func makeDownloaderChangeHook(ctx context.Context, subMu *sync.Mutex, subNotifier **subsonic.DebouncedScanner, wrk *worker.Worker, webBackend *app.StoreBackend) func(app.DownloaderConfig) {
+	return func(dc app.DownloaderConfig) {
 		dc = app.NormalizeDownloaderConfig(dc)
 		var newSlskd worker.SlskdClient
 		if dc.IsSourceEnabled("slskd") {
@@ -381,8 +403,8 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 			newSub = newScanner
 		}
 		subMu.Lock()
-		oldScanner := subNotifier
-		subNotifier = newScanner
+		oldScanner := *subNotifier
+		*subNotifier = newScanner
 		subMu.Unlock()
 		if oldScanner != nil {
 			oldScanner.Stop()
@@ -391,25 +413,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 		webBackend.SetSubsonicNotifier(newSub)
 		go wrk.ProbeServicesNow(ctx)
 		log.Printf("updated live downloader clients (slskd=%t subsonic=%t)", newSlskd != nil, newSub != nil)
-	})
-	webBackend.SetOnDirectoryChange(func(dc app.DirectoryConfig) {
-		wrk.SetDirectoryConfig(dc.MusicRoot, dc.StagingRoot, dc.ReadOnlyRoots)
-	})
-	configureWebBackend(webBackend, cfg, readOnlyRoots, mbClient, tagBackend, budget, healthReg)
-
-	webSrv, err := buildWebServer(ctx, cfg, webBackend, guard)
-	if err != nil {
-		stopSub()
-		return nil, err
 	}
-	return &daemonRuntime{
-		wrk:         wrk,
-		webSrv:      webSrv,
-		queue:       queue,
-		scanRoots:   append([]string{cfg.MusicRoot}, readOnlyRoots...),
-		stagingRoot: cfg.StagingRoot,
-		stopSub:     stopSub,
-	}, nil
 }
 
 func buildSlskdClient(rawURL, apiKey, dlRoot, localRoot string) worker.SlskdClient {

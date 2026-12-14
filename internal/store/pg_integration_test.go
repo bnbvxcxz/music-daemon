@@ -620,35 +620,35 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 	checkTimed("ListTracksPage", func() error {
 		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
 		if err != nil || len(rows) != 50 || total != 500000 {
-			return fmt.Errorf("rows=%d total=%d err=%v", len(rows), total, err)
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
 	checkTimed("ListAlbumsPage", func() error {
 		rows, total, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Sort: "last_added", Dir: "desc", Limit: 4, Offset: 0})
 		if err != nil || len(rows) != 4 || total == 0 {
-			return fmt.Errorf("rows=%d total=%d err=%v", len(rows), total, err)
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
 	checkTimed("ListArtistsPage", func() error {
 		rows, total, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Sort: "artist", Dir: "asc", Limit: 48, Offset: 0})
 		if err != nil || len(rows) != 48 || total == 0 {
-			return fmt.Errorf("rows=%d total=%d err=%v", len(rows), total, err)
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
 	checkTimed("ListGenresPage", func() error {
 		rows, _, err := st.Tracks().ListGenresPage(ctx, GenrePageQuery{Limit: 50, Offset: 0})
 		if err != nil || len(rows) == 0 {
-			return fmt.Errorf("rows=%d err=%v", len(rows), err)
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
 		}
 		return nil
 	})
 	checkTimed("GetStatsSummary", func() error {
 		sum, err := st.Tracks().GetStatsSummary(ctx)
 		if err != nil || sum.TotalTracks != 500000 {
-			return fmt.Errorf("total=%d err=%v", sum.TotalTracks, err)
+			return fmt.Errorf("total=%d: %w", sum.TotalTracks, err)
 		}
 		return nil
 	})
@@ -663,7 +663,7 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 	checkTimed("MatchStarredTrackIDs", func() error {
 		ids, err := st.Tracks().MatchStarredTrackIDs(ctx, []string{"/music/artist-1/album-10/track-100.flac"}, nil, nil)
 		if err != nil || len(ids) != 1 {
-			return fmt.Errorf("ids=%v err=%v", ids, err)
+			return fmt.Errorf("ids=%v: %w", ids, err)
 		}
 		return nil
 	})

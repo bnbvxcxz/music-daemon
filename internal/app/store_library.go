@@ -314,26 +314,8 @@ func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryV
 	q = NormalizeSortQuery(q)
 	scan := b.currentScanStatus(ctx)
 
-	if b.st != nil && b.st.HasDB() {
-		switch q.Tab {
-		case "tracks":
-			if view, ok, err := b.getLibraryTracksPageSQL(ctx, q, scan); ok || err != nil {
-				return view, err
-			}
-		case "overview", "albums", "artists", "genres":
-			if view, ok, err := b.getLibraryAggPageSQL(ctx, q, scan); ok || err != nil {
-				return view, err
-			}
-		default: // "folders", "search"
-			if q.Query != "" {
-				if view, ok, err := b.getLibraryTracksPageSQL(ctx, q, scan); ok || err != nil {
-					return view, err
-				}
-			}
-			if view, ok, err := b.getLibraryAggPageSQL(ctx, q, scan); ok || err != nil {
-				return view, err
-			}
-		}
+	if view, ok, err := b.getLibraryDBView(ctx, q, scan); ok || err != nil {
+		return view, err
 	}
 
 	view := LibraryView{Query: q, Scan: scan}
@@ -344,6 +326,25 @@ func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryV
 		return b.buildLibraryViewFromTracks(ctx, view, q, snap.allTracks, snap.artistIdentity, snap.releaseRGMap), nil
 	}
 	return view, nil
+}
+
+func (b *StoreBackend) getLibraryDBView(ctx context.Context, q LibraryQuery, scan LibraryScanStatus) (LibraryView, bool, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return LibraryView{}, false, nil
+	}
+	switch q.Tab {
+	case "tracks":
+		return b.getLibraryTracksPageSQL(ctx, q, scan)
+	case "overview", "albums", "artists", "genres":
+		return b.getLibraryAggPageSQL(ctx, q, scan)
+	default: // "folders", "search"
+		if q.Query != "" {
+			if view, ok, err := b.getLibraryTracksPageSQL(ctx, q, scan); ok || err != nil {
+				return view, ok, err
+			}
+		}
+		return b.getLibraryAggPageSQL(ctx, q, scan)
+	}
 }
 
 func (b *StoreBackend) buildLibraryViewFromSnapshot(ctx context.Context, view LibraryView, q LibraryQuery, snap *librarySnapshot) LibraryView {

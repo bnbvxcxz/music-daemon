@@ -268,7 +268,7 @@ func TestRegistrySearchHedgedAndDegradedOrder(t *testing.T) {
 	var secondCanceled atomic.Bool
 	reg.Register(&stubCoverProv{
 		id: "p1",
-		fn: func(ctx context.Context) ([]Candidate, error) {
+		fn: func(_ context.Context) ([]Candidate, error) {
 			time.Sleep(50 * time.Millisecond)
 			return []Candidate{{URL: "https://p1.test/c.jpg", Provider: "p1", Width: 1200, Height: 1200}}, nil
 		},

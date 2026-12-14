@@ -185,7 +185,7 @@ func TestOvernightSoakStability(t *testing.T) {
 	}
 
 	// Upstream test server simulating sustained 503/429 failures.
-	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))

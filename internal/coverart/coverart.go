@@ -471,37 +471,46 @@ func (r *Registry) collectHedgedCandidates(ctx context.Context, ordered []CoverP
 			if len(res.cands) > 0 {
 				hedgeCancel()
 				wg.Wait()
-				seenURL := make(map[string]bool, len(res.cands))
-				out := make([]Candidate, 0, len(res.cands))
-				for _, c := range res.cands {
-					if !seenURL[c.URL] {
-						seenURL[c.URL] = true
-						out = append(out, c)
-					}
-				}
-				return out
+				return dedupCandidates(res.cands)
 			}
 			if nextIdx < len(ordered) {
 				launch(nextIdx, ordered[nextIdx])
 				nextIdx++
-				if timer != nil {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-					if nextIdx < len(ordered) {
-						timer.Reset(hedgeDelay)
-					} else {
-						timerC = nil
-					}
-				}
+				timerC = resetHedgeTimer(timer, nextIdx < len(ordered), hedgeDelay)
 			}
 		}
 	}
 	wg.Wait()
 	return nil
+}
+
+func dedupCandidates(cands []Candidate) []Candidate {
+	seenURL := make(map[string]bool, len(cands))
+	out := make([]Candidate, 0, len(cands))
+	for _, c := range cands {
+		if !seenURL[c.URL] {
+			seenURL[c.URL] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func resetHedgeTimer(timer *time.Timer, more bool, delay time.Duration) <-chan time.Time {
+	if timer == nil {
+		return nil
+	}
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	if !more {
+		return nil
+	}
+	timer.Reset(delay)
+	return timer.C
 }
 
 func (r *Registry) storeCache(cacheKey string, out []Candidate) {

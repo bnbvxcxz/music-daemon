@@ -125,24 +125,3 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, target, msg strin
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
-
-// respondActionError writes a toast+status for HTMX requests or a user-friendly HTTP error.
-func respondActionError(w http.ResponseWriter, r *http.Request, status int, err error) {
-	if wantsJSON(r) {
-		writeJSONError(w, status, FormatUserError(err))
-		return
-	}
-	if r.Header.Get("HX-Request") == "true" {
-		setHXToast(w, FormatUserError(err), true)
-	}
-	writeUserError(w, status, err)
-}
-
-// respondActionSuccess redirects with flash or returns JSON for API requests.
-func respondActionSuccess(w http.ResponseWriter, r *http.Request, fallbackRedirect, msg string) {
-	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "message": msg})
-		return
-	}
-	redirectWithFlash(w, r, redirectTarget(r, fallbackRedirect), msg)
-}

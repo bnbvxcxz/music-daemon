@@ -11,23 +11,6 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-func (b *StoreBackend) buildLibraryArtistIndexAndRGMap(ctx context.Context, allTracks []LibraryTrackRow, groupByRG bool) (*matcher.ArtistIdentityIndex, map[string]string) {
-	releaseRGMap := make(map[string]string)
-	idx := matcher.NewArtistIdentityIndex(nil)
-	if b.st != nil && b.st.HasDB() {
-		releaseRGMap = b.loadDBArtistsAndRGs(ctx, idx, groupByRG)
-	}
-	// Register track-level AlbumArtist forms so case/bilingual/token-order variants merge.
-	for _, tr := range allTracks {
-		if tr.AlbumArtist != "" && !strings.EqualFold(tr.AlbumArtist, "Unknown Artist") {
-			if _, _, ok := idx.Resolve(tr.AlbumArtist); !ok {
-				idx.Register(tr.AlbumArtist, "")
-			}
-		}
-	}
-	return idx, releaseRGMap
-}
-
 func (b *StoreBackend) loadDBArtistsAndRGs(ctx context.Context, idx *matcher.ArtistIdentityIndex, groupByRG bool) map[string]string {
 	releaseRGMap := make(map[string]string)
 	if groupByRG {

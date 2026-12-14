@@ -1046,8 +1046,8 @@ func (s *Server) rootsWritable(ctx context.Context) (bool, string) {
 	return w, rsn
 }
 
-func (s *Server) hasReadableRoots() bool {
-	_, _, rd := s.refreshRootsCache(context.TODO())
+func (s *Server) hasReadableRoots(ctx context.Context) bool {
+	_, _, rd := s.refreshRootsCache(ctx)
 	return rd
 }
 
@@ -1069,7 +1069,7 @@ func (s *Server) checkReadableRoots() bool {
 
 func (s *Server) requireScannable(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if ok, _ := s.rootsWritable(r.Context()); ok || s.hasReadableRoots() {
+		if ok, _ := s.rootsWritable(r.Context()); ok || s.hasReadableRoots(r.Context()) {
 			next(w, r)
 			return
 		}
@@ -1197,6 +1197,23 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+func (s *Server) populateShellTemplateData(r *http.Request, data map[string]any) {
+	if _, ok := data["Footer"]; !ok {
+		data["Footer"] = s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
+	}
+	if _, ok := data["NavSections"]; !ok {
+		if ft, okFt := data["Footer"].(FooterStatus); okFt {
+			data["NavSections"] = BuildNavSections(ft)
+		}
+	}
+	if _, ok := data["AuthEnabled"]; !ok {
+		data["AuthEnabled"] = s.auth != nil && s.auth.Enabled()
+	}
+	if _, ok := data["TopbarSearchScope"]; !ok {
+		data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
+	}
+}
+
 func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
 	t := s.templates[page]
 	if t == nil {
@@ -1211,20 +1228,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 		data["View"] = resolveViewMode(w, r)
 	}
 	if !boostedMain {
-		if _, ok := data["Footer"]; !ok {
-			data["Footer"] = s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
-		}
-		if _, ok := data["NavSections"]; !ok {
-			if ft, okFt := data["Footer"].(FooterStatus); okFt {
-				data["NavSections"] = BuildNavSections(ft)
-			}
-		}
-		if _, ok := data["AuthEnabled"]; !ok {
-			data["AuthEnabled"] = s.auth != nil && s.auth.Enabled()
-		}
-		if _, ok := data["TopbarSearchScope"]; !ok {
-			data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
-		}
+		s.populateShellTemplateData(r, data)
 	}
 	if _, ok := data["Query"]; !ok {
 		data["Query"] = r.URL.Query().Get("q")
@@ -1247,11 +1251,11 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 		okRoots, reason := s.rootsWritable(r.Context())
 		data["RootsReadOnlyMode"] = !okRoots
 		data["RootsReadOnlyReason"] = reason
-		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots()
+		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots(r.Context())
 	}
 	if _, ok := data["ScanDisabled"]; !ok {
 		okRoots, _ := s.rootsWritable(r.Context())
-		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots()
+		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots(r.Context())
 	}
 	tmplName := "layout"
 	if boostedMain {
@@ -1398,7 +1402,7 @@ func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"Footer":            s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context())),
 		"RootsReadOnlyMode": !okRoots,
-		"ScanDisabled":      !okRoots && !s.hasReadableRoots(),
+		"ScanDisabled":      !okRoots && !s.hasReadableRoots(r.Context()),
 	}
 	renderPartialTemplate(w, t, "status_footer", data)
 }

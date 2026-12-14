@@ -192,22 +192,28 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 				_ = flushPending()
 				return
 			}
-			if !logEntryMatchesFilter(entry, level, query) {
-				continue
-			}
-			if !entry.Time.IsZero() {
-				entry.Timestamp = entry.Time.In(loc).Format("2006-01-02 15:04:05")
-			}
-			raw, err := json.Marshal(entry)
-			if err != nil {
-				continue
-			}
-			pending = fmt.Appendf(pending, "id: %d\ndata: %s\n\n", entry.ID, raw)
-			if len(pending) >= 16<<10 && !flushPending() {
-				return
+			if line, ok := formatSSELogLine(entry, level, query, loc); ok {
+				pending = append(pending, line...)
+				if len(pending) >= 16<<10 && !flushPending() {
+					return
+				}
 			}
 		}
 	}
+}
+
+func formatSSELogLine(entry app.LogEntry, level, query string, loc *time.Location) ([]byte, bool) {
+	if !logEntryMatchesFilter(entry, level, query) {
+		return nil, false
+	}
+	if !entry.Time.IsZero() {
+		entry.Timestamp = entry.Time.In(loc).Format("2006-01-02 15:04:05")
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return nil, false
+	}
+	return fmt.Appendf(nil, "id: %d\ndata: %s\n\n", entry.ID, raw), true
 }
 
 func logEntryMatchesFilter(e app.LogEntry, level, query string) bool {
