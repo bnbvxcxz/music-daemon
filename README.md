@@ -80,7 +80,7 @@ Use conventional commit prefixes (`feat:`, `fix:`, `perf:`, `test:`, `docs:`, `c
 
 ## License
 
-`AGPL-3.0-or-later` - see [LICENSE](LICENSE.md).
+`AGPL-3.0-or-later` - see [LICENSE](LICENSE).
 
 ## AI Disclosure
 
