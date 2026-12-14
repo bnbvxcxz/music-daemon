@@ -2,7 +2,7 @@
 <div class="page-header page-header-card">
   <div class="page-header-text">
     <h2>Search &amp; Request</h2>
-    <p class="page-subtitle">Search your indexed library, MusicBrainz catalog, or import direct Spotify, Apple Music, or Bandcamp links.</p>
+    <p class="page-subtitle">Search your indexed library, MusicBrainz catalog, or paste a MusicBrainz ID (UUID).</p>
   </div>
   <div class="actions page-header-actions">
     <div class="btn-group view-toggle" role="group" aria-label="Search scope">
@@ -15,7 +15,7 @@
 <div class="card">
   <form method="get" action="/search" class="inline">
     <input type="hidden" name="scope" value="{{.Search.Scope}}">
-    <input type="search" name="q" value="{{.Search.Query}}" placeholder="Search library, MusicBrainz, or paste Spotify/Apple/Bandcamp URL..." size="38">
+    <input type="search" name="q" value="{{.Search.Query}}" placeholder="Search library, MusicBrainz, or paste MBID..." size="38">
     <button type="submit">Search</button>
   </form>
   {{if and .Search.Query (ne .Search.Scope "local")}}
@@ -167,7 +167,7 @@
 
   {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks)}}
   <div class="card">
-    <p class="muted">{{if .Query}}{{if and (ne .Scope "local") (eq .Status "loading")}}Searching catalog...{{else}}No matches found for "{{.Query}}". Try another term or Refresh.{{end}}{{else}}Enter an artist, album, or track query above.{{end}}</p>
+    <p class="muted">{{if .Error}}{{.Error}}{{else if .Query}}{{if and (ne .Scope "local") (eq .Status "loading")}}Searching catalog...{{else}}No matches found for "{{.Query}}". Try another term or Refresh.{{end}}{{else}}Enter an artist, album, or track query above.{{end}}</p>
     {{if and .Query (eq .Scope "local")}}
     <div class="actions"><a href="/search?scope=unified&q={{urlquery .Query}}"><button type="button">No local matches — Search MusicBrainz for '{{.Query}}' →</button></a></div>
     {{end}}

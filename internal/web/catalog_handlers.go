@@ -29,6 +29,8 @@ func (s *Server) handleQueuePage(w http.ResponseWriter, r *http.Request) {
 		act.Missing, pg = PaginateSlice(act.Missing, page, limit, 50)
 	case "cutoff":
 		act.CutoffUnmet, pg = PaginateSlice(act.CutoffUnmet, page, limit, 50)
+	case "mbz_sync":
+		act.MBZSync, pg = PaginateSlice(act.MBZSync, page, limit, 50)
 	default:
 		act.Items, pg = PaginateSlice(act.Items, page, limit, 50)
 	}
@@ -280,6 +282,9 @@ func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
 		if res, ok := s.backend.(searchMBIDResolver); ok {
 			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
 				view = rv
+			} else if len(view.LocalArtists) == 0 && len(view.LocalAlbums) == 0 && len(view.LocalTracks) == 0 {
+				view.Status = "not_found"
+				view.Error = "MBID not found on MusicBrainz"
 			}
 		}
 	}
@@ -325,6 +330,9 @@ func (s *Server) handleSearchResults(w http.ResponseWriter, r *http.Request) {
 		if res, ok := s.backend.(searchMBIDResolver); ok {
 			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
 				view = rv
+			} else if len(view.LocalArtists) == 0 && len(view.LocalAlbums) == 0 && len(view.LocalTracks) == 0 {
+				view.Status = "not_found"
+				view.Error = "MBID not found on MusicBrainz"
 			}
 		}
 	}

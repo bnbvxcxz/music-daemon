@@ -259,6 +259,7 @@ func (b *StoreBackend) triggerLibraryScan(_ context.Context, full bool) error {
 		b.dupMu.Lock()
 		if err == nil {
 			b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
+			b.dupCrossCached = append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...)
 			b.dupCachedAt = time.Now()
 			b.dupHasCached = true
 		}

@@ -160,18 +160,32 @@ type MissingItemRow struct {
 	Partial          bool
 }
 
+// MBZSyncRow represents a queued, active, or recent MusicBrainz matching/enrichment job.
+type MBZSyncRow struct {
+	Source    string
+	Kind      string
+	Target    string
+	DetailURL string
+	Status    string
+	Attempts  int
+	Error     string
+	UpdatedAt string
+}
+
 // ActivityView represents ActivityView data.
 type ActivityView struct {
-	Tab          string // queue | history | missing | cutoff
+	Tab          string // queue | history | missing | cutoff | mbz_sync
 	Filter       string
 	Paused       bool
 	QueueCount   int
 	HistoryCount int
 	MissingCount int
 	CutoffCount  int
+	MBZSyncCount int
 	Items        []WantedRow
 	Missing      []MissingItemRow
 	CutoffUnmet  []LibraryTrackRow
+	MBZSync      []MBZSyncRow
 }
 
 // DuplicatesView represents DuplicatesView data.

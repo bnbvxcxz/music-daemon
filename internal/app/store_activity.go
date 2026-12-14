@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,8 +19,10 @@ import (
 // GetActivity returns activity, queue, and history data for the activity page.
 func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (ActivityView, error) {
 	switch strings.ToLower(strings.TrimSpace(tab)) {
-	case "history", "missing", "cutoff":
+	case "history", "missing", "cutoff", "mbz_sync":
 		tab = strings.ToLower(strings.TrimSpace(tab))
+	case "mbz", "remote":
+		tab = "mbz_sync"
 	default:
 		tab = "queue"
 	}
@@ -51,6 +55,7 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 	} else {
 		cutoffCount = b.cachedBelowCutoffCount(ctx)
 	}
+	mbzSync := b.loadActivityMBZSync(ctx, fl)
 
 	view := ActivityView{
 		Tab:          tab,
@@ -60,8 +65,10 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		HistoryCount: len(historyItems),
 		MissingCount: missingCount,
 		CutoffCount:  cutoffCount,
+		MBZSyncCount: len(mbzSync),
 		Missing:      missing,
 		CutoffUnmet:  cutoffUnmet,
+		MBZSync:      mbzSync,
 	}
 	if tab == "history" {
 		view.Items = historyItems
@@ -167,6 +174,98 @@ func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) 
 	return missing
 }
 
+func (b *StoreBackend) loadActivityMBZSync(ctx context.Context, fl string) []MBZSyncRow {
+	var rows []MBZSyncRow
+	if b.st != nil && b.st.HasDB() {
+		if jobs, err := b.st.Jobs().ListRecent(ctx, 100); err == nil {
+			for _, j := range jobs {
+				if j.Kind != "artist_monitor" && !strings.Contains(strings.ToLower(j.Kind), "mb") {
+					continue
+				}
+				row := MBZSyncRow{
+					Source:    "job",
+					Kind:      j.Kind,
+					Target:    fmt.Sprintf("Job #%d", j.ID),
+					Status:    j.Status,
+					Attempts:  j.Attempts,
+					Error:     j.LastError,
+					UpdatedAt: FormatTimeInCtx(ctx, j.UpdatedAt, "2006-01-02 15:04:05"),
+				}
+				if matchesMBZSyncFilter(row, fl) {
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
+
+	b.mu.RLock()
+	for mbid, st := range b.artistState {
+		target := domain.FirstNonEmpty(st.Artist.Name, mbid)
+		row := MBZSyncRow{
+			Source:    "artist",
+			Kind:      "artist_sync",
+			Target:    target,
+			DetailURL: "/artists/mbz/" + mbid,
+			Status:    domain.FirstNonEmpty(st.Status, "idle"),
+			Error:     st.Error,
+			UpdatedAt: st.UpdatedAt,
+		}
+		if matchesMBZSyncFilter(row, fl) {
+			rows = append(rows, row)
+		}
+	}
+	for q, st := range b.searchState {
+		row := MBZSyncRow{
+			Source:    "search",
+			Kind:      "catalog_search",
+			Target:    domain.FirstNonEmpty(st.Query, q),
+			DetailURL: "/search?scope=unified&q=" + url.QueryEscape(domain.FirstNonEmpty(st.Query, q)),
+			Status:    domain.FirstNonEmpty(st.Status, "idle"),
+			Error:     st.Error,
+			UpdatedAt: st.UpdatedAt,
+		}
+		if matchesMBZSyncFilter(row, fl) {
+			rows = append(rows, row)
+		}
+	}
+	b.mu.RUnlock()
+
+	sort.SliceStable(rows, func(i, j int) bool {
+		pi, pj := mbzSyncStatusPriority(rows[i].Status), mbzSyncStatusPriority(rows[j].Status)
+		if pi != pj {
+			return pi < pj
+		}
+		return rows[i].UpdatedAt > rows[j].UpdatedAt
+	})
+	if len(rows) > 100 {
+		rows = rows[:100]
+	}
+	return rows
+}
+
+func matchesMBZSyncFilter(r MBZSyncRow, fl string) bool {
+	if fl == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(r.Kind), fl) ||
+		strings.Contains(strings.ToLower(r.Target), fl) ||
+		strings.Contains(strings.ToLower(r.Status), fl) ||
+		strings.Contains(strings.ToLower(r.Error), fl)
+}
+
+func mbzSyncStatusPriority(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "running", "loading", "leased", "claimed":
+		return 0
+	case "pending", "queued":
+		return 1
+	case "error", "failed", "not_found":
+		return 2
+	default:
+		return 3
+	}
+}
+
 func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) []LibraryTrackRow {
 	var tracks []LibraryTrackRow
 	if snap := b.peekLibrarySnapshot(); snap != nil {
@@ -198,6 +297,10 @@ func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) [
 
 // GetDuplicatesView implements GetDuplicatesView.
 func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, error) {
+	b.scanMu.RLock()
+	libScanning := b.scanRunning
+	b.scanMu.RUnlock()
+
 	b.dupMu.RLock()
 	hasCached := b.dupHasCached
 	running := b.dupRunning
@@ -207,7 +310,7 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 	lastErr := b.dupLastErr
 	b.dupMu.RUnlock()
 
-	if !hasCached && !running && b.scanner != nil {
+	if !hasCached && !running && !libScanning && b.scanner != nil {
 		_ = b.TriggerDuplicatesRescan(context.Background())
 		running = true
 	}
@@ -215,7 +318,7 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 	view := DuplicatesView{
 		Groups:             groups,
 		CrossReleaseGroups: crossGroups,
-		Scanning:           running,
+		Scanning:           running || libScanning,
 		LastError:          lastErr,
 	}
 	if !lastAt.IsZero() {
@@ -227,6 +330,12 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 // TriggerDuplicatesRescan implements TriggerDuplicatesRescan.
 func (b *StoreBackend) TriggerDuplicatesRescan(_ context.Context) error {
 	if b.scanner == nil {
+		return nil
+	}
+	b.scanMu.RLock()
+	libScanning := b.scanRunning
+	b.scanMu.RUnlock()
+	if libScanning {
 		return nil
 	}
 	b.dupMu.Lock()
@@ -241,6 +350,7 @@ func (b *StoreBackend) TriggerDuplicatesRescan(_ context.Context) error {
 	b.goTracked(func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
 		defer cancel()
+		b.prepareScanSnapshots(ctx, false)
 		res, err := b.scanner.Scan(ctx)
 		b.dupMu.Lock()
 		b.dupRunning = false

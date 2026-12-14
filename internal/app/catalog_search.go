@@ -54,8 +54,8 @@ func (b *StoreBackend) resolveSearchMBIDLocal(ctx context.Context, raw string) (
 	if hasKind {
 		return b.resolveTypedMBIDLocal(ctx, raw, typed)
 	}
-	// Bare UUID: check local release_group, release, artist, recording in order.
-	for _, kind := range []domain.MBIDKind{domain.MBIDKindReleaseGroup, domain.MBIDKindRelease, domain.MBIDKindArtist, domain.MBIDKindRecording} {
+	// Bare UUID: check local release_group, release, recording, artist in order.
+	for _, kind := range []domain.MBIDKind{domain.MBIDKindReleaseGroup, domain.MBIDKindRelease, domain.MBIDKindRecording, domain.MBIDKindArtist} {
 		if view, ok := b.resolveTypedMBIDLocal(ctx, raw, domain.TypedMBID{Kind: kind, MBID: mbid}); ok {
 			return view, true
 		}
@@ -139,7 +139,7 @@ func (b *StoreBackend) ResolveSearchMBIDRemote(ctx context.Context, raw string) 
 	if hasKind {
 		kinds = []domain.MBIDKind{typed.Kind}
 	} else {
-		kinds = []domain.MBIDKind{domain.MBIDKindReleaseGroup, domain.MBIDKindRelease, domain.MBIDKindArtist, domain.MBIDKindRecording}
+		kinds = []domain.MBIDKind{domain.MBIDKindReleaseGroup, domain.MBIDKindRelease, domain.MBIDKindRecording, domain.MBIDKindArtist}
 	}
 	for _, kind := range kinds {
 		if view, ok := b.probeSearchMBIDKind(ctx, fetcher, raw, domain.TypedMBID{Kind: kind, MBID: typed.MBID}); ok {
@@ -274,10 +274,20 @@ func (b *StoreBackend) RefreshSearch(_ context.Context, rawQuery string) error {
 	b.goTracked(func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
-		if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
-			if view.Status == "ready" && view.Error == "" {
-				_ = b.setStateJSON(context.Background(), "mb_search:"+key, view)
+		if _, hasKind, isBare := parseSearchMBIDQuery(q); hasKind || isBare {
+			if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
+				if view.Status == "ready" && view.Error == "" {
+					_ = b.setStateJSON(context.Background(), "mb_search:"+key, view)
+				}
+				return
 			}
+			b.mu.Lock()
+			b.searchState[key] = SearchView{
+				Query:  q,
+				Status: "not_found",
+				Error:  "MBID not found on MusicBrainz",
+			}
+			b.mu.Unlock()
 			return
 		}
 		res, err := fetcher.SearchCatalog(ctx, q)

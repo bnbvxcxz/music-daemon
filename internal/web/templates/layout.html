@@ -28,7 +28,7 @@
       <form id="global-search-form" method="get" action="/search" class="inline">
         <input id="global-search-scope" type="hidden" name="scope" value="{{if .TopbarSearchScope}}{{.TopbarSearchScope}}{{else if eq .SearchScope "remote"}}remote{{else}}local{{end}}">
         <button type="button" id="global-search-mode" onclick="toggleSearchScope()" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">Local</button>
-        <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="Search library... (/)" size="24">
+        <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="Search library or MBID... (/)" size="24">
         <button type="submit">Search</button>
       </form>
       <button type="button" id="theme-mode-toggle" title="Cycle theme mode (Dark / Light / System)">Theme</button>

@@ -10,11 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
@@ -124,6 +124,12 @@ type ScanResult struct {
 	Errors                 []ScanError
 }
 
+// DefaultScanConcurrency is the default worker count for ffprobe/metadata inspection.
+const DefaultScanConcurrency = 2
+
+const defaultInterBatchPause = 50 * time.Millisecond
+const defaultAutoBatchSize = 100
+
 // Scanner walks library trees and detects duplicate copies without mutating files.
 type Scanner struct {
 	mu           sync.RWMutex
@@ -133,6 +139,8 @@ type Scanner struct {
 	profile      judge.QualityProfile
 	artistLookup matcher.ArtistLookup
 	existing     map[string]store.TrackFileSnapshot
+	concurrency  int
+	batchPause   time.Duration
 }
 
 type scanCandidate struct {
@@ -202,6 +210,39 @@ func (s *Scanner) WithExistingTracks(snapshots map[string]store.TrackFileSnapsho
 	return s
 }
 
+// WithConcurrency overrides the worker concurrency for metadata inspection (default 2, max 16).
+func (s *Scanner) WithConcurrency(n int) *Scanner {
+	s.mu.Lock()
+	s.concurrency = n
+	s.mu.Unlock()
+	return s
+}
+
+// Concurrency returns the effective scan worker concurrency.
+func (s *Scanner) Concurrency() int {
+	if s == nil {
+		return DefaultScanConcurrency
+	}
+	s.mu.RLock()
+	n := s.concurrency
+	s.mu.RUnlock()
+	if n <= 0 {
+		return DefaultScanConcurrency
+	}
+	if n > 16 {
+		return 16
+	}
+	return n
+}
+
+// WithBatchPause overrides the inter-batch pacing delay during progressive scans.
+func (s *Scanner) WithBatchPause(d time.Duration) *Scanner {
+	s.mu.Lock()
+	s.batchPause = d
+	s.mu.Unlock()
+	return s
+}
+
 // Scan walks all configured writable and read-only roots, indexes audio files
 // matching matcher.IsAudioFile, and flags duplicate copies for explicit user review.
 func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
@@ -217,7 +258,11 @@ func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch fu
 	profile := s.profile
 	artistLookup := s.artistLookup
 	existing := s.existing
+	batchPause := s.batchPause
 	s.mu.RUnlock()
+	if batchPause == 0 {
+		batchPause = defaultInterBatchPause
+	}
 
 	var res ScanResult
 	seenPaths := make(map[string]bool)
@@ -234,7 +279,7 @@ func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch fu
 	}
 
 	if batchSize <= 0 {
-		batchSize = len(candidates)
+		batchSize = defaultAutoBatchSize
 	}
 	if len(candidates) > 0 {
 		res.Tracks = make([]ScannedTrack, 0, len(candidates))
@@ -252,6 +297,13 @@ func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch fu
 			if onBatch != nil && len(chunkTracks) > 0 {
 				if err := onBatch(ctx, chunkTracks); err != nil {
 					return res, err
+				}
+			}
+			if end < len(candidates) && batchPause > 0 {
+				select {
+				case <-ctx.Done():
+					return res, ctx.Err()
+				case <-time.After(batchPause):
 				}
 			}
 		}
@@ -367,8 +419,7 @@ func (s *Scanner) inspectCandidatesParallel(
 	}
 	tracks := make([]ScannedTrack, len(candidates))
 	scanErrs := make([]*ScanError, len(candidates))
-	workers := min(max(runtime.NumCPU(), 2), 16)
-	workers = min(workers, len(candidates))
+	workers := min(s.Concurrency(), len(candidates))
 
 	jobs := make(chan int, len(candidates))
 	for i := range candidates {

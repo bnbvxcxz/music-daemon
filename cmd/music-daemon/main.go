@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -70,6 +71,7 @@ type appConfig struct {
 	DeezerARL              string
 	LogLevel               string
 	MonitorInterval        time.Duration
+	ScanConcurrency        int
 }
 
 func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
@@ -107,6 +109,12 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		DeezerARL:              envOr("DEEZER_ARL", ""),
 		LogLevel:               envOr("LOG_LEVEL", "info"),
 		MonitorInterval:        6 * time.Hour,
+		ScanConcurrency:        scanner.DefaultScanConcurrency,
+	}
+	if raw := strings.TrimSpace(getenv("SCAN_CONCURRENCY")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			cfg.ScanConcurrency = n
+		}
 	}
 	if raw := strings.TrimSpace(getenv("MONITOR_INTERVAL")); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
@@ -138,6 +146,7 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 	fs.BoolVar(&cfg.FetchCoverArt, "fetch-cover-art", cfg.FetchCoverArt, "fetch cover.jpg from Cover Art Archive on release acquire")
 	fs.BoolVar(&cfg.EmbedCoverArt, "embed-cover-art", cfg.EmbedCoverArt, "embed cover art into acquired tracks if missing")
 	fs.DurationVar(&cfg.MonitorInterval, "monitor-interval", cfg.MonitorInterval, "artist monitoring interval")
+	fs.IntVar(&cfg.ScanConcurrency, "scan-concurrency", cfg.ScanConcurrency, "scanner ffprobe worker concurrency")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log verbosity (debug, info, warn, error)")
 	if err := fs.Parse(args); err != nil {
 		return appConfig{}, fmt.Errorf("parse flags: %w", err)
@@ -272,7 +281,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	scn := scanner.New(scanner.RootConfig{
 		WritableRoots: []string{cfg.MusicRoot},
 		ReadOnlyRoots: readOnlyRoots,
-	}, tagBackend)
+	}, tagBackend).WithConcurrency(cfg.ScanConcurrency)
 
 	budget := st.ProviderBudget()
 	mbClient := mb.NewClient(mb.WithProviderBudget(budget))
@@ -544,7 +553,7 @@ func runSubcommand(ctx context.Context, subcmd string, cfg appConfig, db *sql.DB
 	scn := scanner.New(scanner.RootConfig{
 		WritableRoots: []string{cfg.MusicRoot},
 		ReadOnlyRoots: readOnlyRoots,
-	}, tagBackend)
+	}, tagBackend).WithConcurrency(cfg.ScanConcurrency)
 	queue := worker.NewPostgresQueue(st)
 	backend := app.NewStoreBackend(st, queue, scn, guard)
 	backend.SetTagBackend(tagBackend)

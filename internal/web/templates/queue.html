@@ -20,6 +20,7 @@
   <a href="/activity?tab=history&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "history"}}class="active"{{end}}>History ({{.Activity.HistoryCount}})</a>
   <a href="/activity?tab=missing&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "missing"}}class="active"{{end}}>Missing ({{.Activity.MissingCount}})</a>
   <a href="/activity?tab=cutoff&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "cutoff"}}class="active"{{end}}>Cutoff Unmet ({{.Activity.CutoffCount}})</a>
+  <a href="/activity?tab=mbz_sync&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "mbz_sync"}}class="active"{{end}}>MBZ Sync ({{.Activity.MBZSyncCount}})</a>
 </div>
 
 <div class="card">
@@ -122,6 +123,40 @@
     </tr>
     {{else}}
     <tr><td colspan="6" class="muted">All probed tracks meet your quality cutoff.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+
+{{else if eq .Activity.Tab "mbz_sync"}}
+<div class="card">
+  <div class="muted">Queued, active, and recent background MusicBrainz matching &amp; enrichment jobs.</div>
+</div>
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Kind</th><th>Target</th><th>Status</th><th>Details / Error</th><th>Updated</th></tr>
+  </thead>
+  <tbody>
+    {{range .Activity.MBZSync}}
+    <tr>
+      <td><code>{{.Kind}}</code></td>
+      <td>{{if .DetailURL}}<a href="{{.DetailURL}}"><strong>{{.Target}}</strong></a>{{else}}<strong>{{.Target}}</strong>{{end}}</td>
+      <td>
+        {{if or (eq .Status "ready") (eq .Status "done") (eq .Status "completed")}}
+          <span class="badge badge-ok">{{.Status}}</span>
+        {{else if or (eq .Status "loading") (eq .Status "running") (eq .Status "pending") (eq .Status "queued") (eq .Status "leased")}}
+          <span class="badge badge-warn">{{.Status}}</span>
+        {{else if or (eq .Status "error") (eq .Status "failed") (eq .Status "not_found")}}
+          <span class="badge badge-err">{{.Status}}</span>
+        {{else}}
+          <span class="badge">{{.Status}}</span>
+        {{end}}
+        {{if gt .Attempts 0}}<span class="muted">({{.Attempts}} attempts)</span>{{end}}
+      </td>
+      <td class="muted">{{if .Error}}<span class="badge badge-err">{{.Error}}</span>{{else}}—{{end}}</td>
+      <td class="muted">{{if .UpdatedAt}}{{.UpdatedAt}}{{else}}—{{end}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="5" class="muted">No background MusicBrainz matching or enrichment jobs recorded.</td></tr>
     {{end}}
   </tbody>
 </table></div>
