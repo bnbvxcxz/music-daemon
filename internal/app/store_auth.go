@@ -128,8 +128,8 @@ func (b *StoreBackend) CreateUser(ctx context.Context, username, password, role 
 	if role != "admin" {
 		role = "member"
 	}
-	if username == "" || len(password) < 8 {
-		return fmt.Errorf("username required and password must be at least 8 characters")
+	if username == "" || len(password) < 4 {
+		return fmt.Errorf("username required and password must be at least 4 characters")
 	}
 	hash, err := HashPasswordPBKDF2(password)
 	if err != nil {

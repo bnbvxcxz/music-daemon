@@ -7,14 +7,17 @@
 {{end}}
 <form method="post" action="/setup">
   {{if .AuthEnabled}}
+  <div class="muted" style="margin-bottom:0.5rem;font-size:0.84rem;">
+    Built-in auth is intended for local action attribution on a LAN, Tailscale, or behind an auth proxy — not direct public internet exposure.
+  </div>
   <label for="username">Admin Username</label>
   <input id="username" type="text" name="username" value="{{if .Username}}{{.Username}}{{else}}admin{{end}}" autocomplete="username" required>
 
-  <label for="password">Password (min 8 chars)</label>
-  <input id="password" type="password" name="password" autocomplete="new-password" minlength="8" required>
+  <label for="password">Password (min 4 chars)</label>
+  <input id="password" type="password" name="password" autocomplete="new-password" minlength="4" required>
 
   <label for="confirm_password">Confirm Password</label>
-  <input id="confirm_password" type="password" name="confirm_password" autocomplete="new-password" minlength="8" required>
+  <input id="confirm_password" type="password" name="confirm_password" autocomplete="new-password" minlength="4" required>
   {{end}}
 
   <label for="music_root">Writable Music Library Root</label>

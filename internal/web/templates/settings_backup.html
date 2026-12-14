@@ -43,10 +43,10 @@
   </div>
   <div>
     <h3 style="margin:0 0 0.4rem;">User Accounts</h3>
-    <p class="muted" style="margin:0 0 0.5rem;">Optional local accounts and trusted-proxy actor attribution (<code>TRUSTED_PROXY_HEADER</code>).</p>
+    <p class="muted" style="margin:0 0 0.5rem;">Optional local accounts (for LAN/Tailscale/proxy action attribution, not public internet exposure) and trusted-proxy actor attribution (<code>TRUSTED_PROXY_HEADER</code>).</p>
     <form method="post" action="/settings/users" class="actions" style="margin-bottom:0.65rem;">
       <input type="text" name="username" placeholder="Username" required>
-      <input type="password" name="password" placeholder="Password (min 8 chars)" minlength="8" required>
+      <input type="password" name="password" placeholder="Password (min 4 chars)" minlength="4" required>
       <select name="role">
         <option value="member">member</option>
         <option value="admin">admin</option>

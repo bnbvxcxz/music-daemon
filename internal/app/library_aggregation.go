@@ -246,13 +246,23 @@ func (a *LibraryAggregator) addArtistTrack(ctx context.Context, tr LibraryTrackR
 		if canonName == "" {
 			continue
 		}
-		mbid := ""
-		if resolvedName, resolvedMBID, ok := identityIdx.Resolve(canonName); ok {
-			canonName = resolvedName
-			mbid = resolvedMBID
+		mbid := domain.NormalizeMBID(tr.ArtistMBID)
+		if mbid == "" {
+			if resolvedName, resolvedMBID, ok := identityIdx.Resolve(canonName); ok {
+				canonName = resolvedName
+				mbid = domain.NormalizeMBID(resolvedMBID)
+			}
 		}
 		artKey := matcher.ArtistExactFoldKey(canonName)
-		if artKey == "" || seenInTrack[artKey] {
+		if artKey == "" {
+			continue
+		}
+		if mbid != "" {
+			if existing, ok := a.artistMap[artKey]; ok && existing.MBID != "" && existing.MBID != mbid {
+				artKey = artKey + "|mbid:" + mbid
+			}
+		}
+		if seenInTrack[artKey] {
 			continue
 		}
 		seenInTrack[artKey] = true

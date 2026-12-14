@@ -462,6 +462,7 @@
         <button type="button" onclick="closeTopModal()">✕</button>
       </div>
       <form id="artist-merge-form" method="post" action="/artists/merge">
+        <div id="artist-merge-mbid-warning" class="badge badge-warn" style="display:none;margin-bottom:0.65rem;white-space:normal;"></div>
         <div id="artist-merge-sources-list" style="margin-bottom:0.75rem;font-size:0.85rem;"></div>
         <div class="form-grid" style="margin-bottom:0.75rem;">
           <div><label class="muted">Canonical Artist Name</label><input type="text" id="artist-merge-target-name" name="target_name" required></div>

@@ -91,6 +91,7 @@ type LibraryGenreRow struct {
 type LibraryTrackRow struct {
 	TrackRow
 	ReleaseGroupMBID    string
+	ArtistMBID          string
 	AlbumArtist         string
 	AlbumTitle          string
 	Year                int

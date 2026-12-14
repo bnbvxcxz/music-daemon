@@ -6,10 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
 func TestRegistryPriorityAndMocks(t *testing.T) {
@@ -223,5 +226,27 @@ func TestCAAProviderPreferredReleaseMBIDsAnd403FailFast(t *testing.T) {
 	}
 	if len(paths) != 1 {
 		t.Fatalf("expected 403 to fail fast on first preferred MBID without extra calls, paths=%v", paths)
+	}
+}
+
+func TestCAAProviderSlowRedirectTimeout(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/release/") {
+			http.Redirect(w, r, srv.URL+"/slow-archive", http.StatusFound)
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	p := &CAAProvider{
+		Client:  httpclient.NewClient(60 * time.Millisecond),
+		BaseURL: srv.URL,
+	}
+	cands, err := p.Search(context.Background(), Query{ReleaseMBID: "11111111-1111-4111-8111-111111111111"}, DefaultConfig())
+	if err == nil || len(cands) != 0 {
+		t.Fatalf("expected timeout error across slow 302 redirect, got cands=%d err=%v", len(cands), err)
 	}
 }

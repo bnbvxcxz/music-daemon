@@ -889,11 +889,18 @@ func (b *StoreBackend) suggestOfflineArtistMerges(ctx context.Context, artists [
 		})
 		names := make([]string, 0, len(group))
 		var targetMBID string
+		distinctMBIDs := make(map[string]bool)
 		for _, g := range group {
 			names = append(names, g.Name)
-			if targetMBID == "" && g.MBID != "" {
-				targetMBID = g.MBID
+			if m := domain.NormalizeMBID(g.MBID); m != "" {
+				distinctMBIDs[m] = true
+				if targetMBID == "" {
+					targetMBID = m
+				}
 			}
+		}
+		if len(distinctMBIDs) > 1 {
+			return
 		}
 		key := strings.Join(names, "\x00")
 		if seenGroup[key] {

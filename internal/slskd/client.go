@@ -777,7 +777,19 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 	for {
 		all, err := c.ListDownloads(ctx)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if time.Since(lastProgress) >= c.stallTimeout {
+				return nil, fmt.Errorf("%w (slskd unreachable: %v)", ErrTransferStalled, err)
+			}
+			domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(poll):
+			}
+			continue
 		}
 
 		matched := make([]Transfer, 0, len(transferIDs))

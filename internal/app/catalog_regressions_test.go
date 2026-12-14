@@ -232,3 +232,32 @@ func TestLogLevelFilteringSuppressesDebugByDefault(t *testing.T) {
 		t.Fatalf("expected DEBUG entry when LOG_LEVEL=debug, got %+v", entries)
 	}
 }
+
+func TestHomonymArtistsWithDistinctMBIDsStaySeparate(t *testing.T) {
+	agg := NewLibraryAggregator()
+	ctx := context.Background()
+	tr1 := LibraryTrackRow{
+		TrackRow:    TrackRow{ID: 1, Path: "/music/Nirvana-UK/01.flac", ArtistCredit: "Nirvana", Title: "Pentecost Hotel"},
+		AlbumArtist: "Nirvana",
+		AlbumTitle:  "The Story of Simon Simopath",
+		ArtistMBID:  "11111111-1111-4111-8111-111111111111",
+	}
+	tr2 := LibraryTrackRow{
+		TrackRow:    TrackRow{ID: 2, Path: "/music/Nirvana-US/01.flac", ArtistCredit: "Nirvana", Title: "Smells Like Teen Spirit"},
+		AlbumArtist: "Nirvana",
+		AlbumTitle:  "Nevermind",
+		ArtistMBID:  "22222222-2222-4222-8222-222222222222",
+	}
+	agg.AddTrack(ctx, tr1, "dir:/music/Nirvana-UK|simon", "album_artists", nil)
+	agg.AddTrack(ctx, tr2, "dir:/music/Nirvana-US|nevermind", "album_artists", nil)
+	_, artists, _ := agg.BuildSorted(LibraryQuery{Tab: "artists", Sort: "album", Dir: "asc"})
+	if len(artists) != 2 {
+		t.Fatalf("expected 2 separate homonym artists when ArtistMBID differs, got %d (%+v)", len(artists), artists)
+	}
+
+	sb := NewStoreBackend(nil, nil, nil, nil)
+	suggestions := sb.suggestOfflineArtistMerges(ctx, artists, []LibraryTrackRow{tr1, tr2})
+	if len(suggestions) != 0 {
+		t.Fatalf("expected no merge suggestion for homonyms with distinct MBIDs, got %+v", suggestions)
+	}
+}

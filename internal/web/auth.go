@@ -74,8 +74,8 @@ func (a *AuthManager) Record() AuthRecord {
 // CompleteSetup implements CompleteSetup.
 func (a *AuthManager) CompleteSetup(username, password string) (AuthRecord, error) {
 	u := strings.TrimSpace(username)
-	if u == "" || len(password) < 8 {
-		return AuthRecord{}, fmt.Errorf("username required and password must be at least 8 characters")
+	if u == "" || len(password) < 4 {
+		return AuthRecord{}, fmt.Errorf("username required and password must be at least 4 characters")
 	}
 	hash, err := app.HashPasswordPBKDF2(password)
 	if err != nil {

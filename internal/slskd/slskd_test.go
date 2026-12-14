@@ -203,6 +203,34 @@ func TestWaitForTransfersSuccessAndStall(t *testing.T) {
 	if !errors.Is(err, ErrTransferStalled) {
 		t.Fatalf("expected ErrTransferStalled, got %v", err)
 	}
+
+	// Mid-transfer transient 503 (slskd restart) recovers once slskd comes back.
+	var restartPolls int
+	restartSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		restartPolls++
+		if restartPolls <= 2 {
+			http.Error(w, "restarting", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"directories": []map[string]any{{"files": []Transfer{
+				{ID: "t1", Username: "peerA", Filename: "01.flac", State: "Completed, Succeeded", BytesTransferred: 100},
+			}}}},
+		})
+	}))
+	defer restartSrv.Close()
+
+	restartClient := NewClient(
+		restartSrv.URL,
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithPollInterval(5*time.Millisecond),
+		WithStallTimeout(time.Second),
+	)
+	res, err := restartClient.WaitForTransfers(context.Background(), "peerA", []string{"t1"})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("expected recovery after mid-transfer 503, got (%+v, %v)", res, err)
+	}
 }
 
 func TestTranslateDownloadPath(t *testing.T) {

@@ -90,6 +90,12 @@ func NewClient(timeout time.Duration) *http.Client {
 			base: NewTransport(),
 			ua:   DefaultUserAgent,
 		},
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			return nil
+		},
 	}
 }
 

@@ -152,7 +152,7 @@ func (w *Worker) computePromotedTrackPath(ctx context.Context, localSrc, musicRo
 	return disambiguateAlbumTrackDst(dstPath, track, usedDst)
 }
 
-func (w *Worker) checkExistingPromotionConflict(ctx context.Context, localSrc, dstPath string, track domain.TrackManifest, inRank int, profile judge.QualityProfile, forceReplace bool, stagingRoot string, usedDst map[string]bool) (string, bool, bool) {
+func (w *Worker) checkExistingPromotionConflict(ctx context.Context, localSrc, dstPath string, track domain.TrackManifest, inTags tagger.AudioTags, incomingTier judge.QualityTier, inRank int, profile judge.QualityProfile, forceReplace bool, stagingRoot string, usedDst map[string]bool) (string, bool, bool) {
 	if !forceReplace && w.isTrackCutoffLocked(ctx, dstPath, track.RecordingMBID) {
 		w.removeWritableFile(localSrc, stagingRoot)
 		if usedDst != nil {
@@ -165,7 +165,11 @@ func (w *Worker) checkExistingPromotionConflict(ctx context.Context, localSrc, d
 	if existedBefore {
 		exTags, _ := w.tagger.ReadTags(ctx, dstPath)
 		existingTier := judge.ClassifyAdvertisedQuality(dstPath, exTags.BitrateKbps, exTags.BitDepth, exTags.SampleRate)
-		if !forceReplace && judge.RankTier(existingTier, profile) <= inRank {
+		exRank := judge.RankTier(existingTier, profile)
+		isLosslessDowngrade := existingTier == incomingTier &&
+			((exTags.BitDepth > 0 && inTags.BitDepth > 0 && inTags.BitDepth < exTags.BitDepth) ||
+				(exTags.SampleRate > 0 && inTags.SampleRate > 0 && inTags.SampleRate < exTags.SampleRate))
+		if !forceReplace && (exRank <= inRank || isLosslessDowngrade) {
 			w.removeWritableFile(localSrc, stagingRoot)
 			if usedDst != nil {
 				usedDst[dstPath] = true
@@ -201,11 +205,14 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 	defer unlockAlbum()
 
 	profile := w.liveQualityProfile(ctx)
+	if info, sErr := os.Stat(localSrc); sErr != nil || info.Size() == 0 {
+		return "", false, fmt.Errorf("staged file missing or empty: %s", localSrc)
+	}
 	inTags, _ := w.tagger.ReadTags(ctx, localSrc)
 	incomingTier := judge.ClassifyAdvertisedQuality(localSrc, inTags.BitrateKbps, inTags.BitDepth, inTags.SampleRate)
 	inRank := judge.RankTier(incomingTier, profile)
 
-	keeper, existedBefore, skip := w.checkExistingPromotionConflict(ctx, localSrc, dstPath, track, inRank, profile, forceReplace, stagingRoot, usedDst)
+	keeper, existedBefore, skip := w.checkExistingPromotionConflict(ctx, localSrc, dstPath, track, inTags, incomingTier, inRank, profile, forceReplace, stagingRoot, usedDst)
 	if skip {
 		domain.Debugf("promote: skipped src=%s (kept superior/locked %s)", localSrc, keeper)
 		return keeper, false, nil

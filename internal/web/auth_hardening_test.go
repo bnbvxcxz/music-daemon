@@ -408,3 +408,77 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
+	auth := NewAuthManager(true)
+	if _, err := auth.CompleteSetup("admin", "abc"); err == nil {
+		t.Fatal("expected 3-char password to be rejected")
+	}
+	rec, err := auth.CompleteSetup("admin", "pass")
+	if err != nil {
+		t.Fatalf("CompleteSetup with 4-char password failed: %v", err)
+	}
+	if !auth.VerifyCredentials("admin", "pass") {
+		t.Fatal("VerifyCredentials failed for 4-char password")
+	}
+	_ = rec
+
+	tmp := t.TempDir()
+	musicDir := filepath.Join(tmp, "music")
+	stageDir := filepath.Join(tmp, "staging")
+	_ = os.MkdirAll(musicDir, 0o755)
+	_ = os.MkdirAll(stageDir, 0o755)
+	guard := tagger.NewPathGuard([]string{musicDir, stageDir}, nil)
+	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stageDir})
+	srv, err := NewServer(sb, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.auth = auth
+	srv.SetTrustedProxyHeader("Remote-User")
+	srv.SetTrustedProxyCIDRs([]string{"10.0.0.0/8"})
+	h := srv.Handler()
+
+	// 1. Login via /login with 4-char password issues session cookie.
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin&password=pass"))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginRec := httptest.NewRecorder()
+	h.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusSeeOther || len(loginRec.Result().Cookies()) == 0 {
+		t.Fatalf("POST /login = %d cookies=%d, want 303 with session cookie", loginRec.Code, len(loginRec.Result().Cookies()))
+	}
+	sessCookie := loginRec.Result().Cookies()[0]
+
+	// 2. Authenticated POST succeeds, while cross-site CSRF POST is blocked with 403.
+	okPost := httptest.NewRequest(http.MethodPost, "/queue/pause", nil)
+	okPost.AddCookie(sessCookie)
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, okPost)
+	if okRec.Code >= 400 {
+		t.Fatalf("authenticated POST /queue/pause = %d, want <400", okRec.Code)
+	}
+
+	csrfPost := httptest.NewRequest(http.MethodPost, "/queue/pause", nil)
+	csrfPost.AddCookie(sessCookie)
+	csrfPost.Header.Set("Sec-Fetch-Site", "cross-site")
+	csrfRec := httptest.NewRecorder()
+	h.ServeHTTP(csrfRec, csrfPost)
+	if csrfRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST /queue/pause = %d, want 403", csrfRec.Code)
+	}
+
+	// 3. Trusted proxy header attributes actor only from trusted CIDR, never untrusted IP.
+	proxyReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	proxyReq.RemoteAddr = "10.1.2.3:5555"
+	proxyReq.Header.Set("Remote-User", "lan-alice")
+	if got := srv.resolveActor(proxyReq); got != "lan-alice" {
+		t.Fatalf("resolveActor(trusted proxy) = %q, want lan-alice", got)
+	}
+	untrustedReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	untrustedReq.RemoteAddr = "203.0.113.5:5555"
+	untrustedReq.Header.Set("Remote-User", "spoofed")
+	if got := srv.resolveActor(untrustedReq); got == "spoofed" {
+		t.Fatalf("resolveActor(untrusted) accepted spoofed header: %q", got)
+	}
+}
