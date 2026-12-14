@@ -27,6 +27,7 @@ const (
 	defaultSearchLimit = 5
 	defaultTimeout     = 5 * time.Minute
 	youtubeCooldown    = 15 * time.Minute
+	maxConcurrentRuns  = 2
 )
 
 // Sentinel errors returned by the yt-dlp client.
@@ -101,6 +102,7 @@ type Client struct {
 	timeout     time.Duration
 
 	mu           sync.Mutex
+	sem          chan struct{}
 	limitedUntil time.Time
 	limitErr     error
 }
@@ -495,12 +497,24 @@ func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
 		}
 		return nil, ErrRateLimited
 	}
+	if c.sem == nil {
+		c.sem = make(chan struct{}, maxConcurrentRuns)
+	}
+	sem := c.sem
 	c.mu.Unlock()
+
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	finalArgs := make([]string, 0, len(args)+2)
+	finalArgs := make([]string, 0, len(args)+6)
+	finalArgs = append(finalArgs, "--socket-timeout", "10", "--retries", "2")
 	if c.cookiesPath != "" {
 		// Copy cookies to an isolated temp file so parallel yt-dlp runs don't race or fail on read-only mounts.
 		raw, err := os.ReadFile(c.cookiesPath)

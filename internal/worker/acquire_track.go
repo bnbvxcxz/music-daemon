@@ -396,7 +396,24 @@ func selectSlskdRecordingCandidate(groups []slskd.FolderCandidate, req matcher.T
 	return chosen.user, chosen.file, true
 }
 
+type peerFairnessClient interface {
+	AcquirePeer(ctx context.Context, username string) (func(), error)
+}
+
+func acquirePeerSlot(ctx context.Context, cli SlskdClient, user string) (func(), error) {
+	if pfc, ok := cli.(peerFairnessClient); ok {
+		return pfc.AcquirePeer(ctx, user)
+	}
+	return func() {}, nil
+}
+
 func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID int64, slskdCli SlskdClient, user string, file slskd.SearchFile, failedPeers *[]string) (string, bool) {
+	releasePeer, pErr := acquirePeerSlot(ctx, slskdCli, user)
+	if pErr != nil {
+		*failedPeers = append(*failedPeers, user)
+		return "", false
+	}
+	defer releasePeer()
 	enq, err := slskdCli.EnqueueBatch(ctx, user, []slskd.EnqueueFile{{Filename: file.Filename, Size: file.Size}})
 	if err != nil || len(enq.Transfers) == 0 {
 		*failedPeers = append(*failedPeers, user)

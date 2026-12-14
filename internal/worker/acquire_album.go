@@ -553,6 +553,12 @@ func (w *Worker) attemptCandidateDownload(
 		return nil, "", false, nil
 	}
 
+	releasePeer, pErr := acquirePeerSlot(ctx, slskdCli, cand.folder.Username)
+	if pErr != nil {
+		return nil, cand.folder.Username, true, pErr
+	}
+	defer releasePeer()
+
 	enq, err := slskdCli.EnqueueBatch(ctx, cand.folder.Username, enqueueFiles)
 	if err != nil {
 		if isTransientSlskdErr(err) {

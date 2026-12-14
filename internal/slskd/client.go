@@ -218,6 +218,10 @@ type Client struct {
 	searchTimeout      time.Duration
 	idleTimeout        time.Duration
 	stallTimeout       time.Duration
+	peerMu             sync.Mutex
+	peerActive         map[string]int
+	peerCooldown       map[string]time.Time
+	peerRRIdx          int
 }
 
 // Option represents Option data.
@@ -683,6 +687,9 @@ func (c *Client) EnqueueBatch(ctx context.Context, username string, files []Enqu
 	if user == "" || len(files) == 0 {
 		return EnqueueResult{}, fmt.Errorf("username and at least one file are required")
 	}
+	if c.IsPeerOnCooldown(user) {
+		return EnqueueResult{}, fmt.Errorf("%w: peer %s in stall cooldown", ErrTransferStalled, user)
+	}
 
 	endpoint := fmt.Sprintf("/api/v0/transfers/downloads/%s", url.PathEscape(user))
 	var raw struct {
@@ -810,6 +817,7 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			return matched, nil
 		}
 		if time.Since(lastProgress) >= c.stallTimeout {
+			c.markPeerStalled(username)
 			return matched, fmt.Errorf("%w after %s for peer %s", ErrTransferStalled, c.stallTimeout, username)
 		}
 
@@ -1074,4 +1082,112 @@ func IsPeerRejection(state, exception string) bool {
 		}
 	}
 	return false
+}
+
+const (
+	maxActivePerPeer  = 2
+	peerStallCooldown = 5 * time.Minute
+)
+
+// IsPeerOnCooldown reports whether username is temporarily cooled down after a stalled transfer.
+func (c *Client) IsPeerOnCooldown(username string) bool {
+	key := strings.ToLower(strings.TrimSpace(username))
+	if key == "" {
+		return false
+	}
+	now := c.nowTime()
+	c.peerMu.Lock()
+	defer c.peerMu.Unlock()
+	until, ok := c.peerCooldown[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(c.peerCooldown, key)
+		return false
+	}
+	return true
+}
+
+func (c *Client) markPeerStalled(username string) {
+	key := strings.ToLower(strings.TrimSpace(username))
+	if key == "" {
+		return
+	}
+	c.peerMu.Lock()
+	if c.peerCooldown == nil {
+		c.peerCooldown = make(map[string]time.Time)
+	}
+	c.peerCooldown[key] = c.nowTime().Add(peerStallCooldown)
+	c.peerMu.Unlock()
+}
+
+// AcquirePeer limits concurrent active transfers per peer (max 2) and rejects cooled-down peers.
+func (c *Client) AcquirePeer(ctx context.Context, username string) (func(), error) {
+	key := strings.ToLower(strings.TrimSpace(username))
+	if key == "" {
+		return func() {}, nil
+	}
+	for {
+		if c.IsPeerOnCooldown(key) {
+			return nil, fmt.Errorf("%w: peer %s in stall cooldown", ErrTransferStalled, username)
+		}
+		c.peerMu.Lock()
+		if c.peerActive == nil {
+			c.peerActive = make(map[string]int)
+		}
+		if c.peerActive[key] < maxActivePerPeer {
+			c.peerActive[key]++
+			c.peerMu.Unlock()
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					c.peerMu.Lock()
+					if c.peerActive[key] > 1 {
+						c.peerActive[key]--
+					} else {
+						delete(c.peerActive, key)
+					}
+					c.peerMu.Unlock()
+				})
+			}, nil
+		}
+		c.peerMu.Unlock()
+		t := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// RotatePeers returns peers rotated by the client's round-robin cursor, placing cooled-down peers last.
+func (c *Client) RotatePeers(peers []string) []string {
+	if len(peers) <= 1 {
+		return peers
+	}
+	c.peerMu.Lock()
+	start := c.peerRRIdx % len(peers)
+	c.peerRRIdx++
+	c.peerMu.Unlock()
+
+	var healthy, cooled []string
+	for i := 0; i < len(peers); i++ {
+		p := peers[(start+i)%len(peers)]
+		if c.IsPeerOnCooldown(p) {
+			cooled = append(cooled, p)
+		} else {
+			healthy = append(healthy, p)
+		}
+	}
+	return append(healthy, cooled...)
+}
+
+func (c *Client) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
