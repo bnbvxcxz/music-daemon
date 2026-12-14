@@ -98,7 +98,7 @@ func (b *StoreBackend) UpdateAlbumTagsForPaths(ctx context.Context, paths []stri
 			b.recordTagAudit(ctx, b.st, "tag_write", p, "album tag update", prev)
 		}
 	}
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -142,7 +142,7 @@ func (b *StoreBackend) matchAlbumPathsToRelease(ctx context.Context, paths []str
 		}
 	}
 	if len(paths) > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return nil
 }
@@ -310,7 +310,7 @@ func (b *StoreBackend) DeleteRelease(ctx context.Context, releaseMBID string) (i
 	b.dupHasCached = false
 	b.dupMu.Unlock()
 	if len(resolved) > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return len(resolved), nil
 }
@@ -365,7 +365,7 @@ func (b *StoreBackend) MergeAlbums(ctx context.Context, firstTrackIDs []int64, t
 	}
 	_, _ = b.audit.Record(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks into %s", updated, targetTitle), "", nil)
 	if updated > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return updated, nil
 }
@@ -683,7 +683,7 @@ func (b *StoreBackend) MergeAlbumsEx(ctx context.Context, firstTrackIDs []int64,
 	}
 	_, _ = b.audit.Record(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks (auto-discs) into %s", updated, targetTitle), "", nil)
 	if updated > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return updated, nil
 }
@@ -776,7 +776,7 @@ func (b *StoreBackend) UnmatchAlbum(ctx context.Context, releaseMBID string) (in
 	}
 	_, _ = b.audit.Record(ctx, "unmatch_album", norm, fmt.Sprintf("cleared release_mbid on %d tracks", updated), "", nil)
 	if updated > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return updated, nil
 }
@@ -824,7 +824,7 @@ func (b *StoreBackend) OrganizePaths(ctx context.Context, paths []string) (int, 
 		}
 	}
 	if moved > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return moved, nil
 }
@@ -883,7 +883,7 @@ func (b *StoreBackend) ReassignReleaseTracks(ctx context.Context, releaseMBID st
 		}
 	}
 	if updated > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return updated, nil
 }

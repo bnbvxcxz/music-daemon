@@ -48,7 +48,7 @@ func TestFFmpegTagBackendRoundTripAndVariousArtists(t *testing.T) {
 	}
 
 	audioPath := filepath.Join(musicDir, "track.flac")
-	genCmd := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1", audioPath)
+	genCmd := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1", audioPath)
 	if out, err := genCmd.CombinedOutput(); err != nil {
 		t.Fatalf("generate test flac: %v (%s)", err, string(out))
 	}

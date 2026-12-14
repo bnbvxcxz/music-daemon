@@ -34,7 +34,7 @@ func TestSettingsIntegrationCardAlignmentAndPerServiceTest(t *testing.T) {
 	h := srv.Handler()
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /settings?tab=downloaders status = %d", rec.Code)
 	}
@@ -52,7 +52,7 @@ func TestSettingsIntegrationCardAlignmentAndPerServiceTest(t *testing.T) {
 
 	// Filtered per-service test probe returns only the requested service badge.
 	rec2 := httptest.NewRecorder()
-	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/settings/test-connection?service=subsonic", nil))
+	h.ServeHTTP(rec2, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/test-connection?service=subsonic", nil))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("POST /settings/test-connection?service=subsonic status = %d", rec2.Code)
 	}
@@ -72,7 +72,7 @@ func TestMissingCoversHealthDistinguishesLocalVsCachedAndTrackCount(t *testing.T
 	rg2 := "22222222-2222-4222-8222-222222222222"
 	_ = os.WriteFile(filepath.Join(cacheDir, "cover-"+rel1+".jpg"), []byte("jpg"), 0o644)
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
 
 	if !sb.HasCachedRemoteCoverForIDs(context.Background(), rel1, "") {
@@ -112,7 +112,7 @@ func TestMissingCoversHealthDistinguishesLocalVsCachedAndTrackCount(t *testing.T
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/maintenance/health", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /maintenance/health status = %d", rec.Code)
 	}

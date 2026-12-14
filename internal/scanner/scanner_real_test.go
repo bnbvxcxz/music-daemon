@@ -103,7 +103,7 @@ func TestScanRealGeneratedAudioFilesAndReadOnlyRoots(t *testing.T) {
 	relMBID := "87654321-4321-4321-8321-210987654321"
 	genAudio := func(dst, title, artist, album string, track int) {
 		t.Helper()
-		cmd := exec.Command("ffmpeg",
+		cmd := exec.CommandContext(context.Background(), "ffmpeg",
 			"-v", "error", "-y",
 			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
 			"-t", "0.5",
@@ -123,7 +123,7 @@ func TestScanRealGeneratedAudioFilesAndReadOnlyRoots(t *testing.T) {
 	}
 	genAudio(flacPath, "Real Track", "Real Artist", "Real Album", 1)
 	genAudio(mp3Path, "Real Track", "Real Artist", "Real Album", 1)
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
 		"-t", "0.3",
@@ -188,7 +188,7 @@ func TestScanRealCorruptZeroByteCJKAndMultiArtists(t *testing.T) {
 	corruptMP3 := filepath.Join(albDir, "04 - corrupt.mp3")
 	nonUTF8Cue := filepath.Join(albDir, "album.cue")
 
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
 		"-t", "0.3",
@@ -202,7 +202,7 @@ func TestScanRealCorruptZeroByteCJKAndMultiArtists(t *testing.T) {
 	).CombinedOutput(); err != nil {
 		t.Fatalf("generate opus: %v (%s)", err, out)
 	}
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "sine=frequency=523:sample_rate=44100",
 		"-t", "0.3",

@@ -19,7 +19,7 @@ func TestChunk1DirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
 	validMusic := t.TempDir()
 	validStaging := t.TempDir()
 	guard := tagger.NewPathGuard([]string{validMusic, validStaging}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: validMusic, StagingRoot: validStaging})
 
 	srv, err := NewServer(sb, guard)
@@ -34,7 +34,7 @@ func TestChunk1DirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
 		"music_root":   {badRoot},
 		"staging_root": {validStaging},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/settings/directories", strings.NewReader(form.Encode()))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/directories", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -50,14 +50,14 @@ func TestChunk1DirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
 
 	// Unconfigured / non-writable roots trigger search-only 409 Conflict guardrail + banner.
 	emptyGuard := tagger.NewPathGuard(nil, nil)
-	roBackend := NewStoreBackend(nil, nil, nil, emptyGuard)
+	roBackend := NewStoreBackend(context.Background(), nil, nil, nil, emptyGuard)
 	roSrv, err := NewServer(roBackend, emptyGuard)
 	if err != nil {
 		t.Fatalf("NewServer ro: %v", err)
 	}
 	roH := roSrv.Handler()
 
-	searchReq := httptest.NewRequest(http.MethodGet, "/search", nil)
+	searchReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search", nil)
 	searchRec := httptest.NewRecorder()
 	roH.ServeHTTP(searchRec, searchReq)
 	if searchRec.Code != http.StatusOK || !strings.Contains(searchRec.Body.String(), "Search-Only Mode") {
@@ -75,7 +75,7 @@ func TestChunk1DirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
 		{"/quarantine/retry", "path=/tmp/x.flac"},
 		{"/upload/session", `{"filename":"a.zip","size_bytes":10}`},
 	} {
-		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 		if tc.body != "" && !strings.HasPrefix(tc.body, "{") {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
@@ -94,7 +94,7 @@ func TestChunk1FSBrowseAndPathSanity(t *testing.T) {
 		t.Fatal(err)
 	}
 	guard := tagger.NewPathGuard([]string{root, t.TempDir()}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	srv, err := NewServer(sb, guard)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -102,7 +102,7 @@ func TestChunk1FSBrowseAndPathSanity(t *testing.T) {
 	h := srv.Handler()
 
 	// Traversal rejected
-	req := httptest.NewRequest(http.MethodGet, "/api/fs/browse?path=/tmp/../etc", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path=/tmp/../etc", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -110,7 +110,7 @@ func TestChunk1FSBrowseAndPathSanity(t *testing.T) {
 	}
 
 	// Valid browse
-	req = httptest.NewRequest(http.MethodGet, "/api/fs/browse?path="+url.QueryEscape(root), nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+url.QueryEscape(root), nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -130,7 +130,7 @@ func TestChunk1FSBrowseAndPathSanity(t *testing.T) {
 		"compilation_template": {"Various Artists/{{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"},
 		"single_template":      {"{{Artist}}/Singles/{{Title}}"},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/settings/paths", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/paths", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

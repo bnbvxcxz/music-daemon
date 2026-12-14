@@ -93,7 +93,7 @@ func TestChunk8StarredCalendarAndImportLists(t *testing.T) {
 	h := srv.Handler()
 
 	// Library starred filters
-	req := httptest.NewRequest(http.MethodGet, "/library?tab=tracks&starred=1&starred_cutoff=1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=tracks&starred=1&starred_cutoff=1", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -104,7 +104,7 @@ func TestChunk8StarredCalendarAndImportLists(t *testing.T) {
 	}
 
 	// Sync starred
-	req = httptest.NewRequest(http.MethodPost, "/library/sync-starred", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/sync-starred", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "Synced+4+starred+tracks") {
@@ -112,7 +112,7 @@ func TestChunk8StarredCalendarAndImportLists(t *testing.T) {
 	}
 
 	// Discover calendar
-	req = httptest.NewRequest(http.MethodGet, "/artists/calendar", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/calendar", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Future Release") {
@@ -121,7 +121,7 @@ func TestChunk8StarredCalendarAndImportLists(t *testing.T) {
 
 	// Import list add, sync, delete
 	form := url.Values{"name": {"LB"}, "kind": {"listenbrainz"}, "source": {"demo"}}
-	req = httptest.NewRequest(http.MethodPost, "/settings/import-lists", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/import-lists", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -129,14 +129,14 @@ func TestChunk8StarredCalendarAndImportLists(t *testing.T) {
 		t.Fatalf("POST /settings/import-lists status=%d lists=%d", rec.Code, len(b.importLists))
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/settings/import-lists/1/sync", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/import-lists/1/sync", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || b.syncedID != 1 {
 		t.Fatalf("POST /settings/import-lists/1/sync status=%d syncedID=%d", rec.Code, b.syncedID)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/settings/import-lists/1/delete", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/import-lists/1/delete", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || len(b.importLists) != 0 {

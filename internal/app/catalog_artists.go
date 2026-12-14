@@ -300,7 +300,7 @@ func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, nam
 	seenRG := make(map[string]bool)
 	candidates := []string{name}
 	for _, tr := range tracks {
-		if !artistMatchesTrack(tr, candidates) {
+		if !artistMatchesTrack(ctx, tr, candidates) {
 			continue
 		}
 		if relMBID := domain.NormalizeMBID(tr.ReleaseMBID); domain.IsValidMBID(relMBID) && !seenRel[relMBID] {
@@ -364,7 +364,7 @@ func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artist
 	var matched []LibraryTrackRow
 	splitCache := make(map[string][]string)
 	for _, tr := range matchedTracks {
-		if artistMatchesTrackCached(tr, candidates, splitCache) {
+		if artistMatchesTrackCached(ctx, tr, candidates, splitCache) {
 			matched = append(matched, tr)
 		}
 	}
@@ -575,7 +575,7 @@ func (b *StoreBackend) loadArtistTracksAndRGMap(ctx context.Context, names []str
 	splitCache := make(map[string][]string, len(tracks)/4+8)
 	matched := make([]LibraryTrackRow, 0, len(tracks))
 	for _, tr := range tracks {
-		if artistMatchesTrackCached(tr, candidates, splitCache) {
+		if artistMatchesTrackCached(ctx, tr, candidates, splitCache) {
 			matched = append(matched, tr)
 		}
 	}
@@ -707,7 +707,7 @@ func (b *StoreBackend) resolveArtistReleaseGroupMap(ctx context.Context, view *A
 		}
 		if resolvedRGMap[relID] == "" {
 			if bgSyncQueued < 6 && b.catalog != nil {
-				b.triggerReleaseSyncAsync(relID)
+				b.triggerReleaseSyncAsync(ctx, relID)
 				bgSyncQueued++
 			}
 			continue
@@ -808,11 +808,11 @@ func resolvedAlbumRG(alb LibraryAlbumRow, releaseRGMap, trackRGMap map[string]st
 	return ""
 }
 
-func artistMatchesTrack(tr LibraryTrackRow, candidateNames []string) bool {
-	return artistMatchesTrackCached(tr, candidateNames, nil)
+func artistMatchesTrack(ctx context.Context, tr LibraryTrackRow, candidateNames []string) bool {
+	return artistMatchesTrackCached(ctx, tr, candidateNames, nil)
 }
 
-func artistMatchesTrackCached(tr LibraryTrackRow, candidateNames []string, splitCache map[string][]string) bool {
+func artistMatchesTrackCached(ctx context.Context, tr LibraryTrackRow, candidateNames []string, splitCache map[string][]string) bool {
 	for _, name := range candidateNames {
 		if matcher.ArtistNamesEquivalent(tr.AlbumArtist, name) || matcher.ArtistNamesEquivalent(tr.ArtistCredit, name) {
 			return true
@@ -824,7 +824,7 @@ func artistMatchesTrackCached(tr LibraryTrackRow, candidateNames []string, split
 				return cached
 			}
 		}
-		parts := matcher.SplitCreditedArtists(context.Background(), raw, nil, nil, nil)
+		parts := matcher.SplitCreditedArtists(ctx, raw, nil, nil, nil)
 		if splitCache != nil {
 			splitCache[raw] = parts
 		}
@@ -907,7 +907,7 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 }
 
 // RefreshArtistDetail implements RefreshArtistDetail.
-func (b *StoreBackend) RefreshArtistDetail(_ context.Context, mbid string) error {
+func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) error {
 	b.mu.Lock()
 	fetcher := b.catalog
 	prev, hasPrev := b.artistCache.Get(mbid)
@@ -931,7 +931,7 @@ func (b *StoreBackend) RefreshArtistDetail(_ context.Context, mbid string) error
 	}
 	b.mu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
 		prof, err := fetcher.GetArtistProfile(ctx, mbid)
@@ -942,7 +942,7 @@ func (b *StoreBackend) RefreshArtistDetail(_ context.Context, mbid string) error
 			stale := prev
 			if stale.Profile.Name == "" && len(stale.Profile.Albums) == 0 && b.st != nil && b.st.HasDB() {
 				var cached ArtistDetailView
-				if ok, _ := store.GetEntityCacheJSON(context.Background(), b.st, "artist", mbid, 0, &cached); ok && (cached.Profile.Name != "" || len(cached.Profile.Albums) > 0) {
+				if ok, _ := store.GetEntityCacheJSON(bgCtx, b.st, "artist", mbid, 0, &cached); ok && (cached.Profile.Name != "" || len(cached.Profile.Albums) > 0) {
 					stale = cached
 				}
 			}
@@ -970,9 +970,9 @@ func (b *StoreBackend) RefreshArtistDetail(_ context.Context, mbid string) error
 		b.artistCache.Set(mbid, view)
 		b.artistState[mbid] = view
 		pruneStateMap(b.artistState, remoteCacheCapacity, mbid)
-		_ = b.setStateJSON(context.Background(), "mb_artist_cache:"+mbid, view)
-		_ = store.PutEntityCacheJSON(context.Background(), b.st, "artist", mbid, view)
-		b.maybePruneEntityCache(context.Background())
+		_ = b.setStateJSON(bgCtx, "mb_artist_cache:"+mbid, view)
+		_ = store.PutEntityCacheJSON(bgCtx, b.st, "artist", mbid, view)
+		b.maybePruneEntityCache(bgCtx)
 	})
 	return nil
 }

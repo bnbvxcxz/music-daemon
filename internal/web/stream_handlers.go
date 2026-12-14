@@ -91,7 +91,7 @@ func readCoverSubmission(r *http.Request) ([]byte, string, bool, error) {
 		if rawURL == "" {
 			return nil, "", embed, fmt.Errorf("cover_url is required")
 		}
-		data, ext, err := fetchCoverURL(rawURL)
+		data, ext, err := fetchCoverURL(r.Context(), rawURL)
 		return data, ext, embed, err
 	}
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
@@ -108,7 +108,7 @@ func readCoverSubmission(r *http.Request) ([]byte, string, bool, error) {
 		return data, ext, embed, vErr
 	}
 	if rawURL := strings.TrimSpace(r.FormValue("cover_url")); rawURL != "" {
-		data, ext, err := fetchCoverURL(rawURL)
+		data, ext, err := fetchCoverURL(r.Context(), rawURL)
 		return data, ext, embed, err
 	}
 	return nil, "", embed, fmt.Errorf("cover_file or cover_url is required")
@@ -138,7 +138,7 @@ func validateCoverImageBytes(data []byte, fallbackExt string) (string, error) {
 	}
 }
 
-func isPrivateOrLocalHost(host string) bool {
+func isPrivateOrLocalHost(ctx context.Context, host string) bool {
 	h := strings.TrimSpace(host)
 	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
 		h = parsedHost
@@ -151,28 +151,32 @@ func isPrivateOrLocalHost(host string) bool {
 	if ip := net.ParseIP(h); ip != nil {
 		return httpclient.IsBlockedIP(ip)
 	}
-	ips, err := net.LookupIP(h)
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, h)
 	if err != nil {
 		return false
 	}
 	for _, ip := range ips {
-		if httpclient.IsBlockedIP(ip) {
+		if httpclient.IsBlockedIP(ip.IP) {
 			return true
 		}
 	}
 	return false
 }
 
-func fetchCoverURL(rawURL string) ([]byte, string, error) {
+func fetchCoverURL(ctx context.Context, rawURL string) ([]byte, string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, "", fmt.Errorf("invalid cover URL")
 	}
-	if isPrivateOrLocalHost(parsed.Host) {
+	if isPrivateOrLocalHost(ctx, parsed.Host) {
 		return nil, "", fmt.Errorf("cover URL host is not allowed")
 	}
 	client := httpclient.NewSafeClient(5 * time.Second)
-	resp, err := client.Get(rawURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("build cover url request: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetch cover url: %w", err)
 	}

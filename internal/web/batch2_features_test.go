@@ -58,7 +58,7 @@ func TestLazyCoverPickerAndLocalImages(t *testing.T) {
 
 	// 1. modals_tags.js must NOT call /covers/candidates inside openCoverModal.
 	jsW := httptest.NewRecorder()
-	h.ServeHTTP(jsW, httptest.NewRequest(http.MethodGet, "/static/modals_tags.js", nil))
+	h.ServeHTTP(jsW, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_tags.js", nil))
 	js := jsW.Body.String()
 	openIdx := strings.Index(js, "function openCoverModal(")
 	loadIdx := strings.Index(js, "function loadRemoteCoverProposals()")
@@ -75,7 +75,7 @@ func TestLazyCoverPickerAndLocalImages(t *testing.T) {
 
 	// 2. /covers/local-files returns directory images without triggering ProposeAlbumCovers.
 	lfW := httptest.NewRecorder()
-	h.ServeHTTP(lfW, httptest.NewRequest(http.MethodGet, "/covers/local-files?track_id=5", nil))
+	h.ServeHTTP(lfW, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/local-files?track_id=5", nil))
 	if lfW.Code != http.StatusOK || b.remoteCalled != 0 {
 		t.Fatalf("local-files code=%d remoteCalled=%d", lfW.Code, b.remoteCalled)
 	}
@@ -88,14 +88,14 @@ func TestLazyCoverPickerAndLocalImages(t *testing.T) {
 
 	// 3. /covers/local-file serves the image safely.
 	imgW := httptest.NewRecorder()
-	h.ServeHTTP(imgW, httptest.NewRequest(http.MethodGet, "/covers/local-file?track_id=5&name=front.jpg", nil))
+	h.ServeHTTP(imgW, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/local-file?track_id=5&name=front.jpg", nil))
 	if imgW.Code != http.StatusOK {
 		t.Fatalf("local-file code=%d", imgW.Code)
 	}
 
 	// 4. Only /covers/candidates queries remote providers.
 	remW := httptest.NewRecorder()
-	h.ServeHTTP(remW, httptest.NewRequest(http.MethodGet, "/covers/candidates?track_id=5", nil))
+	h.ServeHTTP(remW, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/candidates?track_id=5", nil))
 	if remW.Code != http.StatusOK || b.remoteCalled != 1 {
 		t.Fatalf("candidates code=%d remoteCalled=%d", remW.Code, b.remoteCalled)
 	}
@@ -113,7 +113,7 @@ func TestArtistProfileLocalAndMismatchedRGs(t *testing.T) {
 
 	// Local-only artist profile route renders cleanly with single Remote MBZ View toggle.
 	lw := httptest.NewRecorder()
-	h.ServeHTTP(lw, httptest.NewRequest(http.MethodGet, "/artists/local?name=Midori", nil))
+	h.ServeHTTP(lw, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/local?name=Midori", nil))
 	if lw.Code != http.StatusOK {
 		t.Fatalf("GET /artists/local = %d", lw.Code)
 	}

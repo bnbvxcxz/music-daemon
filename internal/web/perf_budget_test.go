@@ -64,13 +64,13 @@ func TestETagAnd304NotModifiedStaticAndCover(t *testing.T) {
 	}
 
 	// 1. Static asset ETag -> 304 Not Modified.
-	req1 := httptest.NewRequest(http.MethodGet, "/static/core.js", nil)
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil)
 	rec1 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec1, req1)
 	if rec1.Code != http.StatusOK || rec1.Header().Get("ETag") == "" {
 		t.Fatalf("static core.js = %d, etag=%q", rec1.Code, rec1.Header().Get("ETag"))
 	}
-	req2 := httptest.NewRequest(http.MethodGet, "/static/core.js", nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil)
 	req2.Header.Set("If-None-Match", rec1.Header().Get("ETag"))
 	rec2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec2, req2)
@@ -83,13 +83,13 @@ func TestETagAnd304NotModifiedStaticAndCover(t *testing.T) {
 	if err := os.WriteFile(covPath, []byte("fake-jpeg-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	req3 := httptest.NewRequest(http.MethodGet, "/covers/"+mbid, nil)
+	req3 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/"+mbid, nil)
 	rec3 := httptest.NewRecorder()
 	serveCoverFileWithCache(rec3, req3, covPath)
 	if rec3.Code != http.StatusOK || rec3.Header().Get("ETag") == "" {
 		t.Fatalf("cover GET = %d, etag=%q", rec3.Code, rec3.Header().Get("ETag"))
 	}
-	req4 := httptest.NewRequest(http.MethodGet, "/covers/"+mbid, nil)
+	req4 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/"+mbid, nil)
 	req4.Header.Set("If-None-Match", rec3.Header().Get("ETag"))
 	rec4 := httptest.NewRecorder()
 	serveCoverFileWithCache(rec4, req4, covPath)
@@ -108,7 +108,7 @@ func TestLibraryAndHealthNonNPlusOneQueryBudget(t *testing.T) {
 	}
 	defer db.Close()
 
-	sb := NewStoreBackend(store.New(db), nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), store.New(db), nil, nil, nil)
 	ctx := context.Background()
 	cases := []struct {
 		name  string
@@ -203,7 +203,7 @@ func TestPaginatedViewsHTMLAndRowBudgets(t *testing.T) {
 
 	// 1. /search with 300 local tracks and 300 local albums must paginate to <= 50 tracks and <= 48 albums.
 	recSearch := httptest.NewRecorder()
-	h.ServeHTTP(recSearch, httptest.NewRequest(http.MethodGet, "/search?scope=local&q=Track", nil))
+	h.ServeHTTP(recSearch, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=local&q=Track", nil))
 	if recSearch.Code != http.StatusOK {
 		t.Fatalf("GET /search = %d", recSearch.Code)
 	}
@@ -223,7 +223,7 @@ func TestPaginatedViewsHTMLAndRowBudgets(t *testing.T) {
 
 	// 2. /library?tab=overview must stay compact (<= 12 album cards).
 	recLib := httptest.NewRecorder()
-	h.ServeHTTP(recLib, httptest.NewRequest(http.MethodGet, "/library?tab=overview", nil))
+	h.ServeHTTP(recLib, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=overview", nil))
 	if recLib.Code != http.StatusOK {
 		t.Fatalf("GET /library?tab=overview = %d", recLib.Code)
 	}
@@ -252,7 +252,7 @@ func TestMBZSyncTabAndSaturationFooterAndEscBulkBar(t *testing.T) {
 
 	// 1. /activity?tab=mbz_sync renders MBZ Sync tab.
 	recAct := httptest.NewRecorder()
-	h.ServeHTTP(recAct, httptest.NewRequest(http.MethodGet, "/activity?tab=mbz_sync", nil))
+	h.ServeHTTP(recAct, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/activity?tab=mbz_sync", nil))
 	if recAct.Code != http.StatusOK || !strings.Contains(recAct.Body.String(), "MBZ Sync") {
 		t.Fatalf("GET /activity?tab=mbz_sync = %d, missing MBZ Sync tab", recAct.Code)
 	}
@@ -260,7 +260,7 @@ func TestMBZSyncTabAndSaturationFooterAndEscBulkBar(t *testing.T) {
 	// 2. Slow HTTP request recording surfaces saturation pill in #status-footer.
 	srv.recordSlowRequest(http.MethodGet, "/library", 1500*time.Millisecond)
 	recFooter := httptest.NewRecorder()
-	h.ServeHTTP(recFooter, httptest.NewRequest(http.MethodGet, "/status/footer", nil))
+	h.ServeHTTP(recFooter, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/status/footer", nil))
 	if recFooter.Code != http.StatusOK || !strings.Contains(recFooter.Body.String(), "Slow responses (1)") {
 		t.Fatalf("GET /status/footer = %d, missing Slow responses pill: %s", recFooter.Code, recFooter.Body.String())
 	}
@@ -329,7 +329,7 @@ func TestDefaultPresetsAndConfigSanity(t *testing.T) {
 	if err := app.ValidateDirectoryConfig(app.DirectoryConfig{}); err == nil {
 		t.Fatal("expected ValidateDirectoryConfig(empty) to return validation error")
 	}
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	if sv, err := sb.GetSettings(context.Background()); err != nil || sv.UpgradePolicy.Enabled {
 		t.Fatalf("unexpected fresh GetSettings = (%+v, %v)", sv, err)
 	}

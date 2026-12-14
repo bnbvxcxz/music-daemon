@@ -1,13 +1,14 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 )
 
 func TestStoreBackendStateMapsBounded(t *testing.T) {
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.mu.Lock()
 	for i := 0; i < remoteCacheCapacity+20; i++ {
 		k := fmt.Sprintf("tag-%d", i)

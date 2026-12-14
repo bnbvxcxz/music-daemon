@@ -24,7 +24,7 @@ func (b *stubPlaylistBackend) PushPlaylistToNavidrome(_ context.Context, name st
 }
 
 func TestHandlePushNavidromePlaylist(t *testing.T) {
-	be := &stubPlaylistBackend{StoreBackend: NewStoreBackend(nil, nil, nil, nil)}
+	be := &stubPlaylistBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil)}
 	srv, err := NewServer(be, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestHandlePushNavidromePlaylist(t *testing.T) {
 		"track_ids": {"1, 2, 3"},
 		"redirect":  {"/library"},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/library/push-playlist", strings.NewReader(form.Encode()))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/push-playlist", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

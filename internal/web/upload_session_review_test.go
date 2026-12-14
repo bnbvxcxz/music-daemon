@@ -50,7 +50,7 @@ func (u *uploadReviewTestBackend) LoadUploadSession(_ context.Context, id string
 	return &sess, nil
 }
 
-func (u *uploadReviewTestBackend) ListUploadSessions(_ context.Context) []UploadSession {
+func (u *uploadReviewTestBackend) ListUploadSessions(ctx context.Context) []UploadSession {
 	entries, err := os.ReadDir(u.uploadRoot)
 	if err != nil {
 		return nil
@@ -58,7 +58,7 @@ func (u *uploadReviewTestBackend) ListUploadSessions(_ context.Context) []Upload
 	var out []UploadSession
 	for _, e := range entries {
 		if e.IsDir() {
-			if sess, err := u.LoadUploadSession(context.Background(), e.Name()); err == nil {
+			if sess, err := u.LoadUploadSession(ctx, e.Name()); err == nil {
 				out = append(out, *sess)
 			}
 		}
@@ -110,7 +110,7 @@ func TestUploadQueueAndDedicatedReviewPage(t *testing.T) {
 
 	// 1. /import does not embed review wizard and links Open -> /import/sessions/{id}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/import", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /import status=%d", rec.Code)
 	}
@@ -127,7 +127,7 @@ func TestUploadQueueAndDedicatedReviewPage(t *testing.T) {
 
 	// 2. /import/sessions returns partial table rows
 	partRec := httptest.NewRecorder()
-	h.ServeHTTP(partRec, httptest.NewRequest(http.MethodGet, "/import/sessions", nil))
+	h.ServeHTTP(partRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import/sessions", nil))
 	if partRec.Code != http.StatusOK {
 		t.Fatalf("GET /import/sessions status=%d", partRec.Code)
 	}
@@ -137,7 +137,7 @@ func TestUploadQueueAndDedicatedReviewPage(t *testing.T) {
 
 	// 3. /import/sessions/{id} renders dedicated review page without AcoustID auto-identification
 	revRec := httptest.NewRecorder()
-	h.ServeHTTP(revRec, httptest.NewRequest(http.MethodGet, "/import/sessions/deadbeef1234", nil))
+	h.ServeHTTP(revRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import/sessions/deadbeef1234", nil))
 	if revRec.Code != http.StatusOK {
 		t.Fatalf("GET /import/sessions/deadbeef1234 status=%d", revRec.Code)
 	}
@@ -152,7 +152,7 @@ func TestUploadQueueAndDedicatedReviewPage(t *testing.T) {
 	}
 
 	// 4. Remove first album -> 1 album remains
-	remReq1 := httptest.NewRequest(http.MethodPost, "/upload/session/deadbeef1234/remove-album", bytes.NewBufferString(`{"key":"artist a||album a","relpaths":["AlbumA/01.flac"]}`))
+	remReq1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/upload/session/deadbeef1234/remove-album", bytes.NewBufferString(`{"key":"artist a||album a","relpaths":["AlbumA/01.flac"]}`))
 	remReq1.Header.Set("Content-Type", "application/json")
 	remRec1 := httptest.NewRecorder()
 	h.ServeHTTP(remRec1, remReq1)
@@ -172,7 +172,7 @@ func TestUploadQueueAndDedicatedReviewPage(t *testing.T) {
 	}
 
 	// 5. Remove last album -> session discarded
-	remReq2 := httptest.NewRequest(http.MethodPost, "/upload/session/deadbeef1234/remove-album", bytes.NewBufferString(`{"key":"artist b||album b","relpaths":["AlbumB/01.flac"]}`))
+	remReq2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/upload/session/deadbeef1234/remove-album", bytes.NewBufferString(`{"key":"artist b||album b","relpaths":["AlbumB/01.flac"]}`))
 	remReq2.Header.Set("Content-Type", "application/json")
 	remRec2 := httptest.NewRecorder()
 	h.ServeHTTP(remRec2, remReq2)

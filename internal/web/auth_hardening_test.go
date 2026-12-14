@@ -39,7 +39,7 @@ func TestPBKDF2AndMultiUserSessionCookie(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil)
 	if err := auth.IssueSessionCookieForUser(rec, req, "alice", "member"); err != nil {
 		t.Fatalf("IssueSessionCookieForUser: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestPBKDF2AndMultiUserSessionCookie(t *testing.T) {
 	if len(cookies) == 0 {
 		t.Fatal("expected session cookie to be set")
 	}
-	verifyReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	verifyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	verifyReq.AddCookie(cookies[0])
 
 	user, role, ok := auth.verifySessionCookie(verifyReq)
@@ -75,7 +75,7 @@ func TestAdminRouteAndCSRFHardening(t *testing.T) {
 		SecretHex:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		SetupDone:    true,
 	})
-	fb := NewStoreBackend(nil, nil, nil, nil)
+	fb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	srv, err := NewServer(fb, nil)
 	if err == nil {
 		srv.auth = auth
@@ -93,7 +93,7 @@ func TestAdminRouteAndCSRFHardening(t *testing.T) {
 
 	makeAuthedReq := func(method, target, user, role string) *http.Request {
 		rec := httptest.NewRecorder()
-		r := httptest.NewRequest(method, target, nil)
+		r := httptest.NewRequestWithContext(context.Background(), method, target, nil)
 		_ = auth.IssueSessionCookieForUser(rec, r, user, role)
 		r.AddCookie(rec.Result().Cookies()[0])
 		return r
@@ -197,7 +197,7 @@ func TestLogBufferCircularWraparound(t *testing.T) {
 }
 
 func TestPopulateLibraryFolders(t *testing.T) {
-	fb := NewStoreBackend(nil, nil, nil, nil)
+	fb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	fb.SetDirectoryConfig(DirectoryConfig{
 		MusicRoot:     "/music",
 		ReadOnlyRoots: []string{"/vg-ost"},
@@ -280,7 +280,7 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 	_ = os.MkdirAll(stageDir, 0o755)
 	_ = os.MkdirAll(outsideDir, 0o755)
 	guard := tagger.NewPathGuard([]string{musicDir, stageDir}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stageDir})
 	srv, err := NewServer(sb, guard)
 	if err != nil {
@@ -291,13 +291,13 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 
 	// 1. /api/fs/browse and /static/* assets must work during /setup when auth is enabled.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/fs/browse?path="+musicDir, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+musicDir, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/fs/browse during setup = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 	for _, asset := range []string{"/static/htmx.min.js", "/static/app.css", "/static/core.js", "/static/search.js", "/static/upload.js", "/static/player.js", "/static/modals_tags.js", "/static/modals_match.js", "/static/modals_context.js"} {
 		aRec := httptest.NewRecorder()
-		h.ServeHTTP(aRec, httptest.NewRequest(http.MethodGet, asset, nil))
+		h.ServeHTTP(aRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, asset, nil))
 		if aRec.Code != http.StatusOK {
 			t.Fatalf("GET %s during setup = %d, want 200", asset, aRec.Code)
 		}
@@ -318,24 +318,24 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 
 	// 2. Session cookie handles '|' in username.
 	cookieRec := httptest.NewRecorder()
-	if err := auth.IssueSessionCookieForUser(cookieRec, httptest.NewRequest(http.MethodPost, "/login", nil), "alice|bob", "member"); err != nil {
+	if err := auth.IssueSessionCookieForUser(cookieRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil), "alice|bob", "member"); err != nil {
 		t.Fatalf("IssueSessionCookieForUser with pipe: %v", err)
 	}
-	verifyReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	verifyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	verifyReq.AddCookie(cookieRec.Result().Cookies()[0])
 	if u, r, ok := auth.verifySessionCookie(verifyReq); !ok || u != "alice|bob" || r != "member" {
 		t.Fatalf("verifySessionCookie(pipe) = (%q, %q, %v)", u, r, ok)
 	}
 
 	// 3. Untrusted X-Forwarded-Host must not satisfy matchesRequestHost; trusted proxy may.
-	untrusted := httptest.NewRequest(http.MethodPost, "/library/scan", nil)
+	untrusted := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/scan", nil)
 	untrusted.Host = "internal:8080"
 	untrusted.RemoteAddr = "198.51.100.10:4000"
 	untrusted.Header.Set("X-Forwarded-Host", "evil.example")
 	if srv.matchesRequestHost("evil.example", untrusted) {
 		t.Fatal("expected untrusted X-Forwarded-Host to be rejected")
 	}
-	trusted := httptest.NewRequest(http.MethodPost, "/library/scan", nil)
+	trusted := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/scan", nil)
 	trusted.Host = "internal:8080"
 	trusted.RemoteAddr = "127.0.0.1:4000"
 	trusted.Header.Set("X-Forwarded-Host", "music.example")
@@ -344,7 +344,7 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 	}
 
 	// 4. resolveScanRedirectTarget rejects /\ prefix.
-	badRedir := httptest.NewRequest(http.MethodPost, "/library/scan?redirect=/%5Cevil.com", nil)
+	badRedir := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/scan?redirect=/%5Cevil.com", nil)
 	badRedir.Form = map[string][]string{"redirect": {`/\evil.com`}}
 	if got := resolveScanRedirectTarget(badRedir); got != "" {
 		t.Fatalf("resolveScanRedirectTarget accepted unsafe redirect: %q", got)
@@ -352,9 +352,9 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 
 	// 5. handleTestWebhook blocks loopback URLs (SSRF).
 	adminRec := httptest.NewRecorder()
-	_ = auth.IssueSessionCookie(adminRec, httptest.NewRequest(http.MethodPost, "/login", nil))
+	_ = auth.IssueSessionCookie(adminRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil))
 	adminCookie := adminRec.Result().Cookies()[0]
-	hookReq := httptest.NewRequest(http.MethodPost, "/settings/test-webhook", strings.NewReader("webhook_url=http://127.0.0.1:9999/hook"))
+	hookReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/test-webhook", strings.NewReader("webhook_url=http://127.0.0.1:9999/hook"))
 	hookReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	hookReq.AddCookie(adminCookie)
 	hookRec := httptest.NewRecorder()
@@ -364,18 +364,18 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 	}
 
 	// 6. AssertInQuarantineDir rejects empty quarantine dir and quarantine dir itself.
-	emptySB := NewStoreBackend(nil, nil, nil, nil)
-	if _, err := emptySB.AssertInQuarantineDir(filepath.Join(tmp, "x.flac")); err == nil {
+	emptySB := NewStoreBackend(context.Background(), nil, nil, nil, nil)
+	if _, err := emptySB.AssertInQuarantineDir(t.Context(), filepath.Join(tmp, "x.flac")); err == nil {
 		t.Fatal("expected AssertInQuarantineDir to fail when quarantineDir is empty")
 	}
 	qDir := filepath.Join(stageDir, "quarantine")
 	_ = os.MkdirAll(qDir, 0o755)
-	if _, err := sb.AssertInQuarantineDir(qDir); err == nil {
+	if _, err := sb.AssertInQuarantineDir(t.Context(), qDir); err == nil {
 		t.Fatal("expected AssertInQuarantineDir to reject quarantine root itself")
 	}
 
 	// 7. handleBatchAlbums / handleBatchTracks return 409 when roots are missing.
-	roSB := NewStoreBackend(nil, nil, nil, tagger.NewPathGuard(nil, nil))
+	roSB := NewStoreBackend(context.Background(), nil, nil, nil, tagger.NewPathGuard(nil, nil))
 	roSrv, err := NewServer(roSB, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 		{"/library/albums/batch", "action=organize&album_ids=1"},
 		{"/library/tracks/batch", "action=organize&track_ids=1"},
 	} {
-		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		roSrv.Handler().ServeHTTP(w, r)
@@ -429,7 +429,7 @@ func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
 	_ = os.MkdirAll(musicDir, 0o755)
 	_ = os.MkdirAll(stageDir, 0o755)
 	guard := tagger.NewPathGuard([]string{musicDir, stageDir}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stageDir})
 	srv, err := NewServer(sb, guard)
 	if err != nil {
@@ -441,7 +441,7 @@ func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Login via /login with 4-char password issues session cookie.
-	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin&password=pass"))
+	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader("username=admin&password=pass"))
 	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	loginRec := httptest.NewRecorder()
 	h.ServeHTTP(loginRec, loginReq)
@@ -451,7 +451,7 @@ func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
 	sessCookie := loginRec.Result().Cookies()[0]
 
 	// 2. Authenticated POST succeeds, while cross-site CSRF POST is blocked with 403.
-	okPost := httptest.NewRequest(http.MethodPost, "/queue/pause", nil)
+	okPost := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil)
 	okPost.AddCookie(sessCookie)
 	okRec := httptest.NewRecorder()
 	h.ServeHTTP(okRec, okPost)
@@ -459,7 +459,7 @@ func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
 		t.Fatalf("authenticated POST /queue/pause = %d, want <400", okRec.Code)
 	}
 
-	csrfPost := httptest.NewRequest(http.MethodPost, "/queue/pause", nil)
+	csrfPost := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil)
 	csrfPost.AddCookie(sessCookie)
 	csrfPost.Header.Set("Sec-Fetch-Site", "cross-site")
 	csrfRec := httptest.NewRecorder()
@@ -469,13 +469,13 @@ func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
 	}
 
 	// 3. Trusted proxy header attributes actor only from trusted CIDR, never untrusted IP.
-	proxyReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	proxyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	proxyReq.RemoteAddr = "10.1.2.3:5555"
 	proxyReq.Header.Set("Remote-User", "lan-alice")
 	if got := srv.resolveActor(proxyReq); got != "lan-alice" {
 		t.Fatalf("resolveActor(trusted proxy) = %q, want lan-alice", got)
 	}
-	untrustedReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	untrustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	untrustedReq.RemoteAddr = "203.0.113.5:5555"
 	untrustedReq.Header.Set("Remote-User", "spoofed")
 	if got := srv.resolveActor(untrustedReq); got == "spoofed" {

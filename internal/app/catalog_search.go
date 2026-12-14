@@ -246,7 +246,7 @@ func (b *StoreBackend) loadCachedSearchView(ctx context.Context, q string) Searc
 }
 
 // RefreshSearch implements RefreshSearch.
-func (b *StoreBackend) RefreshSearch(_ context.Context, rawQuery string) error {
+func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error {
 	q := strings.TrimSpace(rawQuery)
 	if q == "" {
 		return nil
@@ -271,13 +271,13 @@ func (b *StoreBackend) RefreshSearch(_ context.Context, rawQuery string) error {
 	b.searchState[key] = SearchView{Query: q, Status: "loading", UpdatedAt: prev.UpdatedAt, Result: prev.Result}
 	b.mu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
 		if _, hasKind, isBare := parseSearchMBIDQuery(q); hasKind || isBare {
 			if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
 				if view.Status == "ready" && view.Error == "" {
-					_ = b.setStateJSON(context.Background(), "mb_search:"+key, view)
+					_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
 				}
 				return
 			}
@@ -310,7 +310,7 @@ func (b *StoreBackend) RefreshSearch(_ context.Context, rawQuery string) error {
 		b.searchCache.Set(key, view)
 		b.searchState[key] = view
 		pruneStateMap(b.searchState, remoteCacheCapacity, key)
-		_ = b.setStateJSON(context.Background(), "mb_search:"+key, view)
+		_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
 	})
 	return nil
 }

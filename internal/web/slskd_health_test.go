@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,7 +30,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 		Detail:          "Connected, LoggedIn",
 	})
 
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
 	sb.SetHealthRegistry(reg)
 	srv, err := NewServer(sb, guard)
@@ -40,7 +41,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 
 	// 1. / (home) renders the non-dismissible leech banner, while /health renders the leech warning and update badge without duplicating the home banner.
 	homeRec := httptest.NewRecorder()
-	h.ServeHTTP(homeRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	h.ServeHTTP(homeRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
 	if homeRec.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d: %s", homeRec.Code, homeRec.Body.String())
 	}
@@ -55,7 +56,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/health", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /health status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -81,21 +82,21 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 
 	// Verify embedded /static/* assets are served locally with proper headers.
 	htmxRec := httptest.NewRecorder()
-	h.ServeHTTP(htmxRec, httptest.NewRequest(http.MethodGet, "/static/htmx.min.js", nil))
+	h.ServeHTTP(htmxRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/htmx.min.js", nil))
 	if htmxRec.Code != http.StatusOK || !strings.Contains(htmxRec.Header().Get("Content-Type"), "javascript") || htmxRec.Body.Len() < 10000 {
 		t.Fatalf("GET /static/htmx.min.js = %d ct=%q len=%d", htmxRec.Code, htmxRec.Header().Get("Content-Type"), htmxRec.Body.Len())
 	}
 	cssRec := httptest.NewRecorder()
-	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/static/app.css", nil))
+	h.ServeHTTP(cssRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.css", nil))
 	if cssRec.Code != http.StatusOK || !strings.Contains(cssRec.Header().Get("Content-Type"), "text/css") || !strings.Contains(cssRec.Header().Get("Cache-Control"), "max-age=") || cssRec.Body.Len() < 1000 {
 		t.Fatalf("GET /static/app.css = %d ct=%q cc=%q len=%d", cssRec.Code, cssRec.Header().Get("Content-Type"), cssRec.Header().Get("Cache-Control"), cssRec.Body.Len())
 	}
 	jsRec := httptest.NewRecorder()
-	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	h.ServeHTTP(jsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
 	if jsRec.Code != http.StatusOK || !strings.Contains(jsRec.Header().Get("Content-Type"), "javascript") || jsRec.Header().Get("Cache-Control") != "public, max-age=0, must-revalidate" || jsRec.Header().Get("ETag") == "" || jsRec.Body.Len() < 5000 {
 		t.Fatalf("GET /static/core.js = %d ct=%q cc=%q etag=%q len=%d", jsRec.Code, jsRec.Header().Get("Content-Type"), jsRec.Header().Get("Cache-Control"), jsRec.Header().Get("ETag"), jsRec.Body.Len())
 	}
-	revalReq := httptest.NewRequest(http.MethodGet, "/static/core.js", nil)
+	revalReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil)
 	revalReq.Header.Set("If-None-Match", jsRec.Header().Get("ETag"))
 	revalRec := httptest.NewRecorder()
 	h.ServeHTTP(revalRec, revalReq)
@@ -117,7 +118,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 		Detail:          "Connected, LoggedIn",
 	})
 	rec2 := httptest.NewRecorder()
-	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/health", nil))
+	h.ServeHTTP(rec2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/health", nil))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("GET /health (healthy) status = %d", rec2.Code)
 	}
@@ -142,7 +143,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 	})
 	for _, p := range []string{"/", "/health"} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "slskd: banned / disconnected from Soulseek") {
 			t.Fatalf("GET %s missing slskd ban alert: status=%d", p, rec.Code)
 		}
@@ -150,7 +151,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 
 	// 4. Settings renders dismissible slskd upload-limit tip & static JS persists 7d localStorage dismissal.
 	setRec := httptest.NewRecorder()
-	h.ServeHTTP(setRec, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(setRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	if setRec.Code != http.StatusOK || !strings.Contains(setRec.Body.String(), `id="slskd-throttle-reminder"`) || !strings.Contains(setRec.Body.String(), `id="slskd-throttle-dismiss-btn"`) {
 		t.Fatalf("GET /settings?tab=downloaders missing dismissible slskd upload throttling reminder: status=%d", setRec.Code)
 	}

@@ -55,7 +55,11 @@ func TestLoadConfigAndRunGracefulShutdown(t *testing.T) {
 		t.Fatal("timed out waiting for server ready")
 	}
 
-	resp, err := http.Get("http://" + addr + "/healthz")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/healthz", nil)
+	if err != nil {
+		t.Fatalf("new request /healthz: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET /healthz: %v", err)
 	}

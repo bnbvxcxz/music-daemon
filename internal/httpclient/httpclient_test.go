@@ -61,7 +61,8 @@ func TestSafeClientBlocksLoopbackDial(t *testing.T) {
 	defer srv.Close()
 
 	c := NewSafeClient(2 * time.Second)
-	if resp, err := c.Get(srv.URL); err == nil {
+	req1, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	if resp, err := c.Do(req1); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("expected SafeClient to block loopback dial")
 	}
@@ -84,7 +85,8 @@ func TestIsBlockedIP(t *testing.T) {
 	}
 	c := NewSafeClient(time.Second)
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:8888")
-	if resp, err := c.Get("http://127.0.0.1:1/"); err == nil {
+	req2, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:1/", nil)
+	if resp, err := c.Do(req2); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("expected SafeClient to block loopback even when HTTP_PROXY is set")
 	}

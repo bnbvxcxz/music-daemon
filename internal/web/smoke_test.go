@@ -54,11 +54,11 @@ func (s *smokeBackend) GetLocalArtistDetail(_ context.Context, name string, show
 	}, nil
 }
 
-func (s *smokeBackend) GetLocalAlbumDetail(_ context.Context, id int64) (ReleaseDetailView, error) {
+func (s *smokeBackend) GetLocalAlbumDetail(ctx context.Context, id int64) (ReleaseDetailView, error) {
 	if v, ok := s.localAlbums[id]; ok {
 		return v, nil
 	}
-	return s.fakeWebBackend.GetLocalAlbumDetail(context.Background(), id)
+	return s.fakeWebBackend.GetLocalAlbumDetail(ctx, id)
 }
 
 func (s *smokeBackend) GetSearch(_ context.Context, q string) (SearchView, error) {
@@ -396,7 +396,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 	}
 
 	for _, tc := range getRoutes {
-		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -409,13 +409,13 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 
 	// Legacy /quarantine redirects to /review?tab=quarantine.
 	qRec := httptest.NewRecorder()
-	h.ServeHTTP(qRec, httptest.NewRequest(http.MethodGet, "/quarantine", nil))
+	h.ServeHTTP(qRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/quarantine", nil))
 	if qRec.Code != http.StatusSeeOther || qRec.Header().Get("Location") != "/review?tab=quarantine" {
 		t.Fatalf("GET /quarantine = (%d, %q), want (303, /review?tab=quarantine)", qRec.Code, qRec.Header().Get("Location"))
 	}
 
 	// Gzip compression check on HTML library response.
-	gzReq := httptest.NewRequest(http.MethodGet, "/library?tab=albums", nil)
+	gzReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=albums", nil)
 	gzReq.Header.Set("Accept-Encoding", "gzip")
 	gzRec := httptest.NewRecorder()
 	h.ServeHTTP(gzRec, gzReq)
@@ -436,13 +436,13 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 	}
 
 	// Static ETag -> 304 Not Modified.
-	stReq := httptest.NewRequest(http.MethodGet, "/static/core.js", nil)
+	stReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil)
 	stRec := httptest.NewRecorder()
 	h.ServeHTTP(stRec, stReq)
 	if stRec.Code != http.StatusOK || stRec.Header().Get("ETag") == "" {
 		t.Fatalf("GET /static/core.js = %d etag=%q", stRec.Code, stRec.Header().Get("ETag"))
 	}
-	stReq304 := httptest.NewRequest(http.MethodGet, "/static/core.js", nil)
+	stReq304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil)
 	stReq304.Header.Set("If-None-Match", stRec.Header().Get("ETag"))
 	stRec304 := httptest.NewRecorder()
 	h.ServeHTTP(stRec304, stReq304)
@@ -456,7 +456,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 		"artist_mbid":    {artID},
 		"canonical_name": {"comma,local"},
 	}
-	matchReq := httptest.NewRequest(http.MethodPost, "/artists/local/match", strings.NewReader(matchForm.Encode()))
+	matchReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/local/match", strings.NewReader(matchForm.Encode()))
 	matchReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	matchRec := httptest.NewRecorder()
 	h.ServeHTTP(matchRec, matchReq)
@@ -469,7 +469,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 		"target_name":    {"Aoi Sato"},
 		"target_mbid":    {artID},
 	}
-	mergeReq := httptest.NewRequest(http.MethodPost, "/artists/merge", strings.NewReader(mergeForm.Encode()))
+	mergeReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/merge", strings.NewReader(mergeForm.Encode()))
 	mergeReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	mergeRec := httptest.NewRecorder()
 	h.ServeHTTP(mergeRec, mergeReq)
@@ -479,7 +479,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 
 	// Phase 6 2 MiB body cap on non-upload POST.
 	oversized := bytes.Repeat([]byte("a"), (2<<20)+1024)
-	capReq := httptest.NewRequest(http.MethodPost, "/settings/paths", bytes.NewReader(oversized))
+	capReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/paths", bytes.NewReader(oversized))
 	capReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	capRec := httptest.NewRecorder()
 	h.ServeHTTP(capRec, capReq)
@@ -489,7 +489,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 
 	// PathGuard blocks deleting a file in the read-only OST root.
 	delForm := url.Values{"path": {roDup}}
-	delReq := httptest.NewRequest(http.MethodPost, "/duplicates/delete", strings.NewReader(delForm.Encode()))
+	delReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/duplicates/delete", strings.NewReader(delForm.Encode()))
 	delReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	delRec := httptest.NewRecorder()
 	h.ServeHTTP(delRec, delReq)

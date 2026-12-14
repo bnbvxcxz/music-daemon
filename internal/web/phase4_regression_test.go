@@ -46,13 +46,13 @@ func TestPhase4TabAwareDefaultSortAndStatsAlias(t *testing.T) {
 	h := srv.Handler()
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stats?view=below_cutoff", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats?view=below_cutoff", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /stats?view=below_cutoff status = %d", rec.Code)
 	}
 
 	recH := httptest.NewRecorder()
-	h.ServeHTTP(recH, httptest.NewRequest(http.MethodGet, "/maintenance/health", nil))
+	h.ServeHTTP(recH, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
 	if recH.Code != http.StatusOK {
 		t.Fatalf("GET /maintenance/health status = %d", recH.Code)
 	}
@@ -71,7 +71,7 @@ func TestPhase4ReadOnlyRootsAllowScan(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/library/scan", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/scan", nil))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("POST /library/scan with READ_ONLY_ROOTS status = %d, want 303 (%s)", rec.Code, rec.Body.String())
 	}
@@ -98,7 +98,7 @@ func TestPhase4HealthRowBounds(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/maintenance/health", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Tracks Missing Release MBID (600)") {
 		t.Fatalf("expected total count 600 in /maintenance/health heading, status=%d", rec.Code)
 	}

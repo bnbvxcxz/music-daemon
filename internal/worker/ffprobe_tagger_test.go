@@ -20,12 +20,12 @@ func TestFFmpegTagAndCoverRoundTripIsolation(t *testing.T) {
 
 	dir := t.TempDir()
 	flacPath := filepath.Join(dir, "test.flac")
-	if out, err := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", flacPath).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", flacPath).CombinedOutput(); err != nil {
 		t.Fatalf("generate test flac: %v (%s)", err, out)
 	}
 
 	coverPath := filepath.Join(dir, "cover.png")
-	if out, err := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=16x16", "-frames:v", "1", coverPath).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=16x16", "-frames:v", "1", coverPath).CombinedOutput(); err != nil {
 		t.Fatalf("generate test cover: %v (%s)", err, out)
 	}
 
@@ -64,7 +64,7 @@ func TestFFmpegTagAndCoverRoundTripIsolation(t *testing.T) {
 
 	// Also verify ReadTags does NOT copy ReleaseTrackMBID into RecordingMBID when RecordingMBID is absent.
 	flacOnlyRT := filepath.Join(dir, "rt_only.flac")
-	if out, err := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", flacOnlyRT).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", flacOnlyRT).CombinedOutput(); err != nil {
 		t.Fatalf("generate rt_only flac: %v (%s)", err, out)
 	}
 	if err := backend.WriteTags(context.Background(), flacOnlyRT, tagger.TagPatch{ReleaseTrackMBID: &rtMBID}); err != nil {
@@ -103,7 +103,7 @@ func TestBuildFFmpegMetadataArgsSanitizesNULAndMP3ID3(t *testing.T) {
 		if _, err := exec.LookPath("ffprobe"); err == nil {
 			dir := t.TempDir()
 			mp3Path := filepath.Join(dir, "test.mp3")
-			if out, err := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", mp3Path).CombinedOutput(); err == nil {
+			if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", mp3Path).CombinedOutput(); err == nil {
 				backend := NewFFmpegTagBackend()
 				if err := backend.WriteTags(context.Background(), mp3Path, tagger.TagPatch{Title: &dirty}); err != nil {
 					t.Fatalf("MP3 WriteTags failed: %v", err)

@@ -61,7 +61,7 @@ func (b *StoreBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, select
 	chosenMBID := selectReleaseGroupEdition(selectedReleaseMBID, editions, inLib)
 
 	if len(editions) == 0 || stale {
-		syncing := b.triggerReleaseGroupSyncAsync(rgMBID)
+		syncing := b.triggerReleaseGroupSyncAsync(ctx, rgMBID)
 		if chosenMBID == "" {
 			return b.buildEmptyReleaseGroupView(ctx, rgMBID, editions, inLib, syncing), nil
 		}
@@ -194,7 +194,7 @@ func (b *StoreBackend) getRGMetadataFromDBOrCache(ctx context.Context, rgMBID st
 	}, true, nil
 }
 
-func (b *StoreBackend) triggerReleaseGroupSyncAsync(rgMBID string) bool {
+func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID string) bool {
 	if b.catalog == nil || !domain.IsValidMBID(rgMBID) {
 		return false
 	}
@@ -217,7 +217,7 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(rgMBID string) bool {
 	b.relSyncRunning[key] = true
 	b.relSyncMu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), 20*time.Second)
 		defer cancel()
 		defer func() {
@@ -266,10 +266,10 @@ func (b *StoreBackend) GetReleaseDetail(ctx context.Context, mbid string) (Relea
 	hasFreshMBCache := b.loadCachedReleaseMeta(ctx, mbid, &detail)
 	needProbe := b.populateReleaseFromDB(ctx, mbid, &detail)
 	if len(needProbe) > 0 {
-		b.probePathsAsync(needProbe)
+		b.probePathsAsync(ctx, needProbe)
 	}
 	if b.catalog != nil && !hasFreshMBCache && len(detail.Tracks) == 0 {
-		detail.Syncing = b.triggerReleaseSyncAsync(mbid)
+		detail.Syncing = b.triggerReleaseSyncAsync(ctx, mbid)
 	}
 
 	mergeMissingManifestTracks(&detail)
@@ -621,7 +621,7 @@ func (b *StoreBackend) populateReleaseEditionsAndDisk(ctx context.Context, detai
 	}
 }
 
-func (b *StoreBackend) probePathsAsync(paths []string) {
+func (b *StoreBackend) probePathsAsync(ctx context.Context, paths []string) {
 	if b.tagBackend == nil || len(paths) == 0 {
 		return
 	}
@@ -645,7 +645,7 @@ func (b *StoreBackend) probePathsAsync(paths []string) {
 	if len(todo) == 0 {
 		return
 	}
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(bgCtx, 2*time.Minute)
 		defer cancel()
 		for _, p := range todo {
@@ -660,7 +660,7 @@ func (b *StoreBackend) probePathsAsync(paths []string) {
 	})
 }
 
-func (b *StoreBackend) triggerReleaseSyncAsync(mbid string) bool {
+func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string) bool {
 	if b.catalog == nil || mbid == "" {
 		return false
 	}
@@ -682,7 +682,7 @@ func (b *StoreBackend) triggerReleaseSyncAsync(mbid string) bool {
 	b.relSyncRunning[mbid] = true
 	b.relSyncMu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), 15*time.Second)
 		defer cancel()
 		defer func() {
@@ -736,14 +736,14 @@ func (b *StoreBackend) triggerReleaseSyncAsync(mbid string) bool {
 }
 
 // RefreshReleaseDetail implements RefreshReleaseDetail.
-func (b *StoreBackend) RefreshReleaseDetail(_ context.Context, mbid string) error {
+func (b *StoreBackend) RefreshReleaseDetail(ctx context.Context, mbid string) error {
 	mbid = domain.NormalizeMBID(mbid)
 	b.relSyncMu.Lock()
 	if b.relSyncChecked != nil {
 		delete(b.relSyncChecked, mbid)
 	}
 	b.relSyncMu.Unlock()
-	b.triggerReleaseSyncAsync(mbid)
+	b.triggerReleaseSyncAsync(ctx, mbid)
 	return nil
 }
 

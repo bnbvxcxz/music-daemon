@@ -48,7 +48,7 @@ func TestLyricsProviderSettingsAndELRCInspect(t *testing.T) {
 		"prov_lrclib":    {"1"},
 		"prov_lyricsovh": {"0"},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/settings/lyrics", strings.NewReader(form.Encode()))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/lyrics", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -60,7 +60,7 @@ func TestLyricsProviderSettingsAndELRCInspect(t *testing.T) {
 	}
 
 	// Render /settings?tab=schedule and confirm provider list is rendered.
-	getReq := httptest.NewRequest(http.MethodGet, "/settings?tab=schedule", nil)
+	getReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=schedule", nil)
 	getRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), "Lyrics Providers (Priority Order)") {
@@ -85,7 +85,7 @@ func TestActorAuditFilterBackupAndRevertEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	guard := tagger.NewPathGuard([]string{music, staging}, nil)
-	sb := NewStoreBackend(nil, nil, scanner.New(scanner.RootConfig{WritableRoots: []string{music}}, nil), guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, scanner.New(scanner.RootConfig{WritableRoots: []string{music}}, nil), guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: music, StagingRoot: staging})
 
 	cover := filepath.Join(music, "Artist", "Album", "cover.jpg")
@@ -122,7 +122,7 @@ func TestActorAuditFilterBackupAndRevertEndpoint(t *testing.T) {
 	}
 
 	// Render /audit?actor=alice -> displays Actor column + Revert button.
-	getReq := httptest.NewRequest(http.MethodGet, "/audit?actor=alice", nil)
+	getReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit?actor=alice", nil)
 	getRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), "Revert Unreverted Actions by alice") {
@@ -131,7 +131,7 @@ func TestActorAuditFilterBackupAndRevertEndpoint(t *testing.T) {
 
 	// POST /audit/revert-actor for alice (JSON) -> restores lrc, skips modified cover cleanly.
 	form := url.Values{"actor": {"alice"}}
-	postReq := httptest.NewRequest(http.MethodPost, "/audit/revert-actor", strings.NewReader(form.Encode()))
+	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/audit/revert-actor", strings.NewReader(form.Encode()))
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	postReq.Header.Set("Accept", "application/json")
 	postRec := httptest.NewRecorder()

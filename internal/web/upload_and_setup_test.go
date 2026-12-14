@@ -25,7 +25,7 @@ func TestSetupAllowsFSBrowseJSON(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/fs/browse?path="+dir, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+dir, nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 
@@ -45,7 +45,7 @@ func TestSetupAllowsFSBrowseJSON(t *testing.T) {
 
 func TestCleanupExpiredUploadSessionsTTL(t *testing.T) {
 	staging := t.TempDir()
-	sb := NewStoreBackend(nil, nil, nil, &tagger.PathGuard{WritableRoots: []string{staging}})
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, &tagger.PathGuard{WritableRoots: []string{staging}})
 	sb.SetDirectoryConfig(DirectoryConfig{StagingRoot: staging})
 
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)

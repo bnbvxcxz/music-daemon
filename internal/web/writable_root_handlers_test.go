@@ -53,7 +53,7 @@ func TestChunk3HandlersRequireWritableRootsAndDispatch(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Blocked when roots are not writable
-	req := httptest.NewRequest(http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/grab-missing", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/grab-missing", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict {
@@ -62,7 +62,7 @@ func TestChunk3HandlersRequireWritableRootsAndDispatch(t *testing.T) {
 
 	// 2. Allowed when roots are writable
 	b.rootsOK = true
-	req = httptest.NewRequest(http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/grab-missing", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/grab-missing", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -78,7 +78,7 @@ func TestChunk3HandlersRequireWritableRootsAndDispatch(t *testing.T) {
 	form.Set("disc_42", "1")
 	form.Set("track_42", "5")
 	form.Set("slot_42", "2|3|33333333-3333-3333-3333-333333333333|44444444-4444-4444-4444-444444444444|Track Three")
-	req = httptest.NewRequest(http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/reassign", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/reassign", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -90,7 +90,7 @@ func TestChunk3HandlersRequireWritableRootsAndDispatch(t *testing.T) {
 	rform := url.Values{}
 	rform.Set("mode", "reacquire")
 	rform.Set("prefer_ytdlp", "1")
-	req = httptest.NewRequest(http.MethodPost, "/tracks/42/replace", strings.NewReader(rform.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/42/replace", strings.NewReader(rform.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

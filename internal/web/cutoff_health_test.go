@@ -79,14 +79,14 @@ func TestChunk5CutoffLockAndHealthDiagnostics(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodPost, "/tracks/7/toggle-cutoff-lock", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/7/toggle-cutoff-lock", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || !b.locked {
 		t.Fatalf("expected 303 and locked=true, got code=%d locked=%v", rec.Code, b.locked)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/maintenance/health", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

@@ -20,7 +20,7 @@ func newUXTestServer(t *testing.T) (*StoreBackend, http.Handler) {
 	t.Helper()
 	tmp := t.TempDir()
 	guard := tagger.NewPathGuard([]string{tmp}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
 	srv, err := NewServer(sb, guard)
 	if err != nil {
@@ -34,7 +34,7 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 
 	// 1. core.js includes toast deduplication, 3-toast cap, err auto-dismiss, htmx:afterSettle, and no redirect in syncLibraryPrefs.
 	jsRec := httptest.NewRecorder()
-	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	h.ServeHTTP(jsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
 	if jsRec.Code != http.StatusOK {
 		t.Fatalf("GET /static/core.js status = %d", jsRec.Code)
 	}
@@ -50,7 +50,7 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()
-	h.ServeHTTP(libRec, httptest.NewRequest(http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))
+	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))
 	if libRec.Code != http.StatusOK {
 		t.Fatalf("GET /library status = %d", libRec.Code)
 	}
@@ -63,7 +63,7 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	}
 
 	dupRec := httptest.NewRecorder()
-	h.ServeHTTP(dupRec, httptest.NewRequest(http.MethodGet, "/duplicates?msg=Cleaned&err=Failed", nil))
+	h.ServeHTTP(dupRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates?msg=Cleaned&err=Failed", nil))
 	if dupRec.Code != http.StatusOK {
 		t.Fatalf("GET /duplicates status = %d", dupRec.Code)
 	}
@@ -78,13 +78,13 @@ func TestSlskdThrottleReminderCookieAndDisabled(t *testing.T) {
 
 	// Enabled & no cookie -> shown.
 	rec1 := httptest.NewRecorder()
-	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(rec1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	if !strings.Contains(rec1.Body.String(), `id="slskd-throttle-reminder"`) {
 		t.Fatalf("expected slskd-throttle-reminder when slskd is enabled and cookie unset")
 	}
 
 	// Cookie dismissed -> hidden server-side.
-	req2 := httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil)
 	req2.AddCookie(&http.Cookie{Name: cookieSlskdThrottleDismiss, Value: "1"})
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
@@ -99,11 +99,11 @@ func TestSlskdThrottleReminderCookieAndDisabled(t *testing.T) {
 		"src_ytdlp":           {"1"},
 		"downloader_priority": {"ytdlp,slskd"},
 	}
-	disReq := httptest.NewRequest(http.MethodPost, "/settings/downloaders", strings.NewReader(form.Encode()))
+	disReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/downloaders", strings.NewReader(form.Encode()))
 	disReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	h.ServeHTTP(httptest.NewRecorder(), disReq)
 	rec3 := httptest.NewRecorder()
-	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(rec3, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	if strings.Contains(rec3.Body.String(), `id="slskd-throttle-reminder"`) {
 		t.Fatalf("expected slskd-throttle-reminder hidden when slskd is disabled")
 	}
@@ -114,7 +114,7 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 
 	// 1. /library sets md_library_prefs and restores from cookie on bare GET /library.
 	recLib1 := httptest.NewRecorder()
-	h.ServeHTTP(recLib1, httptest.NewRequest(http.MethodGet, "/library?tab=tracks&sort=album&dir=desc", nil))
+	h.ServeHTTP(recLib1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=tracks&sort=album&dir=desc", nil))
 	if recLib1.Code != http.StatusOK {
 		t.Fatalf("GET /library?tab=tracks status = %d", recLib1.Code)
 	}
@@ -128,7 +128,7 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 	if libCookie == nil {
 		t.Fatalf("expected %s cookie to be set", cookieLibraryPrefs)
 	}
-	reqLib2 := httptest.NewRequest(http.MethodGet, "/library", nil)
+	reqLib2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil)
 	reqLib2.AddCookie(libCookie)
 	recLib2 := httptest.NewRecorder()
 	h.ServeHTTP(recLib2, reqLib2)
@@ -138,12 +138,12 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 
 	// 2. /logs defaults to INFO+ and persists md_logs_prefs.
 	recLogs1 := httptest.NewRecorder()
-	h.ServeHTTP(recLogs1, httptest.NewRequest(http.MethodGet, "/logs", nil))
+	h.ServeHTTP(recLogs1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs", nil))
 	if !strings.Contains(recLogs1.Body.String(), `<option value="INFO+" selected>`) {
 		t.Fatalf("expected /logs to default to INFO+")
 	}
 	recLogs2 := httptest.NewRecorder()
-	h.ServeHTTP(recLogs2, httptest.NewRequest(http.MethodGet, "/logs?level=WARN&q=retry", nil))
+	h.ServeHTTP(recLogs2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs?level=WARN&q=retry", nil))
 	var logsCookie *http.Cookie
 	for _, c := range recLogs2.Result().Cookies() {
 		if c.Name == cookieLogsPrefs {
@@ -154,7 +154,7 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 	if logsCookie == nil {
 		t.Fatalf("expected %s cookie to be set", cookieLogsPrefs)
 	}
-	reqLogs3 := httptest.NewRequest(http.MethodGet, "/logs", nil)
+	reqLogs3 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs", nil)
 	reqLogs3.AddCookie(logsCookie)
 	recLogs3 := httptest.NewRecorder()
 	h.ServeHTTP(recLogs3, reqLogs3)
@@ -164,7 +164,7 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 
 	// 3. /artists & /artists/calendar persist md_artists_prefs.
 	recArt := httptest.NewRecorder()
-	h.ServeHTTP(recArt, httptest.NewRequest(http.MethodGet, "/artists?view=grid", nil))
+	h.ServeHTTP(recArt, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists?view=grid", nil))
 	var artCookie *http.Cookie
 	for _, c := range recArt.Result().Cookies() {
 		if c.Name == cookieArtistsPrefs {
@@ -177,7 +177,7 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 	}
 
 	// 4. md_search_scope persists topbar search scope.
-	reqScope := httptest.NewRequest(http.MethodGet, "/stats", nil)
+	reqScope := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats", nil)
 	reqScope.AddCookie(&http.Cookie{Name: cookieSearchScope, Value: "remote"})
 	recScope := httptest.NewRecorder()
 	h.ServeHTTP(recScope, reqScope)
@@ -201,7 +201,7 @@ func (b *errSyncStarredBackend) SyncSubsonicStarred(context.Context) (int, error
 func TestSyncStarredHTMXAndFallbackError(t *testing.T) {
 	tmp := t.TempDir()
 	guard := tagger.NewPathGuard([]string{tmp}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
 	b := &errSyncStarredBackend{StoreBackend: sb, syncErr: errors.New("OpenSubsonic URL is not configured")}
 	srv, err := NewServer(b, guard)
@@ -211,7 +211,7 @@ func TestSyncStarredHTMXAndFallbackError(t *testing.T) {
 	h := srv.Handler()
 
 	// HTMX error (subsonic unconfigured) returns HX-Trigger showToast with error=true.
-	req := httptest.NewRequest(http.MethodPost, "/library/sync-starred", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/sync-starred", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -228,7 +228,7 @@ func TestSyncStarredHTMXAndFallbackError(t *testing.T) {
 
 	// Non-HTMX error redirects with ?err=.
 	recFall := httptest.NewRecorder()
-	h.ServeHTTP(recFall, httptest.NewRequest(http.MethodPost, "/library/sync-starred", nil))
+	h.ServeHTTP(recFall, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/sync-starred", nil))
 	if recFall.Code != http.StatusSeeOther || !strings.Contains(recFall.Header().Get("Location"), "err=") {
 		t.Fatalf("non-HTMX fallback = (%d, %q), want 303 with err=", recFall.Code, recFall.Header().Get("Location"))
 	}
@@ -241,7 +241,7 @@ func TestStatsLayoutLogsSeverityTimezoneAndFooter(t *testing.T) {
 	}
 
 	// 2. Timezone cookie resolution and formatting.
-	req := httptest.NewRequest(http.MethodGet, "/logs", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs", nil)
 	req.AddCookie(&http.Cookie{Name: cookieTimezone, Value: url.QueryEscape("America/Chicago")})
 	loc := resolveRequestLocation(req)
 	if loc.String() != "America/Chicago" {
@@ -256,7 +256,7 @@ func TestStatsLayoutLogsSeverityTimezoneAndFooter(t *testing.T) {
 	_, h := newUXTestServer(t)
 
 	recStats := httptest.NewRecorder()
-	h.ServeHTTP(recStats, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	h.ServeHTTP(recStats, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats", nil))
 	statsBody := recStats.Body.String()
 	for _, want := range []string{`class="stats-breakdown-grid"`, `stats-genres-card`, `stats-genre-pills`, `"historyCacheSize":10`, `"refreshOnHistoryMiss":false`, `md_tz=`} {
 		if !strings.Contains(statsBody, want) {
@@ -265,7 +265,7 @@ func TestStatsLayoutLogsSeverityTimezoneAndFooter(t *testing.T) {
 	}
 
 	recFooter := httptest.NewRecorder()
-	h.ServeHTTP(recFooter, httptest.NewRequest(http.MethodGet, "/status/footer", nil))
+	h.ServeHTTP(recFooter, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/status/footer", nil))
 	if recFooter.Code != http.StatusOK || !strings.Contains(recFooter.Body.String(), `id="status-footer"`) {
 		t.Fatalf("GET /status/footer = (%d), missing #status-footer", recFooter.Code)
 	}
@@ -280,7 +280,7 @@ func TestFetchRemoteCoverRateLimitCooldown(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetCoverBaseURL(ts.URL)
 
 	if d, _ := sb.FetchRemoteCover(context.Background(), mbid429); len(d) != 0 {

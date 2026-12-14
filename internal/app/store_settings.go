@@ -179,7 +179,7 @@ func (b *StoreBackend) PreviewOrganize(ctx context.Context) (tagger.OrganizePlan
 // TriggerOrganizeAsync runs ExecuteOrganize in a tracked background goroutine with actor context preserved.
 func (b *StoreBackend) TriggerOrganizeAsync(ctx context.Context) error {
 	actor := domain.ActorFromContext(ctx)
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		runCtx, cancel := context.WithTimeout(bgCtx, 15*time.Minute)
 		defer cancel()
 		if actor != "" {
@@ -234,7 +234,7 @@ func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
 		}
 	}
 	if moved > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	if err != nil {
 		return moved, err
@@ -621,7 +621,7 @@ func (b *StoreBackend) TriggerReplayGainPass(ctx context.Context) (int, error) {
 	}
 	n, err := worker.RunReplayGainPass(ctx, b.st, b.tagBackend, b.guard)
 	if err == nil && n > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return n, err
 }
@@ -1084,7 +1084,7 @@ func ProbeRootStatus(path, mode string) RootStatus {
 	return rs
 }
 
-func probeBinaryVersion(name string, args ...string) BinaryVersionInfo {
+func probeBinaryVersion(ctx context.Context, name string, args ...string) BinaryVersionInfo {
 	info := BinaryVersionInfo{Name: name}
 	p, err := exec.LookPath(name)
 	if err != nil {
@@ -1092,7 +1092,7 @@ func probeBinaryVersion(name string, args ...string) BinaryVersionInfo {
 	}
 	info.Path = p
 	info.Available = true
-	pCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	pCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	out, err := exec.CommandContext(pCtx, p, args...).CombinedOutput()
 	if err == nil || len(out) > 0 {
@@ -1116,7 +1116,7 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 	if ytdlpBin == "" {
 		ytdlpBin = "yt-dlp"
 	}
-	d.Binaries = b.probeBinariesCached(ytdlpBin)
+	d.Binaries = b.probeBinariesCached(ctx, ytdlpBin)
 	for _, vol := range []struct{ label, path string }{
 		{"Music Root", musicRoot},
 		{"Staging Root", stagingRoot},
@@ -1150,7 +1150,7 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 	return d
 }
 
-func (b *StoreBackend) probeBinariesCached(ytdlpBin string) []BinaryVersionInfo {
+func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string) []BinaryVersionInfo {
 	const binDiagTTL = 5 * time.Minute
 	b.binDiagMu.Lock()
 	if len(b.binDiagCached) > 0 && b.binDiagYtdlp == ytdlpBin && time.Since(b.binDiagCachedAt) < binDiagTTL {
@@ -1175,7 +1175,7 @@ func (b *StoreBackend) probeBinariesCached(ytdlpBin string) []BinaryVersionInfo 
 		wg.Add(1)
 		go func(idx int, name, arg string) {
 			defer wg.Done()
-			out[idx] = probeBinaryVersion(name, arg)
+			out[idx] = probeBinaryVersion(ctx, name, arg)
 		}(i, sp.name, sp.arg)
 	}
 	wg.Wait()

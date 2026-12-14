@@ -25,20 +25,20 @@ func TestNeedsBrowserTranscode(t *testing.T) {
 }
 
 func TestTrustedProxyActorMiddleware(t *testing.T) {
-	fb := NewStoreBackend(nil, nil, nil, nil)
+	fb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	srv, err := NewServer(fb, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.SetTrustedProxyHeader("X-Forwarded-User")
 
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("X-Forwarded-User", "alice")
 	if got := srv.resolveActor(req); got != "alice" {
 		t.Fatalf("resolveActor = %q, want alice", got)
 	}
-	untrusted := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	untrusted := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
 	untrusted.RemoteAddr = "203.0.113.5:1234"
 	untrusted.Header.Set("X-Forwarded-User", "mallory")
 	if got := srv.resolveActor(untrusted); got != "" {

@@ -57,7 +57,7 @@ func (w *Worker) rollbackCandidate(ctx context.Context, entries []rollbackEntry,
 	for i := len(entries) - 1; i >= 0; i-- {
 		ent := entries[i]
 		if ent.lrcSrc != "" && ent.lrcDst != "" {
-			w.moveSidecarLRC(ent.lrcDst, ent.lrcSrc)
+			w.moveSidecarLRC(ctx, ent.lrcDst, ent.lrcSrc)
 		}
 		if ent.backupPath != "" && ent.origPath != "" {
 			if err := tagger.MoveFileOverwrite(ctx, ent.backupPath, ent.origPath, w.guard); err != nil {
@@ -197,7 +197,7 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 		return
 	}
 	oldLRC := strings.TrimSuffix(oldPath, filepath.Ext(oldPath)) + ".lrc"
-	movedLRC := w.moveSidecarLRC(oldLRC, dstLRC)
+	movedLRC := w.moveSidecarLRC(ctx, oldLRC, dstLRC)
 	if w.guard == nil {
 		return
 	}
@@ -228,7 +228,7 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 	}
 }
 
-func (w *Worker) moveSidecarLRC(oldLRC, dstLRC string) bool {
+func (w *Worker) moveSidecarLRC(ctx context.Context, oldLRC, dstLRC string) bool {
 	if _, err := os.Stat(oldLRC); err != nil {
 		return false
 	}
@@ -237,12 +237,12 @@ func (w *Worker) moveSidecarLRC(oldLRC, dstLRC string) bool {
 	}
 	if w.guard == nil {
 		if data, rErr := os.ReadFile(oldLRC); rErr == nil {
-			if tagger.AtomicWriteFile(context.Background(), dstLRC, data, 0o644, nil) == nil {
+			if tagger.AtomicWriteFile(ctx, dstLRC, data, 0o644, nil) == nil {
 				_ = os.Remove(oldLRC)
 				return true
 			}
 		}
 		return false
 	}
-	return tagger.MoveFile(context.Background(), oldLRC, dstLRC, w.guard) == nil
+	return tagger.MoveFile(ctx, oldLRC, dstLRC, w.guard) == nil
 }

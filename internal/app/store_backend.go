@@ -128,9 +128,9 @@ type cachedMatchSearch struct {
 	cachedAt   time.Time
 }
 
-// NewStoreBackend performs NewStoreBackend.
-func NewStoreBackend(st *store.Store, queue worker.JobQueue, scn *scanner.Scanner, guard *tagger.PathGuard) *StoreBackend {
-	bgCtx, bgCancel := context.WithCancel(context.Background())
+// NewStoreBackend initializes a StoreBackend bound to ctx for background lifecycle.
+func NewStoreBackend(ctx context.Context, st *store.Store, queue worker.JobQueue, scn *scanner.Scanner, guard *tagger.PathGuard) *StoreBackend {
+	bgCtx, bgCancel := context.WithCancel(ctx)
 	b := &StoreBackend{
 		st:           st,
 		queue:        queue,
@@ -152,18 +152,25 @@ func NewStoreBackend(st *store.Store, queue worker.JobQueue, scn *scanner.Scanne
 		releasePrefs: worker.ReleasePreferences{PreferredCountries: []string{"US", "GB", "JP"}, PreferredMedia: []string{"Digital Media", "CD"}},
 		loadingAt:    make(map[string]time.Time),
 	}
-	b.applySavedDirectoryConfig(context.Background())
+	b.applySavedDirectoryConfig(ctx)
 	return b
 }
 
-func (b *StoreBackend) goTracked(fn func(ctx context.Context)) {
+func (b *StoreBackend) bgCtxOr(ctx context.Context) context.Context {
+	if b != nil && b.bgCtx != nil {
+		return b.bgCtx
+	}
+	if ctx != nil {
+		return context.WithoutCancel(ctx)
+	}
+	return context.TODO()
+}
+
+func (b *StoreBackend) goTracked(ctx context.Context, fn func(ctx context.Context)) {
 	if b == nil || fn == nil {
 		return
 	}
-	base := b.bgCtx
-	if base == nil {
-		base = context.Background()
-	}
+	base := b.bgCtxOr(ctx)
 	b.bgWG.Add(1)
 	go func() {
 		defer b.bgWG.Done()
@@ -312,8 +319,8 @@ func (b *StoreBackend) SetSubsonicNotifier(n worker.SubsonicNotifier) {
 	b.mu.Unlock()
 }
 
-func (b *StoreBackend) triggerSubsonicScan() {
-	dc := b.loadDownloaderConfig(context.Background())
+func (b *StoreBackend) triggerSubsonicScan(ctx context.Context) {
+	dc := b.loadDownloaderConfig(ctx)
 	if !dc.IsSourceEnabled("subsonic") {
 		return
 	}
@@ -325,7 +332,7 @@ func (b *StoreBackend) triggerSubsonicScan() {
 			return
 		}
 		sc := subsonic.NewClient(dc.SubsonicURL, dc.SubsonicUser, dc.SubsonicPass)
-		dn := subsonic.NewDebouncedScanner(context.Background(), sc, 10*time.Second, func(err error) {
+		dn := subsonic.NewDebouncedScanner(b.bgCtxOr(ctx), sc, 10*time.Second, func(err error) {
 			domain.Debugf("subsonic startScan error: %v", err)
 		})
 		b.mu.Lock()

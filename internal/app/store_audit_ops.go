@@ -172,7 +172,7 @@ func (b *StoreBackend) postAuditRevertRefresh(ctx context.Context, reason string
 	if b.queue != nil {
 		_, _ = b.queue.Enqueue(ctx, worker.JobKindLibraryScan, worker.LibraryScanPayload{Reason: reason}, time.Now().UTC())
 	}
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 }
 
 // ListAuditFiltered lists audit entries filtered by action and actor, plus distinct actor names.
@@ -211,6 +211,6 @@ func (b *StoreBackend) refreshAfterSingleUndo(ctx context.Context, id int64) {
 		}
 	}
 	if _, err := os.Stat(b.stagingRootForAudit(ctx)); err == nil {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 }

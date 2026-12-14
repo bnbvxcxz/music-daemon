@@ -58,7 +58,7 @@ func TestWebFingerprintImportAndQuarantine(t *testing.T) {
 	defer acoustIDSrv.Close()
 
 	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir})
 	sb.SetQuarantineDir(quarantineDir)
 	sb.SetDownloaderConfig(DownloaderConfig{
@@ -98,7 +98,7 @@ func TestWebFingerprintImportAndQuarantine(t *testing.T) {
 	}
 
 	fpRec := httptest.NewRecorder()
-	h.ServeHTTP(fpRec, httptest.NewRequest(http.MethodPost, "/upload/session/"+sessID+"/fingerprint", nil))
+	h.ServeHTTP(fpRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/upload/session/"+sessID+"/fingerprint", nil))
 	if fpRec.Code != http.StatusOK {
 		t.Fatalf("POST /upload/session/%s/fingerprint status = %d: %s", sessID, fpRec.Code, fpRec.Body.String())
 	}
@@ -121,7 +121,7 @@ func TestWebFingerprintImportAndQuarantine(t *testing.T) {
 	_ = os.WriteFile(qFile, []byte("mp3"), 0o644)
 
 	qForm := url.Values{"path": {qFile}}
-	qReq := httptest.NewRequest(http.MethodPost, "/quarantine/fingerprint", strings.NewReader(qForm.Encode()))
+	qReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/quarantine/fingerprint", strings.NewReader(qForm.Encode()))
 	qReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	qRec := httptest.NewRecorder()
 	h.ServeHTTP(qRec, qReq)
@@ -140,7 +140,7 @@ func TestWebFingerprintImportAndQuarantine(t *testing.T) {
 
 	// 3. Reject path outside quarantine dir
 	badForm := url.Values{"path": {filepath.Join(musicDir, "other.mp3")}}
-	badReq := httptest.NewRequest(http.MethodPost, "/quarantine/fingerprint", strings.NewReader(badForm.Encode()))
+	badReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/quarantine/fingerprint", strings.NewReader(badForm.Encode()))
 	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	badRec := httptest.NewRecorder()
 	h.ServeHTTP(badRec, badReq)
@@ -152,7 +152,7 @@ func TestWebFingerprintImportAndQuarantine(t *testing.T) {
 func TestSettingsRoundtripAcoustIDAndCoverArt(t *testing.T) {
 	tmp := t.TempDir()
 	guard := tagger.NewPathGuard([]string{tmp}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	srv, err := NewServer(sb, guard)
 	if err != nil {
 		t.Fatalf("NewServer err: %v", err)
@@ -164,7 +164,7 @@ func TestSettingsRoundtripAcoustIDAndCoverArt(t *testing.T) {
 		"slskd_url":        {"http://slskd:5030"},
 		"acoustid_api_key": {"aid-key-123"},
 	}
-	dlReq := httptest.NewRequest(http.MethodPost, "/settings/downloaders", strings.NewReader(dlForm.Encode()))
+	dlReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/downloaders", strings.NewReader(dlForm.Encode()))
 	dlReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	dlRec := httptest.NewRecorder()
 	h.ServeHTTP(dlRec, dlReq)
@@ -179,7 +179,7 @@ func TestSettingsRoundtripAcoustIDAndCoverArt(t *testing.T) {
 		"fetch_cover_art": {"1"},
 		"embed_cover_art": {"1"},
 	}
-	extReq := httptest.NewRequest(http.MethodPost, "/settings/extended", strings.NewReader(extForm.Encode()))
+	extReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/extended", strings.NewReader(extForm.Encode()))
 	extReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	extRec := httptest.NewRecorder()
 	h.ServeHTTP(extRec, extReq)
@@ -189,14 +189,14 @@ func TestSettingsRoundtripAcoustIDAndCoverArt(t *testing.T) {
 
 	// Verify downloaders tab renders saved AcoustID fields
 	getDL := httptest.NewRecorder()
-	h.ServeHTTP(getDL, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(getDL, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	if getDL.Code != http.StatusOK || !strings.Contains(getDL.Body.String(), "aid-key-123") {
 		t.Fatalf("downloaders settings tab missing saved AcoustID fields")
 	}
 
 	// Verify schedule tab renders saved cover art flags
 	getSched := httptest.NewRecorder()
-	h.ServeHTTP(getSched, httptest.NewRequest(http.MethodGet, "/settings?tab=schedule", nil))
+	h.ServeHTTP(getSched, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=schedule", nil))
 	if getSched.Code != http.StatusOK || !strings.Contains(getSched.Body.String(), `name="fetch_cover_art" value="1" checked`) || !strings.Contains(getSched.Body.String(), `name="embed_cover_art" value="1" checked`) {
 		t.Fatalf("schedule settings tab missing checked cover art checkboxes")
 	}

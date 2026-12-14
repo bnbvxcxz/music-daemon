@@ -42,8 +42,8 @@ func (q *stubCadenceQueue) Enqueue(_ context.Context, kind string, _ any, _ time
 	return int64(len(q.enqueued)), nil
 }
 
-func (q *stubCadenceQueue) EnqueueIdempotent(_ context.Context, kind string, _ any, _, _ string, _ time.Time) (int64, error) {
-	return q.Enqueue(context.Background(), kind, nil, time.Time{})
+func (q *stubCadenceQueue) EnqueueIdempotent(ctx context.Context, kind string, _ any, _, _ string, _ time.Time) (int64, error) {
+	return q.Enqueue(ctx, kind, nil, time.Time{})
 }
 func (q *stubCadenceQueue) SetQueuePaused(context.Context, bool) error             { return nil }
 func (q *stubCadenceQueue) ClaimNext(context.Context, time.Duration) (*Job, error) { return nil, nil }

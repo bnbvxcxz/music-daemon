@@ -48,7 +48,7 @@ func (s *staticTagBackend) WriteTags(context.Context, string, tagger.TagPatch) e
 func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 	tmp := t.TempDir()
 	guard := tagger.NewPathGuard([]string{tmp, tmp}, nil)
-	be := &stubBatchOrganizeBackend{StoreBackend: NewStoreBackend(nil, nil, nil, guard)}
+	be := &stubBatchOrganizeBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, guard)}
 	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
 	srv, err := NewServer(be, guard)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 		"album_ids": {"10", "20"},
 		"redirect":  {"/library?tab=albums"},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/library/albums/batch", strings.NewReader(form.Encode()))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/albums/batch", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -76,7 +76,7 @@ func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 		"track_ids": {"3", "4"},
 		"redirect":  {"/library?tab=tracks"},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/library/tracks/batch", strings.NewReader(tform.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/tracks/batch", strings.NewReader(tform.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -85,7 +85,7 @@ func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 	}
 
 	// Verify persistent mini-player & Auto-Organize controls render in layout
-	req = httptest.NewRequest(http.MethodGet, "/library", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -98,7 +98,7 @@ func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 		}
 	}
 	jsRec := httptest.NewRecorder()
-	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/static/player.js", nil))
+	h.ServeHTTP(jsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/player.js", nil))
 	if jsRec.Code != http.StatusOK || !strings.Contains(jsRec.Body.String(), "PLAYER_STORAGE_KEY") {
 		t.Fatalf("/static/player.js missing PLAYER_STORAGE_KEY: status=%d", jsRec.Code)
 	}
@@ -125,7 +125,7 @@ func TestOrganizePathsSelectiveMove(t *testing.T) {
 			src2: {Artist: "Boris", AlbumArtist: "Boris", Album: "Pink", Title: "Pink", TrackNumber: 2},
 		},
 	}
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetTagBackend(tb)
 	moved, err := sb.OrganizePaths(context.Background(), []string{src1})
 	if err != nil {

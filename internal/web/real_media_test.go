@@ -41,7 +41,7 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 	}
 
 	flacPath := filepath.Join(unsortedDir, "01 - Real.flac")
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
 		"-t", "0.5",
@@ -57,7 +57,7 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 	}
 
 	coverSrc := filepath.Join(root, "upload_cover.jpg")
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "color=c=blue:s=32x32",
 		"-frames:v", "1",
@@ -88,7 +88,7 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 	}
 
 	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
-	sb := NewStoreBackend(openStubStore(t, state), nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), openStubStore(t, state), nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir})
 	sb.SetTagBackend(worker.NewFFmpegTagBackend())
 
@@ -100,12 +100,12 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 
 	// 1. Stream full file and byte-range request.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream/track/1", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1", nil))
 	if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 		t.Fatalf("GET /stream/track/1 = %d len=%d", rec.Code, rec.Body.Len())
 	}
 
-	rangeReq := httptest.NewRequest(http.MethodGet, "/stream/track/1", nil)
+	rangeReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1", nil)
 	rangeReq.Header.Set("Range", "bytes=0-63")
 	rangeRec := httptest.NewRecorder()
 	h.ServeHTTP(rangeRec, rangeReq)
@@ -118,14 +118,14 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 
 	// 2. Real spectrogram PNG generation via ffmpeg.
 	specRec := httptest.NewRecorder()
-	h.ServeHTTP(specRec, httptest.NewRequest(http.MethodGet, "/tracks/1/spectrogram.png", nil))
+	h.ServeHTTP(specRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/tracks/1/spectrogram.png", nil))
 	if specRec.Code != http.StatusOK || !bytes.HasPrefix(specRec.Body.Bytes(), []byte("\x89PNG")) {
 		t.Fatalf("GET /tracks/1/spectrogram.png = %d len=%d", specRec.Code, specRec.Body.Len())
 	}
 
 	// 3. Real transcode check via ffmpeg astats.
 	tcRec := httptest.NewRecorder()
-	h.ServeHTTP(tcRec, httptest.NewRequest(http.MethodGet, "/tracks/1/transcode-check", nil))
+	h.ServeHTTP(tcRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/tracks/1/transcode-check", nil))
 	if tcRec.Code != http.StatusOK {
 		t.Fatalf("GET /tracks/1/transcode-check = %d: %s", tcRec.Code, tcRec.Body.String())
 	}
@@ -149,7 +149,7 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 	}
 	_ = mw.Close()
 
-	covReq := httptest.NewRequest(http.MethodPost, "/albums/local/1/cover", &mpBuf)
+	covReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/albums/local/1/cover", &mpBuf)
 	covReq.Header.Set("Content-Type", mw.FormDataContentType())
 	covRec := httptest.NewRecorder()
 	h.ServeHTTP(covRec, covReq)
@@ -161,7 +161,7 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 	}
 
 	serveCovRec := httptest.NewRecorder()
-	h.ServeHTTP(serveCovRec, httptest.NewRequest(http.MethodGet, "/covers/track/1", nil))
+	h.ServeHTTP(serveCovRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/track/1", nil))
 	if serveCovRec.Code != http.StatusOK || !bytes.Equal(serveCovRec.Body.Bytes(), coverBytes) {
 		t.Fatalf("GET /covers/track/1 = %d len=%d (want %d)", serveCovRec.Code, serveCovRec.Body.Len(), len(coverBytes))
 	}
@@ -188,7 +188,7 @@ func TestStreamTranscodeAbortReapsFFmpeg(t *testing.T) {
 		t.Skip("ffmpeg not installed")
 	}
 	wavPath := filepath.Join(t.TempDir(), "24bit.wav")
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
 		"-t", "5", "-c:a", "pcm_s24le", wavPath,
@@ -197,7 +197,7 @@ func TestStreamTranscodeAbortReapsFFmpeg(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/stream/track/1?transcode=1", nil).WithContext(ctx)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1?transcode=1", nil).WithContext(ctx)
 	pr, pw := io.Pipe()
 	w := &abortingResponseWriter{header: make(http.Header), pw: pw}
 
@@ -243,7 +243,7 @@ func TestBackupExportAndGzippedImportRoundTrip(t *testing.T) {
 	h := srv.Handler()
 
 	expRec := httptest.NewRecorder()
-	h.ServeHTTP(expRec, httptest.NewRequest(http.MethodGet, "/settings/backup", nil))
+	h.ServeHTTP(expRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings/backup", nil))
 	if expRec.Code != http.StatusOK {
 		t.Fatalf("GET /settings/backup = %d", expRec.Code)
 	}
@@ -273,7 +273,7 @@ func TestBackupExportAndGzippedImportRoundTrip(t *testing.T) {
 	_, _ = fw.Write(gzBuf.Bytes())
 	_ = mw.Close()
 
-	impReq := httptest.NewRequest(http.MethodPost, "/settings/restore?dry_run=1", &body)
+	impReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore?dry_run=1", &body)
 	impReq.Header.Set("Content-Type", mw.FormDataContentType())
 	impReq.Header.Set("Accept", "application/json")
 	impRec := httptest.NewRecorder()

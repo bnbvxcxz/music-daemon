@@ -311,7 +311,7 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 	b.dupMu.RUnlock()
 
 	if !hasCached && !running && !libScanning && b.scanner != nil {
-		_ = b.TriggerDuplicatesRescan(context.Background())
+		_ = b.TriggerDuplicatesRescan(ctx)
 		running = true
 	}
 
@@ -328,7 +328,7 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 }
 
 // TriggerDuplicatesRescan implements TriggerDuplicatesRescan.
-func (b *StoreBackend) TriggerDuplicatesRescan(_ context.Context) error {
+func (b *StoreBackend) TriggerDuplicatesRescan(ctx context.Context) error {
 	if b.scanner == nil {
 		return nil
 	}
@@ -347,7 +347,7 @@ func (b *StoreBackend) TriggerDuplicatesRescan(_ context.Context) error {
 	b.dupLastErr = ""
 	b.dupMu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
 		defer cancel()
 		b.prepareScanSnapshots(ctx, false)

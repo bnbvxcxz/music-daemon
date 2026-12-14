@@ -106,7 +106,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 
 	// 1. GET / checks the Home dashboard, and GET /activity checks scoped HTMX polling and Queue Active badge.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d", rec.Code)
 	}
@@ -118,7 +118,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 	}
 
 	actRec := httptest.NewRecorder()
-	h.ServeHTTP(actRec, httptest.NewRequest(http.MethodGet, "/activity", nil))
+	h.ServeHTTP(actRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/activity", nil))
 	if actRec.Code != http.StatusOK {
 		t.Fatalf("GET /activity status = %d", actRec.Code)
 	}
@@ -142,25 +142,25 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 		"/healthz",
 	} {
 		r := httptest.NewRecorder()
-		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, nil))
+		h.ServeHTTP(r, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
 		if r.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d (%s)", path, r.Code, r.Body.String())
 		}
 	}
 
 	// 3. POST /queue/pause & /queue/resume.
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/queue/pause", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil))
 	if !fb.paused {
 		t.Fatalf("expected queue paused")
 	}
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/queue/resume", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/resume", nil))
 	if fb.paused {
 		t.Fatalf("expected queue resumed")
 	}
 
 	// 4. POST /duplicates/delete and /duplicates/bulk-delete.
 	form := url.Values{"path": {writableDup}}
-	delReq := httptest.NewRequest(http.MethodPost, "/duplicates/delete", strings.NewReader(form.Encode()))
+	delReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/duplicates/delete", strings.NewReader(form.Encode()))
 	delReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	delRec := httptest.NewRecorder()
 	h.ServeHTTP(delRec, delReq)
@@ -169,7 +169,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 	}
 
 	bulkForm := url.Values{"paths": {writableDup2, writableDup3}}
-	bulkReq := httptest.NewRequest(http.MethodPost, "/duplicates/bulk-delete", strings.NewReader(bulkForm.Encode()))
+	bulkReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/duplicates/bulk-delete", strings.NewReader(bulkForm.Encode()))
 	bulkReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	bulkRec := httptest.NewRecorder()
 	h.ServeHTTP(bulkRec, bulkReq)
@@ -180,7 +180,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 	// 5. Protected /vg-ost and symlink MUST return 403 Forbidden.
 	for _, protected := range []string{readOnlyTrack, symlinkInMusic} {
 		bf := url.Values{"paths": {protected}}
-		breq := httptest.NewRequest(http.MethodPost, "/duplicates/bulk-delete", strings.NewReader(bf.Encode()))
+		breq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/duplicates/bulk-delete", strings.NewReader(bf.Encode()))
 		breq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		brr := httptest.NewRecorder()
 		h.ServeHTTP(brr, breq)
@@ -194,11 +194,11 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 
 	// 6. Backup export & JSON restore round-trip.
 	bRec := httptest.NewRecorder()
-	h.ServeHTTP(bRec, httptest.NewRequest(http.MethodGet, "/settings/backup", nil))
+	h.ServeHTTP(bRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings/backup", nil))
 	if bRec.Code != http.StatusOK {
 		t.Fatalf("GET /settings/backup status = %d", bRec.Code)
 	}
-	rReq := httptest.NewRequest(http.MethodPost, "/settings/restore", bytes.NewReader(bRec.Body.Bytes()))
+	rReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore", bytes.NewReader(bRec.Body.Bytes()))
 	rReq.Header.Set("Content-Type", "application/json")
 	rRec := httptest.NewRecorder()
 	h.ServeHTTP(rRec, rReq)
@@ -208,7 +208,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 }
 
 func TestStoreBackendNonBlockingLatencyUnderSlowUpstream(t *testing.T) {
-	b := NewStoreBackend(nil, nil, nil, nil)
+	b := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	slow := &slowCatalogFetcher{delay: 1500 * time.Millisecond}
 	b.SetCatalogFetcher(slow)
 
@@ -225,7 +225,7 @@ func TestStoreBackendNonBlockingLatencyUnderSlowUpstream(t *testing.T) {
 	} {
 		start := time.Now()
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
 		elapsed := time.Since(start)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d", path, rec.Code)
@@ -626,7 +626,11 @@ func TestHTTPHTMXSmokeAllRoutesAndPartials(t *testing.T) {
 		"/healthz",
 	}
 	for _, route := range getRoutes {
-		resp, err := http.Get(ts.URL + route)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+route, nil)
+		if err != nil {
+			t.Fatalf("GET %s req: %v", route, err)
+		}
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatalf("GET %s: %v", route, err)
 		}
@@ -645,7 +649,8 @@ func TestHTTPHTMXSmokeAllRoutesAndPartials(t *testing.T) {
 	}
 
 	// Verify grid default vs list view toggle and contextual settings modal
-	respGrid, err := http.Get(ts.URL + "/artists")
+	reqGrid, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/artists", nil)
+	respGrid, err := http.DefaultClient.Do(reqGrid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +662,8 @@ func TestHTTPHTMXSmokeAllRoutesAndPartials(t *testing.T) {
 	}
 	DefaultLogBuffer().Clear()
 	_, _ = DefaultLogBuffer().Write([]byte("2026/12/11 19:53:16 library scan started\n2026/12/11 19:53:17 ERROR scan failed: test\n"))
-	respLogs, err := http.Get(ts.URL + "/logs?level=ERROR")
+	reqLogs, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/logs?level=ERROR", nil)
+	respLogs, err := http.DefaultClient.Do(reqLogs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +694,12 @@ func TestHTTPHTMXSmokeAllRoutesAndPartials(t *testing.T) {
 		}},
 	}
 	for _, pf := range postForms {
-		resp, err := http.PostForm(ts.URL+pf.path, pf.vals)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+pf.path, strings.NewReader(pf.vals.Encode()))
+		if err != nil {
+			t.Fatalf("POST %s req: %v", pf.path, err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatalf("POST %s: %v", pf.path, err)
 		}
@@ -765,8 +776,8 @@ func (f *fakeWebBackend) SaveDownloaderConfig(_ context.Context, cfg DownloaderC
 
 func (f *fakeWebBackend) SaveUpgradePolicy(context.Context, UpgradePolicy) error { return nil }
 
-func (f *fakeWebBackend) GetHome(context.Context) (HomeView, error) {
-	return HomeView{Footer: f.FooterStatus(context.Background())}, nil
+func (f *fakeWebBackend) GetHome(ctx context.Context) (HomeView, error) {
+	return HomeView{Footer: f.FooterStatus(ctx)}, nil
 }
 func (f *fakeWebBackend) SaveDirectoryConfig(context.Context, DirectoryConfig) error { return nil }
 func (f *fakeWebBackend) IsInitialSetupDone(context.Context) bool                    { return false }
@@ -779,7 +790,7 @@ func (f *fakeWebBackend) ResolveCover(context.Context, string) (string, []byte, 
 func TestStoreBackendNilTagBackendAndTrackSort(t *testing.T) {
 	root := t.TempDir()
 	guard := tagger.NewPathGuard([]string{root}, nil)
-	sb := NewStoreBackend((*store.Store)(nil), nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), (*store.Store)(nil), nil, nil, guard)
 
 	// UpdateAlbumTags must not panic when tagBackend is nil
 	if err := sb.UpdateAlbumTags(context.Background(), "11111111-1111-4111-8111-111111111111", AlbumTagUpdate{Title: "X"}); err != nil {
@@ -866,14 +877,14 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 
 	// 1. Unauthenticated / redirects to /setup when setup not complete.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
 		t.Fatalf("expected redirect to /setup, got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 
 	// 2. /healthz stays accessible before setup.
 	hRec := httptest.NewRecorder()
-	h.ServeHTTP(hRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	h.ServeHTTP(hRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
 	if hRec.Code != http.StatusOK {
 		t.Fatalf("/healthz status = %d", hRec.Code)
 	}
@@ -886,7 +897,7 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 		"music_root":       {t.TempDir()},
 		"staging_root":     {t.TempDir()},
 	}
-	sReq := httptest.NewRequest(http.MethodPost, "/setup", strings.NewReader(form.Encode()))
+	sReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/setup", strings.NewReader(form.Encode()))
 	sReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	sRec := httptest.NewRecorder()
 	h.ServeHTTP(sRec, sReq)
@@ -899,7 +910,7 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 	}
 
 	// 4. Subsequent POST /setup is forbidden (403) even when authenticated.
-	sReq2 := httptest.NewRequest(http.MethodPost, "/setup", strings.NewReader(form.Encode()))
+	sReq2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/setup", strings.NewReader(form.Encode()))
 	sReq2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	sReq2.AddCookie(cookies[0])
 	sRec2 := httptest.NewRecorder()
@@ -909,7 +920,7 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 	}
 
 	// 5. Authenticated GET / succeeds.
-	okReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	okReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	okReq.AddCookie(cookies[0])
 	okRec := httptest.NewRecorder()
 	h.ServeHTTP(okRec, okReq)
@@ -918,7 +929,7 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 	}
 
 	// 6. Cross-origin POST rejected with 403.
-	csrfReq := httptest.NewRequest(http.MethodPost, "/queue/pause", nil)
+	csrfReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil)
 	csrfReq.Host = "localhost:8080"
 	csrfReq.Header.Set("Origin", "https://evil.example")
 	csrfReq.AddCookie(cookies[0])
@@ -929,7 +940,7 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 	}
 
 	// 7. Wrong password rejected with 401; valid login succeeds.
-	badLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"wrong"}}.Encode()))
+	badLogin := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"wrong"}}.Encode()))
 	badLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	badRec := httptest.NewRecorder()
 	h.ServeHTTP(badRec, badLogin)
@@ -937,7 +948,7 @@ func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
 		t.Fatalf("bad login = %d, want 401", badRec.Code)
 	}
 
-	goodLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"supersecret123"}}.Encode()))
+	goodLogin := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"supersecret123"}}.Encode()))
 	goodLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	goodRec := httptest.NewRecorder()
 	h.ServeHTTP(goodRec, goodLogin)
@@ -959,7 +970,7 @@ func TestReverseProxyAndAuthErgonomics(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Unauthenticated HTMX request gets 401 + HX-Redirect: /login.
-	hxReq := httptest.NewRequest(http.MethodGet, "/artists", nil)
+	hxReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists", nil)
 	hxReq.Header.Set("HX-Request", "true")
 	hxRec := httptest.NewRecorder()
 	h.ServeHTTP(hxRec, hxReq)
@@ -969,7 +980,7 @@ func TestReverseProxyAndAuthErgonomics(t *testing.T) {
 
 	// 2. Login behind reverse proxy (X-Forwarded-Proto: https + X-Forwarded-Host) sets Secure cookie and passes CSRF.
 	loginBody := url.Values{"username": {"admin"}, "password": {"bootstrap123"}}.Encode()
-	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(loginBody))
+	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader(loginBody))
 	loginReq.RemoteAddr = "127.0.0.1:1234"
 	loginReq.Host = "127.0.0.1:8080"
 	loginReq.Header.Set("Origin", "https://music.example.com")
@@ -987,7 +998,7 @@ func TestReverseProxyAndAuthErgonomics(t *testing.T) {
 	}
 
 	// 3. Authenticated POST behind reverse proxy with matching X-Forwarded-Host succeeds.
-	postReq := httptest.NewRequest(http.MethodPost, "/queue/pause", nil)
+	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil)
 	postReq.RemoteAddr = "127.0.0.1:1234"
 	postReq.Host = "127.0.0.1:8080"
 	postReq.Header.Set("Origin", "https://music.example.com")
@@ -1000,7 +1011,7 @@ func TestReverseProxyAndAuthErgonomics(t *testing.T) {
 	}
 
 	// 4. Logout clears session.
-	outReq := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	outReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/logout", nil)
 	outReq.RemoteAddr = "127.0.0.1:1234"
 	outReq.Host = "127.0.0.1:8080"
 	outReq.Header.Set("Origin", "https://music.example.com")
@@ -1025,14 +1036,14 @@ func TestLibraryTabsSortAndAuthDisabledSetup(t *testing.T) {
 
 	// When AUTH_DISABLED=true (EnableAuth not called) and setupPrompt enabled, GET / redirects to /setup.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
 		t.Fatalf("expected redirect to /setup when auth disabled & setup incomplete, got %d (%s)", rec.Code, rec.Header().Get("Location"))
 	}
 
 	// GET /setup notes AUTH_DISABLED=true and prompts for directories without password inputs.
 	sRec := httptest.NewRecorder()
-	h.ServeHTTP(sRec, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	h.ServeHTTP(sRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/setup", nil))
 	if sRec.Code != http.StatusOK {
 		t.Fatalf("GET /setup = %d", sRec.Code)
 	}
@@ -1126,7 +1137,7 @@ func TestNavidromeTestConnectionsAndScanTrigger(t *testing.T) {
 
 	root := t.TempDir()
 	guard := tagger.NewPathGuard([]string{root}, nil)
-	sb := NewStoreBackend((*store.Store)(nil), nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), (*store.Store)(nil), nil, nil, guard)
 	sb.SetDownloaderConfig(DownloaderConfig{
 		SubsonicURL:  navSrv.URL,
 		SubsonicUser: "nav",
@@ -1154,7 +1165,7 @@ func TestNavidromeTestConnectionsAndScanTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/settings/subsonic/scan", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/subsonic/scan", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -1384,7 +1395,7 @@ func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. UpdateTrackTags with nil tagBackend returns error instead of panicking.
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	if err := sb.UpdateTrackTags(ctx, 1, TrackTagUpdate{Title: "X"}); err == nil {
 		t.Fatal("expected error when tagBackend is nil")
 	}
@@ -1406,7 +1417,7 @@ func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
 	stagingDir := t.TempDir()
 	scn := scanner.New(scanner.RootConfig{}, nil)
 	guard := tagger.NewPathGuard([]string{musicDir}, nil)
-	sb2 := NewStoreBackend(nil, nil, scn, guard)
+	sb2 := NewStoreBackend(context.Background(), nil, nil, scn, guard)
 	var cbDirs DirectoryConfig
 	sb2.SetOnDirectoryChange(func(dc DirectoryConfig) { cbDirs = dc })
 	if err := sb2.SaveDirectoryConfig(ctx, DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir}); err != nil {
@@ -1421,7 +1432,7 @@ func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
 
 	// 4. ImportBackup restores Wanted items.
 	fb := &fakeWebBackend{}
-	sb3 := NewStoreBackend(nil, nil, nil, nil)
+	sb3 := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	if err := sb3.ImportBackup(ctx, BackupSnapshot{
 		Wanted: []WantedRow{{Kind: domain.WantedKindRelease, ArtistName: "A", Title: "B", Status: domain.WantedStatusPending}},
 	}); err == nil {
@@ -1440,13 +1451,13 @@ func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
 	h := srv.Handler()
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/queue/rows?filter=Alpha", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/queue/rows?filter=Alpha", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Active") || strings.Contains(rec.Body.String(), "Done") {
 		t.Fatalf("GET /queue/rows?filter=Alpha unexpected body: %s", rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/activity?tab=cutoff", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/activity?tab=cutoff", nil))
 	body := rec.Body.String()
 	if strings.Contains(body, `href="/?tab=`) || strings.Contains(body, `action="/"`) || !strings.Contains(body, `view=below_cutoff`) {
 		t.Fatalf("activity page still contains broken /?tab= or needs_upgrade links")
@@ -1454,7 +1465,7 @@ func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
 
 	for _, p := range []string{"/settings?tab=backup", "/stats"} {
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, p, nil))
 		if !strings.Contains(rec.Body.String(), `hx-boost="false" href="/settings/backup"`) {
 			t.Fatalf("GET %s missing hx-boost=\"false\" on /settings/backup link", p)
 		}
@@ -1517,7 +1528,7 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 	}
 	st := openStubStore(t, state)
 	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
-	sb := NewStoreBackend(st, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), st, nil, nil, guard)
 	_ = sb.SaveDirectoryConfig(ctx, DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir})
 
 	// 1. GetStats excludes IgnoreCutoff tracks from below_cutoff smart view.
@@ -1547,7 +1558,7 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 			return []string{"ok"}, nil, nil
 		},
 	})
-	sbRG := NewStoreBackend(stRG, nil, nil, guard)
+	sbRG := NewStoreBackend(context.Background(), stRG, nil, nil, guard)
 	removed, err := sbRG.DeleteRelease(ctx, relMBID)
 	if err != nil || removed != 1 {
 		t.Fatalf("DeleteRelease RG fallback: removed=%d err=%v", removed, err)
@@ -1581,7 +1592,7 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 		{"/review", []string{`__mdReviewIdentifyWired`}},
 	} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s status=%d", tc.path, rec.Code)
 		}
@@ -1593,12 +1604,12 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 		}
 	}
 	recSearch := httptest.NewRecorder()
-	h.ServeHTTP(recSearch, httptest.NewRequest(http.MethodGet, "/search", nil))
+	h.ServeHTTP(recSearch, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search", nil))
 	if !strings.Contains(recSearch.Body.String(), "Setup Required") {
 		t.Fatalf("expected setup banner on GET /search in read-only mode")
 	}
 	recImport := httptest.NewRecorder()
-	h.ServeHTTP(recImport, httptest.NewRequest(http.MethodGet, "/import", nil))
+	h.ServeHTTP(recImport, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import", nil))
 	if strings.Contains(recImport.Body.String(), "cancelUpload") {
 		t.Fatalf("GET /import unexpectedly contains undefined cancelUpload reference")
 	}
@@ -1606,19 +1617,19 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 		t.Fatalf("GET /import missing cross-page upload persistence")
 	}
 	recJS := httptest.NewRecorder()
-	h.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/static/upload.js", nil))
+	h.ServeHTTP(recJS, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/upload.js", nil))
 	for _, jsWant := range []string{"s.received_bytes", "beforeunload", "upload-float-popup"} {
 		if !strings.Contains(recJS.Body.String(), jsWant) {
 			t.Fatalf("GET /static/upload.js missing %q", jsWant)
 		}
 	}
 	recPlayerJS := httptest.NewRecorder()
-	h.ServeHTTP(recPlayerJS, httptest.NewRequest(http.MethodGet, "/static/player.js", nil))
+	h.ServeHTTP(recPlayerJS, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/player.js", nil))
 	if !strings.Contains(recPlayerJS.Body.String(), ".play-preview-btn[data-src]") {
 		t.Fatalf("GET /static/player.js missing play-preview-btn")
 	}
 	recSettingsDL := httptest.NewRecorder()
-	h.ServeHTTP(recSettingsDL, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(recSettingsDL, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	if !strings.Contains(recSettingsDL.Body.String(), `id="dl-priority-list"`) ||
 		!strings.Contains(recSettingsDL.Body.String(), `id="cov-priority-list"`) ||
 		!strings.Contains(recSettingsDL.Body.String(), `slskd API Key (optional)`) {
@@ -1643,13 +1654,13 @@ func TestSearchPartialUnsetHistoryEltArtistLinksAndOverflowMenu(t *testing.T) {
 
 	// 1. layout.html preserves audio across back/forward via hx-history-elt & handles Alt-click.
 	recLib := httptest.NewRecorder()
-	h.ServeHTTP(recLib, httptest.NewRequest(http.MethodGet, "/library", nil))
+	h.ServeHTTP(recLib, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil))
 	libBody := recLib.Body.String()
 	if !strings.Contains(libBody, `id="main-content" class="main-content" hx-history-elt`) {
 		t.Fatalf("GET /library missing hx-history-elt")
 	}
 	recStaticJS := httptest.NewRecorder()
-	h.ServeHTTP(recStaticJS, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	h.ServeHTTP(recStaticJS, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
 	for _, want := range []string{`htmx:historyRestore`, `a.md-artist-link[data-artist]`} {
 		if !strings.Contains(recStaticJS.Body.String(), want) {
 			t.Fatalf("GET /static/core.js missing %q", want)
@@ -1667,7 +1678,7 @@ func TestSearchPartialUnsetHistoryEltArtistLinksAndOverflowMenu(t *testing.T) {
 		{"/albums/local/7", []string{`class="md-artist-link"`, `aria-label="More album actions"`, `hx-select="unset"`}},
 	} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s status=%d", tc.path, rec.Code)
 		}
@@ -1681,13 +1692,13 @@ func TestSearchPartialUnsetHistoryEltArtistLinksAndOverflowMenu(t *testing.T) {
 
 	// 3. GET /artists/lookup resolves local artist, cached MB hit without duplicate search, and uncached search with RefreshSearch.
 	recLocal := httptest.NewRecorder()
-	h.ServeHTTP(recLocal, httptest.NewRequest(http.MethodGet, "/artists/lookup?q=alpha", nil))
+	h.ServeHTTP(recLocal, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/lookup?q=alpha", nil))
 	if recLocal.Code != http.StatusSeeOther || recLocal.Header().Get("Location") != "/artists/mbz/"+alphaMBID {
 		t.Fatalf("GET /artists/lookup?q=alpha -> (%d, %q)", recLocal.Code, recLocal.Header().Get("Location"))
 	}
 
 	recCached := httptest.NewRecorder()
-	h.ServeHTTP(recCached, httptest.NewRequest(http.MethodGet, "/artists/lookup?q=Cached+Band", nil))
+	h.ServeHTTP(recCached, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/lookup?q=Cached+Band", nil))
 	if recCached.Code != http.StatusSeeOther || recCached.Header().Get("Location") != "/artists/mbz/"+cachedMBID {
 		t.Fatalf("GET /artists/lookup?q=Cached+Band -> (%d, %q)", recCached.Code, recCached.Header().Get("Location"))
 	}
@@ -1696,7 +1707,7 @@ func TestSearchPartialUnsetHistoryEltArtistLinksAndOverflowMenu(t *testing.T) {
 	}
 
 	recRemote := httptest.NewRecorder()
-	h.ServeHTTP(recRemote, httptest.NewRequest(http.MethodGet, "/artists/lookup?q=Unknown+Artist", nil))
+	h.ServeHTTP(recRemote, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/lookup?q=Unknown+Artist", nil))
 	if recRemote.Code != http.StatusSeeOther || recRemote.Header().Get("Location") != "/search?scope=remote&q=Unknown+Artist" {
 		t.Fatalf("GET /artists/lookup?q=Unknown+Artist -> (%d, %q)", recRemote.Code, recRemote.Header().Get("Location"))
 	}
@@ -1707,12 +1718,12 @@ func TestSearchPartialUnsetHistoryEltArtistLinksAndOverflowMenu(t *testing.T) {
 	// 4. GET /review no longer duplicates the Missing Release MBID table (which lives in /maintenance/health),
 	// and loading states render md-spinner indicators.
 	recRev := httptest.NewRecorder()
-	h.ServeHTTP(recRev, httptest.NewRequest(http.MethodGet, "/review", nil))
+	h.ServeHTTP(recRev, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review", nil))
 	if recRev.Code != http.StatusOK || strings.Contains(recRev.Body.String(), "Local Tracks Missing MusicBrainz ID") {
 		t.Fatalf("GET /review should not duplicate Missing Release MBID table: status=%d", recRev.Code)
 	}
 	recSpin := httptest.NewRecorder()
-	h.ServeHTTP(recSpin, httptest.NewRequest(http.MethodGet, "/search?scope=remote&q=uncached", nil))
+	h.ServeHTTP(recSpin, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=remote&q=uncached", nil))
 	if !strings.Contains(recSpin.Body.String(), `class="md-spinner"`) {
 		t.Fatalf("GET /search loading state missing md-spinner")
 	}
@@ -1725,11 +1736,11 @@ type lookupSearchTestBackend struct {
 	missingTracks []TrackRow
 }
 
-func (b *lookupSearchTestBackend) GetStats(_ context.Context, smartView string) (StatsView, error) {
+func (b *lookupSearchTestBackend) GetStats(ctx context.Context, smartView string) (StatsView, error) {
 	if smartView == "missing_mbid" {
 		return StatsView{SmartView: smartView, Tracks: b.missingTracks}, nil
 	}
-	return b.fakeWebBackend.GetStats(context.Background(), smartView)
+	return b.fakeWebBackend.GetStats(ctx, smartView)
 }
 
 func (b *lookupSearchTestBackend) GetSearch(_ context.Context, q string) (SearchView, error) {
@@ -1777,7 +1788,7 @@ func TestCoverRewriteLightboxLinksPlayerAndNavigation(t *testing.T) {
 
 	// Release page: clickable cover lightbox + Match-to-MB auto-search modal.
 	recRel := httptest.NewRecorder()
-	h.ServeHTTP(recRel, httptest.NewRequest(http.MethodGet, "/releases/mbz/"+relMBID, nil))
+	h.ServeHTTP(recRel, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+relMBID, nil))
 	relBody := recRel.Body.String()
 	for _, want := range []string{
 		"openCoverLightbox",
@@ -1809,7 +1820,7 @@ func TestCoverRewriteLightboxLinksPlayerAndNavigation(t *testing.T) {
 
 	// Tracks tab links album title column cleanly.
 	recLib := httptest.NewRecorder()
-	h.ServeHTTP(recLib, httptest.NewRequest(http.MethodGet, "/library?tab=tracks", nil))
+	h.ServeHTTP(recLib, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=tracks", nil))
 	libBody := recLib.Body.String()
 	if recLib.Code != http.StatusOK || !strings.Contains(libBody, `/albums/local/`) && !strings.Contains(libBody, `/releases/`) {
 		t.Fatalf("library tracks tab missing clickable album links: code=%d", recLib.Code)
@@ -1853,7 +1864,7 @@ Portishead	8f6bd1e4-fbe1-4f50-aa9b-94c450ec0f11
 	_ = mw.WriteField("quality_profile", "flac_only")
 	_ = mw.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/artists/import-file", &body)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/import-file", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -1871,7 +1882,7 @@ func TestSettingsDownloadersPriorityAndModalHandlers(t *testing.T) {
 	h := srv.Handler()
 
 	recDL := httptest.NewRecorder()
-	h.ServeHTTP(recDL, httptest.NewRequest(http.MethodGet, "/settings?tab=downloaders", nil))
+	h.ServeHTTP(recDL, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
 	dlHTML := recDL.Body.String()
 	for _, want := range []string{`id="dl-priority-list"`, `id="dl-cfg-modal"`, `id="cov-priority-list"`, `id="cov-cfg-modal"`} {
 		if !strings.Contains(dlHTML, want) {
@@ -1886,7 +1897,7 @@ func TestSettingsDownloadersPriorityAndModalHandlers(t *testing.T) {
 		"slskd_download_root":       {"/downloads"},
 		"slskd_local_download_root": {"/downloads"},
 	}
-	req1 := httptest.NewRequest(http.MethodPost, "/settings/downloaders", strings.NewReader(form1.Encode()))
+	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/downloaders", strings.NewReader(form1.Encode()))
 	req1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec1 := httptest.NewRecorder()
 	h.ServeHTTP(rec1, req1)
@@ -1904,7 +1915,7 @@ func TestSettingsDownloadersPriorityAndModalHandlers(t *testing.T) {
 		"src_subsonic":        {"1"},
 		"downloader_priority": {"ytdlp,slskd"},
 	}
-	req2 := httptest.NewRequest(http.MethodPost, "/settings/downloaders", strings.NewReader(form2.Encode()))
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/downloaders", strings.NewReader(form2.Encode()))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
@@ -1917,23 +1928,23 @@ func TestSettingsDownloadersPriorityAndModalHandlers(t *testing.T) {
 
 	// Upgrades tab shows policy + manual run button.
 	recUp := httptest.NewRecorder()
-	h.ServeHTTP(recUp, httptest.NewRequest(http.MethodGet, "/settings?tab=upgrades", nil))
+	h.ServeHTTP(recUp, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=upgrades", nil))
 	if recUp.Code != http.StatusOK || !strings.Contains(recUp.Body.String(), "Anti-Leech Protection") || !strings.Contains(recUp.Body.String(), "Run Upgrade Pass Now") {
 		t.Fatalf("upgrades tab missing expected UX elements (code=%d)", recUp.Code)
 	}
 
 	// Duplicates page renders separate Within-Release vs Cross-Release tabs.
 	recD1 := httptest.NewRecorder()
-	h.ServeHTTP(recD1, httptest.NewRequest(http.MethodGet, "/duplicates", nil))
+	h.ServeHTTP(recD1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
 	recD2 := httptest.NewRecorder()
-	h.ServeHTTP(recD2, httptest.NewRequest(http.MethodGet, "/duplicates?tab=cross", nil))
+	h.ServeHTTP(recD2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates?tab=cross", nil))
 	if !strings.Contains(recD1.Body.String(), "Within-Release Duplicates") || !strings.Contains(recD2.Body.String(), "Cross-Release Shared Recordings") {
 		t.Fatalf("duplicates tabs missing within/cross-release split")
 	}
 
 	// Downloaders tab exposes ListenBrainz endpoint modal & Schedule tab exposes per-release/cross-release toggles.
 	recSched := httptest.NewRecorder()
-	h.ServeHTTP(recSched, httptest.NewRequest(http.MethodGet, "/settings?tab=schedule", nil))
+	h.ServeHTTP(recSched, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=schedule", nil))
 	if !strings.Contains(dlHTML, `name="listenbrainz_url"`) ||
 		!strings.Contains(recSched.Body.String(), `name="per_release_dedupe"`) ||
 		!strings.Contains(recSched.Body.String(), `name="cross_release_copy"`) {
@@ -1942,7 +1953,7 @@ func TestSettingsDownloadersPriorityAndModalHandlers(t *testing.T) {
 
 	// Release detail exposes direct MusicBrainz release link (#2686).
 	recRelMB := httptest.NewRecorder()
-	h.ServeHTTP(recRelMB, httptest.NewRequest(http.MethodGet, "/releases/mbz/11111111-1111-4111-8111-111111111111", nil))
+	h.ServeHTTP(recRelMB, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/11111111-1111-4111-8111-111111111111", nil))
 	if !strings.Contains(recRelMB.Body.String(), `https://musicbrainz.org/release/11111111-1111-4111-8111-111111111111`) {
 		t.Fatalf("release detail missing external MusicBrainz release link")
 	}
@@ -1992,8 +2003,8 @@ func (f *fingerprintTestBackend) GetReleaseDetail(_ context.Context, _ string) (
 	}, nil
 }
 
-func (f *fingerprintTestBackend) GetReleaseGroupDetail(_ context.Context, rgMBID, _ string) (ReleaseDetailView, error) {
-	det, _ := f.GetReleaseDetail(context.Background(), rgMBID)
+func (f *fingerprintTestBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, _ string) (ReleaseDetailView, error) {
+	det, _ := f.GetReleaseDetail(ctx, rgMBID)
 	det.ReleaseGroupMBID = rgMBID
 	det.IsReleaseGroupView = true
 	return det, nil
@@ -2012,7 +2023,7 @@ func (f *fingerprintTestBackend) FingerprintAlbumTracks(_ context.Context, track
 func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 	// 1. StoreBackend.SearchMatchCandidates caches results and falls back from fielded Lucene to relaxed query.
 	cat := &matchFallbackCatalog{}
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetCatalogFetcher(cat)
 	rels, _, err := sb.SearchMatchCandidates(context.Background(), "release", `release:"Citrus" AND artist:"Advantage Lucy"`)
 	if err != nil || len(rels) != 1 || rels[0].MBID != "22222222-2222-4222-8222-222222222222" {
@@ -2057,19 +2068,19 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 	h := srv.Handler()
 
 	recSearch := httptest.NewRecorder()
-	h.ServeHTTP(recSearch, httptest.NewRequest(http.MethodGet, "/match/search?kind=recording&q=Citrus", nil))
+	h.ServeHTTP(recSearch, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/match/search?kind=recording&q=Citrus", nil))
 	if recSearch.Code != http.StatusOK || !strings.Contains(recSearch.Body.String(), "mb-release-card") || !strings.Contains(recSearch.Body.String(), "mb-select-btn") {
 		t.Fatalf("expected styled recording match cards with Use MBID button, got code=%d body=%s", recSearch.Code, recSearch.Body.String())
 	}
 
 	recTrk := httptest.NewRecorder()
-	h.ServeHTTP(recTrk, httptest.NewRequest(http.MethodPost, "/tracks/42/fingerprint", nil))
+	h.ServeHTTP(recTrk, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/42/fingerprint", nil))
 	if recTrk.Code != http.StatusOK || fb.gotTID != 42 || !strings.Contains(recTrk.Body.String(), "44444444-4444-4444-8444-444444444444") {
 		t.Fatalf("POST /tracks/42/fingerprint failed: code=%d gotTID=%d body=%s", recTrk.Code, fb.gotTID, recTrk.Body.String())
 	}
 
 	albForm := url.Values{"track_ids": {"42", "43"}}
-	reqAlb := httptest.NewRequest(http.MethodPost, "/albums/fingerprint", strings.NewReader(albForm.Encode()))
+	reqAlb := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/albums/fingerprint", strings.NewReader(albForm.Encode()))
 	reqAlb.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recAlb := httptest.NewRecorder()
 	h.ServeHTTP(recAlb, reqAlb)
@@ -2079,7 +2090,7 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 
 	// 3. Layout & Release Detail include AcoustID buttons, Escape modal close, col-check click wiring, and responsive Grid player bar.
 	recPage := httptest.NewRecorder()
-	h.ServeHTTP(recPage, httptest.NewRequest(http.MethodGet, "/releases/mbz/33333333-3333-4333-8333-333333333333", nil))
+	h.ServeHTTP(recPage, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/33333333-3333-4333-8333-333333333333", nil))
 	if recPage.Code != http.StatusOK {
 		t.Fatalf("GET release detail = %d", recPage.Code)
 	}
@@ -2100,7 +2111,7 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 		}
 	}
 	recCSS := httptest.NewRecorder()
-	h.ServeHTTP(recCSS, httptest.NewRequest(http.MethodGet, "/static/app.css", nil))
+	h.ServeHTTP(recCSS, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.css", nil))
 	for _, want := range []string{
 		"display: grid; grid-template-columns:",
 		"@media (max-width: 1024px)",
@@ -2112,14 +2123,14 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 		}
 	}
 	recSearchJS := httptest.NewRecorder()
-	h.ServeHTTP(recSearchJS, httptest.NewRequest(http.MethodGet, "/static/search.js", nil))
+	h.ServeHTTP(recSearchJS, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/search.js", nil))
 	for _, want := range []string{"Retry Search", "fetchWithRetry", "mdMatchLock"} {
 		if !strings.Contains(recSearchJS.Body.String(), want) {
 			t.Fatalf("/static/search.js missing expected JS snippet %q", want)
 		}
 	}
 	recCoreJS := httptest.NewRecorder()
-	h.ServeHTTP(recCoreJS, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	h.ServeHTTP(recCoreJS, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
 	for _, want := range []string{"td.col-check, th.col-check", `el.id === "slskd-leech-banner"`, "details.menu[open]", "OverlayManager"} {
 		if !strings.Contains(recCoreJS.Body.String(), want) {
 			t.Fatalf("/static/core.js missing expected JS snippet %q", want)
@@ -2128,7 +2139,7 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 
 	// 4. /library tab order goes Artists -> Albums -> Genres -> Tracks -> Folders.
 	recLib := httptest.NewRecorder()
-	h.ServeHTTP(recLib, httptest.NewRequest(http.MethodGet, "/library", nil))
+	h.ServeHTTP(recLib, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil))
 	if recLib.Code != http.StatusOK {
 		t.Fatalf("GET /library = %d", recLib.Code)
 	}
@@ -2151,7 +2162,7 @@ func TestLibraryArtistsTabLinksWithoutMBID(t *testing.T) {
 	h := srv.Handler()
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/library?tab=artists&artist_mode=album_artists", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=artists&artist_mode=album_artists", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /library?tab=artists -> %d", rec.Code)
 	}
@@ -2161,7 +2172,7 @@ func TestLibraryArtistsTabLinksWithoutMBID(t *testing.T) {
 	}
 
 	recTracks := httptest.NewRecorder()
-	h.ServeHTTP(recTracks, httptest.NewRequest(http.MethodGet, "/library?tab=artists&artist_mode=track_artists", nil))
+	h.ServeHTTP(recTracks, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=artists&artist_mode=track_artists", nil))
 	if recTracks.Code != http.StatusOK {
 		t.Fatalf("GET /library?tab=artists&artist_mode=track_artists -> %d", recTracks.Code)
 	}
@@ -2182,7 +2193,7 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 
 	// 1. Replace-track modal is present globally (e.g., on /library?tab=tracks) and sidebar/theme pre-paint scripts run before <aside class="sidebar">.
 	libRec := httptest.NewRecorder()
-	h.ServeHTTP(libRec, httptest.NewRequest(http.MethodGet, "/library?tab=tracks", nil))
+	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=tracks", nil))
 	if libRec.Code != http.StatusOK {
 		t.Fatalf("GET /library?tab=tracks = %d", libRec.Code)
 	}
@@ -2207,7 +2218,7 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 	// 2. Smart redirect handlers preserve redirect target and avoid redirecting back into a deleted release.
 	const mbid = "11111111-1111-4111-8111-111111111111"
 	postRedirect := func(targetURL, formVals string) string {
-		req := httptest.NewRequest(http.MethodPost, targetURL, strings.NewReader(formVals))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, targetURL, strings.NewReader(formVals))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -2235,7 +2246,7 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 
 	// 3. Appearance settings tab & CSS/JS theme/context-menu assets.
 	appRec := httptest.NewRecorder()
-	h.ServeHTTP(appRec, httptest.NewRequest(http.MethodGet, "/settings?tab=appearance", nil))
+	h.ServeHTTP(appRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=appearance", nil))
 	if appRec.Code != http.StatusOK {
 		t.Fatalf("GET /settings?tab=appearance = %d", appRec.Code)
 	}
@@ -2250,7 +2261,7 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 	}
 
 	cssRec := httptest.NewRecorder()
-	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/static/app.css", nil))
+	h.ServeHTTP(cssRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.css", nil))
 	for _, want := range []string{`[data-theme="default-light"]`, `prefers-reduced-motion: reduce`, `--ease-snappy`, `.flash-toast`, `.upload-float-pill`} {
 		if !strings.Contains(cssRec.Body.String(), want) {
 			t.Fatalf("/static/app.css missing %q", want)
@@ -2258,14 +2269,14 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 	}
 
 	coreRec := httptest.NewRecorder()
-	h.ServeHTTP(coreRec, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	h.ServeHTTP(coreRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
 	if !strings.Contains(coreRec.Body.String(), `validateThemeVars`) {
 		t.Fatal("/static/core.js missing validateThemeVars")
 	}
 	var jsBuf strings.Builder
 	for _, path := range []string{"/static/modals_tags.js", "/static/modals_match.js", "/static/modals_context.js"} {
 		jsRec := httptest.NewRecorder()
-		h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, path, nil))
+		h.ServeHTTP(jsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
 		jsBuf.WriteString(jsRec.Body.String())
 	}
 	jsBody := jsBuf.String()

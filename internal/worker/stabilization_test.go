@@ -63,7 +63,7 @@ func TestQuarantineRejectsDisguisedCorruptAndMismatched(t *testing.T) {
 	// 5. Real ffmpeg/ffprobe verification on a valid generated FLAC.
 	if _, err := exec.LookPath("ffmpeg"); err == nil {
 		realFlac := filepath.Join(dir, "real.flac")
-		if out, err := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1", realFlac).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1", realFlac).CombinedOutput(); err != nil {
 			t.Fatalf("ffmpeg generate: %v (%s)", err, out)
 		}
 		realVal := NewQuarantineValidator()

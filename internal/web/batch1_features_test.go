@@ -94,7 +94,7 @@ func TestHealthJobsAndAdminRoutes(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	rec := httptest.NewRequest(http.MethodGet, "/maintenance/health", nil)
+	rec := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil)
 	rw := httptest.NewRecorder()
 	h.ServeHTTP(rw, rec)
 	if rw.Code != http.StatusOK {
@@ -108,7 +108,7 @@ func TestHealthJobsAndAdminRoutes(t *testing.T) {
 	}
 
 	for _, ep := range []string{"/maintenance/health/jobs/99/retry", "/maintenance/health/jobs/99/dismiss", "/maintenance/health/jobs/clear"} {
-		pr := httptest.NewRequest(http.MethodPost, ep, nil)
+		pr := httptest.NewRequestWithContext(context.Background(), http.MethodPost, ep, nil)
 		pw := httptest.NewRecorder()
 		h.ServeHTTP(pw, pr)
 		if pw.Code != http.StatusSeeOther {
@@ -174,7 +174,7 @@ func TestLocalMatchAndAlbumReplaceAndStyleguideCSS(t *testing.T) {
 
 	// Local album match
 	form := url.Values{"target_release_mbid": {relMBID}}
-	mReq := httptest.NewRequest(http.MethodPost, "/albums/local/42/match", strings.NewReader(form.Encode()))
+	mReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/albums/local/42/match", strings.NewReader(form.Encode()))
 	mReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	mw := httptest.NewRecorder()
 	h.ServeHTTP(mw, mReq)
@@ -184,7 +184,7 @@ func TestLocalMatchAndAlbumReplaceAndStyleguideCSS(t *testing.T) {
 
 	// Track tags accepts release_mbid
 	tForm := url.Values{"title": {"Track"}, "release_mbid": {relMBID}}
-	tReq := httptest.NewRequest(http.MethodPost, "/tracks/5/tags", strings.NewReader(tForm.Encode()))
+	tReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/5/tags", strings.NewReader(tForm.Encode()))
 	tReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tw := httptest.NewRecorder()
 	h.ServeHTTP(tw, tReq)
@@ -194,14 +194,14 @@ func TestLocalMatchAndAlbumReplaceAndStyleguideCSS(t *testing.T) {
 
 	// Album replace candidates & POST
 	cw := httptest.NewRecorder()
-	h.ServeHTTP(cw, httptest.NewRequest(http.MethodGet, "/albums/local/42/replace/candidates?q=Midori", nil))
+	h.ServeHTTP(cw, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/albums/local/42/replace/candidates?q=Midori", nil))
 	if cw.Code != http.StatusOK || !strings.Contains(cw.Body.String(), "flacpeer") || !strings.Contains(cw.Body.String(), "Use Folder") {
 		t.Fatalf("candidates unexpected code=%d body=%q", cw.Code, cw.Body.String())
 	}
 
 	rForm := url.Values{"mode": {"manual"}, "peer": {"flacpeer"}, "dir": {"Music/Midori"}}
 	rw := httptest.NewRecorder()
-	rReq := httptest.NewRequest(http.MethodPost, "/releases/"+relMBID+"/replace", strings.NewReader(rForm.Encode()))
+	rReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/"+relMBID+"/replace", strings.NewReader(rForm.Encode()))
 	rReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	h.ServeHTTP(rw, rReq)
 	if rw.Code != http.StatusSeeOther || len(b.replaceAlbCalls) != 1 || b.replaceAlbCalls[0].Peer != "flacpeer" {
@@ -210,7 +210,7 @@ func TestLocalMatchAndAlbumReplaceAndStyleguideCSS(t *testing.T) {
 
 	// Verify STYLEGUIDE CSS invariants: no translateY/scale animations in app.css
 	cssW := httptest.NewRecorder()
-	h.ServeHTTP(cssW, httptest.NewRequest(http.MethodGet, "/static/app.css", nil))
+	h.ServeHTTP(cssW, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.css", nil))
 	if cssW.Code != http.StatusOK {
 		t.Fatalf("static app.css code=%d", cssW.Code)
 	}

@@ -27,7 +27,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 
 	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
 	sc := scanner.New(scanner.RootConfig{WritableRoots: []string{musicRoot, stagingRoot}}, nil)
-	sb := NewStoreBackend(nil, nil, sc, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, sc, guard)
 	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{
 		MusicRoot:     musicRoot,
 		StagingRoot:   stagingRoot,
@@ -43,7 +43,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 	// 1. Test settings tabs + POST /settings/directories
 	for _, tab := range []string{"roots", "downloaders", "upgrades", "schedule", "backup"} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings?tab="+tab, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab="+tab, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /settings?tab=%s status = %d", tab, rec.Code)
 		}
@@ -53,7 +53,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 		"staging_root":    {stagingRoot},
 		"read_only_roots": {roRoot},
 	}
-	dirReq := httptest.NewRequest(http.MethodPost, "/settings/directories", strings.NewReader(form.Encode()))
+	dirReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/directories", strings.NewReader(form.Encode()))
 	dirReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	dirRec := httptest.NewRecorder()
 	h.ServeHTTP(dirRec, dirReq)
@@ -66,7 +66,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 
 	// 2. Test GET /import
 	impRec := httptest.NewRecorder()
-	h.ServeHTTP(impRec, httptest.NewRequest(http.MethodGet, "/import", nil))
+	h.ServeHTTP(impRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import", nil))
 	if impRec.Code != http.StatusOK {
 		t.Fatalf("GET /import status = %d", impRec.Code)
 	}
@@ -74,7 +74,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 	// 3. Test chunked resumable upload session
 	createBody := `{"files":[{"relpath":"Album/01 - Track.flac","size":10}]}`
 	cRec := httptest.NewRecorder()
-	h.ServeHTTP(cRec, httptest.NewRequest(http.MethodPost, "/upload/session", strings.NewReader(createBody)))
+	h.ServeHTTP(cRec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/upload/session", strings.NewReader(createBody)))
 	if cRec.Code != http.StatusOK {
 		t.Fatalf("POST /upload/session status = %d (%s)", cRec.Code, cRec.Body.String())
 	}
@@ -84,7 +84,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 	}
 
 	// Chunk 1: bytes 0..5
-	ch1 := httptest.NewRequest(http.MethodPut, "/upload/session/"+sess.ID+"/chunk?relpath=Album/01%20-%20Track.flac&offset=0&total=10", bytes.NewReader([]byte("hello")))
+	ch1 := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+sess.ID+"/chunk?relpath=Album/01%20-%20Track.flac&offset=0&total=10", bytes.NewReader([]byte("hello")))
 	ch1Rec := httptest.NewRecorder()
 	h.ServeHTTP(ch1Rec, ch1)
 	if ch1Rec.Code != http.StatusOK {
@@ -93,7 +93,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 
 	// Verify GET /upload/session/{id} reports 5 received bytes for resume
 	gRec := httptest.NewRecorder()
-	h.ServeHTTP(gRec, httptest.NewRequest(http.MethodGet, "/upload/session/"+sess.ID, nil))
+	h.ServeHTTP(gRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/upload/session/"+sess.ID, nil))
 	if gRec.Code != http.StatusOK {
 		t.Fatalf("GET /upload/session status = %d", gRec.Code)
 	}
@@ -104,7 +104,7 @@ func TestResumableUploadSessionAndSettingsDirectories(t *testing.T) {
 	}
 
 	// Chunk 2: bytes 5..10
-	ch2 := httptest.NewRequest(http.MethodPut, "/upload/session/"+sess.ID+"/chunk?relpath=Album/01%20-%20Track.flac&offset=5&total=10", bytes.NewReader([]byte("world")))
+	ch2 := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+sess.ID+"/chunk?relpath=Album/01%20-%20Track.flac&offset=5&total=10", bytes.NewReader([]byte("world")))
 	ch2Rec := httptest.NewRecorder()
 	h.ServeHTTP(ch2Rec, ch2)
 	if ch2Rec.Code != http.StatusOK {

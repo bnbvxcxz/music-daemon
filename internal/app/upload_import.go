@@ -533,7 +533,7 @@ func (b *StoreBackend) persistUploadScan(ctx context.Context, sessID, mode strin
 	}
 	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(ctx)
 	b.InvalidateCatalogCaches()
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 }
 
 func firstNonPlaceholderUploadMeta(preferred, fallback string, placeholders ...string) string {

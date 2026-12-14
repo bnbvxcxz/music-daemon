@@ -30,7 +30,7 @@ func TestWorkerRealAudioQuarantineCoverEmbedHygieneAndFingerprint(t *testing.T) 
 	}
 
 	flacPath := filepath.Join(albumDir, "01 - Tone.flac")
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "anoisesrc=d=4:c=pink:r=44100",
 		flacPath,
@@ -39,7 +39,7 @@ func TestWorkerRealAudioQuarantineCoverEmbedHygieneAndFingerprint(t *testing.T) 
 	}
 
 	coverPath := filepath.Join(albumDir, "cover.jpg")
-	if out, err := exec.Command("ffmpeg",
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg",
 		"-v", "error", "-y",
 		"-f", "lavfi", "-i", "color=c=green:s=64x64",
 		"-frames:v", "1",

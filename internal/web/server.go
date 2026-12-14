@@ -571,10 +571,11 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 			return
 		}
 		s.backend.RecordUIActivity(time.Now())
-		r = r.WithContext(withRequestLocation(r.Context(), resolveRequestLocation(r)))
+		reqCtx := withRequestLocation(r.Context(), resolveRequestLocation(r))
 		if actor := s.resolveActor(r); actor != "" {
-			r = r.WithContext(domain.WithActor(r.Context(), actor))
+			reqCtx = domain.WithActor(reqCtx, actor)
 		}
+		r = r.WithContext(reqCtx)
 		if shouldCapRequestBody(r, p) {
 			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		}

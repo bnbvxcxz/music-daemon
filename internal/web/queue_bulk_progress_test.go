@@ -36,7 +36,7 @@ func (b *stubQueueBulkBackend) RetryFailedWanted(context.Context) (int, error) {
 }
 
 func TestQueueBulkHandlers(t *testing.T) {
-	be := &stubQueueBulkBackend{StoreBackend: NewStoreBackend(nil, nil, nil, nil)}
+	be := &stubQueueBulkBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil)}
 	srv, err := NewServer(be, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestQueueBulkHandlers(t *testing.T) {
 	h := srv.Handler()
 
 	// Delete single wanted item
-	req := httptest.NewRequest(http.MethodPost, "/queue/17/delete", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/17/delete", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || be.deletedID != 17 {
@@ -52,7 +52,7 @@ func TestQueueBulkHandlers(t *testing.T) {
 	}
 
 	// Delete single wanted item via HTMX returns 200 empty body + HX-Trigger toast
-	hxReq := httptest.NewRequest(http.MethodPost, "/queue/18/delete", nil)
+	hxReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/18/delete", nil)
 	hxReq.Header.Set("HX-Request", "true")
 	hxRec := httptest.NewRecorder()
 	h.ServeHTTP(hxRec, hxReq)
@@ -65,7 +65,7 @@ func TestQueueBulkHandlers(t *testing.T) {
 
 	// Clear completed
 	form := url.Values{"scope": {"imported"}}
-	req = httptest.NewRequest(http.MethodPost, "/queue/clear", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/clear", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -74,7 +74,7 @@ func TestQueueBulkHandlers(t *testing.T) {
 	}
 
 	// Retry failed
-	req = httptest.NewRequest(http.MethodPost, "/queue/retry-failed", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/retry-failed", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || !be.retried {
@@ -102,7 +102,7 @@ func TestAttachSlskdProgress(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetDownloaderConfig(DownloaderConfig{SlskdURL: ts.URL})
 
 	items := []WantedRow{

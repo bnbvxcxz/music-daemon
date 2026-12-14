@@ -58,7 +58,7 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 	recID := "44444444-4444-4444-8444-444444444444"
 	missID := "99999999-9999-4999-8999-999999999999"
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetCatalogFetcher(&universalSearchStubCatalog{
 		releasesByRG: map[string][]domain.Release{
 			rgID: {{MBID: relID, ReleaseGroupMBID: rgID, Title: "Dummy", ArtistCredit: "Portishead"}},
@@ -80,7 +80,7 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/search?scope=unified&q=https://musicbrainz.org/release-group/"+rgID, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q=https://musicbrainz.org/release-group/"+rgID, nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/release-groups/mbz/"+rgID {
@@ -88,7 +88,7 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 	}
 
 	// 2. Prefixed release:mbid redirects to its parent release-group with ?release={relID}.
-	req2 := httptest.NewRequest(http.MethodGet, "/search?scope=unified&q=release:"+relID, nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q=release:"+relID, nil)
 	rec2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec2, req2)
 	wantRelLoc := "/release-groups/mbz/" + rgID + "?release=" + relID
@@ -109,7 +109,7 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 	}
 
 	// 4. Unknown MBID returns clear "MBID not found on MusicBrainz" state.
-	reqMiss := httptest.NewRequest(http.MethodGet, "/search?scope=unified&q="+missID, nil)
+	reqMiss := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q="+missID, nil)
 	recMiss := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(recMiss, reqMiss)
 	if recMiss.Code != http.StatusOK || !strings.Contains(recMiss.Body.String(), "MBID not found on MusicBrainz") {

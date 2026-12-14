@@ -17,9 +17,9 @@ func (s *stubChunk7Backend) FooterStatus(_ context.Context) FooterStatus {
 	return FooterStatus{FailedWanted: 2, QuarantineCnt: 3}
 }
 
-func (s *stubChunk7Backend) GetHome(_ context.Context) (HomeView, error) {
+func (s *stubChunk7Backend) GetHome(ctx context.Context) (HomeView, error) {
 	return HomeView{
-		Footer:        s.FooterStatus(context.Background()),
+		Footer:        s.FooterStatus(ctx),
 		FailedWanted:  2,
 		QuarantineCnt: 3,
 	}, nil
@@ -34,7 +34,7 @@ func TestChunk7SidebarBadgesAndNeedsAttention(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

@@ -89,7 +89,7 @@ func (b *StoreBackend) UpdateAlbumCoverForPaths(ctx context.Context, paths []str
 		delete(b.coverCache, d)
 	}
 	b.coverMu.Unlock()
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -149,7 +149,7 @@ func (b *StoreBackend) UpdateTrackCover(ctx context.Context, trackID int64, data
 	} else if !tagger.IsLoosiePath(resolved) {
 		return fmt.Errorf("cover writer backend unavailable")
 	}
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -492,7 +492,7 @@ func (b *StoreBackend) FetchRemoteCoverCachedAsync(ctx context.Context, mbid str
 	b.relSyncRunning[syncKey] = true
 	b.relSyncMu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		defer func() {
 			b.relSyncMu.Lock()
 			delete(b.relSyncRunning, syncKey)

@@ -64,7 +64,7 @@ func TestArtistsPaginationFilterAndDelete(t *testing.T) {
 	}
 	mbid := "11111111-1111-4111-8111-000000000001"
 	be := &stubPaginationArtistBackend{
-		StoreBackend: NewStoreBackend(nil, nil, nil, nil),
+		StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil),
 		artists:      artists,
 		detail: ArtistDetailView{
 			Artist: ArtistRow{MBID: mbid, Name: "Boris"},
@@ -81,7 +81,7 @@ func TestArtistsPaginationFilterAndDelete(t *testing.T) {
 	h := srv.Handler()
 
 	// Artists page 2
-	req := httptest.NewRequest(http.MethodGet, "/artists?page=2&limit=25", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists?page=2&limit=25", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -93,7 +93,7 @@ func TestArtistsPaginationFilterAndDelete(t *testing.T) {
 	}
 
 	// Artist detail filter=owned
-	req = httptest.NewRequest(http.MethodGet, "/artists/mbz/"+mbid+"?filter=owned", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+mbid+"?filter=owned", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -105,7 +105,7 @@ func TestArtistsPaginationFilterAndDelete(t *testing.T) {
 	}
 
 	// Delete artist
-	req = httptest.NewRequest(http.MethodPost, "/artists/"+mbid+"/delete", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/"+mbid+"/delete", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || be.deletedMBID != mbid {
@@ -119,14 +119,14 @@ func TestStatsPagination(t *testing.T) {
 		tracks[i] = TrackRow{ID: int64(i + 1), Title: fmt.Sprintf("StatTrack-%02d", i+1)}
 	}
 	be := &stubPaginationArtistBackend{
-		StoreBackend: NewStoreBackend(nil, nil, nil, nil),
+		StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil),
 		statsView:    StatsView{Tracks: tracks},
 	}
 	srv, err := NewServer(be, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/stats?page=2&limit=50", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats?page=2&limit=50", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

@@ -173,7 +173,7 @@ func (d *delayedAlbumCatalogFetcher) SearchCatalog(ctx context.Context, q string
 }
 
 func TestUnifiedSearchImmediateLocalAndAsyncRemote(t *testing.T) {
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetCatalogFetcher(&delayedAlbumCatalogFetcher{&slowCatalogFetcher{delay: 150 * time.Millisecond}})
 
 	srv, err := NewServer(sb, nil)
@@ -184,7 +184,7 @@ func TestUnifiedSearchImmediateLocalAndAsyncRemote(t *testing.T) {
 
 	start := time.Now()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?q=synth", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?q=synth", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /search status = %d", rec.Code)
 	}
@@ -200,7 +200,7 @@ func TestUnifiedSearchImmediateLocalAndAsyncRemote(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		r2 := httptest.NewRecorder()
-		h.ServeHTTP(r2, httptest.NewRequest(http.MethodGet, "/search/results?q=synth", nil))
+		h.ServeHTTP(r2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search/results?q=synth", nil))
 		if r2.Code == http.StatusOK && strings.Contains(r2.Body.String(), "Slow Album") {
 			if strings.Contains(r2.Body.String(), `/covers/22222222-2222-4222-8222-222222222222`) {
 				t.Fatalf("expected remote search results to omit /covers/{mbid} requests")
@@ -225,7 +225,7 @@ func TestServeCover404WhenMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/covers/11111111-1111-4111-8111-111111111111", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/11111111-1111-4111-8111-111111111111", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 when no cover exists, got %d", rec.Code)
 	}
@@ -255,7 +255,7 @@ func TestReleaseDetailSeedingAndHarmonyLinks(t *testing.T) {
 
 	// Matched release page should have Harmony Actions link.
 	r1 := httptest.NewRecorder()
-	h.ServeHTTP(r1, httptest.NewRequest(http.MethodGet, "/releases/mbz/11111111-1111-4111-8111-111111111111", nil))
+	h.ServeHTTP(r1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/11111111-1111-4111-8111-111111111111", nil))
 	if r1.Code != http.StatusOK {
 		t.Fatalf("GET /releases/mbz/{mbid} = %d", r1.Code)
 	}
@@ -265,7 +265,7 @@ func TestReleaseDetailSeedingAndHarmonyLinks(t *testing.T) {
 
 	// Local unmatched album page should have Seed to MusicBrainz, Lookup on MusicBrainz, and Lookup in Harmony.
 	r2 := httptest.NewRecorder()
-	h.ServeHTTP(r2, httptest.NewRequest(http.MethodGet, "/albums/local/42", nil))
+	h.ServeHTTP(r2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/albums/local/42", nil))
 	if r2.Code != http.StatusOK {
 		t.Fatalf("GET /albums/local/42 = %d", r2.Code)
 	}
@@ -295,7 +295,7 @@ func TestSubsonicScanOnMutations(t *testing.T) {
 
 	guard := tagger.NewPathGuard([]string{root}, nil)
 	sub := &countingSubsonic{}
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetTagBackend(&noopTagBackend{})
 	sb.SetSubsonicNotifier(sub)
 
@@ -360,7 +360,7 @@ func TestFetchRemoteCoverFallbackAndTransientCaching(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetCoverBaseURL(ts.URL)
 
 	// 1. 404 on release-group falls back to release and preserves DefaultUserAgent.
@@ -401,7 +401,7 @@ func TestFetchRemoteCoverFallbackAndTransientCaching(t *testing.T) {
 func TestBoostedRedirectPreservesPlayer(t *testing.T) {
 	// Boosted HTMX POSTs should receive a 303 redirect (so HTMX swaps #main-content
 	// without tearing down the docked player), while non-boosted HTMX requests keep HX-Redirect.
-	boostedReq := httptest.NewRequest(http.MethodPost, "/library/unmatch", nil)
+	boostedReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/unmatch", nil)
 	boostedReq.Header.Set("HX-Request", "true")
 	boostedReq.Header.Set("HX-Boosted", "true")
 	recBoosted := httptest.NewRecorder()
@@ -410,7 +410,7 @@ func TestBoostedRedirectPreservesPlayer(t *testing.T) {
 		t.Fatalf("boosted redirect = %d HX-Redirect=%q, want 303 with empty HX-Redirect", recBoosted.Code, recBoosted.Header().Get("HX-Redirect"))
 	}
 
-	partialReq := httptest.NewRequest(http.MethodPost, "/library/unmatch", nil)
+	partialReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/unmatch", nil)
 	partialReq.Header.Set("HX-Request", "true")
 	recPartial := httptest.NewRecorder()
 	redirectWithFlash(recPartial, partialReq, "/library?tab=albums", "Done")
@@ -425,7 +425,7 @@ func TestBoostedRedirectPreservesPlayer(t *testing.T) {
 	}
 	for _, path := range []string{"/library", "/artists"} {
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s = %d", path, rec.Code)
 		}

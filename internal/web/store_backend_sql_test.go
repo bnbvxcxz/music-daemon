@@ -148,7 +148,7 @@ func TestTrackStreamPathUsesTrackTitleColumn(t *testing.T) {
 			return nil, nil, errors.New("unexpected query: " + query)
 		},
 	}
-	b := NewStoreBackend(openStubStore(t, state), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
+	b := NewStoreBackend(context.Background(), openStubStore(t, state), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
 	gotPath, _, gotTitle, err := b.TrackStreamPath(context.Background(), 42)
 	if err != nil {
 		t.Fatalf("TrackStreamPath err: %v", err)
@@ -167,7 +167,7 @@ func TestBatchUpdateTracksUsesTrackTitleAndSurfacesErrors(t *testing.T) {
 			return []string{"v"}, nil, nil
 		},
 	}
-	b := NewStoreBackend(openStubStore(t, state), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
+	b := NewStoreBackend(context.Background(), openStubStore(t, state), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
 	n, err := b.BatchTrackAction(context.Background(), []int64{7}, "edit_tags", BatchTrackPatch{Title: "New Title"})
 	if err != nil {
 		t.Fatalf("BatchUpdateTracks err: %v", err)
@@ -197,7 +197,7 @@ func TestBatchUpdateTracksUsesTrackTitleAndSurfacesErrors(t *testing.T) {
 			return driver.RowsAffected(1), nil
 		},
 	}
-	bErr := NewStoreBackend(openStubStore(t, stateErr), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
+	bErr := NewStoreBackend(context.Background(), openStubStore(t, stateErr), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
 	if _, err := bErr.BatchTrackAction(context.Background(), []int64{7}, "edit_tags", BatchTrackPatch{Title: "New Title"}); err == nil {
 		t.Fatal("expected error from failed track_title update")
 	}
@@ -213,7 +213,7 @@ func TestExportMultiM3UUsesTrackTitleAndSurfacesErrors(t *testing.T) {
 			return nil, nil, errors.New("unexpected query: " + query)
 		},
 	}
-	b := NewStoreBackend(openStubStore(t, state), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
+	b := NewStoreBackend(context.Background(), openStubStore(t, state), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
 	m3u, err := b.ExportMultiM3U(context.Background(), []int64{1}, nil)
 	if err != nil {
 		t.Fatalf("ExportMultiM3U err: %v", err)
@@ -227,7 +227,7 @@ func TestExportMultiM3UUsesTrackTitleAndSurfacesErrors(t *testing.T) {
 			return nil, nil, errors.New("boom")
 		},
 	}
-	bErr := NewStoreBackend(openStubStore(t, stateErr), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
+	bErr := NewStoreBackend(context.Background(), openStubStore(t, stateErr), nil, nil, tagger.NewPathGuard([]string{"/music"}, nil))
 	if _, err := bErr.ExportMultiM3U(context.Background(), []int64{1}, nil); err == nil {
 		t.Fatal("expected ExportMultiM3U to surface SQL error")
 	}
@@ -254,12 +254,12 @@ func fullTrackColsAndRow(id int64, path, artist, title string, durMS int64) ([]s
 
 func TestHealthzVerifiesPostgresPing(t *testing.T) {
 	okState := &stubSQLState{}
-	okSrv, err := NewServer(NewStoreBackend(openStubStore(t, okState), nil, nil, nil), nil)
+	okSrv, err := NewServer(NewStoreBackend(context.Background(), openStubStore(t, okState), nil, nil, nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	okSrv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	okSrv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Fatalf("healthy /healthz = %d %q", rec.Code, rec.Body.String())
 	}
@@ -271,12 +271,12 @@ func TestHealthzVerifiesPostgresPing(t *testing.T) {
 			return errors.New("connection refused")
 		},
 	}
-	failSrv, err := NewServer(NewStoreBackend(openStubStore(t, failState), nil, nil, nil), nil)
+	failSrv, err := NewServer(NewStoreBackend(context.Background(), openStubStore(t, failState), nil, nil, nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	failRec := httptest.NewRecorder()
-	failSrv.Handler().ServeHTTP(failRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	failSrv.Handler().ServeHTTP(failRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
 	if failRec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unreachable DB /healthz = %d, want 503 (%s)", failRec.Code, failRec.Body.String())
 	}
@@ -284,12 +284,12 @@ func TestHealthzVerifiesPostgresPing(t *testing.T) {
 		t.Fatal("expected /healthz ping context to carry a short timeout deadline")
 	}
 
-	nilSrv, err := NewServer(NewStoreBackend(nil, nil, nil, nil), nil)
+	nilSrv, err := NewServer(NewStoreBackend(context.Background(), nil, nil, nil, nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	nilRec := httptest.NewRecorder()
-	nilSrv.Handler().ServeHTTP(nilRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	nilSrv.Handler().ServeHTTP(nilRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
 	if nilRec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("nil store /healthz = %d, want 503", nilRec.Code)
 	}
@@ -306,7 +306,7 @@ func TestQueueQualityUpgradesAntiLeechGuard(t *testing.T) {
 		SharesLoaded: true,
 		SharedFiles:  0,
 	})
-	b := NewStoreBackend(st, q, nil, nil)
+	b := NewStoreBackend(context.Background(), st, q, nil, nil)
 	b.SetHealthRegistry(reg)
 
 	n, err := b.QueueQualityUpgrades(context.Background())

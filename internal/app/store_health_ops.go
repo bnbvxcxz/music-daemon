@@ -81,7 +81,7 @@ func (b *StoreBackend) DeleteDuplicatesBulk(ctx context.Context, targetPaths []s
 	b.dupHasCached = false
 	b.dupMu.Unlock()
 	if deleted > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return deleted, nil
 }
@@ -110,7 +110,7 @@ func (b *StoreBackend) TrackStreamPath(ctx context.Context, trackID int64) (stri
 
 // QuarantineStreamPath implements QuarantineStreamPath.
 func (b *StoreBackend) QuarantineStreamPath(path string) (string, error) {
-	return b.AssertInQuarantineDir(path)
+	return b.AssertInQuarantineDir(b.bgCtxOr(context.TODO()), path)
 }
 
 // AcoustIDClient implements AcoustIDClient.
@@ -128,7 +128,7 @@ func (b *StoreBackend) AcoustIDClient(ctx context.Context) *worker.AcoustIDClien
 
 // FingerprintQuarantine implements FingerprintQuarantine.
 func (b *StoreBackend) FingerprintQuarantine(ctx context.Context, path string) ([]worker.AcoustIDMatch, error) {
-	resolved, err := b.AssertInQuarantineDir(path)
+	resolved, err := b.AssertInQuarantineDir(ctx, path)
 	if err != nil {
 		return nil, err
 	}

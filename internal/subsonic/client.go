@@ -365,9 +365,6 @@ type DebouncedScanner struct {
 
 // NewDebouncedScanner performs NewDebouncedScanner.
 func NewDebouncedScanner(ctx context.Context, client *Client, delay time.Duration, onErr func(error)) *DebouncedScanner {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if delay <= 0 {
 		delay = defaultDebounceDelay
 	}

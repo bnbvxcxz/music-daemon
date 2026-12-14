@@ -342,7 +342,7 @@ func (b *StoreBackend) ListQuarantine(_ context.Context) ([]QuarantineItem, erro
 }
 
 // AssertInQuarantineDir validates that path resides inside the configured quarantine directory.
-func (b *StoreBackend) AssertInQuarantineDir(path string) (string, error) {
+func (b *StoreBackend) AssertInQuarantineDir(ctx context.Context, path string) (string, error) {
 	clean := filepath.Clean(strings.TrimSpace(path))
 	if clean == "" {
 		return "", fmt.Errorf("quarantine path is required")
@@ -358,7 +358,7 @@ func (b *StoreBackend) AssertInQuarantineDir(path string) (string, error) {
 	qDir := b.quarantineDir
 	b.mu.RUnlock()
 	if strings.TrimSpace(qDir) == "" {
-		qDir = b.loadDirectoryConfig(context.Background()).StagingRoot
+		qDir = b.loadDirectoryConfig(ctx).StagingRoot
 		if qDir != "" {
 			qDir = filepath.Join(qDir, "quarantine")
 		}
@@ -382,7 +382,7 @@ func (b *StoreBackend) AssertInQuarantineDir(path string) (string, error) {
 
 // PurgeQuarantine implements PurgeQuarantine.
 func (b *StoreBackend) PurgeQuarantine(ctx context.Context, path string) error {
-	resolved, err := b.AssertInQuarantineDir(path)
+	resolved, err := b.AssertInQuarantineDir(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -398,7 +398,7 @@ func (b *StoreBackend) PurgeQuarantine(ctx context.Context, path string) error {
 
 // RetryQuarantine implements RetryQuarantine.
 func (b *StoreBackend) RetryQuarantine(ctx context.Context, path string) error {
-	resolved, err := b.AssertInQuarantineDir(path)
+	resolved, err := b.AssertInQuarantineDir(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -411,7 +411,7 @@ func (b *StoreBackend) RetryQuarantine(ctx context.Context, path string) error {
 
 // ForceImportQuarantine implements ForceImportQuarantine.
 func (b *StoreBackend) ForceImportQuarantine(ctx context.Context, path, releaseMBID string) error {
-	resolved, err := b.AssertInQuarantineDir(path)
+	resolved, err := b.AssertInQuarantineDir(ctx, path)
 	if err != nil {
 		return err
 	}

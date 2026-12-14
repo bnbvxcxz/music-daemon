@@ -487,13 +487,13 @@ func (s *Scanner) inspectCandidate(
 	}
 	if sizeBytes > 0 && mtimeNs > 0 {
 		if snap, ok := existing[cand.absPath]; ok && snap.SizeBytes == sizeBytes && snap.MtimeNs == mtimeNs {
-			return scannedTrackFromSnapshot(snap, cand.readOnly, artistLookup), nil
+			return scannedTrackFromSnapshot(ctx, snap, cand.readOnly, artistLookup), nil
 		}
 	}
 	return s.inspectFile(ctx, cand.absPath, cand.root, cand.readOnly, sizeBytes, mtimeNs, artistLookup)
 }
 
-func scannedTrackFromSnapshot(snap store.TrackFileSnapshot, readOnly bool, artistLookup matcher.ArtistLookup) ScannedTrack {
+func scannedTrackFromSnapshot(ctx context.Context, snap store.TrackFileSnapshot, readOnly bool, artistLookup matcher.ArtistLookup) ScannedTrack {
 	filename := filepath.Base(snap.Path)
 	tier := judge.ClassifyAdvertisedQuality(snap.Path, snap.BitrateKbps, snap.BitDepth, snap.SampleRate)
 	var genres []string
@@ -504,7 +504,7 @@ func scannedTrackFromSnapshot(snap store.TrackFileSnapshot, readOnly bool, artis
 	}
 	var credited []string
 	if strings.TrimSpace(snap.ArtistCredit) != "" {
-		credited = matcher.SplitCreditedArtists(matcher.WithSplitterDebugLog(context.Background()), snap.ArtistCredit, nil, nil, artistLookup)
+		credited = matcher.SplitCreditedArtists(matcher.WithSplitterDebugLog(ctx), snap.ArtistCredit, nil, nil, artistLookup)
 	}
 	return ScannedTrack{
 		Path:             snap.Path,

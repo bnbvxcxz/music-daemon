@@ -90,7 +90,7 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 	}); err != nil {
 		return err
 	}
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -120,11 +120,11 @@ func (b *StoreBackend) MatchTrack(ctx context.Context, trackID int64, recordingM
 		}
 		err = b.st.Tracks().MatchTrackMBIDs(ctx, trackID, recordingMBID, releaseMBID)
 		if err == nil {
-			b.triggerSubsonicScan()
+			b.triggerSubsonicScan(ctx)
 		}
 		return err
 	}
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -245,7 +245,7 @@ func (b *StoreBackend) DeleteTrack(ctx context.Context, trackID int64) error {
 	b.dupMu.Lock()
 	b.dupHasCached = false
 	b.dupMu.Unlock()
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -418,7 +418,7 @@ func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64,
 	}
 	_, _ = b.audit.Record(ctx, "batch_edit_tracks", fmt.Sprintf("%d tracks", count), "batch updated track tags", "", nil)
 	if count > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return count, summarizeBatchFailure("edit_tags", count, failed, firstErr)
 }
@@ -645,7 +645,7 @@ func (b *StoreBackend) SaveTrackLyrics(ctx context.Context, trackID int64, lyric
 			b.recordTagAudit(ctx, b.st, "lyrics_update", resolved, "track lyrics update ("+effMode+")", prev)
 		}
 	}
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return nil
 }
 
@@ -673,7 +673,7 @@ func (b *StoreBackend) SplitTracksToAlbum(ctx context.Context, trackIDs []int64,
 		_ = b.st.Tracks().ClearTrackReleaseMBID(ctx, id)
 	}
 	if len(trackIDs) > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(ctx)
 	}
 	return len(trackIDs), nil
 }
@@ -849,7 +849,7 @@ func (b *StoreBackend) replaceTrackFromUpload(ctx context.Context, trackID int64
 	}
 	_ = b.st.Tracks().UpdateTrackReplaced(ctx, trackID, dstPath, newDur)
 	_ = b.st.Tracks().UpsertTrackMetaAudio(ctx, dstPath, newBps, newDepth, newSR)
-	b.triggerSubsonicScan()
+	b.triggerSubsonicScan(ctx)
 	return fmt.Sprintf("Replaced %s with %s", filepath.Base(row.Path), filepath.Base(dstPath)), nil
 }
 

@@ -102,7 +102,7 @@ func TestConcurrentDuplicateMutatingPOSTs(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					body := tc.form.Encode()
-					req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
+					req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, tc.path, strings.NewReader(body))
 					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 					rec := httptest.NewRecorder()
 					h.ServeHTTP(rec, req)
@@ -124,7 +124,7 @@ func TestStreamRangeSeekingAndTranscodeHeader(t *testing.T) {
 	tmp := t.TempDir()
 	audioPath := filepath.Join(tmp, "track #1%test.flac")
 	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		out, fErr := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "flac", audioPath).CombinedOutput()
+		out, fErr := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "flac", audioPath).CombinedOutput()
 		if fErr != nil {
 			t.Fatalf("ffmpeg fixture: %v (%s)", fErr, out)
 		}
@@ -144,7 +144,7 @@ func TestStreamRangeSeekingAndTranscodeHeader(t *testing.T) {
 
 	// 1. Direct stream advertises Accept-Ranges: bytes.
 	recFull := httptest.NewRecorder()
-	h.ServeHTTP(recFull, httptest.NewRequest(http.MethodGet, "/stream/track/1", nil))
+	h.ServeHTTP(recFull, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1", nil))
 	if recFull.Code != http.StatusOK {
 		t.Fatalf("direct stream status = %d, want 200", recFull.Code)
 	}
@@ -153,7 +153,7 @@ func TestStreamRangeSeekingAndTranscodeHeader(t *testing.T) {
 	}
 
 	// 2. Range request returns 206 Partial Content with exact byte slice.
-	reqRange := httptest.NewRequest(http.MethodGet, "/stream/track/1", nil)
+	reqRange := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1", nil)
 	reqRange.Header.Set("Range", "bytes=0-15")
 	recRange := httptest.NewRecorder()
 	h.ServeHTTP(recRange, reqRange)
@@ -170,7 +170,7 @@ func TestStreamRangeSeekingAndTranscodeHeader(t *testing.T) {
 	// 3. Transcoded stream returns Accept-Ranges: none.
 	if _, err := exec.LookPath("ffmpeg"); err == nil {
 		recTrans := httptest.NewRecorder()
-		h.ServeHTTP(recTrans, httptest.NewRequest(http.MethodGet, "/stream/track/1?transcode=1", nil))
+		h.ServeHTTP(recTrans, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1?transcode=1", nil))
 		if recTrans.Code != http.StatusOK {
 			t.Fatalf("transcode stream status = %d, want 200", recTrans.Code)
 		}

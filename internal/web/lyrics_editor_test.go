@@ -33,7 +33,7 @@ func (b *lyricsEditorBackend) InspectTrack(_ context.Context, trackID int64) (Fi
 
 func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 	be := &lyricsEditorBackend{
-		StoreBackend: NewStoreBackend(nil, nil, nil, nil),
+		StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil),
 		inspectInfo: FileInspectInfo{
 			Title:        "Test Track",
 			TrackNumber:  3,
@@ -50,7 +50,7 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Inspect returns lyrics, lyrics_source, track_number, disc_number, isrc
-	req := httptest.NewRequest(http.MethodGet, "/tracks/42/inspect", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/tracks/42/inspect", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -68,7 +68,7 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 	form := url.Values{}
 	form.Set("lyrics", "[00:01.00] Updated")
 	form.Set("lyrics_mode", "sidecar")
-	req = httptest.NewRequest(http.MethodPost, "/tracks/42/lyrics", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/42/lyrics", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	rec = httptest.NewRecorder()
@@ -82,7 +82,7 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 
 	// 3. SaveTrackLyrics via redirect
 	form.Set("redirect", "/releases/12345678-1234-1234-1234-1234567890ab")
-	req = httptest.NewRequest(http.MethodPost, "/tracks/42/lyrics", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/42/lyrics", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

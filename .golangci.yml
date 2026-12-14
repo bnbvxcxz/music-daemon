@@ -21,6 +21,8 @@ linters:
     - rowserrcheck
     - sqlclosecheck
     - errorlint
+    - contextcheck
+    - noctx
   settings:
     errcheck:
       exclude-functions:

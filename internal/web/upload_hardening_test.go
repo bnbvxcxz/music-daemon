@@ -15,13 +15,13 @@ import (
 )
 
 func TestCSRFPutRejectedCrossOrigin(t *testing.T) {
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	srv, err := NewServer(sb, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodPut, "http://localhost:8095/upload/session/abc123/chunk?relpath=01.flac&offset=0&total=4", bytes.NewReader([]byte("test")))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "http://localhost:8095/upload/session/abc123/chunk?relpath=01.flac&offset=0&total=4", bytes.NewReader([]byte("test")))
 	req.Host = "localhost:8095"
 	req.Header.Set("Origin", "https://evil.example")
 	rec := httptest.NewRecorder()
@@ -32,14 +32,14 @@ func TestCSRFPutRejectedCrossOrigin(t *testing.T) {
 }
 
 func TestUploadSessionIDValidationRejectsTraversal(t *testing.T) {
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	srv, err := NewServer(sb, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, badID := range []string{"foo..bar", "bad.id", "a$b"} {
-		req := httptest.NewRequest(http.MethodGet, "/upload/session/"+badID, nil)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/upload/session/"+badID, nil)
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
@@ -73,7 +73,7 @@ func TestRunUploadImportCleansUpRawAndExtractedDirs(t *testing.T) {
 	}
 
 	guard := tagger.NewPathGuard([]string{musicRoot}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
 
 	sessID := "sess-cleanup-test"
@@ -114,7 +114,7 @@ func TestRunUploadImportPartialAlbumsPreservesRemainingAndMarksReady(t *testing.
 	}
 
 	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
 
 	sessID := "deadbeef01"
@@ -186,7 +186,7 @@ func TestHandleUploadChunkValidationAndFingerprintRebuild(t *testing.T) {
 	}
 
 	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
 
 	sessID := "deadbeef02"
@@ -211,7 +211,7 @@ func TestHandleUploadChunkValidationAndFingerprintRebuild(t *testing.T) {
 
 	// Invalid offset -> 400.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=bad&total=4", strings.NewReader("ab"))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=bad&total=4", strings.NewReader("ab"))
 	req.Host = "localhost:8095"
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -220,7 +220,7 @@ func TestHandleUploadChunkValidationAndFingerprintRebuild(t *testing.T) {
 
 	// Negative total -> 400.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=-1", strings.NewReader("ab"))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=-1", strings.NewReader("ab"))
 	req.Host = "localhost:8095"
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -229,7 +229,7 @@ func TestHandleUploadChunkValidationAndFingerprintRebuild(t *testing.T) {
 
 	// Oversized Content-Length (>32 MiB) -> 413.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=4", strings.NewReader("ab"))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=4", strings.NewReader("ab"))
 	req.Host = "localhost:8095"
 	req.ContentLength = (33 << 20)
 	h.ServeHTTP(rec, req)
@@ -239,7 +239,7 @@ func TestHandleUploadChunkValidationAndFingerprintRebuild(t *testing.T) {
 
 	// Valid chunk updates sess.TotalBytes when initially 0.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=10", strings.NewReader("hello"))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "http://localhost:8095/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=10", strings.NewReader("hello"))
 	req.Host = "localhost:8095"
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -329,7 +329,7 @@ func TestUploadPreservesEmbeddedMBIDTags(t *testing.T) {
 		},
 	}
 	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetTagBackend(tb)
 
 	preview := sb.InspectUploadedAudio(context.Background(), audioPath, "", "01.flac")

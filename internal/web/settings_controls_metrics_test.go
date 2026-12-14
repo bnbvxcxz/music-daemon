@@ -21,7 +21,7 @@ func TestRootValidationMetricsWebhookAndRestoreDryRun(t *testing.T) {
 	roRoot := t.TempDir()
 	missingRoot := filepath.Join(t.TempDir(), "does-not-exist")
 	guard := tagger.NewPathGuard([]string{rwRoot}, []string{roRoot, missingRoot})
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 
 	srv, err := NewServer(sb, guard)
 	if err != nil {
@@ -30,7 +30,7 @@ func TestRootValidationMetricsWebhookAndRestoreDryRun(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Settings roots tab shows rw/ro/missing badges
-	req := httptest.NewRequest(http.MethodGet, "/settings?tab=roots", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=roots", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -48,7 +48,7 @@ func TestRootValidationMetricsWebhookAndRestoreDryRun(t *testing.T) {
 		"junk_tag_keys": {"comment, encoded_by , custom_junk"},
 		"lyrics_mode":   {"both"},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/settings/extended", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/extended", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -71,7 +71,7 @@ func TestRootValidationMetricsWebhookAndRestoreDryRun(t *testing.T) {
 	t.Cleanup(func() { srv.webhookClient = nil })
 
 	whForm := url.Values{"webhook_url": {whSrv.URL}}
-	req = httptest.NewRequest(http.MethodPost, "/settings/test-webhook", strings.NewReader(whForm.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/test-webhook", strings.NewReader(whForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	rec = httptest.NewRecorder()
@@ -87,7 +87,7 @@ func TestRootValidationMetricsWebhookAndRestoreDryRun(t *testing.T) {
 		Wanted:     []WantedRow{{ID: 1, Title: "Pink"}},
 	}
 	snapBytes, _ := json.Marshal(snap)
-	req = httptest.NewRequest(http.MethodPost, "/settings/restore?dry_run=1", bytes.NewReader(snapBytes))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore?dry_run=1", bytes.NewReader(snapBytes))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	rec = httptest.NewRecorder()
@@ -104,14 +104,14 @@ func TestRootValidationMetricsWebhookAndRestoreDryRun(t *testing.T) {
 	}
 
 	// 5. /metrics Prometheus endpoint gated behind PROMETHEUS_METRICS=true
-	req = httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 when PROMETHEUS_METRICS is unset, got %d", rec.Code)
 	}
 	srv.SetPrometheusMetrics(true)
-	req = httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "music_daemon_library_tracks_total") {

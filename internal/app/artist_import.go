@@ -219,14 +219,14 @@ func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistLis
 
 	if len(pending) > 0 && b.catalog != nil {
 		res.QueuedResolve = len(pending)
-		go b.resolveArtistImportQueue(pending, rule)
+		go b.resolveArtistImportQueue(b.bgCtxOr(ctx), pending, rule)
 	} else {
 		res.Skipped += len(pending)
 	}
 	return res, nil
 }
 
-func (b *StoreBackend) resolveArtistImportQueue(entries []ArtistListEntry, rule MonitoringRule) {
+func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entries []ArtistListEntry, rule MonitoringRule) {
 	b.mu.RLock()
 	fetcher := b.catalog
 	b.mu.RUnlock()
@@ -234,7 +234,7 @@ func (b *StoreBackend) resolveArtistImportQueue(entries []ArtistListEntry, rule 
 		return
 	}
 	timeout := max(time.Duration(len(entries))*5*time.Second, 2*time.Minute)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
 
 	for _, e := range entries {

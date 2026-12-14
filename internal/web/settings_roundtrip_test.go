@@ -42,7 +42,7 @@ func (b *settingsRoundtripBackend) ToggleSleepMode(_ context.Context, manual boo
 
 func TestSettingsExtendedRenderAndRoundTripNoDataLoss(t *testing.T) {
 	be := &settingsRoundtripBackend{
-		StoreBackend: NewStoreBackend(nil, nil, nil, nil),
+		StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil),
 		savedSleep:   worker.DefaultSleepConfig(),
 		savedHygiene: worker.HygieneConfig{
 			GenreAliases: map[string]string{"dnb": "Drum and Bass", "hip hop": "Hip-Hop"},
@@ -61,7 +61,7 @@ func TestSettingsExtendedRenderAndRoundTripNoDataLoss(t *testing.T) {
 	}
 
 	// 1. Render /settings?tab=schedule and verify genre_aliases, lyrics_mode, and prefer_pseudo_release are populated.
-	req := httptest.NewRequest(http.MethodGet, "/settings?tab=schedule", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=schedule", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -92,7 +92,7 @@ func TestSettingsExtendedRenderAndRoundTripNoDataLoss(t *testing.T) {
 		"lyrics_mode":           {"embed"},
 		"prefer_pseudo_release": {"1"},
 	}
-	postReq := httptest.NewRequest(http.MethodPost, "/settings/extended", strings.NewReader(form.Encode()))
+	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/extended", strings.NewReader(form.Encode()))
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	postRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(postRec, postReq)
@@ -104,7 +104,7 @@ func TestSettingsExtendedRenderAndRoundTripNoDataLoss(t *testing.T) {
 	}
 
 	// 3. Verify tab= preservation on handleToggleSleep and handleSavePathRules redirects.
-	sleepReq := httptest.NewRequest(http.MethodPost, "/settings/sleep", strings.NewReader("manual_sleep=1"))
+	sleepReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/sleep", strings.NewReader("manual_sleep=1"))
 	sleepReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	sleepRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(sleepRec, sleepReq)
@@ -112,7 +112,7 @@ func TestSettingsExtendedRenderAndRoundTripNoDataLoss(t *testing.T) {
 		t.Fatalf("handleToggleSleep redirect %q missing tab=schedule", loc)
 	}
 
-	pathReq := httptest.NewRequest(http.MethodPost, "/settings/paths", strings.NewReader("standard_template=%7B%7BAlbumArtist%7D%7D%2F%7B%7BAlbum%7D%7D%2F%7B%7BDiscTrack%7D%7D+-+%7B%7BTitle%7D%7D&compilation_template=Various+Artists%2F%7B%7BAlbum%7D%7D%2F%7B%7BDiscTrack%7D%7D+-+%7B%7BArtist%7D%7D+-+%7B%7BTitle%7D%7D"))
+	pathReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/paths", strings.NewReader("standard_template=%7B%7BAlbumArtist%7D%7D%2F%7B%7BAlbum%7D%7D%2F%7B%7BDiscTrack%7D%7D+-+%7B%7BTitle%7D%7D&compilation_template=Various+Artists%2F%7B%7BAlbum%7D%7D%2F%7B%7BDiscTrack%7D%7D+-+%7B%7BArtist%7D%7D+-+%7B%7BTitle%7D%7D"))
 	pathReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	pathRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(pathRec, pathReq)

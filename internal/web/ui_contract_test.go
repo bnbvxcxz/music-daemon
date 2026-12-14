@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -153,7 +154,7 @@ func TestUIContractTemplatesJSAndRoutes(t *testing.T) {
 			if cleanPath == "" {
 				cleanPath = "/"
 			}
-			req := httptest.NewRequest(method, cleanPath, nil)
+			req := httptest.NewRequestWithContext(context.Background(), method, cleanPath, nil)
 			_, pattern := mux.Handler(req)
 			if pattern == "" {
 				t.Fatalf("%s %s=%q (%s %s) does not match any registered route in server.go", base, attrKind, rawTarget, method, cleanPath)

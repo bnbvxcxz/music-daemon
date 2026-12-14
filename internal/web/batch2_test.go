@@ -80,7 +80,7 @@ func TestBatch2ReleaseGroupOptInMonitoringAndUnmonitorVsDelete(t *testing.T) {
 
 	// 1. Canonical release-group route + ?release= pressing selection & batch track grab.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/release-groups/mbz/"+rgMBID+"?release="+rel2, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/release-groups/mbz/"+rgMBID+"?release="+rel2, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /release-groups/mbz/%s status = %d", rgMBID, rec.Code)
 	}
@@ -93,7 +93,7 @@ func TestBatch2ReleaseGroupOptInMonitoringAndUnmonitorVsDelete(t *testing.T) {
 		"tracks":   {"11111111-1111-4111-8111-111111111111|Perfume|Polyrhythm"},
 		"redirect": {"/release-groups/mbz/" + rgMBID},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/wanted/tracks", strings.NewReader(form.Encode()))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/wanted/tracks", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -103,7 +103,7 @@ func TestBatch2ReleaseGroupOptInMonitoringAndUnmonitorVsDelete(t *testing.T) {
 
 	// 2. Unmonitored remote artist must NEVER be labeled Monitored or show Unmonitor/Delete until tracked.
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artists/mbz/"+artMBID, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+artMBID, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET unmonitored artist status = %d", rec.Code)
 	}
@@ -119,7 +119,7 @@ func TestBatch2ReleaseGroupOptInMonitoringAndUnmonitorVsDelete(t *testing.T) {
 	fb.artistDetail.Artist.Monitored = true
 	fb.artistDetail.ArtistTracked = true
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artists/mbz/"+artMBID, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+artMBID, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET monitored artist status = %d", rec.Code)
 	}
@@ -147,7 +147,7 @@ func TestArtistCoverSVGAndETagCacheHeaders(t *testing.T) {
 	h := srv.Handler()
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/covers/artist?name=Test", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/artist?name=Test", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /covers/artist status = %d", rec.Code)
 	}
@@ -156,7 +156,7 @@ func TestArtistCoverSVGAndETagCacheHeaders(t *testing.T) {
 		t.Fatalf("missing cover cache headers: etag=%q cc=%q", etag, rec.Header().Get("Cache-Control"))
 	}
 
-	req2 := httptest.NewRequest(http.MethodGet, "/covers/artist?name=Test", nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/artist?name=Test", nil)
 	req2.Header.Set("If-None-Match", etag)
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
@@ -187,7 +187,7 @@ func TestUpgradeCooldownSkipsTrackFor7Days(t *testing.T) {
 			return []string{"value", "updated_at"}, nil, nil
 		},
 	})
-	sb := NewStoreBackend(st, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), st, nil, nil, nil)
 
 	recMBID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	relMBID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"

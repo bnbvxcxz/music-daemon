@@ -45,7 +45,7 @@ func (b *StoreBackend) GetLabelDetail(ctx context.Context, rawMBID string) (Labe
 }
 
 // RefreshLabelDetail implements RefreshLabelDetail.
-func (b *StoreBackend) RefreshLabelDetail(_ context.Context, rawMBID string) error {
+func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) error {
 	mbid := domain.NormalizeMBID(rawMBID)
 	if !domain.IsValidMBID(mbid) {
 		return fmt.Errorf("invalid label mbid %q", rawMBID)
@@ -66,7 +66,7 @@ func (b *StoreBackend) RefreshLabelDetail(_ context.Context, rawMBID string) err
 	b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "loading", Releases: prev.Releases, Links: prev.Links}
 	b.mu.Unlock()
 
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		v, err, _ := b.labelSF.Do(mbid, func() (any, error) {
 			ctx, cancel := context.WithTimeout(bgCtx, remoteFetchTimeout)
 			defer cancel()

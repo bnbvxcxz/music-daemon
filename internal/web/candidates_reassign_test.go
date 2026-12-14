@@ -71,7 +71,7 @@ func TestChunkBCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T
 	h := srv.Handler()
 
 	// 1. Replace candidates partial
-	req := httptest.NewRequest(http.MethodGet, "/tracks/10/replace/candidates", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/tracks/10/replace/candidates", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "peer1") || !strings.Contains(rec.Body.String(), "Use Candidate") {
@@ -83,7 +83,7 @@ func TestChunkBCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T
 		"disk_path":   {rw + "/unlinked.flac"},
 		"disk_slot_0": {"1|2|11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|Track Two"},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/releases/33333333-3333-3333-3333-333333333333/reassign", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/33333333-3333-3333-3333-333333333333/reassign", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -97,7 +97,7 @@ func TestChunkBCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T
 	fw, _ := mw.CreateFormFile("cover_file", "notimage.txt")
 	_, _ = fw.Write([]byte("plain text not an image"))
 	_ = mw.Close()
-	req = httptest.NewRequest(http.MethodPost, "/releases/33333333-3333-3333-3333-333333333333/cover", &badBuf)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/33333333-3333-3333-3333-333333333333/cover", &badBuf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -110,7 +110,7 @@ func TestChunkBCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T
 	fw2, _ := mw2.CreateFormFile("cover_file", "cover.png")
 	_, _ = fw2.Write([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
 	_ = mw2.Close()
-	req = httptest.NewRequest(http.MethodPost, "/releases/33333333-3333-3333-3333-333333333333/cover", &goodBuf)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/33333333-3333-3333-3333-333333333333/cover", &goodBuf)
 	req.Header.Set("Content-Type", mw2.FormDataContentType())
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -119,7 +119,7 @@ func TestChunkBCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T
 	}
 
 	// 4. Sidebar badges on /
-	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Review Item(s)") {

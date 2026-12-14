@@ -21,7 +21,7 @@ func TestGetArtistDetailResolvesStubReleaseToOwnedAndUnmatched(t *testing.T) {
 		rgMissingID  = "44444444-4444-4444-8444-444444444444"
 	)
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.libCache = &librarySnapshot{
 		allTracks: []LibraryTrackRow{
 			{
@@ -101,7 +101,7 @@ func TestGetArtistDetailResolvesStubReleaseToOwnedAndUnmatched(t *testing.T) {
 }
 
 func TestGetLocalArtistDetailStaysLocalWhenNotTriggeredRemote(t *testing.T) {
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	const artistMBID = "55555555-5555-4555-8555-555555555555"
 	const relMBID = "66666666-6666-4666-8666-666666666666"
 
@@ -156,7 +156,7 @@ func TestFetchRemoteCoverCachedAsyncDoesNotBlockOnSlowUpstream(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	sb.SetCoverBaseURL(ts.URL)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -255,7 +255,7 @@ func TestHomonymArtistsWithDistinctMBIDsStaySeparate(t *testing.T) {
 		t.Fatalf("expected 2 separate homonym artists when ArtistMBID differs, got %d (%+v)", len(artists), artists)
 	}
 
-	sb := NewStoreBackend(nil, nil, nil, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
 	suggestions := sb.suggestOfflineArtistMerges(ctx, artists, []LibraryTrackRow{tr1, tr2})
 	if len(suggestions) != 0 {
 		t.Fatalf("expected no merge suggestion for homonyms with distinct MBIDs, got %+v", suggestions)

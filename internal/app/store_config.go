@@ -222,7 +222,7 @@ func (b *StoreBackend) TriggerFullLibraryScan(ctx context.Context) error {
 	return b.triggerLibraryScan(ctx, true)
 }
 
-func (b *StoreBackend) triggerLibraryScan(_ context.Context, full bool) error {
+func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error {
 	if b.scanner == nil {
 		return fmt.Errorf("library scanner is not configured")
 	}
@@ -236,7 +236,7 @@ func (b *StoreBackend) triggerLibraryScan(_ context.Context, full bool) error {
 	b.scanMu.Unlock()
 
 	log.Printf("library scan started (full=%v)", full)
-	b.goTracked(func(bgCtx context.Context) {
+	b.goTracked(ctx, func(bgCtx context.Context) {
 		b.prepareScanSnapshots(bgCtx, full)
 		const scanBatchSize = 300
 		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
@@ -308,7 +308,7 @@ func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.Sc
 	}, artistEntityCacheTTL)
 	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(finCtx)
 	if len(res.Tracks) > 0 {
-		b.triggerSubsonicScan()
+		b.triggerSubsonicScan(finCtx)
 	}
 	return nil
 }

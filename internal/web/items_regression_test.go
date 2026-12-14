@@ -46,7 +46,7 @@ func TestRuntimeBugFixesLocalCoversFastAndMatch503FailFast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := NewStoreBackend(nil, nil, nil, tagger.NewPathGuard([]string{tmp}, nil))
+	b := NewStoreBackend(context.Background(), nil, nil, nil, tagger.NewPathGuard([]string{tmp}, nil))
 	b.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
 	cat := &countingCatalogStub{
 		searchErr: &httpclient.HTTPStatusError{StatusCode: http.StatusServiceUnavailable},
@@ -61,14 +61,14 @@ func TestRuntimeBugFixesLocalCoversFastAndMatch503FailFast(t *testing.T) {
 
 	// /covers/local-files must not invoke remote catalog lookup on cache miss.
 	lfRec := httptest.NewRecorder()
-	h.ServeHTTP(lfRec, httptest.NewRequest(http.MethodGet, "/covers/local-files?mbid=11111111-1111-4111-8111-111111111111", nil))
+	h.ServeHTTP(lfRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/local-files?mbid=11111111-1111-4111-8111-111111111111", nil))
 	if lfRec.Code != http.StatusOK || cat.getReleaseCalls != 0 {
 		t.Fatalf("/covers/local-files code=%d getReleaseCalls=%d", lfRec.Code, cat.getReleaseCalls)
 	}
 
 	// Interactive /match/search must fail fast on 503 without repeating relaxed fallback queries.
 	mRec := httptest.NewRecorder()
-	h.ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/match/search?kind=release&artist=Test&album=Album", nil))
+	h.ServeHTTP(mRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/match/search?kind=release&artist=Test&album=Album", nil))
 	if mRec.Code != http.StatusServiceUnavailable || cat.searchCalls != 1 {
 		t.Fatalf("/match/search 503 fail-fast: code=%d searchCalls=%d body=%s", mRec.Code, cat.searchCalls, mRec.Body.String())
 	}
@@ -86,20 +86,20 @@ func TestLegacyRoutesRedirectArtistNavAndDebugToggle(t *testing.T) {
 
 	// Legacy routes issue 301 redirects to /artists/mbz/{mbid} and /releases/mbz/{mbid}.
 	artRedir := httptest.NewRecorder()
-	h.ServeHTTP(artRedir, httptest.NewRequest(http.MethodGet, "/artists/33333333-3333-4333-8333-333333333333?view=list", nil))
+	h.ServeHTTP(artRedir, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/33333333-3333-4333-8333-333333333333?view=list", nil))
 	if artRedir.Code != http.StatusMovedPermanently || artRedir.Header().Get("Location") != "/artists/mbz/33333333-3333-4333-8333-333333333333?view=list" {
 		t.Fatalf("legacy artist redirect = %d loc=%q", artRedir.Code, artRedir.Header().Get("Location"))
 	}
 
 	relRedir := httptest.NewRecorder()
-	h.ServeHTTP(relRedir, httptest.NewRequest(http.MethodGet, "/releases/11111111-1111-4111-8111-111111111111", nil))
+	h.ServeHTTP(relRedir, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/11111111-1111-4111-8111-111111111111", nil))
 	if relRedir.Code != http.StatusMovedPermanently || relRedir.Header().Get("Location") != "/releases/mbz/11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("legacy release redirect = %d loc=%q", relRedir.Code, relRedir.Header().Get("Location"))
 	}
 
 	// Viewing an artist profile does not highlight Monitored Artists and omits Upload for Artist.
 	artRec := httptest.NewRecorder()
-	h.ServeHTTP(artRec, httptest.NewRequest(http.MethodGet, "/artists/mbz/33333333-3333-4333-8333-333333333333", nil))
+	h.ServeHTTP(artRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/33333333-3333-4333-8333-333333333333", nil))
 	if artRec.Code != http.StatusOK {
 		t.Fatalf("GET /artists/mbz/{mbid} = %d", artRec.Code)
 	}
@@ -113,12 +113,12 @@ func TestLegacyRoutesRedirectArtistNavAndDebugToggle(t *testing.T) {
 
 	// Flash toast uses compact .flash-toast instead of full-width .card, and /logs toggles debug logging.
 	toastRec := httptest.NewRecorder()
-	h.ServeHTTP(toastRec, httptest.NewRequest(http.MethodGet, "/settings?msg=Saved", nil))
+	h.ServeHTTP(toastRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?msg=Saved", nil))
 	if toastRec.Code != http.StatusOK || !strings.Contains(toastRec.Body.String(), `class="flash-toast"`) {
 		t.Fatalf("expected .flash-toast pill for ?msg=Saved")
 	}
 
-	dbgReq := httptest.NewRequest(http.MethodPost, "/logs/debug", strings.NewReader("enabled=true"))
+	dbgReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/logs/debug", strings.NewReader("enabled=true"))
 	dbgReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	dbgRec := httptest.NewRecorder()
 	h.ServeHTTP(dbgRec, dbgReq)
@@ -129,7 +129,7 @@ func TestLegacyRoutesRedirectArtistNavAndDebugToggle(t *testing.T) {
 
 func TestUploadDoneProtectionTagPreservationAndClientIP(t *testing.T) {
 	tmp := t.TempDir()
-	b := NewStoreBackend(nil, nil, nil, tagger.NewPathGuard([]string{tmp}, nil))
+	b := NewStoreBackend(context.Background(), nil, nil, nil, tagger.NewPathGuard([]string{tmp}, nil))
 	b.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
 	b.SetTagBackend(&regressionTagStub{tags: tagger.AudioTags{
 		Title:       "Embedded Track",
@@ -166,7 +166,7 @@ func TestUploadDoneProtectionTagPreservationAndClientIP(t *testing.T) {
 
 	// POST /upload/session/{id}/import or /extract on done session must keep status="done".
 	for _, ep := range []string{"/upload/session/deadbeef01/import", "/upload/session/deadbeef01/extract"} {
-		req := httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, ep, strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -215,14 +215,14 @@ func TestUploadDoneProtectionTagPreservationAndClientIP(t *testing.T) {
 
 	// Trusted-proxy clientIP helper tests.
 	srv.SetTrustedProxyCIDRs([]string{"10.0.0.0/8"})
-	trustedReq := httptest.NewRequest(http.MethodPost, "/login", nil)
+	trustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil)
 	trustedReq.RemoteAddr = "10.1.2.3:4567"
 	trustedReq.Header.Set("X-Forwarded-For", "203.0.113.9, 10.1.2.3")
 	if got := srv.clientIP(trustedReq); got != "203.0.113.9" {
 		t.Fatalf("trusted clientIP(XFF) = %q, want 203.0.113.9", got)
 	}
 
-	untrustedReq := httptest.NewRequest(http.MethodPost, "/login", nil)
+	untrustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil)
 	untrustedReq.RemoteAddr = "198.51.100.77:5555"
 	untrustedReq.Header.Set("X-Forwarded-For", "203.0.113.9")
 	untrustedReq.Header.Set("X-Real-IP", "203.0.113.8")

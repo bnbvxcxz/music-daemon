@@ -29,7 +29,7 @@ func TestDeleteUploadSessionAndForceImportQuarantine(t *testing.T) {
 	staging := t.TempDir()
 	music := t.TempDir()
 	guard := tagger.NewPathGuard([]string{music, staging}, nil)
-	sb := NewStoreBackend(nil, nil, nil, guard)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{
 		MusicRoot:   music,
 		StagingRoot: staging,
@@ -52,7 +52,7 @@ func TestDeleteUploadSessionAndForceImportQuarantine(t *testing.T) {
 	h := srv.Handler()
 
 	// Invalid session ID rejected
-	req := httptest.NewRequest(http.MethodDelete, "/upload/session/..bad/delete", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/upload/session/..bad/delete", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
@@ -60,7 +60,7 @@ func TestDeleteUploadSessionAndForceImportQuarantine(t *testing.T) {
 	}
 
 	// Valid DELETE /upload/session/{id}
-	req = httptest.NewRequest(http.MethodDelete, "/upload/session/"+sessID, nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/upload/session/"+sessID, nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -80,7 +80,7 @@ func TestDeleteUploadSessionAndForceImportQuarantine(t *testing.T) {
 		"path":         {filepath.Join(staging, "quarantine", "bad.flac")},
 		"release_mbid": {"11111111-1111-4111-8111-111111111111"},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/quarantine/force-import", strings.NewReader(form.Encode()))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/quarantine/force-import", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	srv2.Handler().ServeHTTP(rec, req)

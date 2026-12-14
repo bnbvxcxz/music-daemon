@@ -351,7 +351,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	_, _ = st.State().GetJSON(ctx, store.StateKeySleepConfig, &sleepCfg)
 	sched := worker.NewUsageScheduler(sleepCfg, time.Now())
 	wrk.SetScheduler(sched)
-	webBackend := app.NewStoreBackend(st, queue, scn, guard)
+	webBackend := app.NewStoreBackend(ctx, st, queue, scn, guard)
 	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
@@ -458,7 +458,7 @@ func buildWebServer(ctx context.Context, cfg appConfig, wb *app.StoreBackend, gu
 }
 
 func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemonRuntime, onReady func(addr string)) error {
-	ln, err := net.Listen("tcp", cfg.HTTPAddr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.HTTPAddr, err)
 	}
@@ -509,7 +509,7 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	case runErr = <-errCh:
 	}
 	rt.stopSub()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	wg.Wait()
@@ -555,7 +555,7 @@ func runSubcommand(ctx context.Context, subcmd string, cfg appConfig, db *sql.DB
 		ReadOnlyRoots: readOnlyRoots,
 	}, tagBackend).WithConcurrency(cfg.ScanConcurrency)
 	queue := worker.NewPostgresQueue(st)
-	backend := app.NewStoreBackend(st, queue, scn, guard)
+	backend := app.NewStoreBackend(ctx, st, queue, scn, guard)
 	backend.SetTagBackend(tagBackend)
 
 	switch subcmd {
