@@ -1,6 +1,7 @@
 package web
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -18,12 +19,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
@@ -777,6 +780,129 @@ func (s *Server) handleStreamQuarantine(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	serveAudioFile(w, r, resolved)
+}
+
+func (s *Server) handleDownloadAlbumZIP(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(r.URL.Query().Get("album_id"))
+	if rawID == "" {
+		rawID = strings.TrimSpace(r.URL.Query().Get("id"))
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid album_id", http.StatusBadRequest)
+		return
+	}
+	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusNotFound, err)
+		return
+	}
+	type zipAudioEntry struct {
+		resolved string
+		info     os.FileInfo
+		disc     int
+	}
+	seenPaths := make(map[string]bool)
+	var files []zipAudioEntry
+	for _, tr := range detail.Tracks {
+		p := strings.TrimSpace(tr.Path)
+		if p == "" || !matcher.IsAudioFile(p) {
+			continue
+		}
+		resolved := p
+		if s.guard != nil {
+			var gErr error
+			resolved, gErr = s.guard.AssertReadablePath(p)
+			if gErr != nil {
+				continue
+			}
+		}
+		if seenPaths[resolved] {
+			continue
+		}
+		st, sErr := os.Stat(resolved)
+		if sErr != nil || st.IsDir() {
+			continue
+		}
+		seenPaths[resolved] = true
+		files = append(files, zipAudioEntry{resolved: resolved, info: st, disc: tr.DiscNumber})
+	}
+	if len(files) == 0 {
+		http.Error(w, "no local audio files available for album", http.StatusNotFound)
+		return
+	}
+
+	filename := sanitizeZIPFilename(detail.Release.ArtistCredit, detail.Release.Title, id)
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	zw := zip.NewWriter(w)
+	usedNames := make(map[string]int)
+	for _, f := range files {
+		base := filepath.Base(f.resolved)
+		entryName := base
+		if detail.TotalDiscs > 1 && f.disc > 0 {
+			entryName = fmt.Sprintf("Disc %d/%s", f.disc, base)
+		}
+		if count := usedNames[entryName]; count > 0 {
+			ext := filepath.Ext(entryName)
+			stem := strings.TrimSuffix(entryName, ext)
+			entryName = fmt.Sprintf("%s (%d)%s", stem, count+1, ext)
+		}
+		usedNames[entryName]++
+
+		fh, hErr := zip.FileInfoHeader(f.info)
+		if hErr != nil {
+			continue
+		}
+		fh.Name = entryName
+		fh.Method = zip.Store
+		ew, wErr := zw.CreateHeader(fh)
+		if wErr != nil {
+			break
+		}
+		in, oErr := os.Open(f.resolved)
+		if oErr != nil {
+			continue
+		}
+		_, cErr := io.Copy(ew, in)
+		_ = in.Close()
+		if cErr != nil {
+			break
+		}
+	}
+	_ = zw.Close()
+}
+
+func sanitizeZIPFilename(artist, album string, id int64) string {
+	parts := make([]string, 0, 2)
+	if a := strings.TrimSpace(artist); a != "" {
+		parts = append(parts, a)
+	}
+	if t := strings.TrimSpace(album); t != "" {
+		parts = append(parts, t)
+	}
+	raw := strings.Join(parts, " - ")
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			continue
+		case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	clean := strings.TrimSpace(strings.Trim(b.String(), "."))
+	if clean == "" {
+		clean = fmt.Sprintf("album-%d", id)
+	}
+	if len(clean) > 120 {
+		clean = strings.TrimSpace(clean[:120])
+	}
+	return clean + ".zip"
 }
 
 func needsBrowserTranscode(path string) bool {

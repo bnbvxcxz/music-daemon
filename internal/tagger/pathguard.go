@@ -140,6 +140,53 @@ func (g *PathGuard) AssertWritablePath(target string) (string, error) {
 	return resolved, nil
 }
 
+// AssertReadablePath verifies that target resolves inside at least one configured
+// WritableRoot or ReadOnlyRoot (following symlinks). When no roots are configured,
+// it resolves and returns the cleaned target path.
+func (g *PathGuard) AssertReadablePath(target string) (string, error) {
+	if g == nil {
+		return resolvePathWithSymlinks(target)
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	resolved, err := resolvePathWithSymlinks(target)
+	if err != nil {
+		return "", err
+	}
+	ro, err := g.isReadOnlyPathLocked(resolved)
+	if err != nil {
+		return "", err
+	}
+	if ro {
+		return resolved, nil
+	}
+	hasWritable := false
+	for _, root := range g.WritableRoots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		hasWritable = true
+		resolvedRoot, rErr := resolvePathWithSymlinks(root)
+		if rErr != nil {
+			return "", fmt.Errorf("resolve writable root %q: %w", root, rErr)
+		}
+		if isPathWithin(resolved, resolvedRoot) {
+			return resolved, nil
+		}
+	}
+	hasReadOnly := false
+	for _, root := range g.ReadOnlyRoots {
+		if strings.TrimSpace(root) != "" {
+			hasReadOnly = true
+			break
+		}
+	}
+	if !hasWritable && !hasReadOnly {
+		return resolved, nil
+	}
+	return "", fmt.Errorf("%w: %s", ErrOutsideWritableRoot, target)
+}
+
 // resolvePathWithSymlinks resolves symlinks for existing paths, or for the deepest
 // existing ancestor (including dangling symlinks) when the leaf or parent dirs do not exist.
 func resolvePathWithSymlinks(target string) (string, error) {

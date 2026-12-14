@@ -592,6 +592,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/users/{id}/delete", s.handleDeleteUser)
 	mux.HandleFunc("GET /stats", s.handleStatsPage)
 	mux.HandleFunc("GET /export/playlist.m3u", s.handleExportM3U)
+	mux.HandleFunc("GET /export/album.zip", s.handleDownloadAlbumZIP)
 	mux.HandleFunc("POST /library/push-playlist", s.handlePushNavidromePlaylist)
 	mux.HandleFunc("GET /export/library.csv", s.handleExportCSV)
 	mux.HandleFunc("GET /audit", s.handleAuditPage)

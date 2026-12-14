@@ -115,6 +115,9 @@
     <button type="button" onclick="openMatchAlbumModal()">Match to MB</button>
     {{end}}
     <button type="button" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" onclick="openCoverModalFromBtn(this)">Change Artwork</button>
+    {{if gt .Detail.FirstTrackID 0}}
+    <a href="/export/album.zip?album_id={{.Detail.FirstTrackID}}" hx-boost="false" download><button type="button">Download ZIP</button></a>
+    {{end}}
     <details class="menu" style="display:inline-block;">
       <summary aria-label="More album actions" title="More album actions">⋯</summary>
       <div class="menu-pop" style="min-width:14rem;">
