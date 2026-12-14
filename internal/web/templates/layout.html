@@ -525,8 +525,9 @@
     <a id="footer-upload-pill" href="/import" class="badge badge-warn" style="display:none;text-decoration:none;"></a>
     <button type="button" hx-post="/library/scan?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>
   </div>
-  <div>
-    {{if gt .Footer.TotalBytes 0}}Storage Free: <strong>{{formatBytes .Footer.FreeBytes}}</strong> / {{formatBytes .Footer.TotalBytes}}{{else}}Storage: configured{{end}}
+  <div class="actions" style="gap:0.75rem;">
+    <span id="footer-rtt" class="muted" title="Client RTT and server processing time"></span>
+    <span>{{if gt .Footer.TotalBytes 0}}Storage Free: <strong>{{formatBytes .Footer.FreeBytes}}</strong> / {{formatBytes .Footer.TotalBytes}}{{else}}Storage: configured{{end}}</span>
   </div>
 </footer>
 {{end}}

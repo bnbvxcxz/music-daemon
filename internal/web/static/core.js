@@ -909,6 +909,61 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("htmx:afterRequest", clearHtmxInflight);
   document.body.addEventListener("htmx:sendError", clearHtmxInflight);
 
+  // Hover/touch prefetch for boosted internal navigation links.
+  const prefetchedHrefs = new Set();
+  let hoverPrefetchTimer = null;
+  const triggerLinkPrefetch = (a) => {
+    if (!a || !a.getAttribute) return;
+    const href = a.getAttribute("href") || "";
+    if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/stream/") || href.startsWith("/export/") || href === "/logout") return;
+    if (a.getAttribute("hx-boost") === "false" || prefetchedHrefs.has(href)) return;
+    if (prefetchedHrefs.size > 64) prefetchedHrefs.clear();
+    prefetchedHrefs.add(href);
+    fetch(href, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { "HX-Request": "true", "HX-Boosted": "true", "HX-Target": "main-content" },
+    }).catch(() => {});
+  };
+  document.addEventListener("pointerenter", (ev) => {
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/"]') : null;
+    if (!a) return;
+    if (hoverPrefetchTimer) clearTimeout(hoverPrefetchTimer);
+    hoverPrefetchTimer = setTimeout(() => triggerLinkPrefetch(a), 120);
+  }, true);
+  document.addEventListener("touchstart", (ev) => {
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/"]') : null;
+    if (a) triggerLinkPrefetch(a);
+  }, { passive: true });
+
+  // Visibility-gated /ping RTT + Server-Timing measurement for the status footer.
+  let lastPingText = "";
+  const measureFooterPing = () => {
+    if (document.visibilityState !== "visible") return;
+    const t0 = performance.now();
+    fetch("/ping", { method: "GET", cache: "no-store", credentials: "same-origin" })
+      .then((resp) => {
+        const rtt = Math.round(performance.now() - t0);
+        const st = resp.headers.get("Server-Timing") || "";
+        const m = /app;dur=([0-9.]+)/.exec(st);
+        const appMs = m ? Math.round(parseFloat(m[1])) : null;
+        lastPingText = appMs !== null ? ("RTT " + rtt + "ms · app " + appMs + "ms") : ("RTT " + rtt + "ms");
+        const el = document.getElementById("footer-rtt");
+        if (el) el.textContent = lastPingText;
+      })
+      .catch(() => {});
+  };
+  setInterval(measureFooterPing, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") measureFooterPing();
+  });
+  document.body.addEventListener("htmx:afterSwap", (ev) => {
+    const el = document.getElementById("footer-rtt");
+    if (el && lastPingText && !el.textContent) el.textContent = lastPingText;
+    if (ev.detail && ev.detail.target && ev.detail.target.id === "main-content") measureFooterPing();
+  });
+  measureFooterPing();
+
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
     if (!form || form.tagName !== "FORM") return;
