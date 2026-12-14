@@ -1347,6 +1347,20 @@ func (r *pgTrackRepo) ListTracksPage(ctx context.Context, q TrackPageQuery) ([]L
 	limit := clampPageLimit(q.Limit, 50, 500)
 	offset := max(0, q.Offset)
 	orderSQL := trackPageOrderBy(q.Sort, q.Dir)
+
+	if whereSQL == "" {
+		// Unfiltered page: avoid WindowAgg over 500k rows so Postgres stops at LIMIT 50 via index scan.
+		var total int
+		if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks`).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("ListTracksPage count: %w", err)
+		}
+		rows, err := r.queryTracks(ctx, "ListTracksPage", fmt.Sprintf("%s LIMIT $1 OFFSET $2", orderSQL), limit, offset)
+		if err != nil {
+			return nil, 0, err
+		}
+		return rows, total, nil
+	}
+
 	args = append(args, limit, offset)
 	querySQL := fmt.Sprintf(`SELECT %s, COUNT(*) OVER() AS total_count %s %s %s LIMIT $%d OFFSET $%d`,
 		trackSelectCols, trackFromJoin, whereSQL, orderSQL, len(args)-1, len(args))

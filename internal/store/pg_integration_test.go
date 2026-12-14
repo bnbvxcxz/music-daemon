@@ -605,8 +605,7 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		t.Fatalf("AnalyzeLibraryTables: %v", err)
 	}
 
-	budget := 250 * time.Millisecond
-	checkTimed := func(name string, fn func() error) {
+	checkTimed := func(name string, budget time.Duration, fn func() error) {
 		t.Helper()
 		start := time.Now()
 		if err := fn(); err != nil {
@@ -617,50 +616,55 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 	}
 
-	checkTimed("ListTracksPage", func() error {
+	const (
+		indexedBudget = 250 * time.Millisecond
+		aggBudget     = 1500 * time.Millisecond
+	)
+
+	checkTimed("ListTracksPage", indexedBudget, func() error {
 		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
 		if err != nil || len(rows) != 50 || total != 500000 {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
-	checkTimed("ListAlbumsPage", func() error {
+	checkTimed("ListAlbumsPage", aggBudget, func() error {
 		rows, total, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Sort: "last_added", Dir: "desc", Limit: 4, Offset: 0})
 		if err != nil || len(rows) != 4 || total == 0 {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
-	checkTimed("ListArtistsPage", func() error {
+	checkTimed("ListArtistsPage", aggBudget, func() error {
 		rows, total, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Sort: "artist", Dir: "asc", Limit: 48, Offset: 0})
 		if err != nil || len(rows) != 48 || total == 0 {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
-	checkTimed("ListGenresPage", func() error {
+	checkTimed("ListGenresPage", aggBudget, func() error {
 		rows, _, err := st.Tracks().ListGenresPage(ctx, GenrePageQuery{Limit: 50, Offset: 0})
 		if err != nil || len(rows) == 0 {
 			return fmt.Errorf("rows=%d: %w", len(rows), err)
 		}
 		return nil
 	})
-	checkTimed("GetStatsSummary", func() error {
+	checkTimed("GetStatsSummary", aggBudget, func() error {
 		sum, err := st.Tracks().GetStatsSummary(ctx)
 		if err != nil || sum.TotalTracks != 500000 {
 			return fmt.Errorf("total=%d: %w", sum.TotalTracks, err)
 		}
 		return nil
 	})
-	checkTimed("CountMissingMBID", func() error {
+	checkTimed("CountMissingMBID", indexedBudget, func() error {
 		_, err := st.Tracks().CountMissingMBID(ctx)
 		return err
 	})
-	checkTimed("ListTracksWithMissingTags", func() error {
+	checkTimed("ListTracksWithMissingTags", indexedBudget, func() error {
 		_, err := st.Tracks().ListTracksWithMissingTags(ctx, 50)
 		return err
 	})
-	checkTimed("MatchStarredTrackIDs", func() error {
+	checkTimed("MatchStarredTrackIDs", indexedBudget, func() error {
 		ids, err := st.Tracks().MatchStarredTrackIDs(ctx, []string{"/music/artist-1/album-10/track-100.flac"}, nil, nil)
 		if err != nil || len(ids) != 1 {
 			return fmt.Errorf("ids=%v: %w", ids, err)

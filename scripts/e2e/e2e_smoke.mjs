@@ -89,12 +89,16 @@ async function runForBrowser(browserName) {
       "/duplicates",
       "/review",
       "/settings",
-      "/audit",
       "/logs",
     ];
     for (const route of navRoutes) {
       await clickSidebarAndCheck(route);
     }
+    const auditTab = page.locator('.tabs a[href="/logs?tab=audit"]').first();
+    await auditTab.waitFor({ state: "visible", timeout: 10000 });
+    await auditTab.click();
+    await page.waitForTimeout(150);
+    await assertLayoutClean("logs tab=audit");
 
     // Settings tabs, Test connection badge, and Flash toast routing
     await clickSidebarAndCheck("/settings");

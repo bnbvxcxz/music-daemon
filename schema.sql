@@ -346,3 +346,6 @@ CREATE INDEX IF NOT EXISTS idx_library_track_meta_lower_album_artist
 
 CREATE INDEX IF NOT EXISTS idx_library_track_meta_album_artist_trgm
     ON library_track_meta USING gin (LOWER(album_artist) gin_trgm_ops);
+-- Add composite B-tree index on (LOWER(track_title), id) for fast paginated track sorting.
+CREATE INDEX IF NOT EXISTS idx_library_tracks_title_lower
+    ON library_tracks (LOWER(track_title), id);
