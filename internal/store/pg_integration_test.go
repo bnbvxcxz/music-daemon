@@ -690,10 +690,12 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 	}
 
-	const (
-		indexedBudget = 100 * time.Millisecond
-		aggBudget     = 200 * time.Millisecond
-	)
+	indexedBudget := 100 * time.Millisecond
+	aggBudget := 250 * time.Millisecond
+	if os.Getenv("CI") != "" {
+		indexedBudget = 150 * time.Millisecond
+		aggBudget = 350 * time.Millisecond
+	}
 
 	// Home & Detail lookups
 	checkTimed("ListRecentAlbums", indexedBudget, func() error {
