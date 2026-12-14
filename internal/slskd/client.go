@@ -673,10 +673,12 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 			return search, nil
 		}
 
+		timer := time.NewTimer(pollInterval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return Search{}, ctx.Err()
-		case <-time.After(pollInterval):
+		case <-timer.C:
 		}
 	}
 }
@@ -821,10 +823,12 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			return matched, fmt.Errorf("%w after %s for peer %s", ErrTransferStalled, c.stallTimeout, username)
 		}
 
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return matched, ctx.Err()
-		case <-time.After(poll):
+		case <-timer.C:
 		}
 	}
 }
@@ -842,10 +846,12 @@ func (c *Client) pollDownloadsOnce(ctx context.Context, lastProgress time.Time, 
 			return nil, fmt.Errorf("%w (slskd unreachable: %w)", ErrTransferStalled, err)
 		}
 		domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, ctx.Err()
-		case <-time.After(poll):
+		case <-timer.C:
 		}
 	}
 }
@@ -1098,6 +1104,9 @@ func (c *Client) IsPeerOnCooldown(username string) bool {
 	now := c.nowTime()
 	c.peerMu.Lock()
 	defer c.peerMu.Unlock()
+	if len(c.peerCooldown) > 256 {
+		c.pruneExpiredPeerCooldownLocked(now)
+	}
 	until, ok := c.peerCooldown[key]
 	if !ok {
 		return false
@@ -1114,12 +1123,24 @@ func (c *Client) markPeerStalled(username string) {
 	if key == "" {
 		return
 	}
+	now := c.nowTime()
 	c.peerMu.Lock()
 	if c.peerCooldown == nil {
 		c.peerCooldown = make(map[string]time.Time)
 	}
-	c.peerCooldown[key] = c.nowTime().Add(peerStallCooldown)
+	if len(c.peerCooldown) > 256 {
+		c.pruneExpiredPeerCooldownLocked(now)
+	}
+	c.peerCooldown[key] = now.Add(peerStallCooldown)
 	c.peerMu.Unlock()
+}
+
+func (c *Client) pruneExpiredPeerCooldownLocked(now time.Time) {
+	for k, until := range c.peerCooldown {
+		if !now.Before(until) {
+			delete(c.peerCooldown, k)
+		}
+	}
 }
 
 // AcquirePeer limits concurrent active transfers per peer (max 2) and rejects cooled-down peers.

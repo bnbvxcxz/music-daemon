@@ -182,4 +182,22 @@ func TestSweepAuditTrashAndUploadsRetention(t *testing.T) {
 	if _, err := os.Stat(doneFreshDir); err != nil {
 		t.Fatalf("expected recent completed upload session to remain: %v", err)
 	}
+
+	// Verify QuarantineDir is swept by 30d age / 2 GiB cap.
+	quarantineDir := filepath.Join(stagingRoot, "quarantine")
+	_ = os.MkdirAll(quarantineDir, 0o755)
+	oldQ := filepath.Join(quarantineDir, "old.flac")
+	freshQ := filepath.Join(quarantineDir, "fresh.flac")
+	_ = os.WriteFile(oldQ, []byte("old-q"), 0o600)
+	_ = os.WriteFile(freshQ, []byte("fresh-q"), 0o600)
+	_ = os.Chtimes(oldQ, now.Add(-31*24*time.Hour), now.Add(-31*24*time.Hour))
+	_ = os.Chtimes(freshQ, now.Add(-24*time.Hour), now.Add(-24*time.Hour))
+
+	_, _ = w.SweepAuditTrashAndUploads(context.Background(), now)
+	if _, err := os.Stat(oldQ); !os.IsNotExist(err) {
+		t.Fatalf("expected >30d quarantine file to be swept, stat err=%v", err)
+	}
+	if _, err := os.Stat(freshQ); err != nil {
+		t.Fatalf("expected fresh quarantine file to remain: %v", err)
+	}
 }

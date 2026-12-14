@@ -673,7 +673,7 @@ func (w *Worker) SweepAuditTrashAndUploads(ctx context.Context, now time.Time) (
 	if ok, _ := w.rootsWritable(); !ok {
 		return 0, 0
 	}
-	_, stagingRoot, _ := w.dirs()
+	_, stagingRoot, quarantineDir := w.dirs()
 	reverted := w.loadRevertedBackupSet(ctx)
 	trashRemoved := w.sweepAuditTrashDir(now, AuditTrashDir(stagingRoot, w.guard), reverted)
 	uploadsRemoved := 0
@@ -682,6 +682,9 @@ func (w *Worker) SweepAuditTrashAndUploads(ctx context.Context, now time.Time) (
 		uploadsRemoved = w.sweepUploadTempsDir(now, filepath.Join(cleanStage, ".uploads"))
 		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".cover-cache"), 14*24*time.Hour, 256<<20)
 		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".spectrogram-cache"), 14*24*time.Hour, 128<<20)
+	}
+	if qd := strings.TrimSpace(quarantineDir); qd != "" {
+		sweepCacheDirByAgeAndBytes(now, filepath.Clean(qd), 30*24*time.Hour, 2<<30)
 	}
 	if w.st.HasDB() {
 		w.pruneDBTables(ctx, now)

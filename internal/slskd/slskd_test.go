@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -531,5 +532,37 @@ func TestSearchSpacingBanDetectionAndWildcardLastResort(t *testing.T) {
 	mu.Unlock()
 	if calls2 != 0 {
 		t.Fatalf("expected 0 /api/v0/searches calls when application status reports ban/disconnect, got %d", calls2)
+	}
+}
+
+func TestPeerCooldownPruning(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	c := NewClient("http://127.0.0.1:5030")
+	c.now = func() time.Time { return now }
+
+	for i := 0; i < 260; i++ {
+		c.markPeerStalled(fmt.Sprintf("peer-%03d", i))
+	}
+	if len(c.peerCooldown) != 260 {
+		t.Fatalf("expected 260 cooldown entries, got %d", len(c.peerCooldown))
+	}
+
+	// Advance past peerStallCooldown so all 260 entries are expired.
+	now = now.Add(peerStallCooldown + time.Minute)
+	if c.IsPeerOnCooldown("active-peer") {
+		t.Fatalf("expected active-peer not on cooldown")
+	}
+	if len(c.peerCooldown) != 0 {
+		t.Fatalf("expected expired cooldown entries to be pruned on check when >256, got %d", len(c.peerCooldown))
+	}
+
+	// Refill >256, expire them, and verify write path also prunes.
+	for i := 0; i < 260; i++ {
+		c.markPeerStalled(fmt.Sprintf("peer-w-%03d", i))
+	}
+	now = now.Add(peerStallCooldown + time.Minute)
+	c.markPeerStalled("fresh-peer")
+	if len(c.peerCooldown) != 1 {
+		t.Fatalf("expected only 1 fresh entry after write-path prune, got %d", len(c.peerCooldown))
 	}
 }
