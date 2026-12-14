@@ -27,6 +27,7 @@ type AuditRepo interface {
 	Record(ctx context.Context, action, target, detail, undoKind string, undoPayload []byte, actor string) (int64, error)
 	List(ctx context.Context, actionFilter string, limit int) ([]AuditRecord, error)
 	ListFiltered(ctx context.Context, actionFilter, actorFilter string, limit int) ([]AuditRecord, error)
+	ListPage(ctx context.Context, actionFilter, actorFilter string, limit, offset int) ([]AuditRecord, int, error)
 	ListActors(ctx context.Context) ([]string, error)
 	ListUnrevertedByActor(ctx context.Context, actor string, limit int) ([]AuditRecord, error)
 	HasNewerUnrevertedTarget(ctx context.Context, afterID int64, target string) (bool, error)
@@ -59,6 +60,41 @@ func (r *pgAuditRepo) Record(ctx context.Context, action, target, detail, undoKi
 
 func (r *pgAuditRepo) List(ctx context.Context, actionFilter string, limit int) ([]AuditRecord, error) {
 	return r.ListFiltered(ctx, actionFilter, "", limit)
+}
+
+func (r *pgAuditRepo) ListPage(ctx context.Context, actionFilter, actorFilter string, limit, offset int) ([]AuditRecord, int, error) {
+	if r.db == nil {
+		return nil, 0, nil
+	}
+	limit = clampPageLimit(limit, 50, 500)
+	offset = max(0, offset)
+	act := strings.TrimSpace(actionFilter)
+	actor := strings.TrimSpace(actorFilter)
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, created_at, action, target, detail, undo_kind, undo_payload, actor, reverted,
+		       COUNT(*) OVER() AS total_count
+		FROM audit_log
+		WHERE ($1 = '' OR action = $1)
+		  AND ($2 = '' OR actor = $2)
+		ORDER BY id DESC
+		LIMIT $3 OFFSET $4`, act, actor, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list audit page: %w", err)
+	}
+	defer rows.Close()
+	var out []AuditRecord
+	var total int
+	for rows.Next() {
+		var rec AuditRecord
+		if err := rows.Scan(&rec.ID, &rec.CreatedAt, &rec.Action, &rec.Target, &rec.Detail, &rec.UndoKind, &rec.UndoPayload, &rec.Actor, &rec.Reverted, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan audit page record: %w", err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate audit page records: %w", err)
+	}
+	return out, total, nil
 }
 
 func (r *pgAuditRepo) ListFiltered(ctx context.Context, actionFilter, actorFilter string, limit int) ([]AuditRecord, error) {

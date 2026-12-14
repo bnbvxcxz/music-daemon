@@ -1009,44 +1009,49 @@ func RunReplayGainPass(ctx context.Context, st *store.Store, tb tagger.TagBacken
 	if st == nil || !st.HasDB() || tb == nil {
 		return 0, nil
 	}
-	rows, err := st.Tracks().ListTracks(ctx)
+	missingRows, err := st.Tracks().ListWritableTracksMissingLoudness(ctx)
 	if err != nil {
 		return 0, err
+	}
+	if len(missingRows) == 0 {
+		return 0, nil
 	}
 	ffmpegBin := "ffmpeg"
 	if fb, ok := tb.(*FFmpegTagBackend); ok && fb.FFmpegBin != "" {
 		ffmpegBin = fb.FFmpegBin
 	}
-	byDir := make(map[string][]string)
+	seenDir := make(map[string]bool)
 	var dirs []string
-	for _, r := range rows {
+	for _, r := range missingRows {
 		if r.ReadOnly || strings.TrimSpace(r.Path) == "" {
 			continue
 		}
 		dir := filepath.Dir(r.Path)
-		if _, seen := byDir[dir]; !seen {
+		if !seenDir[dir] {
+			seenDir[dir] = true
 			dirs = append(dirs, dir)
 		}
-		byDir[dir] = append(byDir[dir], r.Path)
 	}
 	processed := 0
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return processed, err
 		}
-		paths := byDir[dir]
-		needsRG := false
-		for _, p := range paths {
-			info, sErr := os.Stat(p)
-			if sErr != nil {
-				continue
-			}
-			if _, _, ok := st.Tracks().GetLoudnessCache(ctx, p, info.Size(), info.ModTime().UnixNano()); !ok {
-				needsRG = true
-				break
+		prefix := dir
+		if !strings.HasSuffix(prefix, "/") {
+			prefix += "/"
+		}
+		dirRows, err := st.Tracks().ListTracksByFolderPrefix(ctx, prefix)
+		if err != nil {
+			continue
+		}
+		var paths []string
+		for _, dr := range dirRows {
+			if !dr.ReadOnly && filepath.Dir(dr.Path) == dir {
+				paths = append(paths, dr.Path)
 			}
 		}
-		if !needsRG {
+		if len(paths) == 0 {
 			continue
 		}
 		if rgErr := ApplyAlbumReplayGainWithTracks(ctx, st.Tracks(), ffmpegBin, paths, guard); rgErr != nil {

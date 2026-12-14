@@ -385,31 +385,40 @@ func (b *StoreBackend) syncStarredFromClient(ctx context.Context, client *subson
 	if err != nil {
 		return 0, err
 	}
-	byPath := make(map[string]bool, len(res.Songs))
-	byMeta := make(map[string]bool, len(res.Songs))
+	if len(res.Songs) == 0 {
+		if err := b.st.Tracks().ReplaceStarredTracks(ctx, nil); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	pathSet := make(map[string]bool, len(res.Songs))
+	baseSet := make(map[string]bool, len(res.Songs))
+	pairSet := make(map[string]bool, len(res.Songs))
 	for _, s := range res.Songs {
 		if p := strings.ToLower(strings.TrimSpace(s.Path)); p != "" {
-			byPath[p] = true
-			byPath[strings.ToLower(filepath.Base(p))] = true
+			pathSet[p] = true
+			baseSet[strings.ToLower(filepath.Base(p))] = true
 		}
 		k := strings.ToLower(strings.TrimSpace(s.Artist)) + "|" + strings.ToLower(strings.TrimSpace(s.Title))
 		if k != "|" {
-			byMeta[k] = true
+			pairSet[k] = true
 		}
 	}
-
-	tracks, err := b.st.Tracks().ListTracks(ctx)
+	paths := make([]string, 0, len(pathSet))
+	for p := range pathSet {
+		paths = append(paths, p)
+	}
+	basenames := make([]string, 0, len(baseSet))
+	for bn := range baseSet {
+		basenames = append(basenames, bn)
+	}
+	pairs := make([]string, 0, len(pairSet))
+	for pair := range pairSet {
+		pairs = append(pairs, pair)
+	}
+	starredIDs, err := b.st.Tracks().MatchStarredTrackIDs(ctx, paths, basenames, pairs)
 	if err != nil {
 		return 0, err
-	}
-	var starredIDs []int64
-	for _, tr := range tracks {
-		lp := strings.ToLower(strings.TrimSpace(tr.Path))
-		lb := strings.ToLower(filepath.Base(lp))
-		mk := strings.ToLower(strings.TrimSpace(tr.ArtistCredit)) + "|" + strings.ToLower(strings.TrimSpace(tr.TrackTitle))
-		if byPath[lp] || byPath[lb] || byMeta[mk] {
-			starredIDs = append(starredIDs, tr.ID)
-		}
 	}
 	if err := b.st.Tracks().ReplaceStarredTracks(ctx, starredIDs); err != nil {
 		return 0, err

@@ -365,6 +365,17 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 			SmartView: smartView,
 		}, 0, nil
 	}
+	if smartView == "" {
+		const statsCacheTTL = 5 * time.Second
+		seq := b.currentLibrarySeq()
+		b.homeCacheMu.Lock()
+		if !b.statsCachedAt.IsZero() && b.statsCachedSeq == seq && time.Since(b.statsCachedAt) < statsCacheTTL {
+			cached := b.statsCached
+			b.homeCacheMu.Unlock()
+			return cached, 0, nil
+		}
+		b.homeCacheMu.Unlock()
+	}
 	artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(ctx)
 	view, ok := b.getStatsSummaryView(ctx, artists, rgs, rels, prof)
 	if !ok {
@@ -374,6 +385,12 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 	}
 	view.SmartView = smartView
 	if smartView == "" {
+		seq := b.currentLibrarySeq()
+		b.homeCacheMu.Lock()
+		b.statsCached = view
+		b.statsCachedAt = time.Now()
+		b.statsCachedSeq = seq
+		b.homeCacheMu.Unlock()
 		return view, len(view.Tracks), nil
 	}
 	if page < 1 {

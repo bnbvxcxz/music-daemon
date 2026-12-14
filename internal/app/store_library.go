@@ -76,29 +76,6 @@ func NormalizeSortQuery(q LibraryQuery) LibraryQuery {
 	return q
 }
 
-func (b *StoreBackend) loadLibraryTracksFiltered(ctx context.Context, normQuery string) ([]LibraryTrackRow, error) {
-	if !b.st.HasDB() {
-		return nil, nil
-	}
-	b.mu.RLock()
-	defRule := b.defaultRule
-	b.mu.RUnlock()
-	prof := QualityProfileForRule(defRule)
-	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var dbRows []store.LibraryTrackRow
-	var err error
-	if strings.TrimSpace(normQuery) != "" {
-		dbRows, err = b.st.Tracks().SearchTracks(qCtx, normQuery)
-	} else {
-		dbRows, err = b.st.Tracks().ListTracks(qCtx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return mapStoreTracksToWeb(ctx, dbRows, prof), nil
-}
-
 func mapStoreTracksToWeb(ctx context.Context, dbRows []store.LibraryTrackRow, prof judge.QualityProfile) []LibraryTrackRow {
 	out := make([]LibraryTrackRow, 0, len(dbRows))
 	for _, tr := range dbRows {
@@ -348,12 +325,14 @@ func (b *StoreBackend) GetLibrary(ctx context.Context, q LibraryQuery) (LibraryV
 				return view, err
 			}
 		default: // "folders", "search"
-			allTracks, err := b.loadLibraryTracksFiltered(ctx, q.Query)
-			if err != nil {
-				return LibraryView{Query: q, Scan: scan}, err
+			if q.Query != "" {
+				if view, ok, err := b.getLibraryTracksPageSQL(ctx, q, scan); ok || err != nil {
+					return view, err
+				}
 			}
-			artistIdentity, releaseRGMap := b.buildLibraryArtistIndexAndRGMap(ctx, allTracks, q.GroupByRG)
-			return b.buildLibraryViewFromTracks(ctx, LibraryView{Query: q, Scan: scan}, q, allTracks, artistIdentity, releaseRGMap), nil
+			if view, ok, err := b.getLibraryAggPageSQL(ctx, q, scan); ok || err != nil {
+				return view, err
+			}
 		}
 	}
 

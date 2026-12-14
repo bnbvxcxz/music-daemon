@@ -112,6 +112,14 @@ type StoreBackend struct {
 	libCacheMu sync.RWMutex
 	libCache   *librarySnapshot
 
+	homeCacheMu     sync.Mutex
+	footerCached    FooterStatus
+	footerCachedAt  time.Time
+	footerCachedSeq uint64
+	statsCached     StatsView
+	statsCachedAt   time.Time
+	statsCachedSeq  uint64
+
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
@@ -508,8 +516,44 @@ func (b *StoreBackend) SetQueuePaused(ctx context.Context, paused bool) error {
 	return b.queue.SetQueuePaused(ctx, paused)
 }
 
+func (b *StoreBackend) countQuarantineFiles(ctx context.Context) int {
+	if b.st != nil && b.st.HasDB() {
+		n, err := b.st.Wanted().CountStagedWanted(ctx)
+		if err == nil {
+			return n
+		}
+	}
+	b.mu.RLock()
+	qdir := b.quarantineDir
+	b.mu.RUnlock()
+	if qdir == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(qdir)
+	if err != nil {
+		return 0
+	}
+	cnt := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			cnt++
+		}
+	}
+	return cnt
+}
+
 // FooterStatus implements FooterStatus.
 func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
+	const footerCacheTTL = 5 * time.Second
+	seq := b.currentLibrarySeq()
+	b.homeCacheMu.Lock()
+	if !b.footerCachedAt.IsZero() && b.footerCachedSeq == seq && time.Since(b.footerCachedAt) < footerCacheTTL {
+		cached := b.footerCached
+		b.homeCacheMu.Unlock()
+		return cached
+	}
+	b.homeCacheMu.Unlock()
+
 	paused, _ := b.IsQueuePaused(ctx)
 	var pending, failed, reviewCnt, healthCnt int
 	if b.st.HasDB() {
@@ -519,8 +563,8 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		staleJobs, _ := b.st.Jobs().CountStale(ctx)
 		healthCnt += staleJobs
 	}
-	qItems, _ := b.ListQuarantine(ctx)
-	reviewCnt = failed + len(qItems)
+	qCount := b.countQuarantineFiles(ctx)
+	reviewCnt = failed + qCount
 	b.scanMu.Lock()
 	scanning := b.scanRunning
 	b.scanMu.Unlock()
@@ -543,7 +587,7 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		Scanning:        scanning,
 		PendingJobs:     pending,
 		FailedWanted:    failed,
-		QuarantineCnt:   len(qItems),
+		QuarantineCnt:   qCount,
 		ReviewCnt:       reviewCnt,
 		HealthCnt:       healthCnt,
 		Goroutines:      goroutines,
@@ -588,6 +632,11 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 			}
 		}
 	}
+	b.homeCacheMu.Lock()
+	b.footerCached = st
+	b.footerCachedAt = time.Now()
+	b.footerCachedSeq = seq
+	b.homeCacheMu.Unlock()
 	return st
 }
 
@@ -794,9 +843,9 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 		hv.Health = sv.Health
 		hv.UpgradeEnabled = sv.UpgradePolicy.Enabled
 	}
-	if q, err := b.ListQuarantine(ctx); err == nil {
-		hv.QuarantineCnt = len(q)
-	}
+	hv.QuarantineCnt = hv.Footer.QuarantineCnt
+	hv.FailedWanted = hv.Footer.FailedWanted
+	hv.FailedJobs = hv.Footer.HealthCnt
 	if b.st != nil && b.st.HasDB() {
 		b.populateHomeDBSections(ctx, &hv)
 	}
@@ -817,30 +866,22 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 }
 
 func (b *StoreBackend) populateHomeDBSections(ctx context.Context, hv *HomeView) {
-	hv.FailedWanted, _ = b.st.Wanted().CountWantedFailed(ctx)
-	hv.FailedJobs, _ = b.st.Jobs().CountFailed(ctx)
-	if libView, err := b.GetLibrary(ctx, LibraryQuery{Tab: "albums", Sort: "last_added", Dir: "desc", Page: 1, Limit: 6}); err == nil {
+	if libView, err := b.GetLibrary(ctx, LibraryQuery{Tab: "albums", Sort: "last_added", Dir: "desc", Page: 1, Limit: 4}); err == nil {
 		hv.RecentAlbums = libView.Albums
 	}
-	wantedRows, err := b.st.Wanted().ListWanted(ctx, "")
+	wantedRows, err := b.st.Wanted().ListActiveOrFailedWanted(ctx, 6)
 	if err != nil {
 		return
 	}
 	for _, wr := range wantedRows {
-		switch wr.Status {
-		case "pending", "queued", "searching", "downloading", "failed", "error":
-			hv.ActiveQueue = append(hv.ActiveQueue, WantedRow{
-				ID:          wr.ID,
-				ArtistName:  wr.ArtistName,
-				Title:       wr.Title,
-				Status:      domain.WantedStatus(wr.Status),
-				LastError:   wr.LastError,
-				ReleaseMBID: wr.ReleaseMBID,
-			})
-			if len(hv.ActiveQueue) >= 6 {
-				return
-			}
-		}
+		hv.ActiveQueue = append(hv.ActiveQueue, WantedRow{
+			ID:          wr.ID,
+			ArtistName:  wr.ArtistName,
+			Title:       wr.Title,
+			Status:      domain.WantedStatus(wr.Status),
+			LastError:   wr.LastError,
+			ReleaseMBID: wr.ReleaseMBID,
+		})
 	}
 }
 

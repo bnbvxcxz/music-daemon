@@ -82,7 +82,9 @@ type WantedRepo interface {
 	DeleteWanted(ctx context.Context, id int64) error
 	ClearWantedByStatuses(ctx context.Context, statuses []string) (int64, error)
 	CountActiveWanted(ctx context.Context) (int, error)
+	CountStagedWanted(ctx context.Context) (int, error)
 	CountWantedFailed(ctx context.Context) (int, error)
+	ListActiveOrFailedWanted(ctx context.Context, limit int) ([]WantedRow, error)
 	ListActivePeersByStatuses(ctx context.Context, statuses []string) ([]string, error)
 	FindActiveWantedForRelease(ctx context.Context, mbid, artistName, title string) (int64, bool, error)
 	FindActiveWantedForRecording(ctx context.Context, mbid string) (int64, bool, error)
@@ -142,6 +144,13 @@ func (r *pgWantedRepo) queryWanted(ctx context.Context, op, tail string, args ..
 func (r *pgWantedRepo) ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error) {
 	sf := strings.TrimSpace(statusFilter)
 	return r.queryWanted(ctx, "ListWanted", `WHERE ($1 = '' OR status = $1) ORDER BY id DESC LIMIT 200`, sf)
+}
+
+func (r *pgWantedRepo) ListActiveOrFailedWanted(ctx context.Context, limit int) ([]WantedRow, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	return r.queryWanted(ctx, "ListActiveOrFailedWanted", `WHERE status IN ('pending','queued','searching','downloading','failed','error') ORDER BY updated_at DESC, id DESC LIMIT $1`, limit)
 }
 
 func (r *pgWantedRepo) ListWantedByReleaseMBIDs(ctx context.Context, mbids []string) ([]WantedRow, error) {
@@ -423,6 +432,18 @@ func (r *pgWantedRepo) CountWantedFailed(ctx context.Context) (int, error) {
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE status = 'failed'`).Scan(&n)
 	if err != nil {
 		return n, fmt.Errorf("CountWantedFailed: %w", err)
+	}
+	return n, nil
+}
+
+func (r *pgWantedRepo) CountStagedWanted(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var n int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE status = 'staged'`).Scan(&n)
+	if err != nil {
+		return n, fmt.Errorf("CountStagedWanted: %w", err)
 	}
 	return n, nil
 }

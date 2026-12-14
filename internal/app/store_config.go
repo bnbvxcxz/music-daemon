@@ -9,6 +9,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
 // SetDownloaderConfig implements SetDownloaderConfig.
@@ -239,22 +240,30 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		b.prepareScanSnapshots(bgCtx, full)
 		const scanBatchSize = 300
+		dirtyCount := 0
 		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
 			if !b.st.HasDB() || len(batch) == 0 {
 				return nil
 			}
+			for _, tr := range batch {
+				if !tr.FromSnapshot {
+					dirtyCount++
+				}
+			}
 			batchCtx, batchCancel := context.WithTimeout(scanCtx, 60*time.Second)
 			defer batchCancel()
-			if pErr := scanner.PersistTracks(batchCtx, b.st, batch); pErr != nil {
-				return pErr
-			}
-			if mErr := scanner.PersistTrackMeta(batchCtx, b.st, batch); mErr != nil {
-				log.Printf("WARN persist scanned track meta: %v", mErr)
-			}
-			return nil
+			return b.st.InTx(batchCtx, "persist scan batch", func(txSt *store.Store) error {
+				if pErr := scanner.PersistTracks(batchCtx, txSt, batch); pErr != nil {
+					return pErr
+				}
+				if mErr := scanner.PersistTrackMeta(batchCtx, txSt, batch); mErr != nil {
+					log.Printf("WARN persist scanned track meta: %v", mErr)
+				}
+				return nil
+			})
 		})
 		if err == nil && b.st.HasDB() {
-			err = b.finalizeLibraryScan(bgCtx, res)
+			err = b.finalizeLibraryScan(bgCtx, res, dirtyCount)
 		}
 		b.dupMu.Lock()
 		if err == nil {
@@ -288,7 +297,7 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 	return nil
 }
 
-func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.ScanResult) error {
+func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.ScanResult, dirtyCount int) error {
 	finCtx, finCancel := context.WithTimeout(bgCtx, 90*time.Second)
 	defer finCancel()
 	if len(res.Errors) == 0 {
@@ -298,7 +307,7 @@ func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.Sc
 			return err
 		}
 	}
-	if len(res.Tracks) > 0 {
+	if dirtyCount > 100 {
 		_ = b.st.Tracks().AnalyzeLibraryTables(finCtx)
 	}
 	_, _ = b.st.EntityCache().Prune(finCtx, map[string]time.Duration{

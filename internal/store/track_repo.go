@@ -280,6 +280,8 @@ type TrackRepo interface {
 	SetTrackCutoffLock(ctx context.Context, id int64, locked bool) error
 	SetTrackStarred(ctx context.Context, id int64, starred bool) error
 	ReplaceStarredTracks(ctx context.Context, starredIDs []int64) error
+	MatchStarredTrackIDs(ctx context.Context, paths, basenames, artistTitlePairs []string) ([]int64, error)
+	ListWritableTracksMissingLoudness(ctx context.Context) ([]LibraryTrackRow, error)
 	UpdateTrackLyrics(ctx context.Context, path, status string, checkedAt time.Time) error
 	ListTracksNeedingLyrics(ctx context.Context, retryAfter time.Duration, limit int) ([]LibraryTrackRow, error)
 
@@ -444,10 +446,27 @@ func (r *pgTrackRepo) ListTracks(ctx context.Context) ([]LibraryTrackRow, error)
 	return r.queryTracks(ctx, "list track meta", `ORDER BY lt.id ASC`)
 }
 
+func clampPageLimit(limit, def, maxVal int) int {
+	if limit <= 0 {
+		return def
+	}
+	if maxVal > 0 && limit > maxVal {
+		return maxVal
+	}
+	return limit
+}
+
+func sortDir(dir string) string {
+	if strings.EqualFold(dir, "desc") {
+		return "DESC"
+	}
+	return "ASC"
+}
+
 func (r *pgTrackRepo) SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error) {
 	q := strings.TrimSpace(normQuery)
 	if q == "" {
-		return r.ListTracks(ctx)
+		return nil, nil
 	}
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))
 	pat := "%" + escaped + "%"
@@ -457,7 +476,46 @@ func (r *pgTrackRepo) SearchTracks(ctx context.Context, normQuery string) ([]Lib
 		   OR LOWER(COALESCE(lt.album_title, '')) LIKE $1 ESCAPE '\'
 		   OR LOWER(COALESCE(lt.track_title, '')) LIKE $1 ESCAPE '\'
 		   OR LOWER(COALESCE(m.album_artist, '')) LIKE $1 ESCAPE '\'
-		ORDER BY lt.id ASC`, pat)
+		ORDER BY lt.id ASC
+		LIMIT 1000`, pat)
+}
+
+func (r *pgTrackRepo) MatchStarredTrackIDs(ctx context.Context, paths, basenames, artistTitlePairs []string) ([]int64, error) {
+	if r.db == nil || (len(paths) == 0 && len(basenames) == 0 && len(artistTitlePairs) == 0) {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id
+		FROM library_tracks
+		WHERE LOWER(path) = ANY($1)
+		   OR LOWER(regexp_replace(path, '^.*/', '')) = ANY($2)
+		   OR (LOWER(COALESCE(artist_credit, '')) || '|' || LOWER(COALESCE(track_title, ''))) = ANY($3)`,
+		pq.Array(paths), pq.Array(basenames), pq.Array(artistTitlePairs))
+	if err != nil {
+		return nil, fmt.Errorf("match starred tracks: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan starred track id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate starred track ids: %w", err)
+	}
+	return ids, nil
+}
+
+func (r *pgTrackRepo) ListWritableTracksMissingLoudness(ctx context.Context) ([]LibraryTrackRow, error) {
+	return r.queryTracks(ctx, "list writable tracks missing loudness", `
+		LEFT JOIN loudness_cache lc ON lc.path = lt.path
+		WHERE lt.read_only = FALSE
+		  AND lt.path <> ''
+		  AND (lc.path IS NULL OR (COALESCE(m.size_bytes, 0) > 0 AND lc.size_bytes <> m.size_bytes))
+		ORDER BY lt.path ASC`)
 }
 
 func (r *pgTrackRepo) ListTracksByArtistNames(ctx context.Context, names []string) ([]LibraryTrackRow, error) {
@@ -1286,24 +1344,33 @@ func (r *pgTrackRepo) ListTracksPage(ctx context.Context, q TrackPageQuery) ([]L
 		return nil, 0, nil
 	}
 	whereSQL, args := buildTrackPageWhere(q)
-	var total int
-	countSQL := `SELECT COUNT(*) ` + trackFromJoin + ` ` + whereSQL
-	if err := r.db.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("ListTracksPage count: %w", err)
-	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 50
-	}
+	limit := clampPageLimit(q.Limit, 50, 500)
 	offset := max(0, q.Offset)
 	orderSQL := trackPageOrderBy(q.Sort, q.Dir)
 	args = append(args, limit, offset)
-	tail := fmt.Sprintf("%s %s LIMIT $%d OFFSET $%d", whereSQL, orderSQL, len(args)-1, len(args))
-	rows, err := r.queryTracks(ctx, "ListTracksPage", tail, args...)
+	querySQL := fmt.Sprintf(`SELECT %s, COUNT(*) OVER() AS total_count %s %s %s LIMIT $%d OFFSET $%d`,
+		trackSelectCols, trackFromJoin, whereSQL, orderSQL, len(args)-1, len(args))
+	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("ListTracksPage: %w", err)
 	}
-	return rows, total, nil
+	defer rows.Close()
+	var out []LibraryTrackRow
+	var total int
+	for rows.Next() {
+		var tr LibraryTrackRow
+		var lca sql.NullTime
+		dests := append(trackScanDests(&tr, &lca), &total)
+		if err := rows.Scan(dests...); err != nil {
+			return nil, 0, fmt.Errorf("ListTracksPage scan: %w", err)
+		}
+		finalizeScannedTrack(&tr, lca)
+		out = append(out, tr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("ListTracksPage rows: %w", err)
+	}
+	return out, total, nil
 }
 
 func (r *pgTrackRepo) ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, error) {
@@ -1327,10 +1394,7 @@ func (r *pgTrackRepo) ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]A
 			ELSE 'dir:' || regexp_replace(lt.path, '/[^/]+$', '') || '|' || LOWER(COALESCE(NULLIF(lt.album_title, ''), 'Unknown Album'))
 		END`
 	}
-	d := "ASC"
-	if strings.EqualFold(q.Dir, "desc") {
-		d = "DESC"
-	}
+	d := sortDir(q.Dir)
 	var orderBy string
 	switch q.Sort {
 	case "ctime":
@@ -1344,10 +1408,7 @@ func (r *pgTrackRepo) ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]A
 	default:
 		orderBy = fmt.Sprintf("ORDER BY LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) %s, LOWER(COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), MAX(lt.artist_credit), 'Unknown Artist')) ASC", d)
 	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 48
-	}
+	limit := clampPageLimit(q.Limit, 48, 500)
 	offset := max(0, q.Offset)
 	args = append(args, limit, offset)
 	querySQL := fmt.Sprintf(`
@@ -1414,10 +1475,7 @@ func (r *pgTrackRepo) ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([
 	if strings.EqualFold(q.ArtistMode, "track_artists") {
 		artistExpr = `COALESCE(NULLIF(lt.artist_credit, ''), NULLIF(m.album_artist, ''), 'Unknown Artist')`
 	}
-	d := "ASC"
-	if strings.EqualFold(q.Dir, "desc") {
-		d = "DESC"
-	}
+	d := sortDir(q.Dir)
 	var orderBy string
 	switch q.Sort {
 	case "ctime":
@@ -1427,10 +1485,7 @@ func (r *pgTrackRepo) ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([
 	default:
 		orderBy = fmt.Sprintf("ORDER BY LOWER(MIN(%s)) %s", artistExpr, d)
 	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 48
-	}
+	limit := clampPageLimit(q.Limit, 48, 500)
 	offset := max(0, q.Offset)
 	args = append(args, limit, offset)
 	querySQL := fmt.Sprintf(`
