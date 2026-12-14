@@ -671,6 +671,7 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 		"-v", "error", "-threads", "2", "-i", path, "-vn",
 		"-c:a", "libopus", "-b:a", "192k", "-flush_packets", "1", "-f", "ogg", "pipe:1",
 	)
+	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		http.ServeFile(w, r, path)
@@ -680,10 +681,16 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 		http.ServeFile(w, r, path)
 		return
 	}
+	reap := func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	}
 	buf := make([]byte, 512)
 	n, readErr := io.ReadAtLeast(stdout, buf, 1)
 	if n == 0 || (readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF) {
-		_ = cmd.Wait()
+		reap()
 		http.Error(w, "audio transcode produced no output", http.StatusInternalServerError)
 		return
 	}
@@ -691,14 +698,14 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 	w.Header().Set("Accept-Ranges", "none")
 	w.Header().Set("Cache-Control", "no-store")
 	if _, writeErr := w.Write(buf[:n]); writeErr != nil {
-		_ = cmd.Wait()
+		reap()
 		return
 	}
-	_, copyErr := io.Copy(w, stdout)
-	waitErr := cmd.Wait()
-	if copyErr != nil || waitErr != nil {
+	if _, copyErr := io.Copy(w, stdout); copyErr != nil {
+		reap()
 		return
 	}
+	_ = cmd.Wait()
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {

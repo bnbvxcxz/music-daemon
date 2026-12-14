@@ -166,3 +166,83 @@ func TestScanRealGeneratedAudioFilesAndReadOnlyRoots(t *testing.T) {
 		t.Fatalf("expected FLAC kept over MP3, got %+v", res.Duplicates[0])
 	}
 }
+
+func TestScanRealCorruptZeroByteCJKAndMultiArtists(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed")
+	}
+
+	root := t.TempDir()
+	musicDir := filepath.Join(root, "music")
+	albDir := filepath.Join(musicDir, "東京事変", "教育 (Live!)")
+	if err := os.MkdirAll(albDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opusPath := filepath.Join(albDir, "01 - 東京 (Live!).opus")
+	m4aPath := filepath.Join(albDir, "02 - 群青日和.m4a")
+	zeroFlac := filepath.Join(albDir, "03 - empty.flac")
+	corruptMP3 := filepath.Join(albDir, "04 - corrupt.mp3")
+	nonUTF8Cue := filepath.Join(albDir, "album.cue")
+
+	if out, err := exec.Command("ffmpeg",
+		"-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+		"-t", "0.3",
+		"-metadata", "title=東京 (Live!)",
+		"-metadata", "artist=Artist A feat. Artist B",
+		"-metadata", "ARTISTS=Artist A",
+		"-metadata", "ARTISTS=Artist B",
+		"-metadata", "album=教育",
+		"-metadata", "track=1",
+		opusPath,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("generate opus: %v (%s)", err, out)
+	}
+	if out, err := exec.Command("ffmpeg",
+		"-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=frequency=523:sample_rate=44100",
+		"-t", "0.3",
+		"-metadata", "title=群青日和",
+		"-metadata", "artist=東京事変",
+		"-metadata", "album=教育",
+		"-metadata", "track=2",
+		m4aPath,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("generate m4a: %v (%s)", err, out)
+	}
+	if err := os.WriteFile(zeroFlac, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(corruptMP3, []byte("not-valid-mp3-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Shift-JIS / Latin-1 non-UTF8 bytes in .cue sheet must be skipped cleanly.
+	if err := os.WriteFile(nonUTF8Cue, []byte{0x54, 0x49, 0x54, 0x4c, 0x45, 0x20, 0x82, 0xa0, 0x0a}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sc := New(RootConfig{WritableRoots: []string{musicDir}}, realFFprobeTagReader{})
+	res, err := sc.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("Scan failed: %v", err)
+	}
+	if res.SkippedNonAudio < 1 {
+		t.Fatalf("expected non-UTF8 .cue skipped as non-audio, got SkippedNonAudio=%d", res.SkippedNonAudio)
+	}
+	var validOpus, validM4A bool
+	for _, tr := range res.Tracks {
+		switch tr.Path {
+		case opusPath:
+			validOpus = true
+		case m4aPath:
+			validM4A = true
+		}
+	}
+	if !validOpus || !validM4A {
+		t.Fatalf("expected both CJK Opus and M4A tracks scanned, got opus=%v m4a=%v", validOpus, validM4A)
+	}
+}

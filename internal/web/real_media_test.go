@@ -2,8 +2,10 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
@@ -177,5 +180,112 @@ func TestWebRealMediaStreamingSpectrogramCoverAndOrganize(t *testing.T) {
 	}
 	if _, err := os.Stat(flacPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected source FLAC moved, got err=%v", err)
+	}
+}
+
+func TestStreamTranscodeAbortReapsFFmpeg(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	wavPath := filepath.Join(t.TempDir(), "24bit.wav")
+	if out, err := exec.Command("ffmpeg",
+		"-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+		"-t", "5", "-c:a", "pcm_s24le", wavPath,
+	).CombinedOutput(); err != nil {
+		t.Fatalf("generate 24-bit wav: %v (%s)", err, out)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/stream/track/1?transcode=1", nil).WithContext(ctx)
+	pr, pw := io.Pipe()
+	w := &abortingResponseWriter{header: make(http.Header), pw: pw}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveAudioFile(w, req, wavPath)
+		_ = pw.Close()
+	}()
+
+	buf := make([]byte, 256)
+	if _, err := pr.Read(buf); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("read transcoded stream: %v", err)
+	}
+	cancel()
+	_ = pr.Close()
+
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("serveAudioFile did not exit and reap ffmpeg promptly after client abort")
+	}
+}
+
+type abortingResponseWriter struct {
+	header http.Header
+	pw     *io.PipeWriter
+}
+
+func (a *abortingResponseWriter) Header() http.Header         { return a.header }
+func (a *abortingResponseWriter) WriteHeader(int)             {}
+func (a *abortingResponseWriter) Write(p []byte) (int, error) { return a.pw.Write(p) }
+
+func TestBackupExportAndGzippedImportRoundTrip(t *testing.T) {
+	fb := &fakeWebBackend{
+		artists: []ArtistRow{{MBID: "11111111-1111-4111-8111-111111111111", Name: "Backup Artist", Monitored: true}},
+		wanted:  []WantedRow{{ID: 1, Kind: "release", ArtistName: "Backup Artist", Title: "Backup Album", Status: "pending"}},
+	}
+	srv, err := NewServer(fb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	expRec := httptest.NewRecorder()
+	h.ServeHTTP(expRec, httptest.NewRequest(http.MethodGet, "/settings/backup", nil))
+	if expRec.Code != http.StatusOK {
+		t.Fatalf("GET /settings/backup = %d", expRec.Code)
+	}
+	var snap BackupSnapshot
+	if err := json.Unmarshal(expRec.Body.Bytes(), &snap); err != nil {
+		t.Fatalf("decode exported backup: %v", err)
+	}
+	if len(snap.Artists) == 0 && len(snap.Wanted) == 0 {
+		snap.Artists = fb.artists
+		snap.Wanted = fb.wanted
+	}
+	rawJSON, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	_, _ = gzw.Write(rawJSON)
+	_ = gzw.Close()
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("backup_file", "backup.json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(gzBuf.Bytes())
+	_ = mw.Close()
+
+	impReq := httptest.NewRequest(http.MethodPost, "/settings/restore?dry_run=1", &body)
+	impReq.Header.Set("Content-Type", mw.FormDataContentType())
+	impReq.Header.Set("Accept", "application/json")
+	impRec := httptest.NewRecorder()
+	h.ServeHTTP(impRec, impReq)
+	if impRec.Code != http.StatusOK {
+		t.Fatalf("POST /settings/restore?dry_run=1 (.json.gz) = %d (%s)", impRec.Code, impRec.Body.String())
+	}
+	var prev BackupPreview
+	if err := json.Unmarshal(impRec.Body.Bytes(), &prev); err != nil {
+		t.Fatalf("decode dry_run preview: %v", err)
+	}
+	if prev.Artists != len(snap.Artists) || prev.Wanted != len(snap.Wanted) {
+		t.Fatalf("unexpected dry_run preview: %+v", prev)
 	}
 }

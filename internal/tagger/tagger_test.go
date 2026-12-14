@@ -347,3 +347,42 @@ func TestTaggerDryRunFillOnlyAndEditionRetag(t *testing.T) {
 		t.Fatalf("unexpected BuildTrackPath output")
 	}
 }
+
+func TestMoveFileCJKPunctuationAndCleanupEmptyDirs(t *testing.T) {
+	root := t.TempDir()
+	musicDir := filepath.Join(root, "music")
+	stageDir := filepath.Join(root, "staging")
+	srcDir := filepath.Join(stageDir, "東京事変 - 教育 (2004)")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(musicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcAudio := filepath.Join(srcDir, "01 - 群青日和 [Live!].flac")
+	srcLRC := filepath.Join(srcDir, "01 - 群青日和 [Live!].lrc")
+	if err := os.WriteFile(srcAudio, []byte("fLaC-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcLRC, []byte("[00:01.00]歌詞"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	guard := NewPathGuard([]string{musicDir, stageDir}, nil)
+	dstAudio := filepath.Join(musicDir, "東京事変", "教育", "01 - 群青日和 [Live!].flac")
+	dstLRC := filepath.Join(musicDir, "東京事変", "教育", "01 - 群青日和 [Live!].lrc")
+	if err := MoveFile(context.Background(), srcAudio, dstAudio, guard); err != nil {
+		t.Fatalf("MoveFile audio: %v", err)
+	}
+	if err := MoveFile(context.Background(), srcLRC, dstLRC, guard); err != nil {
+		t.Fatalf("MoveFile lrc: %v", err)
+	}
+	if err := CleanupEmptyDirs(srcDir, stageDir, guard); err != nil {
+		t.Fatalf("CleanupEmptyDirs: %v", err)
+	}
+	if _, err := os.Stat(srcDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected empty staging dir removed, got err=%v", err)
+	}
+	if _, err := os.Stat(dstLRC); err != nil {
+		t.Fatalf("expected LRC sidecar at %s: %v", dstLRC, err)
+	}
+}

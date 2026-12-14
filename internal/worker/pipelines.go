@@ -270,6 +270,9 @@ func (w *Worker) Start(ctx context.Context) error {
 	healthTicker := time.NewTicker(30 * time.Second)
 	defer healthTicker.Stop()
 
+	if w.queue != nil {
+		_, _ = w.queue.SweepExpiredLeases(ctx)
+	}
 	cadenceState := w.loadCadenceTracker(ctx, time.Now())
 	var bgWG sync.WaitGroup
 	bgWG.Add(1)

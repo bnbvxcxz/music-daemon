@@ -509,7 +509,7 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	case runErr = <-errCh:
 	}
 	rt.stopSub()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	wg.Wait()

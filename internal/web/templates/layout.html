@@ -7,15 +7,15 @@
   <script>(function(){try{var tz=Intl.DateTimeFormat().resolvedOptions().timeZone;if(tz&&document.cookie.indexOf("md_tz="+encodeURIComponent(tz))===-1){document.cookie="md_tz="+encodeURIComponent(tz)+"; path=/; max-age=31536000; SameSite=Lax";}}catch(_){}})();</script>
   <title>music-daemon — {{.Title}}</title>
   <script>(function(){try{var r=document.documentElement,m=localStorage.getItem("md_theme_mode")||"system",p=localStorage.getItem("md_theme_preset")||"default",d=m==="system"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):m;r.dataset.themeMode=m;if(p==="custom"){var raw=JSON.parse(localStorage.getItem("md_theme_custom")||"{}"),ks=["--bg","--fg","--muted","--card","--sidebar","--border","--accent","--danger","--ok","--warn"],re=/^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(\s*[0-9.%\s,/+-]+\))$/i;ks.forEach(function(k){var v=typeof raw[k]==="string"?raw[k].trim():"";if(v&&re.test(v))r.style.setProperty(k,v);});r.dataset.theme="custom";}else{r.dataset.theme=(d==="light"?"default-light":"default-dark");}}catch(_){}})();</script>
-  <script src="/static/htmx.min.js"></script>
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/core.js" defer></script>
-  <script src="/static/search.js" defer></script>
-  <script src="/static/upload.js" defer></script>
-  <script src="/static/player.js" defer></script>
-  <script src="/static/modals_tags.js" defer></script>
-  <script src="/static/modals_match.js" defer></script>
-  <script src="/static/modals_context.js" defer></script>
+  <script src="/static/htmx.min.js?v={{.AssetVersion}}"></script>
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
+  <script src="/static/core.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/search.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/upload.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/player.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/modals_tags.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/modals_match.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/modals_context.js?v={{.AssetVersion}}" defer></script>
 </head>
 <body{{if .Density}} data-density="{{.Density}}"{{end}}>
   <script>(function(){try{var s=localStorage.getItem("md_sidebar_collapsed");if(s==="1"||(s===null&&window.innerWidth<=1024))document.body.classList.add("sidebar-collapsed");}catch(_){}})();</script>

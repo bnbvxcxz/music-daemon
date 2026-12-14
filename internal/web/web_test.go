@@ -636,8 +636,8 @@ func TestHTTPHTMXSmokeAllRoutesAndPartials(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d, body = %s", route, resp.StatusCode, buf.String())
 		}
-		if route == "/" && !strings.Contains(buf.String(), `href="/static/app.css"`) {
-			t.Fatalf("GET / missing /static/app.css link")
+		if route == "/" && !strings.Contains(buf.String(), `href="/static/app.css?v=`) {
+			t.Fatalf("GET / missing versioned /static/app.css?v= link")
 		}
 		if strings.Contains(buf.String(), "html/template:") {
 			t.Fatalf("GET %s contains template error: %s", route, buf.String())
@@ -1574,7 +1574,7 @@ func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 		{"/search?q=alpha&type=artist", []string{`id="search-results"`}},
 		{"/library?view=folders&folder=Artist%2FAlbum", []string{`name="group_rg_submitted"`}},
 		{"/artists/mbz/11111111-1111-1111-1111-111111111111", []string{`name="monitoring_submitted"`}},
-		{"/artists", []string{`footer-upload-pill`, `src="/static/core.js"`, `src="/static/upload.js"`}},
+		{"/artists", []string{`footer-upload-pill`, `src="/static/core.js?v=`, `src="/static/upload.js?v=`}},
 		{"/artists/calendar", []string{`md_artists_prefs`}},
 		{"/import", []string{`function initImportPage()`, `document.readyState === "loading"`, `window.refreshUploadSessionsTable = refreshUploadSessionsTable;`, `id="upload-sessions-container"`}},
 		{"/settings", []string{`var fsTargetInputId`, `var ALL_TIERS`}},

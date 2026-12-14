@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -370,6 +371,20 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "failed reading backup payload", http.StatusBadRequest)
 			return
 		}
+	}
+	if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
+		gz, gErr := gzip.NewReader(bytes.NewReader(body))
+		if gErr != nil {
+			http.Error(w, "invalid gzip backup: "+gErr.Error(), http.StatusBadRequest)
+			return
+		}
+		decompressed, rErr := io.ReadAll(io.LimitReader(gz, 16<<20))
+		_ = gz.Close()
+		if rErr != nil {
+			http.Error(w, "failed reading gzip backup: "+rErr.Error(), http.StatusBadRequest)
+			return
+		}
+		body = decompressed
 	}
 	var snap BackupSnapshot
 	if err := json.Unmarshal(body, &snap); err != nil {

@@ -49,6 +49,7 @@ type Server struct {
 	trustedProxyCIDRs  []*net.IPNet
 	prometheusMetrics  bool
 	webhookClient      *http.Client
+	assetVersion       string
 	slowMu             sync.Mutex
 	slowReqs           []slowRequestRecord
 }
@@ -255,7 +256,26 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		logBuf:             DefaultLogBuffer(),
 		auth:               NewAuthManager(false),
 		authTmpls:          authTmpls,
+		assetVersion:       computeStaticAssetVersion(),
 	}, nil
+}
+
+func computeStaticAssetVersion() string {
+	h := sha256.New()
+	entries, err := staticFS.ReadDir("static")
+	if err != nil {
+		return "1"
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		_, _ = io.WriteString(h, ent.Name())
+		if data, rErr := staticFS.ReadFile("static/" + ent.Name()); rErr == nil {
+			_, _ = h.Write(data)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // EnableAuth implements EnableAuth.
@@ -927,6 +947,9 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	}
 	if _, ok := data["TopbarSearchScope"]; !ok {
 		data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
+	}
+	if _, ok := data["AssetVersion"]; !ok {
+		data["AssetVersion"] = s.assetVersion
 	}
 	if page == "settings" {
 		if _, ok := data["SlskdThrottleDismissed"]; !ok {
