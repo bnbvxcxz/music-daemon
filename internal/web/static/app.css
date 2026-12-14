@@ -159,7 +159,7 @@ body.has-audio-preview .floating-bulk-bar { bottom: 5.75rem; }
 .ctx-menu button, .ctx-menu a { background: transparent; border: none; color: var(--fg); text-align: left; padding: 0.42rem 0.55rem; border-radius: var(--radius); font-size: 0.84rem; text-decoration: none; display: block; width: 100%; cursor: pointer; min-height: 0; }
 .ctx-menu button:hover, .ctx-menu a:hover { background: var(--surface-hover); border: none; }
 .ctx-menu button.danger { color: var(--danger); }
-.thumb { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); background: var(--input-bg); }
+.thumb { width: 100%; height: auto; display: block; aspect-ratio: 1 / 1; object-fit: cover; border-radius: var(--radius); background: var(--input-bg); }
 .thumb-sm { width: 44px; height: 44px; object-fit: cover; border-radius: var(--radius); background: var(--input-bg); }
 .muted { color: var(--muted); font-size: 0.84rem; }
 a { color: var(--accent); }
