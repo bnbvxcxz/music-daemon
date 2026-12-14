@@ -507,15 +507,15 @@ func (b *StoreBackend) MergePreview(ctx context.Context, firstTrackIDs []int64, 
 	return out, nil
 }
 
-func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int64, seenPath map[string]bool, posMap map[string][]string, out *MergePreview) (MergeAlbumSummary, bool) {
+func (b *StoreBackend) loadMergeCardRows(ctx context.Context, firstTrackID int64) (string, []store.LibraryTrackRow, bool) {
 	anchor, ok, err := b.st.Tracks().GetTrackByID(ctx, firstTrackID)
 	if err != nil || !ok || anchor.Path == "" {
-		return MergeAlbumSummary{}, false
+		return "", nil, false
 	}
 	albumDir := filepath.Dir(anchor.Path)
 	dirRows, err := b.st.Tracks().ListTracksByFolderPrefix(ctx, albumDir)
 	if err != nil {
-		return MergeAlbumSummary{}, false
+		return "", nil, false
 	}
 	var cardRows []store.LibraryTrackRow
 	for _, r := range dirRows {
@@ -530,6 +530,14 @@ func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int
 	if len(cardRows) == 0 {
 		cardRows = append(cardRows, anchor)
 	}
+	return albumDir, cardRows, true
+}
+
+func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int64, seenPath map[string]bool, posMap map[string][]string, out *MergePreview) (MergeAlbumSummary, bool) {
+	albumDir, cardRows, ok := b.loadMergeCardRows(ctx, firstTrackID)
+	if !ok {
+		return MergeAlbumSummary{}, false
+	}
 	sum := MergeAlbumSummary{
 		FirstTrackID: firstTrackID,
 		FolderPath:   albumDir,
@@ -538,15 +546,9 @@ func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int
 	minDisc, maxDisc := 999, 0
 	for _, row := range cardRows {
 		p := row.Path
-		if sum.Title == "" {
-			sum.Title = row.AlbumTitle
-		}
-		if sum.AlbumArtist == "" {
-			sum.AlbumArtist = domain.FirstNonEmpty(row.AlbumArtist, row.ArtistCredit)
-		}
-		if sum.ReleaseMBID == "" && row.ReleaseMBID != "" {
-			sum.ReleaseMBID = row.ReleaseMBID
-		}
+		sum.Title = domain.FirstNonEmpty(sum.Title, row.AlbumTitle)
+		sum.AlbumArtist = domain.FirstNonEmpty(sum.AlbumArtist, row.AlbumArtist, row.ArtistCredit)
+		sum.ReleaseMBID = domain.FirstNonEmpty(sum.ReleaseMBID, row.ReleaseMBID)
 		if sum.Year == 0 && row.Year > 0 {
 			sum.Year = row.Year
 		}
@@ -570,22 +572,31 @@ func (b *StoreBackend) summarizeMergeAlbum(ctx context.Context, firstTrackID int
 			posMap[posKey] = append(posMap[posKey], row.TrackTitle)
 		}
 	}
-	if len(formats) > 0 {
-		fmts := make([]string, 0, len(formats))
-		for f := range formats {
-			fmts = append(fmts, f)
-		}
-		sort.Strings(fmts)
-		sum.Format = strings.Join(fmts, "/")
-	}
-	if minDisc <= maxDisc {
-		if minDisc == maxDisc {
-			sum.DiscRange = fmt.Sprintf("Disc %d", minDisc)
-		} else {
-			sum.DiscRange = fmt.Sprintf("Discs %d-%d", minDisc, maxDisc)
-		}
-	}
+	sum.Format = joinSortedSet(formats, "/")
+	sum.DiscRange = formatDiscRange(minDisc, maxDisc)
 	return sum, sum.TrackCount > 0
+}
+
+func joinSortedSet(set map[string]bool, sep string) string {
+	if len(set) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, sep)
+}
+
+func formatDiscRange(minDisc, maxDisc int) string {
+	if minDisc > maxDisc {
+		return ""
+	}
+	if minDisc == maxDisc {
+		return fmt.Sprintf("Disc %d", minDisc)
+	}
+	return fmt.Sprintf("Discs %d-%d", minDisc, maxDisc)
 }
 
 func collectMergeCollisions(posMap map[string][]string) []MergeCollision {

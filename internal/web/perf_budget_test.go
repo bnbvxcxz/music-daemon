@@ -10,10 +10,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
@@ -105,15 +108,171 @@ func TestLibraryAndHealthNonNPlusOneQueryBudget(t *testing.T) {
 	defer db.Close()
 
 	sb := NewStoreBackend(store.New(db), nil, nil, nil)
-	qCount.Store(0)
-	_, _ = sb.GetLibrary(context.Background(), LibraryQuery{Tab: "albums"})
-	if got := qCount.Load(); got > 10 {
-		t.Fatalf("GetLibrary query count = %d, want <= 10 (non-N+1)", got)
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		maxQ  int64
+		probe func()
+	}{
+		{"library", 10, func() { _, _ = sb.GetLibrary(ctx, LibraryQuery{Tab: "albums"}) }},
+		{"search", 12, func() { _, _ = sb.GetSearch(ctx, "test") }},
+		{"activity", 10, func() { _, _ = sb.GetActivity(ctx, "queue", "") }},
+		{"health", 10, func() { _, _ = sb.GetLibraryHealth(ctx) }},
+		{"stats", 10, func() { _, _ = sb.GetStats(ctx, "") }},
+		{"duplicates", 10, func() { _, _ = sb.GetDuplicatesView(ctx) }},
 	}
-	qCount.Store(0)
-	_, _ = sb.GetLibraryHealth(context.Background())
-	if got := qCount.Load(); got > 10 {
-		t.Fatalf("GetLibraryHealth query count = %d, want <= 10 (non-N+1)", got)
+	for _, tc := range cases {
+		qCount.Store(0)
+		tc.probe()
+		if got := qCount.Load(); got > tc.maxQ {
+			t.Fatalf("%s query count = %d, want <= %d (non-N+1)", tc.name, got, tc.maxQ)
+		}
+	}
+}
+
+type perfBudgetBackend struct {
+	*fakeWebBackend
+	lib LibraryView
+}
+
+func (p *perfBudgetBackend) GetLibrary(context.Context, LibraryQuery) (LibraryView, error) {
+	return p.lib, nil
+}
+
+func (p *perfBudgetBackend) GetSearch(_ context.Context, q string) (SearchView, error) {
+	return SearchView{
+		Query:       q,
+		Scope:       "local",
+		Status:      "ready",
+		LocalAlbums: p.lib.Albums,
+		LocalTracks: p.lib.Tracks,
+	}, nil
+}
+
+func TestPaginatedViewsHTMLAndRowBudgets(t *testing.T) {
+	const totalItems = 300
+	tracks := make([]LibraryTrackRow, totalItems)
+	albums := make([]LibraryAlbumRow, totalItems)
+	wanted := make([]WantedRow, totalItems)
+	for i := 0; i < totalItems; i++ {
+		tracks[i] = LibraryTrackRow{
+			TrackRow: TrackRow{
+				ID:           int64(i + 1),
+				Path:         fmt.Sprintf("/music/Artist/Album/%03d.flac", i+1),
+				Title:        fmt.Sprintf("Track %03d", i+1),
+				ArtistCredit: "Artist",
+				QualityLabel: "FLAC",
+				Owned:        true,
+			},
+			AlbumArtist: "Artist",
+			AlbumTitle:  fmt.Sprintf("Album %03d", i+1),
+		}
+		albums[i] = LibraryAlbumRow{
+			FirstTrackID: int64(i + 1),
+			Title:        fmt.Sprintf("Album %03d", i+1),
+			AlbumArtist:  "Artist",
+			TrackCount:   10,
+			Quality:      "FLAC",
+			DetailURL:    fmt.Sprintf("/albums/local/%d", i+1),
+		}
+		wanted[i] = WantedRow{
+			ID:         int64(i + 1),
+			Kind:       "release",
+			ArtistName: "Artist",
+			Title:      fmt.Sprintf("Wanted %03d", i+1),
+			Status:     "pending",
+		}
+	}
+
+	fb := &perfBudgetBackend{
+		fakeWebBackend: &fakeWebBackend{wanted: wanted},
+		lib: LibraryView{
+			Albums:      albums,
+			Tracks:      tracks,
+			AlbumCount:  totalItems,
+			TrackCount:  totalItems,
+			ArtistCount: 1,
+		},
+	}
+	srv, err := NewServer(fb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// 1. /search with 300 local tracks and 300 local albums must paginate to <= 50 tracks and <= 48 albums.
+	recSearch := httptest.NewRecorder()
+	h.ServeHTTP(recSearch, httptest.NewRequest(http.MethodGet, "/search?scope=local&q=Track", nil))
+	if recSearch.Code != http.StatusOK {
+		t.Fatalf("GET /search = %d", recSearch.Code)
+	}
+	bodySearch := recSearch.Body.String()
+	if rows := strings.Count(bodySearch, "<tr "); rows > 55 {
+		t.Fatalf("/search rendered %d <tr> rows, want <= 55 (paginated)", rows)
+	}
+	if forms := strings.Count(bodySearch, "<form "); forms > 65 {
+		t.Fatalf("/search rendered %d <form> elements, want <= 65", forms)
+	}
+	if len(bodySearch) > 256*1024 {
+		t.Fatalf("/search HTML size = %d bytes, want <= 256 KiB", len(bodySearch))
+	}
+	if !strings.Contains(bodySearch, "Tracks page 1 of 6") {
+		t.Fatalf("/search missing track pagination footer")
+	}
+
+	// 2. /library?tab=overview must stay compact (<= 12 album cards).
+	recLib := httptest.NewRecorder()
+	h.ServeHTTP(recLib, httptest.NewRequest(http.MethodGet, "/library?tab=overview", nil))
+	if recLib.Code != http.StatusOK {
+		t.Fatalf("GET /library?tab=overview = %d", recLib.Code)
+	}
+	if cards := strings.Count(recLib.Body.String(), "album-card"); cards > 12 {
+		t.Fatalf("/library?tab=overview rendered %d album cards, want <= 12", cards)
+	}
+}
+
+func TestScannerDefaultConcurrencyBounded(t *testing.T) {
+	sc := scanner.New(scanner.RootConfig{}, nil)
+	if got := sc.Concurrency(); got != scanner.DefaultScanConcurrency {
+		t.Fatalf("default scanner concurrency = %d, want %d", got, scanner.DefaultScanConcurrency)
+	}
+	if got := sc.WithConcurrency(64).Concurrency(); got > 16 {
+		t.Fatalf("clamped scanner concurrency = %d, want <= 16", got)
+	}
+}
+
+func TestMBZSyncTabAndSaturationFooterAndEscBulkBar(t *testing.T) {
+	fb := &fakeWebBackend{}
+	srv, err := NewServer(fb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// 1. /activity?tab=mbz_sync renders MBZ Sync tab.
+	recAct := httptest.NewRecorder()
+	h.ServeHTTP(recAct, httptest.NewRequest(http.MethodGet, "/activity?tab=mbz_sync", nil))
+	if recAct.Code != http.StatusOK || !strings.Contains(recAct.Body.String(), "MBZ Sync") {
+		t.Fatalf("GET /activity?tab=mbz_sync = %d, missing MBZ Sync tab", recAct.Code)
+	}
+
+	// 2. Slow HTTP request recording surfaces saturation pill in #status-footer.
+	srv.recordSlowRequest(http.MethodGet, "/library", 1500*time.Millisecond)
+	recFooter := httptest.NewRecorder()
+	h.ServeHTTP(recFooter, httptest.NewRequest(http.MethodGet, "/status/footer", nil))
+	if recFooter.Code != http.StatusOK || !strings.Contains(recFooter.Body.String(), "Slow responses (1)") {
+		t.Fatalf("GET /status/footer = %d, missing Slow responses pill: %s", recFooter.Code, recFooter.Body.String())
+	}
+
+	// 3. core.js OverlayManager.closeTop handles bulk bar dismissal on Esc.
+	coreJS, err := staticFS.ReadFile("static/core.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"album-bulk-bar", "track-bulk-bar", "artist-bulk-bar"} {
+		if !strings.Contains(string(coreJS), id) {
+			t.Fatalf("core.js missing Esc dismissal check for %s", id)
+		}
 	}
 }
 

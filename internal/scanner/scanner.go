@@ -125,10 +125,11 @@ type ScanResult struct {
 }
 
 // DefaultScanConcurrency is the default worker count for ffprobe/metadata inspection.
-const DefaultScanConcurrency = 2
-
-const defaultInterBatchPause = 50 * time.Millisecond
-const defaultAutoBatchSize = 100
+const (
+	DefaultScanConcurrency = 2
+	defaultInterBatchPause = 50 * time.Millisecond
+	defaultAutoBatchSize   = 100
+)
 
 // Scanner walks library trees and detects duplicate copies without mutating files.
 type Scanner struct {
@@ -281,38 +282,55 @@ func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch fu
 	if batchSize <= 0 {
 		batchSize = defaultAutoBatchSize
 	}
-	if len(candidates) > 0 {
-		res.Tracks = make([]ScannedTrack, 0, len(candidates))
-		for start := 0; start < len(candidates); start += batchSize {
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			end := min(start+batchSize, len(candidates))
-			chunkTracks, chunkErrs := s.inspectCandidatesParallel(ctx, candidates[start:end], existing, artistLookup)
-			res.Tracks = append(res.Tracks, chunkTracks...)
-			res.Errors = append(res.Errors, chunkErrs...)
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			if onBatch != nil && len(chunkTracks) > 0 {
-				if err := onBatch(ctx, chunkTracks); err != nil {
-					return res, err
-				}
-			}
-			if end < len(candidates) && batchPause > 0 {
-				select {
-				case <-ctx.Done():
-					return res, ctx.Err()
-				case <-time.After(batchPause):
-				}
-			}
-		}
+	if err := s.scanCandidateBatches(ctx, candidates, batchSize, existing, artistLookup, batchPause, onBatch, &res); err != nil {
+		return res, err
 	}
 
 	res.Duplicates = findDuplicates(res.Tracks, profile)
 	res.CrossReleaseDuplicates = findCrossReleaseDuplicates(res.Tracks, profile)
 	domain.Debugf("scanner: walk complete rw_roots=%d ro_roots=%d candidates=%d tracks=%d errs=%d dupes=%d cross_dupes=%d", len(roots.WritableRoots), len(roots.ReadOnlyRoots), len(candidates), len(res.Tracks), len(res.Errors), len(res.Duplicates), len(res.CrossReleaseDuplicates))
 	return res, nil
+}
+
+func (s *Scanner) scanCandidateBatches(
+	ctx context.Context,
+	candidates []scanCandidate,
+	batchSize int,
+	existing map[string]store.TrackFileSnapshot,
+	artistLookup matcher.ArtistLookup,
+	batchPause time.Duration,
+	onBatch func(context.Context, []ScannedTrack) error,
+	res *ScanResult,
+) error {
+	if len(candidates) == 0 {
+		return nil
+	}
+	res.Tracks = make([]ScannedTrack, 0, len(candidates))
+	for start := 0; start < len(candidates); start += batchSize {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		end := min(start+batchSize, len(candidates))
+		chunkTracks, chunkErrs := s.inspectCandidatesParallel(ctx, candidates[start:end], existing, artistLookup)
+		res.Tracks = append(res.Tracks, chunkTracks...)
+		res.Errors = append(res.Errors, chunkErrs...)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if onBatch != nil && len(chunkTracks) > 0 {
+			if err := onBatch(ctx, chunkTracks); err != nil {
+				return err
+			}
+		}
+		if end < len(candidates) && batchPause > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(batchPause):
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Scanner) scanRoot(ctx context.Context, root string, defaultReadOnly bool, guard *tagger.PathGuard, seenPaths map[string]bool, candidates *[]scanCandidate, res *ScanResult) error {

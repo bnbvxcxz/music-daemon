@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -11,9 +12,10 @@ import (
 )
 
 type universalSearchStubCatalog struct {
-	releasesByRG  map[string][]domain.Release
-	releaseByMBID map[string]domain.Release
-	artistByMBID  map[string]mb.ArtistProfile
+	releasesByRG    map[string][]domain.Release
+	releaseByMBID   map[string]domain.Release
+	recordingByMBID map[string]domain.TrackManifest
+	artistByMBID    map[string]mb.ArtistProfile
 }
 
 func (s *universalSearchStubCatalog) SearchCatalog(context.Context, string) (mb.CatalogSearchResult, error) {
@@ -44,10 +46,17 @@ func (s *universalSearchStubCatalog) SearchRecordings(context.Context, string, i
 	return nil, nil
 }
 
+func (s *universalSearchStubCatalog) GetRecording(_ context.Context, mbid string) (domain.TrackManifest, error) {
+	return s.recordingByMBID[mbid], nil
+}
+
 func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 	rgID := "11111111-1111-4111-8111-111111111111"
 	relID := "22222222-2222-4222-8222-222222222222"
 	artID := "33333333-3333-4333-8333-333333333333"
+
+	recID := "44444444-4444-4444-8444-444444444444"
+	missID := "99999999-9999-4999-8999-999999999999"
 
 	sb := NewStoreBackend(nil, nil, nil, nil)
 	sb.SetCatalogFetcher(&universalSearchStubCatalog{
@@ -57,8 +66,12 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 		releaseByMBID: map[string]domain.Release{
 			relID: {MBID: relID, ReleaseGroupMBID: rgID, Title: "Dummy", ArtistCredit: "Portishead"},
 		},
+		recordingByMBID: map[string]domain.TrackManifest{
+			recID: {RecordingMBID: recID, Title: "Sour Times", ArtistCredit: "Portishead", DurationMS: 254000},
+		},
 		artistByMBID: map[string]mb.ArtistProfile{
 			artID: {MBID: artID, Name: "Portishead", Type: "Group"},
+			recID: {MBID: recID, Name: "Colliding Artist", Type: "Person"},
 		},
 	})
 
@@ -83,9 +96,23 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 		t.Fatalf("release:mbid search = %d location=%q, want 303 %s", rec2.Code, rec2.Header().Get("Location"), wantRelLoc)
 	}
 
-	// 3. Bare UUID falls through release-group -> release -> artist and hits artist.
+	// 3. Bare UUID falls through release-group -> release -> recording -> artist.
+	//    When a UUID matches both recording and artist, recording wins.
+	recView, ok := sb.ResolveSearchMBIDRemote(context.Background(), recID)
+	if !ok || recView.Result.TopResult == nil || recView.Result.TopResult.Kind != "recording" {
+		t.Fatalf("bare recording UUID resolve = (%+v, %v), want recording preference over artist", recView, ok)
+	}
+
 	view, ok := sb.ResolveSearchMBIDRemote(context.Background(), artID)
 	if !ok || view.ExactTargetURL != "/artists/mbz/"+artID {
 		t.Fatalf("bare artist UUID resolve = (%+v, %v)", view, ok)
+	}
+
+	// 4. Unknown MBID returns clear "MBID not found on MusicBrainz" state.
+	reqMiss := httptest.NewRequest(http.MethodGet, "/search?scope=unified&q="+missID, nil)
+	recMiss := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recMiss, reqMiss)
+	if recMiss.Code != http.StatusOK || !strings.Contains(recMiss.Body.String(), "MBID not found on MusicBrainz") {
+		t.Fatalf("missing MBID search = %d, expected 'MBID not found on MusicBrainz' in body", recMiss.Code)
 	}
 }
