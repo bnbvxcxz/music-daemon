@@ -193,64 +193,92 @@ function openSelectedArtistsMergeModal() {
   openArtistMergeModal(names, names[0], mbid, mbids);
 }
 
+const mdArtistSearchTimers = new WeakMap();
+const mdArtistSearchControllers = new WeakMap();
+
 function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId, opts) {
   const qEl = document.getElementById(queryInputId);
   const resEl = document.getElementById(resultsId);
   if (!qEl || !resEl) return;
+  const prevTimer = mdArtistSearchTimers.get(resEl);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    mdArtistSearchTimers.delete(resEl);
+  }
+  const prevCtrl = mdArtistSearchControllers.get(resEl);
+  if (prevCtrl) {
+    try { prevCtrl.abort(); } catch (_) {}
+    mdArtistSearchControllers.delete(resEl);
+  }
   const q = (qEl.value || "").trim();
   if (!q) return;
+  const seq = (parseInt(resEl.dataset.mdArtistSeq || "0", 10) || 0) + 1;
+  resEl.dataset.mdArtistSeq = String(seq);
   const modal = resEl.closest(".modal-backdrop");
   const albums = (opts && opts.albums) || (modal && modal.dataset.albums) || "";
   resEl.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching MusicBrainz...</span>';
-  let url = "/match/search?kind=artist&q=" + encodeURIComponent(q);
-  if (albums) url += "&albums=" + encodeURIComponent(albums);
-  fetch(url)
-    .then(r => r.json())
-    .then(data => {
-      const items = (data && data.artists) || [];
-      if (!items.length) {
-        resEl.innerHTML = "<span class='muted'>No MusicBrainz artist matches found.</span>";
-        return;
-      }
-      resEl.innerHTML = "";
-      if (opts && opts.autoFill && data.unambiguous && items[0]) {
-        const mbEl = document.getElementById(mbidInputId);
-        if (mbEl) mbEl.value = items[0].mbid || "";
-        if (nameInputId) {
-          const nEl = document.getElementById(nameInputId);
-          if (nEl && items[0].name) nEl.value = items[0].name;
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  if (ctrl) mdArtistSearchControllers.set(resEl, ctrl);
+  const debounceMs = Math.max(350, Number(opts && opts.debounceMs) || 350);
+  const timer = setTimeout(() => {
+    mdArtistSearchTimers.delete(resEl);
+    if (resEl.dataset.mdArtistSeq !== String(seq)) return;
+    let url = "/match/search?kind=artist&q=" + encodeURIComponent(q);
+    if (albums) url += "&albums=" + encodeURIComponent(albums);
+    const fetchOpts = ctrl ? { signal: ctrl.signal } : {};
+    fetch(url, fetchOpts)
+      .then(r => r.json())
+      .then(data => {
+        if (resEl.dataset.mdArtistSeq !== String(seq)) return;
+        const items = (data && data.artists) || [];
+        if (!items.length) {
+          resEl.innerHTML = "<span class='muted'>No MusicBrainz artist matches found.</span>";
+          return;
         }
-        const note = document.createElement("div");
-        note.className = "badge badge-ok";
-        note.style.marginBottom = "0.4rem";
-        note.textContent = "Auto-matched best candidate" + (items[0].matched_albums ? " (" + items[0].matched_albums + " local album match)" : "") + " — select below to override";
-        resEl.appendChild(note);
-      }
-      items.slice(0, 6).forEach((a) => {
-        const row = document.createElement("div");
-        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.25rem 0;border-bottom:1px solid var(--border);";
-        const info = document.createElement("span");
-        const meta = [];
-        if (a.disambiguation) meta.push(a.disambiguation);
-        else if (a.sort_name && a.sort_name !== a.name) meta.push(a.sort_name);
-        if (a.matched_albums) meta.push(a.matched_albums + " album match");
-        info.textContent = a.name + (meta.length ? " (" + meta.join(" · ") + ")" : "");
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.textContent = "Use";
-        btn.addEventListener("click", () => {
+        resEl.innerHTML = "";
+        if (opts && opts.autoFill && data.unambiguous && items[0]) {
           const mbEl = document.getElementById(mbidInputId);
-          if (mbEl) mbEl.value = a.mbid || "";
+          if (mbEl) mbEl.value = items[0].mbid || "";
           if (nameInputId) {
             const nEl = document.getElementById(nameInputId);
-            if (nEl) nEl.value = a.name || "";
+            if (nEl && items[0].name) nEl.value = items[0].name;
           }
+          const note = document.createElement("div");
+          note.className = "badge badge-ok";
+          note.style.marginBottom = "0.4rem";
+          note.textContent = "Auto-matched best candidate" + (items[0].matched_albums ? " (" + items[0].matched_albums + " local album match)" : "") + " — select below to override";
+          resEl.appendChild(note);
+        }
+        items.slice(0, 6).forEach((a) => {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.25rem 0;border-bottom:1px solid var(--border);";
+          const info = document.createElement("span");
+          const meta = [];
+          if (a.disambiguation) meta.push(a.disambiguation);
+          else if (a.sort_name && a.sort_name !== a.name) meta.push(a.sort_name);
+          if (a.matched_albums) meta.push(a.matched_albums + " album match");
+          info.textContent = a.name + (meta.length ? " (" + meta.join(" · ") + ")" : "");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "Use";
+          btn.addEventListener("click", () => {
+            const mbEl = document.getElementById(mbidInputId);
+            if (mbEl) mbEl.value = a.mbid || "";
+            if (nameInputId) {
+              const nEl = document.getElementById(nameInputId);
+              if (nEl) nEl.value = a.name || "";
+            }
+          });
+          row.append(info, btn);
+          resEl.appendChild(row);
         });
-        row.append(info, btn);
-        resEl.appendChild(row);
+      })
+      .catch((err) => {
+        if ((err && err.name === "AbortError") || resEl.dataset.mdArtistSeq !== String(seq)) return;
+        resEl.innerHTML = "<span class='badge badge-err'>MusicBrainz search failed.</span>";
       });
-    })
-    .catch(() => { resEl.innerHTML = "<span class='badge badge-err'>MusicBrainz search failed.</span>"; });
+  }, debounceMs);
+  mdArtistSearchTimers.set(resEl, timer);
 }
 
 if (!window.__mdMatchArtistDelegated) {

@@ -1,6 +1,7 @@
 let mdMBLastFetchAt = 0;
 let mdMBChain = Promise.resolve();
 const mdSearchControllers = new WeakMap();
+const mdSearchTimers = new WeakMap();
 
 function mdQuoteLucene(v) {
   return String(v || "").trim().replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, "\\$&").replace(/\s+/g, " ").trim();
@@ -25,6 +26,11 @@ function mdClearPendingMBSearch(box) {
   if (!box) return;
   const seq = (parseInt(box.dataset.mdSearchSeq || "0", 10) || 0) + 1;
   box.dataset.mdSearchSeq = String(seq);
+  const timer = mdSearchTimers.get(box);
+  if (timer) {
+    clearTimeout(timer);
+    mdSearchTimers.delete(box);
+  }
   const ctrl = mdSearchControllers.get(box);
   if (ctrl) {
     try { ctrl.abort(); } catch (_) {}
@@ -262,20 +268,31 @@ window.mdSearchMusicBrainz = function(opts) {
     return [];
   };
 
-  mdMBChain = mdMBChain.then(async () => {
-    if (isStale()) return [];
-    let norm = await fetchWithRetry(lucene || plainQuery);
-    if (isStale()) return [];
-    if (!norm.length && plainQuery && plainQuery !== lucene) {
-      box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Trying broader MusicBrainz query...</span>';
-      norm = await fetchWithRetry(plainQuery);
-    }
-    if (isStale()) return [];
-    renderItems(norm);
-    return norm;
-  }).catch(err => {
-    if (isStale() || (err && err.name === "AbortError")) return [];
-    return runServerFallback(err && err.message ? err.message : "");
+  const debounceMs = Math.max(350, Number(opts.debounceMs) || 350);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      mdSearchTimers.delete(box);
+      if (isStale()) {
+        resolve([]);
+        return;
+      }
+      mdMBChain = mdMBChain.then(async () => {
+        if (isStale()) return [];
+        let norm = await fetchWithRetry(lucene || plainQuery);
+        if (isStale()) return [];
+        if (!norm.length && plainQuery && plainQuery !== lucene) {
+          box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Trying broader MusicBrainz query...</span>';
+          norm = await fetchWithRetry(plainQuery);
+        }
+        if (isStale()) return [];
+        renderItems(norm);
+        return norm;
+      }).catch(err => {
+        if (isStale() || (err && err.name === "AbortError")) return [];
+        return runServerFallback(err && err.message ? err.message : "");
+      });
+      mdMBChain.then(resolve, () => resolve([]));
+    }, debounceMs);
+    mdSearchTimers.set(box, timer);
   });
-  return mdMBChain;
 };
