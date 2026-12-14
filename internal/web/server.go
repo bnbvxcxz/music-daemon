@@ -120,6 +120,16 @@ func templateFuncs() template.FuncMap {
 		},
 		"join":      strings.Join,
 		"hasPrefix": strings.HasPrefix,
+		"thumbURL": func(u string) string {
+			u = strings.TrimSpace(u)
+			if !strings.HasPrefix(u, "/covers/") || strings.Contains(u, "size=") {
+				return u
+			}
+			if strings.Contains(u, "?") {
+				return u + "&size=thumb"
+			}
+			return u + "?size=thumb"
+		},
 		"containsFold": func(items []string, target string) bool {
 			for _, item := range items {
 				if strings.EqualFold(strings.TrimSpace(item), strings.TrimSpace(target)) {

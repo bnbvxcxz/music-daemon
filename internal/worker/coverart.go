@@ -258,6 +258,9 @@ func commonAlbumDir(paths []string, guard *tagger.PathGuard) string {
 }
 
 func hasEmbeddedCover(ctx context.Context, ffprobeBin, path string) bool {
+	if has, ok := tagger.HasEmbeddedCoverFast(path); ok {
+		return has
+	}
 	if ffprobeBin == "" {
 		ffprobeBin = "ffprobe"
 	}

@@ -49,7 +49,7 @@
   {{if and (ne .Scope "local") .Result.TopResult}}
   <div class="card">
     <div class="actions">
-      {{if .Result.TopResult.CoverURL}}<img class="thumb-sm" src="{{.Result.TopResult.CoverURL}}" alt="" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">{{end}}
+      {{if .Result.TopResult.CoverURL}}<img class="thumb-sm" src="{{thumbURL .Result.TopResult.CoverURL}}" alt="" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">{{end}}
       <div>
         <div class="muted">Top Result ({{.Result.TopResult.Kind}})</div>
         <strong>{{.Result.TopResult.Title}}</strong>

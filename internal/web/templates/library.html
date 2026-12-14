@@ -106,7 +106,7 @@
   <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{$a.ReleaseMBID}}" data-ctx-rg-mbid="{{$a.ReleaseGroupMBID}}" data-ctx-artist="{{$a.AlbumArtist}}" data-ctx-artist-mbid="{{$a.ArtistMBID}}" data-href="{{$a.DetailURL}}" data-title="{{$a.Title}}" data-artist="{{$a.AlbumArtist}}" data-artist-mbid="{{$a.ArtistMBID}}" data-mbid="{{$a.ReleaseMBID}}" data-rg-mbid="{{$a.ReleaseGroupMBID}}" data-track-id="{{$a.FirstTrackID}}" data-cover="{{$a.CoverURL}}" data-ro="{{$a.ReadOnly}}">
     <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
-    <img class="thumb" src="{{$a.CoverURL}}" alt="" loading="lazy">
+    <img class="thumb" src="{{thumbURL $a.CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{$a.DetailURL}}">{{$a.Title}}</a></strong></div>
     <div class="muted">{{template "artist_link" (dict "Name" $a.AlbumArtist "MBID" $a.ArtistMBID "LocalOnly" true)}}{{if gt $a.Year 0}} · {{$a.Year}}{{end}}</div>
     <div class="actions">
@@ -137,7 +137,7 @@
       <td class="col-check"><input type="checkbox" class="album-select" value="{{.FirstTrackID}}" aria-label="Select album"></td>
       <td>
         <div class="actions" style="gap:0.5rem;align-items:center;">
-          <img class="thumb-sm" src="{{.CoverURL}}" alt="" loading="lazy" style="width:36px;height:36px;flex-shrink:0;">
+          <img class="thumb-sm" src="{{thumbURL .CoverURL}}" alt="" loading="lazy" style="width:36px;height:36px;flex-shrink:0;">
           <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
         </div>
       </td>
@@ -158,7 +158,7 @@
   <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
     <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
-    <img class="thumb" src="{{.CoverURL}}" alt="" loading="lazy">
+    <img class="thumb" src="{{thumbURL .CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{.DetailURL}}">{{.Title}}</a></strong></div>
     <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
     <div class="actions">
@@ -290,7 +290,7 @@
   {{range .Library.Folders}}
   <a href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}" class="grid-card" style="text-decoration:none;color:inherit;display:block;">
     {{if .SampleCoverURL}}
-    <img class="thumb" src="{{.SampleCoverURL}}" alt="" loading="lazy">
+    <img class="thumb" src="{{thumbURL .SampleCoverURL}}" alt="" loading="lazy">
     {{else}}
     <div class="thumb" style="display:flex;align-items:center;justify-content:center;font-size:2rem;color:var(--muted);background:var(--surface-2,rgba(255,255,255,0.04));">📁</div>
     {{end}}
@@ -309,7 +309,7 @@
   <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
     <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
-    <img class="thumb" src="{{.CoverURL}}" alt="" loading="lazy">
+    <img class="thumb" src="{{thumbURL .CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{.DetailURL}}">{{.Title}}</a></strong></div>
     <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
     <div class="actions">

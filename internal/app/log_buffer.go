@@ -250,21 +250,37 @@ func (lb *LogBuffer) appendLocked(entry LogEntry) {
 	if lb.count < lb.cap {
 		lb.count++
 	}
-	for _, ch := range lb.subs {
+	for id, ch := range lb.subs {
 		select {
 		case ch <- entry:
 		default:
+			// Drop slow/stalled consumer non-blockingly so it cannot back up the broadcaster.
+			delete(lb.subs, id)
+			close(ch)
 		}
 	}
 }
 
+const maxLogSubscribers = 32
+
 // Subscribe registers a live log entry channel for SSE streaming.
 func (lb *LogBuffer) Subscribe() (<-chan LogEntry, func()) {
-	ch := make(chan LogEntry, 64)
+	ch, cancel, _ := lb.SubscribeLimited()
+	return ch, cancel
+}
+
+// SubscribeLimited registers a live log entry channel for SSE streaming,
+// returning false when the concurrent subscriber cap is reached.
+func (lb *LogBuffer) SubscribeLimited() (<-chan LogEntry, func(), bool) {
 	lb.mu.Lock()
 	if lb.subs == nil {
 		lb.subs = make(map[int]chan LogEntry)
 	}
+	if len(lb.subs) >= maxLogSubscribers {
+		lb.mu.Unlock()
+		return nil, func() {}, false
+	}
+	ch := make(chan LogEntry, 64)
 	lb.nextSubID++
 	id := lb.nextSubID
 	lb.subs[id] = ch
@@ -277,7 +293,7 @@ func (lb *LogBuffer) Subscribe() (<-chan LogEntry, func()) {
 		}
 		lb.mu.Unlock()
 	}
-	return ch, cancel
+	return ch, cancel, true
 }
 
 // AckProblems marks all current warnings/errors as acknowledged ("Start fresh").

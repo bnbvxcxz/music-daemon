@@ -232,7 +232,7 @@
       {{range .Items}}
       {{$href := printf "/release-groups/mbz/%s" .ReleaseGroup.MBID}}{{if .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroup.MBID .ReleaseMBID}}{{end}}
       <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.ReleaseGroup.MBID}}" data-mbid="{{.ReleaseMBID}}" data-track-id="{{.FirstTrackID}}" data-href="{{$href}}"{{if .LocalDetailURL}} data-local-href="{{.LocalDetailURL}}"{{end}} data-title="{{.ReleaseGroup.Title}}" data-artist="{{.ReleaseGroup.ArtistCredit}}" data-artist-mbid="{{$.ArtistMBID}}" data-rg-mbid="{{.ReleaseGroup.MBID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
-        <td><a href="{{$href}}"><img class="thumb-sm" src="{{.CoverURL}}" alt=""></a></td>
+        <td><a href="{{$href}}"><img class="thumb-sm" src="{{thumbURL .CoverURL}}" alt=""></a></td>
         <td><strong><a href="{{$href}}">{{.ReleaseGroup.Title}}</a></strong></td>
         <td class="muted">{{.ReleaseGroup.PrimaryType}}{{if .ReleaseGroup.FirstReleaseDate}} · {{.ReleaseGroup.FirstReleaseDate}}{{end}}</td>
         <td>

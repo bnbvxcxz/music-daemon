@@ -119,14 +119,20 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	loc := locationFromContext(r.Context())
 
+	ch, cancel, allowed := lb.SubscribeLimited()
+	if !allowed {
+		http.Error(w, "too many active log stream subscribers", http.StatusTooManyRequests)
+		return
+	}
+	defer cancel()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	_, _ = w.Write([]byte(": connected\n\n"))
+	if _, err := w.Write([]byte(": connected\n\n")); err != nil {
+		return
+	}
 	flusher.Flush()
-
-	ch, cancel := lb.Subscribe()
-	defer cancel()
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
@@ -136,7 +142,9 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			_, _ = w.Write([]byte(": keepalive\n\n"))
+			if _, err := w.Write([]byte(": keepalive\n\n")); err != nil {
+				return
+			}
 			flusher.Flush()
 		case entry, open := <-ch:
 			if !open {
@@ -152,7 +160,9 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", entry.ID, raw)
+			if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", entry.ID, raw); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

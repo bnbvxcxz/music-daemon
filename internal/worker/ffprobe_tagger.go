@@ -46,8 +46,11 @@ type ffprobeOutput struct {
 	} `json:"streams"`
 }
 
-// ReadTags implements ReadTags.
+// ReadTags implements ReadTags, using a pure-Go fast path when possible and falling back to ffprobe.
 func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.AudioTags, error) {
+	if fastTags, _, complete, err := tagger.ReadTagsFast(path); err == nil && complete {
+		return fastTags, nil
+	}
 	bin := b.FFprobeBin
 	if bin == "" {
 		bin = "ffprobe"
@@ -76,61 +79,14 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 	merged := make(map[string]string)
 	for _, st := range parsed.Streams {
 		for k, v := range st.Tags {
-			mergeTagValue(merged, k, v)
+			tagger.MergeRawTagValue(merged, k, v)
 		}
 	}
 	for k, v := range parsed.Format.Tags {
-		mergeTagValue(merged, k, v)
+		tagger.MergeRawTagValue(merged, k, v)
 	}
 
-	tags := tagger.AudioTags{
-		Title:            merged["title"],
-		Artist:           merged["artist"],
-		Artists:          splitMultiTag(merged["artists"]),
-		AlbumArtist:      firstTag(merged, "album_artist", "albumartist"),
-		Album:            merged["album"],
-		Date:             firstTag(merged, "date", "year"),
-		Genres:           splitMultiTag(merged["genre"]),
-		ArtistMBIDs:      splitMultiTag(firstTag(merged, "musicbrainz_artistid", "musicbrainz artist id")),
-		AlbumArtistMBIDs: splitMultiTag(firstTag(merged, "musicbrainz_albumartistid", "musicbrainz album artist id")),
-		ReleaseGroupMBID: firstTag(merged, "musicbrainz_releasegroupid", "musicbrainz release group id"),
-		ReleaseMBID:      firstTag(merged, "musicbrainz_albumid", "musicbrainz album id"),
-		RecordingMBID:    firstTag(merged, "musicbrainz_trackid", "musicbrainz track id"),
-		ReleaseTrackMBID: firstTag(merged, "musicbrainz_releasetrackid", "musicbrainz release track id"),
-		ReleaseCountry:   firstTag(merged, "releasecountry", "musicbrainz album release country"),
-		Label:            splitMultiTag(firstTag(merged, "label", "publisher", "organization")),
-		Media:            merged["media"],
-		Barcode:          merged["barcode"],
-		CatalogNumber:    splitMultiTag(merged["catalognumber"]),
-		OriginalDate:     firstTag(merged, "originaldate", "tdor"),
-		ReleaseType:      firstTag(merged, "musicbrainz_albumtype", "releasetype"),
-		ISRC:             merged["isrc"],
-		Lyrics:           firstTag(merged, "lyrics", "unsyncedlyrics"),
-	}
-
-	if len(tags.Date) >= 4 {
-		if y, err := strconv.Atoi(tags.Date[:4]); err == nil && y > 0 {
-			tags.Year = y
-		}
-	}
-	if trk, tot := parsePairInt(merged["track"]); trk > 0 {
-		tags.TrackNumber = trk
-		if tot > 0 {
-			tags.TrackTotal = tot
-		}
-	}
-	if tot, err := strconv.Atoi(merged["tracktotal"]); err == nil && tot > 0 && tags.TrackTotal == 0 {
-		tags.TrackTotal = tot
-	}
-	if dsc, dtot := parsePairInt(merged["disc"]); dsc > 0 {
-		tags.DiscNumber = dsc
-		if dtot > 0 {
-			tags.DiscTotal = dtot
-		}
-	}
-	if dtot, err := strconv.Atoi(merged["disctotal"]); err == nil && dtot > 0 && tags.DiscTotal == 0 {
-		tags.DiscTotal = dtot
-	}
+	tags := tagger.BuildAudioTagsFromRawMap(merged)
 	if durSec, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil && durSec > 0 {
 		tags.DurationMS = int(durSec * 1000)
 	}
@@ -343,44 +299,6 @@ func formatCountedTag(num int, total *int) string {
 	return strconv.Itoa(num)
 }
 
-func firstTag(m map[string]string, keys ...string) string {
-	for _, k := range keys {
-		if v := strings.TrimSpace(m[k]); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func splitMultiTag(raw string) []string {
-	t := strings.TrimSpace(raw)
-	if t == "" {
-		return nil
-	}
-	parts := strings.Split(t, ";")
-	var out []string
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
-func parsePairInt(raw string) (int, int) {
-	t := strings.TrimSpace(raw)
-	if t == "" {
-		return 0, 0
-	}
-	left, right, hasSlash := strings.Cut(t, "/")
-	a, _ := strconv.Atoi(strings.TrimSpace(left))
-	var b int
-	if hasSlash {
-		b, _ = strconv.Atoi(strings.TrimSpace(right))
-	}
-	return a, b
-}
-
 func clearFieldKeys(field string) []string {
 	switch field {
 	case "releaseMbid":
@@ -514,22 +432,4 @@ func supportsAttachedPic(ext string) bool {
 
 func hasAnyTagPatch(p tagger.TagPatch) bool {
 	return p.Title != nil || p.Artist != nil || p.AlbumArtist != nil || p.Album != nil || p.ReleaseMBID != nil || p.RecordingMBID != nil || len(p.Clear) > 0
-}
-
-func mergeTagValue(dst map[string]string, rawKey, rawVal string) {
-	k := strings.ToLower(strings.TrimSpace(rawKey))
-	v := strings.TrimSpace(rawVal)
-	if k == "" || v == "" {
-		return
-	}
-	switch k {
-	case "genre", "artists", "musicbrainz_artistid", "musicbrainz artist id",
-		"musicbrainz_albumartistid", "musicbrainz album artist id",
-		"label", "publisher", "organization", "catalognumber":
-		if cur := dst[k]; cur != "" && !strings.Contains(strings.ToLower(cur), strings.ToLower(v)) {
-			dst[k] = cur + "; " + v
-			return
-		}
-	}
-	dst[k] = v
 }

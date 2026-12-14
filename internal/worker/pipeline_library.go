@@ -684,17 +684,25 @@ func (w *Worker) SweepAuditTrashAndUploads(ctx context.Context, now time.Time) (
 		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".spectrogram-cache"), 14*24*time.Hour, 128<<20)
 	}
 	if w.st.HasDB() {
-		_, _ = w.st.Audit().PruneOld(ctx, 90*24*time.Hour, 500)
-		_, _ = w.st.Jobs().PruneCompleted(ctx, 14*24*time.Hour)
-		_, _ = w.st.Wanted().PruneExpiredRejectedSources(ctx, now)
-		_, _ = w.st.Wanted().PruneExpiredPeerCooldowns(ctx, now)
-		_, _ = w.st.EntityCache().Prune(ctx, map[string]time.Duration{
-			"artist":        7 * 24 * time.Hour,
-			"release_group": 7 * 24 * time.Hour,
-			"release":       30 * 24 * time.Hour,
-		}, 48*time.Hour)
+		w.pruneDBTables(ctx, now)
 	}
 	return trashRemoved, uploadsRemoved
+}
+
+func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
+	if !w.st.HasDB() {
+		return
+	}
+	_, _ = w.st.Audit().PruneOld(ctx, 90*24*time.Hour, 500)
+	_, _ = w.st.Jobs().PruneCompleted(ctx, 14*24*time.Hour)
+	_, _ = w.st.Wanted().PruneCompletedHistory(ctx, 90*24*time.Hour, 500)
+	_, _ = w.st.Wanted().PruneExpiredRejectedSources(ctx, now)
+	_, _ = w.st.Wanted().PruneExpiredPeerCooldowns(ctx, now)
+	_, _ = w.st.EntityCache().Prune(ctx, map[string]time.Duration{
+		"artist":        7 * 24 * time.Hour,
+		"release_group": 7 * 24 * time.Hour,
+		"release":       30 * 24 * time.Hour,
+	}, 48*time.Hour)
 }
 
 // DailyBackupConfig controls automated compressed DB/config snapshots.
@@ -720,6 +728,7 @@ func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time
 		if err := w.st.Tracks().AnalyzeLibraryTables(ctx); err != nil {
 			domain.Debugf("worker: daily ANALYZE err=%v", err)
 		}
+		w.pruneDBTables(ctx, now)
 		if enc, err := json.Marshal(now); err == nil {
 			_ = w.st.State().Set(ctx, "last_daily_maint_at", string(enc))
 		}

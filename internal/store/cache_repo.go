@@ -121,6 +121,20 @@ func (r *pgEntityCacheRepo) Prune(ctx context.Context, cutoffs map[string]time.D
 			deleted += n
 		}
 	}
+	const maxEntityCacheRows = 10000
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM mb_entity_cache
+		WHERE (kind, mbid) IN (
+			SELECT kind, mbid FROM mb_entity_cache
+			ORDER BY last_accessed_at DESC
+			OFFSET $1
+		)`, maxEntityCacheRows)
+	if err != nil {
+		return deleted, fmt.Errorf("mb_entity_cache prune row-cap: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		deleted += n
+	}
 	return deleted, nil
 }
 

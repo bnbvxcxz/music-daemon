@@ -14,7 +14,7 @@
 <div class="grid-card album-card" data-ctx-type="album" data-ctx-mbid="{{.MBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.Href}}"{{if .LocalDetailURL}} data-local-href="{{.LocalDetailURL}}"{{end}}{{if .LocalOnly}} data-local-view="1"{{end}} data-title="{{.Title}}" data-artist="{{.Artist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.MBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.TrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
   {{if .Selectable}}<button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>{{end}}
   <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
-  <img class="thumb" src="{{.CoverURL}}" alt="" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">
+  <img class="thumb" src="{{thumbURL .CoverURL}}" alt="" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">
   <div>
     <strong><a href="{{.Href}}">{{.Title}}</a></strong>
     {{if .PrimaryType}}<span class="badge">{{.PrimaryType}}</span>{{end}}

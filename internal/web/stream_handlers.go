@@ -248,7 +248,7 @@ func serveCoverFileWithCache(w http.ResponseWriter, r *http.Request, localPath s
 }
 
 func serveRawCoverBytes(w http.ResponseWriter, r *http.Request, raw []byte) {
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb") && len(raw) > 32<<10 {
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb") {
 		sum := sha256.Sum256(raw)
 		etag := `"` + hex.EncodeToString(sum[:8]) + `-thumb"`
 		if thumb := getOrBuildCoverThumb(etag, func() ([]byte, error) { return raw, nil }); len(thumb) > 0 {

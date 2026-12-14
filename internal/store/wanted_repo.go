@@ -116,6 +116,7 @@ type WantedRepo interface {
 	ToggleImportList(ctx context.Context, id int64, enabled bool) error
 	DeleteImportList(ctx context.Context, id int64) error
 	UpdateImportListSync(ctx context.Context, id int64, lastErr string, synced bool) error
+	PruneCompletedHistory(ctx context.Context, maxAge time.Duration, keepMin int) (int64, error)
 }
 
 type pgWantedRepo struct{ db *sql.DB }
@@ -1059,6 +1060,27 @@ func (r *pgWantedRepo) ReconcileStaleActiveWanted(ctx context.Context) (int64, e
 		  )`)
 	if err != nil {
 		return 0, fmt.Errorf("ReconcileStaleActiveWanted: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (r *pgWantedRepo) PruneCompletedHistory(ctx context.Context, maxAge time.Duration, keepMin int) (int64, error) {
+	if r.db == nil || maxAge <= 0 {
+		return 0, nil
+	}
+	if keepMin < 0 {
+		keepMin = 0
+	}
+	cutoff := time.Now().UTC().Add(-maxAge)
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM wanted_items
+		WHERE status IN ('imported', 'completed', 'cancelled', 'skipped')
+		  AND updated_at < $1
+		  AND id NOT IN (SELECT id FROM wanted_items ORDER BY updated_at DESC LIMIT $2)`,
+		cutoff, keepMin)
+	if err != nil {
+		return 0, fmt.Errorf("PruneCompletedHistory: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
