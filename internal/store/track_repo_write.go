@@ -21,7 +21,7 @@ func (r *pgTrackRepo) UpdateTrackPath(ctx context.Context, id int64, newPath str
 		return fmt.Errorf("UpdateTrackPath: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackPathByOldPath(ctx context.Context, oldPath, newPath string) error {
@@ -33,7 +33,7 @@ func (r *pgTrackRepo) UpdateTrackPathByOldPath(ctx context.Context, oldPath, new
 		return fmt.Errorf("UpdateTrackPathByOldPath: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackMetadata(ctx context.Context, id int64, artist, album, title string, disc, track int, releaseMBID, recordingMBID, searchNorm string) error {
@@ -59,7 +59,7 @@ func (r *pgTrackRepo) UpdateTrackMetadata(ctx context.Context, id int64, artist,
 		return fmt.Errorf("UpdateTrackMetadata: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackTagsByPath(ctx context.Context, path, title, artist, album string, disc, track int, releaseMBID, recordingMBID string) error {
@@ -80,7 +80,7 @@ func (r *pgTrackRepo) UpdateTrackTagsByPath(ctx context.Context, path, title, ar
 		return fmt.Errorf("UpdateTrackTagsByPath: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackPartialTags(ctx context.Context, trackID int64, title, artist, recordingMBID string, trackNum, discNum int) error {
@@ -102,7 +102,7 @@ func (r *pgTrackRepo) UpdateTrackPartialTags(ctx context.Context, trackID int64,
 		return fmt.Errorf("UpdateTrackPartialTags: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) MatchTrackMBIDs(ctx context.Context, trackID int64, recordingMBID, releaseMBID string) error {
@@ -121,7 +121,7 @@ func (r *pgTrackRepo) MatchTrackMBIDs(ctx context.Context, trackID int64, record
 		return fmt.Errorf("MatchTrackMBIDs: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackReleaseMBIDByPath(ctx context.Context, path, releaseMBID string) error {
@@ -133,7 +133,7 @@ func (r *pgTrackRepo) UpdateTrackReleaseMBIDByPath(ctx context.Context, path, re
 		return fmt.Errorf("UpdateTrackReleaseMBIDByPath: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) ClearReleaseMBID(ctx context.Context, releaseMBID string) error {
@@ -148,7 +148,7 @@ func (r *pgTrackRepo) ClearReleaseMBID(ctx context.Context, releaseMBID string) 
 		return fmt.Errorf("ClearReleaseMBID: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) SetTrackCutoffLock(ctx context.Context, id int64, locked bool) error {
@@ -222,6 +222,9 @@ func (r *pgTrackRepo) DeleteTrackByID(ctx context.Context, id int64) error {
 				return fmt.Errorf("DeleteTrackByID loudness: %w", err)
 			}
 		}
+		if r.inTx == nil {
+			return refreshLibrarySummariesTx(ctx, tx)
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -244,6 +247,9 @@ func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = $1`, path); err != nil {
 			return fmt.Errorf("DeleteTrackByPath loudness: %w", err)
 		}
+		if r.inTx == nil {
+			return refreshLibrarySummariesTx(ctx, tx)
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -265,6 +271,9 @@ func (r *pgTrackRepo) DeleteTracksByPaths(ctx context.Context, paths []string) e
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = ANY($1)`, pq.Array(paths)); err != nil {
 			return fmt.Errorf("DeleteTracksByPaths loudness: %w", err)
+		}
+		if r.inTx == nil {
+			return refreshLibrarySummariesTx(ctx, tx)
 		}
 		return nil
 	}); err != nil {
@@ -292,6 +301,9 @@ func (r *pgTrackRepo) DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_tracks WHERE release_mbid = $1::uuid`, norm); err != nil {
 			return fmt.Errorf("DeleteTracksByReleaseMBID: %w", err)
+		}
+		if r.inTx == nil {
+			return refreshLibrarySummariesTx(ctx, tx)
 		}
 		return nil
 	}); err != nil {
@@ -334,7 +346,7 @@ func (r *pgTrackRepo) UpsertTrackMeta(ctx context.Context, meta TrackMetaRow) er
 		return fmt.Errorf("UpsertTrackMeta: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackMetaPath(ctx context.Context, oldPath, newPath string) error {
@@ -345,7 +357,7 @@ func (r *pgTrackRepo) UpdateTrackMetaPath(ctx context.Context, oldPath, newPath 
 	if err != nil {
 		return fmt.Errorf("UpdateTrackMetaPath: %w", err)
 	}
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) DeleteTrackMetaByPaths(ctx context.Context, paths []string) error {
@@ -356,7 +368,7 @@ func (r *pgTrackRepo) DeleteTrackMetaByPaths(ctx context.Context, paths []string
 	if err != nil {
 		return fmt.Errorf("DeleteTrackMetaByPaths: %w", err)
 	}
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) DeleteTrackMetaByReleaseMBID(ctx context.Context, releaseMBID string) error {
@@ -370,7 +382,7 @@ func (r *pgTrackRepo) DeleteTrackMetaByReleaseMBID(ctx context.Context, releaseM
 	if err != nil {
 		return fmt.Errorf("DeleteTrackMetaByReleaseMBID: %w", err)
 	}
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) PutLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64, gainDB, peak string) error {
@@ -402,7 +414,7 @@ func (r *pgTrackRepo) UpdateTrackAlbumTitleByPath(ctx context.Context, path, alb
 		return fmt.Errorf("UpdateTrackAlbumTitleByPath: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackDiscNumberByPath(ctx context.Context, path string, discNumber int) error {
@@ -414,7 +426,7 @@ func (r *pgTrackRepo) UpdateTrackDiscNumberByPath(ctx context.Context, path stri
 		return fmt.Errorf("UpdateTrackDiscNumberByPath: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpsertTrackAlbumArtist(ctx context.Context, path, albumArtist string) error {
@@ -429,7 +441,7 @@ func (r *pgTrackRepo) UpsertTrackAlbumArtist(ctx context.Context, path, albumArt
 		return fmt.Errorf("UpsertTrackAlbumArtist: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error {
@@ -448,7 +460,7 @@ func (r *pgTrackRepo) UpsertTrackMetaBatchEdit(ctx context.Context, path, albumA
 		return fmt.Errorf("UpsertTrackMetaBatchEdit: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpsertTrackMetaAudio(ctx context.Context, path string, bps, depth, sr int) error {
@@ -466,7 +478,7 @@ func (r *pgTrackRepo) UpsertTrackMetaAudio(ctx context.Context, path string, bps
 	if err != nil {
 		return fmt.Errorf("UpsertTrackMetaAudio: %w", err)
 	}
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpsertTrackReleaseTrackMBID(ctx context.Context, path, releaseTrackMBID string) error {
@@ -481,7 +493,7 @@ func (r *pgTrackRepo) UpsertTrackReleaseTrackMBID(ctx context.Context, path, rel
 	if err != nil {
 		return fmt.Errorf("UpsertTrackReleaseTrackMBID: %w", err)
 	}
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpdateTrackBatchEdit(ctx context.Context, id int64, title, artist, album, releaseMBID string) error {
@@ -509,7 +521,7 @@ func (r *pgTrackRepo) UpdateTrackBatchEdit(ctx context.Context, id int64, title,
 		}
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) ClearTrackReleaseMBID(ctx context.Context, id int64) error {
@@ -521,7 +533,7 @@ func (r *pgTrackRepo) ClearTrackReleaseMBID(ctx context.Context, id int64) error
 		return fmt.Errorf("ClearTrackReleaseMBID: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) ToggleTrackCutoffLock(ctx context.Context, id int64) (bool, error) {
@@ -585,7 +597,7 @@ func (r *pgTrackRepo) UpdateTrackReplaced(ctx context.Context, id int64, newPath
 		return fmt.Errorf("UpdateTrackReplaced: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) ReassignTrackByID(ctx context.Context, id int64, disc, track int, title, recMBID string) error {
@@ -604,7 +616,7 @@ func (r *pgTrackRepo) ReassignTrackByID(ctx context.Context, id int64, disc, tra
 	if err != nil {
 		return fmt.Errorf("ReassignTrackByID: %w", err)
 	}
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 func (r *pgTrackRepo) UpsertReassignedTrack(ctx context.Context, path, releaseMBID, recMBID, title string, disc, track int) error {
@@ -626,7 +638,7 @@ func (r *pgTrackRepo) UpsertReassignedTrack(ctx context.Context, path, releaseMB
 		return fmt.Errorf("UpsertReassignedTrack: %w", err)
 	}
 	r.bumpSeq()
-	return nil
+	return r.refreshSummariesIfStandalone(ctx)
 }
 
 const scanPersistBatchSize = 500

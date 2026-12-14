@@ -14,6 +14,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/coverart"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
@@ -888,8 +889,14 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 }
 
 func (b *StoreBackend) populateHomeDBSections(ctx context.Context, hv *HomeView) {
-	if libView, err := b.GetLibrary(ctx, LibraryQuery{Tab: "albums", Sort: "last_added", Dir: "desc", Page: 1, Limit: 4}); err == nil {
-		hv.RecentAlbums = libView.Albums
+	if rows, err := b.st.Tracks().ListRecentAlbums(ctx, 4); err == nil && len(rows) > 0 {
+		identity := matcher.NewArtistIdentityIndex(nil)
+		b.loadDBArtistsAndRGs(ctx, identity, false)
+		albums := make([]LibraryAlbumRow, 0, len(rows))
+		for _, r := range rows {
+			albums = append(albums, mapAlbumPageRow(ctx, r, identity))
+		}
+		hv.RecentAlbums = albums
 	}
 	wantedRows, err := b.st.Wanted().ListActiveOrFailedWanted(ctx, 6)
 	if err != nil {

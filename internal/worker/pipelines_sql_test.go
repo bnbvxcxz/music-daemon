@@ -46,8 +46,14 @@ type workerStubConn struct{ state *workerStubState }
 func (c *workerStubConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("not implemented")
 }
-func (c *workerStubConn) Close() error              { return nil }
-func (c *workerStubConn) Begin() (driver.Tx, error) { return nil, errors.New("not implemented") }
+func (c *workerStubConn) Close() error { return nil }
+
+type workerStubTx struct{}
+
+func (workerStubTx) Commit() error   { return nil }
+func (workerStubTx) Rollback() error { return nil }
+
+func (c *workerStubConn) Begin() (driver.Tx, error) { return workerStubTx{}, nil }
 
 func (c *workerStubConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.state.record(query, args)

@@ -240,6 +240,9 @@ func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string
 	if metaErr := scanner.PersistTrackMeta(ctx, w.st, indexed); metaErr != nil {
 		log.Printf("WARN persist imported track meta: %v", metaErr)
 	}
+	if refErr := w.st.Tracks().RefreshLibrarySummaries(ctx); refErr != nil {
+		log.Printf("WARN refresh library summaries: %v", refErr)
+	}
 }
 
 func (w *Worker) loadFailedPeers(ctx context.Context, wantedID int64) []string {

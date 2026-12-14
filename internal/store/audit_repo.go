@@ -70,23 +70,39 @@ func (r *pgAuditRepo) ListPage(ctx context.Context, actionFilter, actorFilter st
 	offset = max(0, offset)
 	act := strings.TrimSpace(actionFilter)
 	actor := strings.TrimSpace(actorFilter)
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, created_at, action, target, detail, undo_kind, undo_payload, actor, reverted,
-		       COUNT(*) OVER() AS total_count
+	var conds []string
+	var args []any
+	if act != "" {
+		args = append(args, act)
+		conds = append(conds, fmt.Sprintf("action = $%d", len(args)))
+	}
+	if actor != "" {
+		args = append(args, actor)
+		conds = append(conds, fmt.Sprintf("actor = $%d", len(args)))
+	}
+	whereSQL := ""
+	if len(conds) > 0 {
+		whereSQL = "WHERE " + strings.Join(conds, " AND ")
+	}
+	var total int
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_log "+whereSQL, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count audit page: %w", err)
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT id, created_at, action, target, detail, undo_kind, undo_payload, actor, reverted
 		FROM audit_log
-		WHERE ($1 = '' OR action = $1)
-		  AND ($2 = '' OR actor = $2)
+		%s
 		ORDER BY id DESC
-		LIMIT $3 OFFSET $4`, act, actor, limit, offset)
+		LIMIT $%d OFFSET $%d`, whereSQL, len(pageArgs)-1, len(pageArgs)), pageArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list audit page: %w", err)
 	}
 	defer rows.Close()
 	var out []AuditRecord
-	var total int
 	for rows.Next() {
 		var rec AuditRecord
-		if err := rows.Scan(&rec.ID, &rec.CreatedAt, &rec.Action, &rec.Target, &rec.Detail, &rec.UndoKind, &rec.UndoPayload, &rec.Actor, &rec.Reverted, &total); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.CreatedAt, &rec.Action, &rec.Target, &rec.Detail, &rec.UndoKind, &rec.UndoPayload, &rec.Actor, &rec.Reverted); err != nil {
 			return nil, 0, fmt.Errorf("scan audit page record: %w", err)
 		}
 		out = append(out, rec)

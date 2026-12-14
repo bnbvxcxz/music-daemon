@@ -85,6 +85,7 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 					return err
 				}
 			}
+			return txSt.Tracks().RefreshLibrarySummaries(ctx)
 		}
 		return nil
 	}); err != nil {
@@ -410,7 +411,7 @@ func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64,
 			if hasTagDiff {
 				b.recordTagAudit(ctx, txSt, "tag_write", path, "batch track tag update", prev)
 			}
-			return nil
+			return txSt.Tracks().RefreshLibrarySummaries(ctx)
 		}); err != nil {
 			return count, err
 		}

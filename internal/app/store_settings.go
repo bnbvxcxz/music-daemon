@@ -220,6 +220,9 @@ func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
 					if uErr := txSt.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); uErr != nil {
 						return uErr
 					}
+					if rErr := txSt.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+						return rErr
+					}
 					_, aErr := b.audit.RecordWithStore(ctx, txSt, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
 						CurrentPath:    act.Dst,
 						OriginalPath:   act.Src,

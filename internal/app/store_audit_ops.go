@@ -165,7 +165,10 @@ func deleteTrackRows(ctx context.Context, txSt *store.Store, trackID int64, reso
 			return err
 		}
 	}
-	return txSt.Tracks().DeleteTrackMetaByPaths(ctx, []string{resolved})
+	if err := txSt.Tracks().DeleteTrackMetaByPaths(ctx, []string{resolved}); err != nil {
+		return err
+	}
+	return txSt.Tracks().RefreshLibrarySummaries(ctx)
 }
 
 func (b *StoreBackend) postAuditRevertRefresh(ctx context.Context, reason string) {

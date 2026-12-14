@@ -388,7 +388,7 @@ func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artist
 				return err
 			}
 		}
-		return nil
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
 	}); err != nil {
 		return err
 	}
@@ -448,7 +448,7 @@ func (b *StoreBackend) MergeArtists(ctx context.Context, sourceArtists []string,
 				return err
 			}
 		}
-		return nil
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
 	}); err != nil {
 		return 0, skippedRO, err
 	}

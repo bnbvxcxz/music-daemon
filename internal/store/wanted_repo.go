@@ -607,46 +607,22 @@ func (r *pgWantedRepo) ResetWantedFailedToPending(ctx context.Context, id int64)
 }
 
 func (r *pgWantedRepo) HasAnyWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error) {
-	if r.db == nil {
-		return false, nil
-	}
-	var exists bool
-	if domain.IsValidMBID(recMBID) {
-		err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM wanted_items WHERE recording_mbid = $1::uuid)`, domain.NormalizeMBID(recMBID)).Scan(&exists)
-		if err != nil {
-			return false, fmt.Errorf("HasAnyWantedForRecording: %w", err)
-		}
-		if exists {
-			return true, nil
-		}
-	}
-	if strings.TrimSpace(artist) != "" && strings.TrimSpace(title) != "" {
-		err := r.db.QueryRowContext(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM wanted_items
-				WHERE kind = 'recording'
-				  AND LOWER(COALESCE(artist_name, '')) = LOWER($1)
-				  AND LOWER(COALESCE(title, '')) = LOWER($2)
-			)`, strings.TrimSpace(artist), strings.TrimSpace(title)).Scan(&exists)
-		if err != nil {
-			return false, fmt.Errorf("HasAnyWantedForRecording: %w", err)
-		}
-		if exists {
-			return true, nil
-		}
-	}
-	return false, nil
+	return r.hasWantedForRecording(ctx, "HasAnyWantedForRecording", recMBID, artist, title, "")
 }
 
 func (r *pgWantedRepo) HasNonFailedWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error) {
+	return r.hasWantedForRecording(ctx, "HasNonFailedWantedForRecording", recMBID, artist, title, " AND status <> 'failed'")
+}
+
+func (r *pgWantedRepo) hasWantedForRecording(ctx context.Context, op, recMBID, artist, title, extraWhere string) (bool, error) {
 	if r.db == nil {
 		return false, nil
 	}
 	var exists bool
 	if domain.IsValidMBID(recMBID) {
-		err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM wanted_items WHERE recording_mbid = $1::uuid AND status <> 'failed')`, domain.NormalizeMBID(recMBID)).Scan(&exists)
+		err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM wanted_items WHERE recording_mbid = $1::uuid`+extraWhere+`)`, domain.NormalizeMBID(recMBID)).Scan(&exists)
 		if err != nil {
-			return false, fmt.Errorf("HasNonFailedWantedForRecording: %w", err)
+			return false, fmt.Errorf("%s: %w", op, err)
 		}
 		if exists {
 			return true, nil
@@ -658,11 +634,10 @@ func (r *pgWantedRepo) HasNonFailedWantedForRecording(ctx context.Context, recMB
 				SELECT 1 FROM wanted_items
 				WHERE kind = 'recording'
 				  AND LOWER(COALESCE(artist_name, '')) = LOWER($1)
-				  AND LOWER(COALESCE(title, '')) = LOWER($2)
-				  AND status <> 'failed'
+				  AND LOWER(COALESCE(title, '')) = LOWER($2)`+extraWhere+`
 			)`, strings.TrimSpace(artist), strings.TrimSpace(title)).Scan(&exists)
 		if err != nil {
-			return false, fmt.Errorf("HasNonFailedWantedForRecording: %w", err)
+			return false, fmt.Errorf("%s: %w", op, err)
 		}
 		if exists {
 			return true, nil

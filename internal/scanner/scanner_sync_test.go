@@ -28,8 +28,14 @@ type syncStubConn struct{ state *syncStubState }
 func (c *syncStubConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("not implemented")
 }
-func (c *syncStubConn) Close() error              { return nil }
-func (c *syncStubConn) Begin() (driver.Tx, error) { return nil, errors.New("not implemented") }
+func (c *syncStubConn) Close() error { return nil }
+
+type syncStubTx struct{}
+
+func (syncStubTx) Commit() error   { return nil }
+func (syncStubTx) Rollback() error { return nil }
+
+func (c *syncStubConn) Begin() (driver.Tx, error) { return syncStubTx{}, nil }
 func (c *syncStubConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
 	return &syncStubRows{}, nil
 }

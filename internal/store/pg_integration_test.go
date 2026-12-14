@@ -601,8 +601,82 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed 500k library_track_meta: %v", err)
 	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO jobs (kind, status, payload, updated_at)
+		SELECT
+			CASE WHEN g % 2 = 0 THEN 'wanted_search' ELSE 'lyrics_backfill' END,
+			CASE WHEN g % 10 = 0 THEN 'failed' WHEN g % 5 = 0 THEN 'pending' ELSE 'completed' END,
+			jsonb_build_object('seq', g),
+			NOW() - (g * interval '1 second')
+		FROM generate_series(1, 50000) AS g
+	`); err != nil {
+		t.Fatalf("seed 50k jobs: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO wanted_items (kind, artist_name, title, status, updated_at)
+		SELECT
+			'release',
+			'Artist ' || (g / 10),
+			'Wanted ' || g,
+			CASE WHEN g % 10 = 0 THEN 'failed' WHEN g % 5 = 0 THEN 'pending' ELSE 'imported' END,
+			NOW() - (g * interval '1 second')
+		FROM generate_series(1, 50000) AS g
+	`); err != nil {
+		t.Fatalf("seed 50k wanted_items: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO audit_log (action, target, detail, actor)
+		SELECT
+			CASE WHEN g % 3 = 0 THEN 'tag_edit' ELSE 'scan' END,
+			'/music/track-' || g || '.flac',
+			'detail',
+			CASE WHEN g % 2 = 0 THEN 'admin' ELSE 'worker' END
+		FROM generate_series(1, 50000) AS g
+	`); err != nil {
+		t.Fatalf("seed 50k audit_log: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO mb_entity_cache (kind, mbid, payload_json, cached_at, hit_count)
+		SELECT
+			'release',
+			lpad(to_hex(g), 8, '0') || '-1111-4111-8111-111111111111',
+			'{"id":"ok"}',
+			NOW() - (g * interval '1 second'),
+			(g % 5) + 1
+		FROM generate_series(1, 50000) AS g
+	`); err != nil {
+		t.Fatalf("seed 50k mb_entity_cache: %v", err)
+	}
 	if err := st.Tracks().AnalyzeLibraryTables(ctx); err != nil {
 		t.Fatalf("AnalyzeLibraryTables: %v", err)
+	}
+	for _, tbl := range []string{"jobs", "wanted_items", "audit_log", "mb_entity_cache"} {
+		if _, err := st.DB().ExecContext(ctx, `ANALYZE `+tbl); err != nil {
+			t.Fatalf("ANALYZE %s: %v", tbl, err)
+		}
+	}
+
+	// Regression check: GetHome RecentAlbums must use idx_library_tracks_created_at_id
+	// with a bounded LIMIT rather than a full-table GROUP BY scan.
+	planRows, err := st.DB().QueryContext(ctx, `EXPLAIN (FORMAT TEXT) `+recentAlbumsQuerySQL, 4)
+	if err != nil {
+		t.Fatalf("EXPLAIN ListRecentAlbums: %v", err)
+	}
+	defer planRows.Close()
+	var planLines []string
+	for planRows.Next() {
+		var line string
+		if err := planRows.Scan(&line); err != nil {
+			t.Fatalf("scan EXPLAIN: %v", err)
+		}
+		planLines = append(planLines, line)
+	}
+	if err := planRows.Err(); err != nil {
+		t.Fatalf("EXPLAIN rows: %v", err)
+	}
+	planText := strings.Join(planLines, "\n")
+	if !strings.Contains(planText, "idx_library_tracks_created_at_id") || strings.Contains(planText, "Seq Scan on library_tracks") {
+		t.Fatalf("ListRecentAlbums plan must use idx_library_tracks_created_at_id without full-table Seq Scan:\n%s", planText)
 	}
 
 	checkTimed := func(name string, budget time.Duration, fn func() error) {
@@ -617,28 +691,117 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 	}
 
 	const (
-		indexedBudget = 250 * time.Millisecond
-		aggBudget     = 1500 * time.Millisecond
+		indexedBudget = 100 * time.Millisecond
+		aggBudget     = 200 * time.Millisecond
 	)
 
-	checkTimed("ListTracksPage", indexedBudget, func() error {
+	// Home & Detail lookups
+	checkTimed("ListRecentAlbums", indexedBudget, func() error {
+		rows, err := st.Tracks().ListRecentAlbums(ctx, 4)
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("ListTracksByFolderPrefix", indexedBudget, func() error {
+		rows, err := st.Tracks().ListTracksByFolderPrefix(ctx, "/music/artist-1/album-10/")
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("ListTracksByArtistNames", indexedBudget, func() error {
+		rows, err := st.Tracks().ListTracksByArtistNames(ctx, []string{"Artist 4200"})
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+
+	// ListTracksPage: unfiltered sorts + deep offset + filters
+	checkTimed("ListTracksPage(title,offset=0)", indexedBudget, func() error {
 		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
 		if err != nil || len(rows) != 50 || total != 500000 {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
-	checkTimed("ListAlbumsPage", aggBudget, func() error {
-		rows, total, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Sort: "last_added", Dir: "desc", Limit: 4, Offset: 0})
-		if err != nil || len(rows) != 4 || total == 0 {
+	checkTimed("ListTracksPage(title,offset=50000)", indexedBudget, func() error {
+		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "title", Dir: "asc", Limit: 50, Offset: 50000})
+		if err != nil || len(rows) != 50 || total != 500000 {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
 	})
-	checkTimed("ListArtistsPage", aggBudget, func() error {
+	checkTimed("ListTracksPage(last_added,offset=50000)", indexedBudget, func() error {
+		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "last_added", Dir: "desc", Limit: 50, Offset: 50000})
+		if err != nil || len(rows) != 50 || total != 500000 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListTracksPage(artist,offset=50000)", indexedBudget, func() error {
+		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "artist", Dir: "asc", Limit: 50, Offset: 50000})
+		if err != nil || len(rows) != 50 || total != 500000 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListTracksPage(q=trigram)", indexedBudget, func() error {
+		rows, _, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Query: "track 49999", Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("ListTracksPage(genre=Ambient)", aggBudget, func() error {
+		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Genre: "Ambient", Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
+		if err != nil || len(rows) != 50 || total == 0 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListTracksPage(mb_status=unmatched)", aggBudget, func() error {
+		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{MatchStatus: "unmatched", Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
+		if err != nil || len(rows) != 50 || total != 500000 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+
+	// ListAlbumsPage, ListArtistsPage, ListGenresPage
+	checkTimed("ListAlbumsPage(last_added)", aggBudget, func() error {
+		rows, total, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Sort: "last_added", Dir: "desc", Limit: 48, Offset: 0})
+		if err != nil || len(rows) != 48 || total == 0 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListAlbumsPage(q=trigram)", indexedBudget, func() error {
+		rows, _, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Query: "album 4999", Sort: "title", Dir: "asc", Limit: 48, Offset: 0})
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("ListAlbumsPage(offset=50000)", aggBudget, func() error {
+		_, total, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Sort: "title", Dir: "asc", Limit: 48, Offset: 50000})
+		if err != nil || total == 0 {
+			return fmt.Errorf("total=%d: %w", total, err)
+		}
+		return nil
+	})
+	checkTimed("ListArtistsPage(artist)", aggBudget, func() error {
 		rows, total, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Sort: "artist", Dir: "asc", Limit: 48, Offset: 0})
 		if err != nil || len(rows) != 48 || total == 0 {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListArtistsPage(q=trigram)", indexedBudget, func() error {
+		rows, _, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Query: "artist 499", Sort: "artist", Dir: "asc", Limit: 48, Offset: 0})
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
 		}
 		return nil
 	})
@@ -649,6 +812,8 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 		return nil
 	})
+
+	// Stats & maintenance queries
 	checkTimed("GetStatsSummary", aggBudget, func() error {
 		sum, err := st.Tracks().GetStatsSummary(ctx)
 		if err != nil || sum.TotalTracks != 500000 {
@@ -671,4 +836,164 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 		return nil
 	})
+
+	// Companion tables at scale
+	checkTimed("Jobs.ListRecent", indexedBudget, func() error {
+		rows, err := st.Jobs().ListRecent(ctx, 50)
+		if err != nil || len(rows) != 50 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("Jobs.CountPending", indexedBudget, func() error {
+		_, err := st.Jobs().CountPending(ctx)
+		return err
+	})
+	checkTimed("Wanted.ListWanted(pending)", indexedBudget, func() error {
+		rows, err := st.Wanted().ListWanted(ctx, "pending")
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("Wanted.ListActiveOrFailedWanted", indexedBudget, func() error {
+		rows, err := st.Wanted().ListActiveOrFailedWanted(ctx, 6)
+		if err != nil || len(rows) != 6 {
+			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("Audit.ListPage(filtered)", indexedBudget, func() error {
+		rows, total, err := st.Audit().ListPage(ctx, "tag_edit", "admin", 50, 0)
+		if err != nil || len(rows) != 50 || total == 0 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("Audit.ListPage(offset=5000)", indexedBudget, func() error {
+		rows, total, err := st.Audit().ListPage(ctx, "", "", 50, 5000)
+		if err != nil || len(rows) != 50 || total != 50000 {
+			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("EntityCache.Get", indexedBudget, func() error {
+		_, ok, err := st.EntityCache().Get(ctx, "release", "0000002a-1111-4111-8111-111111111111", 24*time.Hour)
+		if err != nil || !ok {
+			return fmt.Errorf("ok=%v: %w", ok, err)
+		}
+		return nil
+	})
+	checkTimed("EntityCache.Prune", indexedBudget, func() error {
+		_, err := st.EntityCache().Prune(ctx, map[string]time.Duration{"release": 7 * 24 * time.Hour}, 48*time.Hour)
+		return err
+	})
+}
+
+func TestPostgresLibrarySummarySyncOnMutations(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	assertEmpty := func(label string) {
+		t.Helper()
+		albs, aTot, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Limit: 20, Offset: 0})
+		if err != nil || aTot != 0 || len(albs) != 0 {
+			t.Fatalf("%s ListAlbumsPage = (%d, %d, %v), want empty", label, len(albs), aTot, err)
+		}
+		arts, arTot, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Limit: 20, Offset: 0})
+		if err != nil || arTot != 0 || len(arts) != 0 {
+			t.Fatalf("%s ListArtistsPage = (%d, %d, %v), want empty", label, len(arts), arTot, err)
+		}
+		gens, gTot, err := st.Tracks().ListGenresPage(ctx, GenrePageQuery{Limit: 20, Offset: 0})
+		if err != nil || gTot != 0 || len(gens) != 0 {
+			t.Fatalf("%s ListGenresPage = (%d, %d, %v), want empty", label, len(gens), gTot, err)
+		}
+		counts, err := st.Tracks().ListGenreCounts(ctx)
+		if err != nil || len(counts) != 0 {
+			t.Fatalf("%s ListGenreCounts = (%v, %v), want empty", label, counts, err)
+		}
+	}
+	assertEmpty("initial empty")
+
+	const trackPath = "/music/Boardwalk/First/01.flac"
+	const relMBID = "11111111-1111-4111-8111-111111111111"
+	const recMBID = "22222222-2222-4222-8222-222222222222"
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO releases (mbid, title, artist_credit, track_count) VALUES ($1::uuid, 'First Album', 'Boardwalk', 1)`, relMBID); err != nil {
+		t.Fatalf("seed release: %v", err)
+	}
+	if err := st.Tracks().UpsertReassignedTrack(ctx, trackPath, relMBID, recMBID, "Opening", 1, 1); err != nil {
+		t.Fatalf("UpsertReassignedTrack: %v", err)
+	}
+	if err := st.Tracks().UpdateTrackAlbumTitleByPath(ctx, trackPath, "First Album"); err != nil {
+		t.Fatalf("UpdateTrackAlbumTitleByPath: %v", err)
+	}
+	if err := st.Tracks().UpsertTrackMeta(ctx, TrackMetaRow{
+		Path:        trackPath,
+		Format:      "flac",
+		AlbumArtist: "Boardwalk",
+		Genres:      "Electronic, Ambient",
+		Year:        2020,
+	}); err != nil {
+		t.Fatalf("UpsertTrackMeta: %v", err)
+	}
+
+	albs, aTot, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Limit: 20, Offset: 0})
+	if err != nil || aTot != 1 || len(albs) != 1 || albs[0].Title != "First Album" || albs[0].ReleaseMBID != relMBID {
+		t.Fatalf("after add ListAlbumsPage = (%+v, %d, %v)", albs, aTot, err)
+	}
+	arts, arTot, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Limit: 20, Offset: 0})
+	if err != nil || arTot != 1 || len(arts) != 1 || arts[0].Name != "Boardwalk" {
+		t.Fatalf("after add ListArtistsPage = (%+v, %d, %v)", arts, arTot, err)
+	}
+	gens, gTot, err := st.Tracks().ListGenresPage(ctx, GenrePageQuery{Limit: 20, Offset: 0})
+	if err != nil || gTot != 2 || len(gens) != 2 {
+		t.Fatalf("after add ListGenresPage = (%+v, %d, %v)", gens, gTot, err)
+	}
+	counts, err := st.Tracks().ListGenreCounts(ctx)
+	if err != nil || counts["Electronic"] != 1 || counts["Ambient"] != 1 {
+		t.Fatalf("after add ListGenreCounts = (%v, %v)", counts, err)
+	}
+
+	// Edit tags & batch meta
+	tracks, err := st.Tracks().ListTracksByPaths(ctx, []string{trackPath})
+	if err != nil || len(tracks) != 1 {
+		t.Fatalf("ListTracksByPaths = (%d, %v)", len(tracks), err)
+	}
+	trackID := tracks[0].ID
+	if err := st.Tracks().UpdateTrackBatchEdit(ctx, trackID, "Updated Title", "New Artist", "Updated Album", relMBID); err != nil {
+		t.Fatalf("UpdateTrackBatchEdit: %v", err)
+	}
+	if err := st.Tracks().UpsertTrackMetaBatchEdit(ctx, trackPath, "New Artist", "Synthpop", 2022); err != nil {
+		t.Fatalf("UpsertTrackMetaBatchEdit: %v", err)
+	}
+	albs, _, err = st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Limit: 20, Offset: 0})
+	if err != nil || len(albs) != 1 || albs[0].Title != "Updated Album" || albs[0].AlbumArtist != "New Artist" || albs[0].Year != 2022 {
+		t.Fatalf("after edit ListAlbumsPage = (%+v, %v)", albs, err)
+	}
+	arts, _, err = st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Limit: 20, Offset: 0})
+	if err != nil || len(arts) != 1 || arts[0].Name != "New Artist" {
+		t.Fatalf("after edit ListArtistsPage = (%+v, %v)", arts, err)
+	}
+	counts, err = st.Tracks().ListGenreCounts(ctx)
+	if err != nil || counts["Synthpop"] != 1 || counts["Electronic"] != 0 {
+		t.Fatalf("after edit ListGenreCounts = (%v, %v)", counts, err)
+	}
+
+	// Clear release MBID
+	if err := st.Tracks().ClearTrackReleaseMBID(ctx, trackID); err != nil {
+		t.Fatalf("ClearTrackReleaseMBID: %v", err)
+	}
+	albs, _, err = st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Limit: 20, Offset: 0})
+	if err != nil || len(albs) != 1 || albs[0].ReleaseMBID != "" {
+		t.Fatalf("after ClearTrackReleaseMBID ListAlbumsPage = (%+v, %v)", albs, err)
+	}
+
+	// Delete track
+	if err := st.Tracks().DeleteTrackByID(ctx, trackID); err != nil {
+		t.Fatalf("DeleteTrackByID: %v", err)
+	}
+	assertEmpty("after delete")
 }

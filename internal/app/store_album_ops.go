@@ -173,7 +173,7 @@ func (b *StoreBackend) matchAndSyncOneAlbumPath(ctx context.Context, tgr *tagger
 		if hasTagDiff {
 			b.recordTagAudit(ctx, txSt, "tag_write", path, "album match to MusicBrainz", prev)
 		}
-		return nil
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
 	})
 }
 
@@ -402,7 +402,7 @@ func (b *StoreBackend) applyMergeOnePath(ctx context.Context, tgr *tagger.Tagger
 		if hasDiff {
 			b.recordTagAudit(ctx, txSt, "tag_write", path, "merge album into "+targetTitle, prev)
 		}
-		return nil
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
 	})
 }
 
@@ -731,7 +731,7 @@ func (b *StoreBackend) applyMergeTrackUpdate(ctx context.Context, tgr *tagger.Ta
 		if hasDiff {
 			b.recordTagAudit(ctx, txSt, "tag_write", path, fmt.Sprintf("merge album (disc %d) into %s", discNum, targetTitle), prev)
 		}
-		return nil
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
 	})
 }
 
@@ -768,7 +768,7 @@ func (b *StoreBackend) UnmatchAlbum(ctx context.Context, releaseMBID string) (in
 			if hasDiff {
 				b.recordTagAudit(ctx, txSt, "tag_write", it.Path, "unmatched release_mbid "+norm, prev)
 			}
-			return nil
+			return txSt.Tracks().RefreshLibrarySummaries(ctx)
 		}); txErr != nil {
 			return updated, txErr
 		}
