@@ -102,7 +102,7 @@ if [[ "${RUN_LINT}" == "true" ]] && command -v golangci-lint >/dev/null 2>&1; th
 fi
 
 if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && command -v docker >/dev/null 2>&1; then
-  for compose_file in "${ROOT_DIR}/compose.yml" "${ROOT_DIR}/dev/compose.yml"; do
+  for compose_file in "${ROOT_DIR}/compose.yml"; do
     if [[ -f "${compose_file}" ]]; then
       echo "==> Validating ${compose_file#${ROOT_DIR}/} syntax"
       docker compose -f "${compose_file}" config -q

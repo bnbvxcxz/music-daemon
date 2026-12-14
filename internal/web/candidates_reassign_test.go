@@ -55,7 +55,7 @@ func (s *stubChunkBBackend) GetHome(ctx context.Context) (HomeView, error) {
 	return HomeView{Footer: s.FooterStatus(ctx)}, nil
 }
 
-func TestChunkBCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T) {
+func TestCandidatesDiskReassignCoverUploadAndCalendarRedirect(t *testing.T) {
 	rw := t.TempDir()
 	guard := tagger.NewPathGuard([]string{rw}, nil)
 	b := &stubChunkBBackend{

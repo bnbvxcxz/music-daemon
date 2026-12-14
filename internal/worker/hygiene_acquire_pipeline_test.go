@@ -499,7 +499,7 @@ func TestAcoustIDClientLookupFile(t *testing.T) {
 	}
 }
 
-func TestWorkerBatch1ConfigAndImportListStatus(t *testing.T) {
+func TestWorkerConfigAndImportListStatus(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. liveQualityProfile reads default_monitoring_rule + cutoff_tier.
@@ -577,7 +577,7 @@ func TestWorkerBatch1ConfigAndImportListStatus(t *testing.T) {
 	}
 }
 
-func TestBatch2WorkerConcurrencyLeaseAndStateMachine(t *testing.T) {
+func TestWorkerConcurrencyLeaseAndStateMachine(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. EndNowPlaying never races into negative / clobbers BeginNowPlaying.

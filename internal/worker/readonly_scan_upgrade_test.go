@@ -10,7 +10,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-func TestPhase4ReadOnlyScanAndRootWalkErrorHelper(t *testing.T) {
+func TestReadOnlyScanAndRootWalkErrorHelper(t *testing.T) {
 	roDir := t.TempDir()
 	guard := tagger.NewPathGuard(nil, []string{roDir})
 	scn := scanner.New(scanner.RootConfig{ReadOnlyRoots: []string{roDir}}, nil)
@@ -27,7 +27,7 @@ func TestPhase4ReadOnlyScanAndRootWalkErrorHelper(t *testing.T) {
 	}
 }
 
-func TestPhase4UpgradePassDispatch(t *testing.T) {
+func TestUpgradePassDispatch(t *testing.T) {
 	w := NewWorker(Config{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var called atomic.Int32
 	w.SetUpgradePassFn(func(context.Context) error {

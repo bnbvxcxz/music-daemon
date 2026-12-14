@@ -56,7 +56,6 @@ Keep the codebase lean, obvious, and free of bloat:
 - **No speculative abstractions or unused config knobs**: Only introduce interfaces, options, or environment variables with concrete callers and active behavior today.
 - **Keep files cohesive (prefer `< 600–800` lines)**: Split large handlers/repositories cleanly by domain responsibility rather than letting single files accumulate unrelated concerns.
 - **Single clear responsibility per directory/package**:
-  - `dev/`: ephemeral local testing Compose stack (`dev/compose.yml`, named volumes, `AUTH_DISABLED=true`), separate from root `compose.yml`.
   - `domain/`: dependency-free core models, validation, string normalization, and health snapshots.
   - `httpclient/`: shared HTTP clients, SSRF validation, URL builders, status classification, and request logging.
   - `matcher/`: audio file extension allowlist and MusicBrainz track/release matching.

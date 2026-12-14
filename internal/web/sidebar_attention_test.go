@@ -25,7 +25,7 @@ func (s *stubChunk7Backend) GetHome(ctx context.Context) (HomeView, error) {
 	}, nil
 }
 
-func TestChunk7SidebarBadgesAndNeedsAttention(t *testing.T) {
+func TestSidebarBadgesAndNeedsAttention(t *testing.T) {
 	t.Parallel()
 	b := &stubChunk7Backend{fakeWebBackend: &fakeWebBackend{}}
 	srv, err := NewServer(b, nil)

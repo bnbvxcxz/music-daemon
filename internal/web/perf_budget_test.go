@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,6 +96,13 @@ func TestETagAnd304NotModifiedStaticAndCover(t *testing.T) {
 	serveCoverFileWithCache(rec4, req4, covPath)
 	if rec4.Code != http.StatusNotModified {
 		t.Fatalf("cover conditional GET = %d, want 304", rec4.Code)
+	}
+	req5 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/"+mbid, nil)
+	req5.Header.Set("If-None-Match", `"other", W/`+rec3.Header().Get("ETag"))
+	rec5 := httptest.NewRecorder()
+	serveCoverFileWithCache(rec5, req5, covPath)
+	if rec5.Code != http.StatusNotModified {
+		t.Fatalf("cover weak/multi ETag conditional GET = %d, want 304", rec5.Code)
 	}
 }
 
@@ -384,17 +392,53 @@ func TestStructuralCodebaseAndTemplateGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("glob templates: %v", err)
 	}
+	idRe := regexp.MustCompile(`id="([A-Za-z0-9_-]+)"`)
+	hxTargetRe := regexp.MustCompile(`hx-target="#([A-Za-z0-9_-]+)"`)
+	hxGetMutRe := regexp.MustCompile(`(?:hx-get|<a[^>]+href)="[^"]*(?:/delete|/purge|/undo|/unmatch|/scan|/sync-starred|/toggle-|/blacklist-retry|/ytdlp|/force-import)`)
+	hxDangerRe := regexp.MustCompile(`<button[^>]*hx-post="[^"]*(?:/delete|/purge)"[^>]*>`)
+
+	knownIDs := make(map[string]bool)
+	var layoutHTML string
+	tmplContents := make(map[string]string, len(tmplFiles))
 	for _, tf := range tmplFiles {
-		raw, err := os.ReadFile(tf)
-		if err != nil {
-			t.Fatalf("read %s: %v", tf, err)
+		raw, rErr := os.ReadFile(tf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", tf, rErr)
 		}
-		for i, line := range strings.Split(string(raw), "\n") {
+		src := string(raw)
+		tmplContents[tf] = src
+		if filepath.Base(tf) == "layout.html" {
+			layoutHTML = src
+		}
+		for _, m := range idRe.FindAllStringSubmatch(src, -1) {
+			knownIDs[m[1]] = true
+		}
+	}
+	if !strings.Contains(layoutHTML, `id="flash-toast-stack"`) || !strings.Contains(layoutHTML, `id="upload-float-popup"`) {
+		t.Errorf("layout.html must declare #flash-toast-stack and #upload-float-popup")
+	}
+
+	for _, tf := range tmplFiles {
+		src := tmplContents[tf]
+		for i, line := range strings.Split(src, "\n") {
 			if strings.Contains(line, `hx-trigger="every `) && strings.Contains(line, `hx-target="#main-content"`) {
 				t.Errorf("%s:%d background poll must never target #main-content", tf, i+1)
 			}
 			if strings.Contains(line, `hx-select="unset"`) && !strings.Contains(line, `hx-disinherit="hx-select hx-target hx-swap"`) {
 				t.Errorf("%s:%d hx-select=\"unset\" must also set hx-disinherit=\"hx-select hx-target hx-swap\"", tf, i+1)
+			}
+			if hxGetMutRe.MatchString(line) {
+				t.Errorf("%s:%d mutating route used on hx-get or <a href>", tf, i+1)
+			}
+			for _, bm := range hxDangerRe.FindAllString(line, -1) {
+				if !strings.Contains(bm, "hx-confirm=") {
+					t.Errorf("%s:%d destructive hx-post button missing hx-confirm", tf, i+1)
+				}
+			}
+			for _, tm := range hxTargetRe.FindAllStringSubmatch(line, -1) {
+				if !knownIDs[tm[1]] {
+					t.Errorf("%s:%d hx-target=#%s does not resolve to any template id", tf, i+1, tm[1])
+				}
 			}
 		}
 	}

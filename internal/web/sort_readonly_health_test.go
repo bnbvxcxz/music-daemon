@@ -21,7 +21,7 @@ func (b *healthViewBackend) GetLibraryHealth(context.Context) (LibraryHealthView
 	return b.hv, nil
 }
 
-func TestPhase4TabAwareDefaultSortAndStatsAlias(t *testing.T) {
+func TestTabAwareDefaultSortAndStatsAlias(t *testing.T) {
 	artQ := app.NormalizeSortQuery(app.LibraryQuery{Tab: "artists"})
 	if artQ.Sort != "alb_artist" || artQ.Dir != "asc" {
 		t.Fatalf("artists default sort = (%q, %q), want (alb_artist, asc)", artQ.Sort, artQ.Dir)
@@ -62,7 +62,7 @@ func TestPhase4TabAwareDefaultSortAndStatsAlias(t *testing.T) {
 	}
 }
 
-func TestPhase4ReadOnlyRootsAllowScan(t *testing.T) {
+func TestReadOnlyRootsAllowScan(t *testing.T) {
 	roDir := t.TempDir()
 	be := roWebBackend{&fakeWebBackend{}}
 	guard := tagger.NewPathGuard(nil, []string{roDir})
@@ -77,7 +77,7 @@ func TestPhase4ReadOnlyRootsAllowScan(t *testing.T) {
 	}
 }
 
-func TestPhase4HealthRowBounds(t *testing.T) {
+func TestHealthRowBounds(t *testing.T) {
 	guard := tagger.NewPathGuard([]string{t.TempDir(), t.TempDir()}, nil)
 	var hv LibraryHealthView
 	for i := 0; i < 600; i++ {

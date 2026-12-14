@@ -15,7 +15,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-func TestChunk1DirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
+func TestDirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
 	validMusic := t.TempDir()
 	validStaging := t.TempDir()
 	guard := tagger.NewPathGuard([]string{validMusic, validStaging}, nil)
@@ -87,7 +87,7 @@ func TestChunk1DirectoryValidationAndSearchOnlyGuardrail(t *testing.T) {
 	}
 }
 
-func TestChunk1FSBrowseAndPathSanity(t *testing.T) {
+func TestFSBrowseAndPathSanity(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "Albums")
 	if err := os.MkdirAll(sub, 0o755); err != nil {

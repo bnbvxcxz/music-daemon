@@ -70,7 +70,7 @@ func (s *stubChunk5Backend) GetLibraryHealth(_ context.Context) (LibraryHealthVi
 	}, nil
 }
 
-func TestChunk5CutoffLockAndHealthDiagnostics(t *testing.T) {
+func TestCutoffLockAndHealthDiagnostics(t *testing.T) {
 	t.Parallel()
 	b := &stubChunk5Backend{fakeWebBackend: &fakeWebBackend{}}
 	srv, err := NewServer(b, nil)

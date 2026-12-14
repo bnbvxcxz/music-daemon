@@ -66,10 +66,16 @@ jobs:
           ./scripts/check.sh --no-lint
           ./scripts/drift_check.sh
 
-      - name: Run PostgreSQL integration tests
+      - name: Run fuzz smoke checks
+        run: |
+          go test -run='^$' -fuzz=FuzzSplitAndCrossScript -fuzztime=5s ./internal/matcher
+          go test -run='^$' -fuzz=FuzzParseCueSheet -fuzztime=5s ./internal/worker
+          go test -run='^$' -fuzz=FuzzPathGuardAndSanitize -fuzztime=5s ./internal/tagger
+
+      - name: Run PostgreSQL integration & 500k scale tests
         env:
           PG_TEST_DSN: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
-        run: go test -race -count=1 ./internal/store/...
+        run: go test -race -count=1 -v ./internal/store/...
 
       - name: Install Playwright browsers
         run: |
@@ -102,4 +108,3 @@ jobs:
       - name: Validate docker compose
         run: |
           docker compose -f compose.yml config -q
-          docker compose -f dev/compose.yml config -q

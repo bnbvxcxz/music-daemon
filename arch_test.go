@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,117 @@ func TestArchitectureImportBoundaries(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/: %v", err)
+	}
+}
+
+func TestETagAndHotPathQueryGuards(t *testing.T) {
+	// 1. No raw If-None-Match string equality in internal/web/.
+	webFiles, err := filepath.Glob(filepath.Join("internal", "web", "*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/web: %v", err)
+	}
+	for _, wf := range webFiles {
+		if strings.HasSuffix(wf, "_test.go") {
+			continue
+		}
+		raw, rErr := os.ReadFile(wf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", wf, rErr)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if strings.Contains(line, "If-None-Match") && !strings.Contains(line, "headerMatchesETag") {
+				t.Errorf("%s:%d must use headerMatchesETag for If-None-Match comparison", wf, i+1)
+			}
+		}
+	}
+
+	// 2. No regexp_replace path-stripping or COUNT(*) OVER() in summary/hot-path store queries.
+	storeFiles, err := filepath.Glob(filepath.Join("internal", "store", "*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/store: %v", err)
+	}
+	for _, sf := range storeFiles {
+		if strings.HasSuffix(sf, "_test.go") {
+			continue
+		}
+		raw, rErr := os.ReadFile(sf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", sf, rErr)
+		}
+		src := string(raw)
+		if strings.Contains(src, `regexp_replace(path, '/[^/]+$'`) {
+			t.Errorf("%s uses regexp_replace path-stripping; use strpos/reverse or summary table", sf)
+		}
+		for _, hotTable := range []string{"library_album_summaries", "library_artist_summaries", "library_genre_summaries", "audit_log"} {
+			if idx := strings.Index(src, hotTable); idx >= 0 {
+				// Check no COUNT(*) OVER() in queries touching summary tables or audit_log.
+				for _, line := range strings.Split(src, "\n") {
+					if strings.Contains(line, "COUNT(*) OVER()") && strings.Contains(line, hotTable) {
+						t.Errorf("%s uses COUNT(*) OVER() on %s", sf, hotTable)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSummaryRollupSyncCoverage(t *testing.T) {
+	writeRaw, err := os.ReadFile(filepath.Join("internal", "store", "track_repo_write.go"))
+	if err != nil {
+		t.Fatalf("read track_repo_write.go: %v", err)
+	}
+	writeSrc := string(writeRaw)
+	requiredSyncMethods := []string{
+		"DeleteTrackByID", "DeleteTrackByPath", "DeleteTracksByPaths", "DeleteTracksByReleaseMBID",
+		"UpsertTrackMeta", "DeleteTrackMetaByPaths", "DeleteTrackMetaByReleaseMBID",
+		"UpsertTrackAlbumArtist", "UpsertTrackMetaBatchEdit", "UpsertTrackReleaseTrackMBID",
+		"ClearTrackReleaseMBID", "ClearReleaseMBID", "UpdateTrackBatchEdit",
+	}
+	for _, fn := range requiredSyncMethods {
+		re := regexp.MustCompile(`(?s)func \(r \*pgTrackRepo\) ` + fn + `\(.*?\n\}`)
+		body := re.FindString(writeSrc)
+		if body == "" {
+			t.Errorf("missing method %s in track_repo_write.go", fn)
+			continue
+		}
+		if !strings.Contains(body, "refreshSummariesIfStandalone") && !strings.Contains(body, "refreshLibrarySummariesTx") {
+			t.Errorf("track_repo_write.go:%s must sync library summaries when standalone", fn)
+		}
+	}
+
+	// Verify indexImportedTracks in worker refreshes summaries.
+	acqRaw, err := os.ReadFile(filepath.Join("internal", "worker", "pipeline_acquire.go"))
+	if err != nil {
+		t.Fatalf("read pipeline_acquire.go: %v", err)
+	}
+	reIdx := regexp.MustCompile(`(?s)func \(w \*Worker\) indexImportedTracks\(.*?\n\}`)
+	idxBody := reIdx.FindString(string(acqRaw))
+	if !strings.Contains(idxBody, "RefreshLibrarySummaries") {
+		t.Errorf("pipeline_acquire.go:indexImportedTracks must call RefreshLibrarySummaries")
+	}
+
+	// Verify non-scan InTx blocks in internal/app that mutate Tracks() call RefreshLibrarySummaries.
+	appFiles, err := filepath.Glob(filepath.Join("internal", "app", "*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/app: %v", err)
+	}
+	inTxRe := regexp.MustCompile(`(?s)\.InTx\([^,]+,\s*"([^"]+)"(.*?)\n\t\}\)`)
+	for _, af := range appFiles {
+		if strings.HasSuffix(af, "_test.go") {
+			continue
+		}
+		raw, rErr := os.ReadFile(af)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", af, rErr)
+		}
+		for _, m := range inTxRe.FindAllStringSubmatch(string(raw), -1) {
+			opName, block := m[1], m[2]
+			if opName == "persist scan batch" {
+				continue
+			}
+			if strings.Contains(block, "txSt.Tracks().") && !strings.Contains(block, "RefreshLibrarySummaries") {
+				t.Errorf("%s InTx(%q) mutates txSt.Tracks() without calling RefreshLibrarySummaries", af, opName)
+			}
+		}
 	}
 }

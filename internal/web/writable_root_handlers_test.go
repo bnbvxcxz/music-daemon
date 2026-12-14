@@ -43,7 +43,7 @@ func (s *stubChunk3Backend) ReassignReleaseTracks(_ context.Context, _ string, a
 	return len(assignments), nil
 }
 
-func TestChunk3HandlersRequireWritableRootsAndDispatch(t *testing.T) {
+func TestHandlersRequireWritableRootsAndDispatch(t *testing.T) {
 	t.Parallel()
 	b := &stubChunk3Backend{fakeWebBackend: &fakeWebBackend{}, rootsOK: false}
 	srv, err := NewServer(b, nil)

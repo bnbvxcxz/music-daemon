@@ -23,6 +23,7 @@ linters:
     - errorlint
     - contextcheck
     - noctx
+    - dupl
   settings:
     errcheck:
       exclude-functions:
@@ -77,6 +78,8 @@ linters:
     funlen:
       lines: 140
       statements: 80
+    dupl:
+      threshold: 140
   exclusions:
     rules:
       - path: "^cmd/music-daemon/"
@@ -93,3 +96,4 @@ linters:
           - gocognit
           - nestif
           - forbidigo
+          - dupl

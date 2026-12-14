@@ -37,7 +37,7 @@ func (b *batch2WebBackend) ResolveArtistCover(context.Context, string, string) (
 	return b.artistCoverPath, nil, ""
 }
 
-func TestBatch2ReleaseGroupOptInMonitoringAndUnmonitorVsDelete(t *testing.T) {
+func TestReleaseGroupOptInMonitoringAndUnmonitorVsDelete(t *testing.T) {
 	rgMBID := "77777777-7777-4777-8777-777777777777"
 	rel1 := "88888888-8888-4888-8888-888888888881"
 	rel2 := "88888888-8888-4888-8888-888888888882"

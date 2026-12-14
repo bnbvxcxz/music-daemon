@@ -259,7 +259,7 @@ func TestPopulateLibraryFolders(t *testing.T) {
 	}
 }
 
-func TestBatch2SecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
+func TestSecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 	hash, err := app.HashPasswordPBKDF2("pass")
 	if err != nil {
 		t.Fatal(err)

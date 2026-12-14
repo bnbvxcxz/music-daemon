@@ -67,7 +67,7 @@ func (s *stubChunk8Backend) SyncImportListNow(_ context.Context, id int64) (int,
 	return 3, nil
 }
 
-func TestChunk8StarredCalendarAndImportLists(t *testing.T) {
+func TestStarredCalendarAndImportLists(t *testing.T) {
 	rw := t.TempDir()
 	guard := tagger.NewPathGuard([]string{rw}, nil)
 	b := &stubChunk8Backend{

@@ -22,7 +22,7 @@ func (c bitrateStubChecker) VerifyStream(context.Context, string) (StreamProbe, 
 	return c.probe, nil
 }
 
-func TestChunk2BitrateFloorAndSilenceExemption(t *testing.T) {
+func TestBitrateFloorAndSilenceExemption(t *testing.T) {
 	dir := t.TempDir()
 	lowFlac := filepath.Join(dir, "tiny.flac")
 	if err := os.WriteFile(lowFlac, []byte("fLaC12345678"), 0o644); err != nil {
@@ -42,7 +42,7 @@ func TestChunk2BitrateFloorAndSilenceExemption(t *testing.T) {
 	}
 }
 
-func TestChunk2PostDownloadIdentityGate(t *testing.T) {
+func TestPostDownloadIdentityGate(t *testing.T) {
 	rel := domain.Release{
 		MBID:         "11111111-1111-4111-8111-111111111111",
 		ArtistCredit: "Boris",
@@ -143,7 +143,7 @@ func TestChunk2PostDownloadIdentityGate(t *testing.T) {
 	}
 }
 
-func TestChunk2AlbumPublishLockAndReputation(t *testing.T) {
+func TestAlbumPublishLockAndReputation(t *testing.T) {
 	w := &Worker{}
 	dir := filepath.Join(t.TempDir(), "Artist", "Album")
 	var wg sync.WaitGroup
