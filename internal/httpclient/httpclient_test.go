@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -191,5 +193,86 @@ func TestHTTPStatusErrorHelpersRedactionAndLogging(t *testing.T) {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("logs leaked sensitive token %q:\n%s", secret, logs)
 		}
+	}
+}
+
+func TestPriorityGateDrainsInteractiveBeforeBackground(t *testing.T) {
+	var gate PriorityGate
+	release := gate.EnterInteractive()
+	bgDone := make(chan struct{})
+	go func() {
+		_ = gate.WaitBackground(t.Context())
+		close(bgDone)
+	}()
+	select {
+	case <-bgDone:
+		t.Fatal("background proceeded while interactive request was active")
+	case <-time.After(30 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-bgDone:
+	case <-time.After(time.Second):
+		t.Fatal("background did not wake after interactive request finished")
+	}
+}
+
+func TestDoBytesSingleflightDeduplicatesConcurrentGET(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		time.Sleep(40 * time.Millisecond)
+		_, _ = w.Write([]byte("shared-body"))
+	}))
+	defer srv.Close()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b, err := DoBytes(t.Context(), srv.Client(), JSONRequest{URL: srv.URL + "/dedup"})
+			if err != nil || string(b) != "shared-body" {
+				t.Errorf("DoBytes = (%q, %v)", string(b), err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("upstream hits = %d, want 1 via singleflight", got)
+	}
+}
+
+func TestCircuitBreakerTripsAndHalfOpenRecovers(t *testing.T) {
+	reg := &hostCircuitRegistry{hosts: make(map[string]*hostCircuit)}
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		reg.recordFailure("api.example.org", now)
+	}
+	err := reg.allow("api.example.org", now.Add(5*time.Second))
+	var ce *CircuitOpenError
+	if !errors.As(err, &ce) {
+		t.Fatalf("expected CircuitOpenError after 5 failures, got %v", err)
+	}
+	if got := reg.snapshot(now.Add(5 * time.Second)); len(got) != 1 || got[0].State != "open" {
+		t.Fatalf("unexpected circuit snapshot: %+v", got)
+	}
+	// After cooldown expires, allow 1 half-open probe and recover on success.
+	if err := reg.allow("api.example.org", now.Add(65*time.Second)); err != nil {
+		t.Fatalf("expected half-open probe to be allowed, got %v", err)
+	}
+	if err := reg.allow("api.example.org", now.Add(65*time.Second)); err == nil {
+		t.Fatal("expected second concurrent request during half-open to be rejected")
+	}
+	reg.recordSuccess("api.example.org")
+	if err := reg.allow("api.example.org", now.Add(66*time.Second)); err != nil {
+		t.Fatalf("expected closed circuit after success, got %v", err)
+	}
+}
+
+func TestJitterBackoffHonorsRetryAfter(t *testing.T) {
+	d := JitterBackoff(1, 200*time.Millisecond, 10*time.Second, 5*time.Second)
+	if d != 5*time.Second {
+		t.Fatalf("JitterBackoff = %v, want 5s honoring Retry-After", d)
 	}
 }

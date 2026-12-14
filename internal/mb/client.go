@@ -66,7 +66,7 @@ type Client struct {
 	budget          ProviderBudget
 
 	sf                  singleflight.Group
-	activeInteractive   atomic.Int32
+	priorityGate        httpclient.PriorityGate
 	lastInteractiveUnix atomic.Int64
 	outageMu            sync.Mutex
 	failures            int
@@ -259,46 +259,46 @@ func isRetryableStatus(err error) bool {
 	return errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests)
 }
 
-func (c *Client) computeBusyBackoff(ctx context.Context, attempt int, reqErr error, sfTimeout time.Duration) time.Duration {
-	backoff := c.busyBackoff * time.Duration(attempt)
+func (c *Client) computeBusyBackoff(_ context.Context, attempt int, reqErr error, sfTimeout time.Duration) time.Duration {
+	var retryAfter time.Duration
 	var apiErr *APIError
-	if errors.As(reqErr, &apiErr) && apiErr.RetryAfter > backoff {
-		backoff = apiErr.RetryAfter
+	if errors.As(reqErr, &apiErr) && apiErr.RetryAfter > 0 {
+		retryAfter = apiErr.RetryAfter
 	}
-	if backoff > sfTimeout {
+	base := c.busyBackoff
+	if base <= 0 {
+		base = 1500 * time.Millisecond
+	}
+	if retryAfter > sfTimeout {
 		return -1
 	}
-	if backoff <= 0 {
-		backoff = 1500 * time.Millisecond
-	}
-	if httpclient.IsInteractivePriority(ctx) {
-		jitter := time.Duration(c.now().UnixNano()%300) * time.Millisecond
-		if backoff+jitter <= sfTimeout {
-			backoff += jitter
-		}
-	}
-	return backoff
+	return min(httpclient.JitterBackoff(attempt, base, sfTimeout, retryAfter), sfTimeout)
 }
 
 func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([]byte, error) {
 	if httpclient.IsInteractivePriority(ctx) {
-		c.activeInteractive.Add(1)
+		release := c.priorityGate.EnterInteractive()
 		defer func() {
 			c.lastInteractiveUnix.Store(c.now().UnixNano())
-			c.activeInteractive.Add(-1)
+			release()
 		}()
 	} else {
 		const interactiveCooldown = 750 * time.Millisecond
 		for {
+			if err := c.priorityGate.WaitBackground(ctx); err != nil {
+				return nil, err
+			}
 			lastNs := c.lastInteractiveUnix.Load()
 			inCooldown := lastNs > 0 && c.now().Sub(time.Unix(0, lastNs)) < interactiveCooldown
-			if c.activeInteractive.Load() == 0 && !inCooldown {
+			if !inCooldown {
 				break
 			}
+			t := time.NewTimer(150 * time.Millisecond)
 			select {
 			case <-ctx.Done():
+				t.Stop()
 				return nil, ctx.Err()
-			case <-time.After(150 * time.Millisecond):
+			case <-t.C:
 			}
 		}
 	}

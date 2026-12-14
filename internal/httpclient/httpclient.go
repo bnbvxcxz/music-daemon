@@ -9,13 +9,18 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 var slowLogThreshold = 3 * time.Second
@@ -43,6 +48,193 @@ func IsInteractivePriority(ctx context.Context) bool {
 	return v
 }
 
+// PriorityGate enforces strict interactive priority over background work.
+// Background callers block while any interactive caller is active or waiting.
+type PriorityGate struct {
+	interactiveActive atomic.Int64
+	mu                sync.Mutex
+	notifyCh          chan struct{}
+}
+
+// EnterInteractive marks an interactive request as active and returns a release func.
+func (g *PriorityGate) EnterInteractive() func() {
+	if g == nil {
+		return func() {}
+	}
+	g.interactiveActive.Add(1)
+	return func() {
+		if g.interactiveActive.Add(-1) == 0 {
+			g.mu.Lock()
+			if g.notifyCh != nil {
+				close(g.notifyCh)
+				g.notifyCh = nil
+			}
+			g.mu.Unlock()
+		}
+	}
+}
+
+// WaitBackground blocks until all interactive requests have drained or ctx is cancelled.
+func (g *PriorityGate) WaitBackground(ctx context.Context) error {
+	if g == nil {
+		return nil
+	}
+	for g.interactiveActive.Load() > 0 {
+		g.mu.Lock()
+		if g.interactiveActive.Load() == 0 {
+			g.mu.Unlock()
+			return nil
+		}
+		if g.notifyCh == nil {
+			g.notifyCh = make(chan struct{})
+		}
+		ch := g.notifyCh
+		g.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ch:
+		}
+	}
+	return nil
+}
+
+// JitterBackoff computes full-jitter exponential backoff honoring Retry-After.
+func JitterBackoff(attempt int, base, maxDur, retryAfter time.Duration) time.Duration {
+	if base <= 0 {
+		base = 500 * time.Millisecond
+	}
+	if maxDur <= 0 {
+		maxDur = 30 * time.Second
+	}
+	exp := base << min(max(attempt-1, 0), 6)
+	if exp > maxDur {
+		exp = maxDur
+	}
+	jittered := time.Duration(rand.Int64N(int64(exp) + 1))
+	if retryAfter > jittered {
+		return min(retryAfter, maxDur)
+	}
+	return max(jittered, base/2)
+}
+
+// CircuitStatus describes an open or half-open per-host circuit breaker.
+type CircuitStatus struct {
+	Host      string    `json:"host"`
+	State     string    `json:"state"`
+	Failures  int       `json:"failures"`
+	OpenUntil time.Time `json:"open_until"`
+}
+
+// CircuitOpenError is returned when a host's circuit breaker is open.
+type CircuitOpenError struct {
+	Host  string
+	Until time.Time
+}
+
+func (e *CircuitOpenError) Error() string {
+	return fmt.Sprintf("circuit breaker open for %s until %s", e.Host, e.Until.Format(time.RFC3339))
+}
+
+type hostCircuit struct {
+	failures  int
+	state     string // "closed", "open", "half-open"
+	openUntil time.Time
+	cooldown  time.Duration
+}
+
+type hostCircuitRegistry struct {
+	mu    sync.Mutex
+	hosts map[string]*hostCircuit
+}
+
+var defaultCircuits = &hostCircuitRegistry{
+	hosts: make(map[string]*hostCircuit),
+}
+
+// OpenCircuits returns a snapshot of all currently open or half-open host circuits.
+func OpenCircuits() []CircuitStatus {
+	return defaultCircuits.snapshot(time.Now())
+}
+
+func (r *hostCircuitRegistry) allow(host string, now time.Time) error {
+	if host == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hc, ok := r.hosts[host]
+	if !ok || hc.state == "closed" {
+		return nil
+	}
+	if hc.state == "open" {
+		if now.Before(hc.openUntil) {
+			return &CircuitOpenError{Host: host, Until: hc.openUntil}
+		}
+		hc.state = "half-open"
+		return nil
+	}
+	// In half-open state, allow a single probe; additional concurrent callers wait/fail fast.
+	return &CircuitOpenError{Host: host, Until: now.Add(5 * time.Second)}
+}
+
+func (r *hostCircuitRegistry) recordSuccess(host string) {
+	if host == "" {
+		return
+	}
+	r.mu.Lock()
+	delete(r.hosts, host)
+	r.mu.Unlock()
+}
+
+func (r *hostCircuitRegistry) recordFailure(host string, now time.Time) {
+	if host == "" {
+		return
+	}
+	const tripThreshold = 5
+	const minCooldown = 60 * time.Second
+	const maxCooldown = 5 * time.Minute
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hc, ok := r.hosts[host]
+	if !ok {
+		hc = &hostCircuit{state: "closed", cooldown: minCooldown}
+		r.hosts[host] = hc
+	}
+	hc.failures++
+	if hc.state == "half-open" || hc.failures >= tripThreshold {
+		if hc.state == "half-open" {
+			hc.cooldown = min(hc.cooldown*2, maxCooldown)
+		} else if hc.cooldown < minCooldown {
+			hc.cooldown = minCooldown
+		}
+		hc.state = "open"
+		hc.openUntil = now.Add(hc.cooldown)
+	}
+}
+
+func (r *hostCircuitRegistry) snapshot(now time.Time) []CircuitStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []CircuitStatus
+	for host, hc := range r.hosts {
+		if hc.state == "closed" {
+			continue
+		}
+		if hc.state == "open" && !now.Before(hc.openUntil) {
+			continue
+		}
+		out = append(out, CircuitStatus{
+			Host:      host,
+			State:     hc.state,
+			Failures:  hc.failures,
+			OpenUntil: hc.openUntil,
+		})
+	}
+	return out
+}
+
 // ProviderBudget persists upstream rate limits and Retry-After cooldowns across packages.
 type ProviderBudget interface {
 	Wait(ctx context.Context, provider string) error
@@ -67,19 +259,58 @@ func (t *userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, nil
 }
 
-// NewTransport returns a pooled HTTP transport suitable for reuse across requests.
-func NewTransport() *http.Transport {
-	return &http.Transport{
+var (
+	sharedDialer = &net.Dialer{
+		Timeout:       5 * time.Second,
+		KeepAlive:     30 * time.Second,
+		FallbackDelay: 300 * time.Millisecond,
+	}
+	sharedBaseTransport = newBaseTransport(false)
+	sharedSafeTransport = newBaseTransport(true)
+	getFlight           singleflight.Group
+)
+
+func newBaseTransport(ssrfSafe bool) *http.Transport {
+	tr := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           sharedDialer.DialContext,
+		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
-		MaxIdleConnsPerHost:   10,
+		MaxIdleConnsPerHost:   16,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	if ssrfSafe {
+		safeDialer := &net.Dialer{
+			Timeout:       5 * time.Second,
+			KeepAlive:     30 * time.Second,
+			FallbackDelay: 300 * time.Millisecond,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				host, _, err := net.SplitHostPort(address)
+				if err != nil {
+					host = address
+				}
+				ip := net.ParseIP(host)
+				if ip == nil || IsBlockedIP(ip) {
+					return fmt.Errorf("ssrf blocked dial to %q", host)
+				}
+				return nil
+			},
+		}
+		tr.Proxy = nil
+		tr.DialContext = safeDialer.DialContext
+	}
+	return tr
 }
 
-// NewClient returns a pooled HTTP client that attaches DefaultUserAgent when unset.
+// NewTransport returns a pooled HTTP transport suitable for reuse across requests.
+func NewTransport() *http.Transport {
+	return newBaseTransport(false)
+}
+
+// NewClient returns a pooled HTTP client sharing the base transport and attaching DefaultUserAgent when unset.
 func NewClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
@@ -87,7 +318,7 @@ func NewClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &userAgentTransport{
-			base: NewTransport(),
+			base: sharedBaseTransport,
 			ua:   DefaultUserAgent,
 		},
 		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
@@ -149,28 +380,10 @@ func NewSafeClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				host = address
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || IsBlockedIP(ip) {
-				return fmt.Errorf("ssrf blocked dial to %q", host)
-			}
-			return nil
-		},
-	}
-	tr := NewTransport()
-	tr.Proxy = nil
-	tr.DialContext = dialer.DialContext
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &userAgentTransport{
-			base: tr,
+			base: sharedSafeTransport,
 			ua:   DefaultUserAgent,
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -322,6 +535,29 @@ func DoJSON(ctx context.Context, client *http.Client, cfg JSONRequest, dst any) 
 }
 
 func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, error) {
+	isGet := (strings.TrimSpace(cfg.Method) == "" || strings.EqualFold(cfg.Method, http.MethodGet)) && cfg.Body == nil && len(cfg.Headers) == 0
+	if !isGet {
+		return doBytesOnce(ctx, client, cfg, defaultAcceptJSON)
+	}
+	sfKey := fmt.Sprintf("%s|%t|%d|%s", cfg.Provider, defaultAcceptJSON, cfg.MaxBytes, cfg.URL)
+	ch := getFlight.DoChan(sfKey, func() (any, error) {
+		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+		defer cancel()
+		return doBytesOnce(sfCtx, client, cfg, defaultAcceptJSON)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		b, _ := res.Val.([]byte)
+		return b, nil
+	}
+}
+
+func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, error) {
 	if cfg.Budget != nil && cfg.Provider != "" {
 		if err := cfg.Budget.Wait(ctx, cfg.Provider); err != nil {
 			return nil, err
@@ -329,6 +565,10 @@ func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultA
 	}
 	req, err := buildRequest(ctx, cfg, defaultAcceptJSON)
 	if err != nil {
+		return nil, err
+	}
+	host := strings.ToLower(req.URL.Host)
+	if err := defaultCircuits.allow(host, time.Now()); err != nil {
 		return nil, err
 	}
 	if client == nil {
@@ -340,6 +580,7 @@ func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultA
 	if err != nil {
 		dur := time.Since(start)
 		if !errors.Is(err, context.Canceled) {
+			defaultCircuits.recordFailure(host, time.Now())
 			log.Printf("WARN httpclient error method=%s url=%s dur=%s err=%v", req.Method, target, dur.Round(time.Millisecond), err)
 		}
 		return nil, fmt.Errorf("do request: %w", err)
@@ -357,8 +598,14 @@ func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultA
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	dur := time.Since(start)
 	if err != nil {
+		defaultCircuits.recordFailure(host, time.Now())
 		log.Printf("WARN httpclient read_error method=%s url=%s status=%d dur=%s err=%v", req.Method, target, resp.StatusCode, dur.Round(time.Millisecond), err)
 		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode >= 500 {
+		defaultCircuits.recordFailure(host, time.Now())
+	} else {
+		defaultCircuits.recordSuccess(host)
 	}
 	logRequestOutcome(req.Method, target, resp.StatusCode, retryAfter, dur)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

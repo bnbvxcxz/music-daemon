@@ -339,15 +339,15 @@ func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
 		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
 		WithBusyBackoff(10*time.Millisecond),
 	)
-	cli.activeInteractive.Store(1)
-	bgCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	release := cli.priorityGate.EnterInteractive()
+	bgCtx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
 	defer cancel()
 	var out map[string]any
 	err := cli.getJSON(bgCtx, "/artist/bg", nil, &out)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected background request to pause while interactive is active, got %v", err)
 	}
-	cli.activeInteractive.Store(0)
+	release()
 
 	intCtx := httpclient.WithInteractivePriority(context.Background())
 	if err := cli.getJSON(intCtx, "/artist/int", nil, &out); err != nil {
