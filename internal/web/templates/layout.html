@@ -382,7 +382,7 @@
         <button type="button" onclick="document.getElementById('replace-track-modal').classList.remove('open')">✕</button>
       </div>
       <div style="margin-bottom:0.85rem;">
-        <button type="button" id="replace-search-btn" hx-get="" hx-target="#replace-candidates-list" hx-select="unset" hx-swap="innerHTML">Search Soulseek / yt-dlp Candidates</button>
+        <button type="button" id="replace-search-btn" hx-get="" hx-target="#replace-candidates-list" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Search Soulseek / yt-dlp Candidates</button>
         <div id="replace-candidates-list" style="margin-top:0.5rem;"></div>
       </div>
       <form id="replace-track-reacquire-form" method="post" action="" style="margin-bottom:1rem;">
@@ -514,7 +514,7 @@
 </html>{{end}}
 
 {{define "status_footer"}}
-<footer id="status-footer" class="status-footer" hx-get="/status/footer" hx-trigger="every 5s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML">
+<footer id="status-footer" class="status-footer" hx-get="/status/footer" hx-trigger="every 5s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML">
   <div class="actions" style="gap:0.6rem;" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
     <span>Worker: {{if .Footer.QueuePaused}}<span class="badge badge-err">Paused</span>{{else}}<span class="badge badge-ok">Active</span>{{end}} · Active Queue: <strong>{{.Footer.PendingJobs}}</strong></span>
     {{if .Footer.Scanning}}<span class="badge badge-warn">Scanning Library...</span>{{end}}

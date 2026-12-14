@@ -554,3 +554,117 @@ func TestSequentialMigrationUpgradeNoDataLoss(t *testing.T) {
 		t.Fatal("expected Migrate() to fail when DB has newer schema version 99999")
 	}
 }
+
+func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 500k scale test in -short mode")
+	}
+	st := openTestPostgres(t)
+	ctx := t.Context()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	// Seed 500,000 synthetic tracks + metadata via set-based generate_series.
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO library_tracks (
+			path, artist_credit, album_title, track_title, disc_number, track_number, duration_ms, search_norm
+		)
+		SELECT
+			'/music/artist-' || (g / 100) || '/album-' || (g / 10) || '/track-' || g || '.flac',
+			'Artist ' || (g / 100),
+			'Album ' || (g / 10),
+			'Track ' || g,
+			1,
+			(g % 10) + 1,
+			210000,
+			'artist ' || (g / 100) || ' album ' || (g / 10) || ' track ' || g
+		FROM generate_series(1, 500000) AS g
+	`); err != nil {
+		t.Fatalf("seed 500k library_tracks: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO library_track_meta (
+			path, format, bitrate_kbps, bit_depth, sample_rate, size_bytes, genres, album_artist, year
+		)
+		SELECT
+			'/music/artist-' || (g / 100) || '/album-' || (g / 10) || '/track-' || g || '.flac',
+			'flac',
+			950,
+			16,
+			44100,
+			25000000,
+			CASE WHEN g % 3 = 0 THEN 'Electronic; Ambient' ELSE 'Rock' END,
+			'Artist ' || (g / 100),
+			2020 + (g % 5)
+		FROM generate_series(1, 500000) AS g
+	`); err != nil {
+		t.Fatalf("seed 500k library_track_meta: %v", err)
+	}
+	if err := st.Tracks().AnalyzeLibraryTables(ctx); err != nil {
+		t.Fatalf("AnalyzeLibraryTables: %v", err)
+	}
+
+	budget := 250 * time.Millisecond
+	checkTimed := func(name string, fn func() error) {
+		t.Helper()
+		start := time.Now()
+		if err := fn(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if dur := time.Since(start); dur > budget {
+			t.Fatalf("%s took %s > budget %s on 500k rows", name, dur, budget)
+		}
+	}
+
+	checkTimed("ListTracksPage", func() error {
+		rows, total, err := st.Tracks().ListTracksPage(ctx, TrackPageQuery{Sort: "title", Dir: "asc", Limit: 50, Offset: 0})
+		if err != nil || len(rows) != 50 || total != 500000 {
+			return fmt.Errorf("rows=%d total=%d err=%v", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListAlbumsPage", func() error {
+		rows, total, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Sort: "last_added", Dir: "desc", Limit: 4, Offset: 0})
+		if err != nil || len(rows) != 4 || total == 0 {
+			return fmt.Errorf("rows=%d total=%d err=%v", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListArtistsPage", func() error {
+		rows, total, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Sort: "artist", Dir: "asc", Limit: 48, Offset: 0})
+		if err != nil || len(rows) != 48 || total == 0 {
+			return fmt.Errorf("rows=%d total=%d err=%v", len(rows), total, err)
+		}
+		return nil
+	})
+	checkTimed("ListGenresPage", func() error {
+		rows, _, err := st.Tracks().ListGenresPage(ctx, GenrePageQuery{Limit: 50, Offset: 0})
+		if err != nil || len(rows) == 0 {
+			return fmt.Errorf("rows=%d err=%v", len(rows), err)
+		}
+		return nil
+	})
+	checkTimed("GetStatsSummary", func() error {
+		sum, err := st.Tracks().GetStatsSummary(ctx)
+		if err != nil || sum.TotalTracks != 500000 {
+			return fmt.Errorf("total=%d err=%v", sum.TotalTracks, err)
+		}
+		return nil
+	})
+	checkTimed("CountMissingMBID", func() error {
+		_, err := st.Tracks().CountMissingMBID(ctx)
+		return err
+	})
+	checkTimed("ListTracksWithMissingTags", func() error {
+		_, err := st.Tracks().ListTracksWithMissingTags(ctx, 50)
+		return err
+	})
+	checkTimed("MatchStarredTrackIDs", func() error {
+		ids, err := st.Tracks().MatchStarredTrackIDs(ctx, []string{"/music/artist-1/album-10/track-100.flac"}, nil, nil)
+		if err != nil || len(ids) != 1 {
+			return fmt.Errorf("ids=%v err=%v", ids, err)
+		}
+		return nil
+	})
+}

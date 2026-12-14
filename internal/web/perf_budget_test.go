@@ -377,3 +377,45 @@ func BenchmarkLibraryAggregator250k(b *testing.B) {
 		_, _ = PaginateSlice(albums, q.Page, q.Limit, 48)
 	}
 }
+
+func TestStructuralCodebaseAndTemplateGuards(t *testing.T) {
+	// 1. Verify no template background poll targets #main-content, and hx-select="unset" carries hx-disinherit.
+	tmplFiles, err := filepath.Glob(filepath.Join("templates", "*.html"))
+	if err != nil {
+		t.Fatalf("glob templates: %v", err)
+	}
+	for _, tf := range tmplFiles {
+		raw, err := os.ReadFile(tf)
+		if err != nil {
+			t.Fatalf("read %s: %v", tf, err)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if strings.Contains(line, `hx-trigger="every `) && strings.Contains(line, `hx-target="#main-content"`) {
+				t.Errorf("%s:%d background poll must never target #main-content", tf, i+1)
+			}
+			if strings.Contains(line, `hx-select="unset"`) && !strings.Contains(line, `hx-disinherit="hx-select hx-target hx-swap"`) {
+				t.Errorf("%s:%d hx-select=\"unset\" must also set hx-disinherit=\"hx-select hx-target hx-swap\"", tf, i+1)
+			}
+		}
+	}
+
+	// 2. Verify no non-test file in internal/app or internal/worker calls unbounded .Tracks().ListTracks(.
+	for _, dir := range []string{filepath.Join("..", "app"), filepath.Join("..", "worker")} {
+		goFiles, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatalf("glob %s: %v", dir, err)
+		}
+		for _, gf := range goFiles {
+			if strings.HasSuffix(gf, "_test.go") {
+				continue
+			}
+			raw, err := os.ReadFile(gf)
+			if err != nil {
+				t.Fatalf("read %s: %v", gf, err)
+			}
+			if strings.Contains(string(raw), `.Tracks().ListTracks(`) {
+				t.Errorf("%s calls unbounded .Tracks().ListTracks(); use a targeted or paginated query", gf)
+			}
+		}
+	}
+}
