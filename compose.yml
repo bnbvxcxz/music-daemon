@@ -1,8 +1,8 @@
 # Canonical production/deployment Compose configuration.
 # Uses the prebuilt GHCR image and clean bind mounts (`./staging`, `./music`)
 # with `pgdata` as a named volume. Customize via `.env` (see `.env.example`).
-# For an ephemeral one-command local test stack (AUTH_DISABLED=true, bundled
-# slskd), use dev/compose.yml.
+# For an ephemeral local test stack and Playwright/Postgres suite, use
+# `./scripts/test-stack.sh`.
 services:
   postgres:
     image: postgres:16-alpine
@@ -23,7 +23,7 @@ services:
       retries: 10
 
   music-daemon:
-    image: ghcr.io/bnbvxcxz/music-daemon:main
+    image: ghcr.io/bnbvxcxz/music-daemon:${IMAGE_TAG:-v0.1.0-beta.2}
     # Uncomment to build locally instead of pulling from GHCR:
     # build:
     #   context: .
