@@ -15,7 +15,7 @@ It indexes your local library, matches metadata against MusicBrainz, grabs missi
 
 ### Docker Compose
 
-Run it out of the box with named Docker volumes:
+Run it out of the box with [compose.yml](compose.yml):
 
 ```bash
 docker compose up -d
@@ -74,12 +74,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for package layout and [STYLEGUIDE.md](ST
 
 ## Commit & Ownership
 
-Use conventional commit prefixes (`feat:`, `fix:`, `perf:`, `test:`, `docs:`, `chore:`), without `Phase N:` prefixes or `Co-authored-by:` / AI trailers. Contributors own and are responsible for every line of code they ship, regardless of what tools helped write it.
-
-## License
-
-`AGPL-3.0-or-later` - see [LICENSE](LICENSE).
+Use conventional commit prefixes (`feat:`, `fix:`, `perf:`, `test:`, `docs:`, `chore:`), without `Phase N:` prefixes or `Co-authored-by:` / AI trailers. Contributors own and are responsible for every line of code they ship, regardless of what tools helped write it
 
 ## AI Disclosure
 
 This codebase was made using AI tooling, I babysat it the whole way through and it gets tested on my own ~70k library before each full release, but I would still understand if you'd not be interested. 
+
+## License
+
+`AGPL-3.0-or-later` - see [LICENSE](LICENSE).
