@@ -10,19 +10,20 @@
 </div>
 
 <div class="card" style="flex-direction:column;align-items:stretch;">
-  <strong>1. Select Folder or Archive</strong>
+  <strong>Upload Audio or Archives</strong>
   <div id="import-dropzone" class="dropzone" style="margin-top:0.5rem;">
     <div><strong>Drop a folder, artist directory, archive (.zip / .tar.gz), or audio files here</strong></div>
     <div class="muted" style="margin-top:0.25rem;">Uploads in 2 MB chunks, automatically retries/resumes within a 10-minute grace window, and queues each batch for review.</div>
     <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">Note: <code>.rar</code> and <code>.7z</code> archives are not supported directly—extract locally or re-pack as <code>.zip</code> / <code>.tar.gz</code>.</div>
     <div class="actions" style="justify-content:center;margin-top:0.75rem;">
-      <button type="button" onclick="document.getElementById('import-folder-input').click()">Choose Folder</button>
-      <button type="button" onclick="document.getElementById('import-file-input').click()">Choose Archive / Files</button>
-      <button type="button" id="import-resume-btn" style="display:none;" onclick="resumeLastUpload()">Resume Interrupted Upload</button>
+      <button type="button" id="import-choose-folder-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Folder</button>
+      <button type="button" id="import-choose-files-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Archive / Files</button>
+      <button type="button" id="import-resume-btn" style="display:none;">Resume Interrupted Upload</button>
     </div>
     <input id="import-folder-input" type="file" webkitdirectory directory multiple style="display:none;">
     <input id="import-file-input" type="file" multiple accept=".zip,.tar,.gz,.tgz,.flac,.mp3,.opus,.ogg,.m4a,.wav,.jpg,.jpeg,.png,.lrc" style="display:none;">
   </div>
+  <div id="import-validation-error" class="badge badge-err" style="display:none;margin-top:0.5rem;" role="alert"></div>
 
   <div id="upload-queue-list" class="muted" style="display:none;margin-top:0.5rem;font-size:0.84rem;"></div>
   <div id="upload-progress-wrap" style="display:none;margin-top:0.75rem;">
@@ -261,8 +262,31 @@
     } catch (_) {}
   }
 
+  function setImportValidationError(msg) {
+    const el = document.getElementById("import-validation-error");
+    if (!el) return;
+    if (!msg) {
+      el.style.display = "none";
+      el.textContent = "";
+      return;
+    }
+    el.textContent = msg;
+    el.style.display = "inline-block";
+  }
+
   async function startUploadFiles(items) {
-    if (!items || !items.length) return;
+    setImportValidationError("");
+    if (!items || !items.length) {
+      setImportValidationError("Select at least one supported audio file or archive (.zip, .tar, .tar.gz, .tgz).");
+      return;
+    }
+    const badArchive = items.find(x => /\.(rar|7z)$/i.test(x.relpath || (x.file && x.file.name) || ""));
+    if (badArchive) {
+      const msg = "Unsupported archive format (.rar / .7z): extract locally or re-pack as .zip or .tar.gz.";
+      setImportValidationError(msg);
+      if (typeof showFlashToast === "function") showFlashToast(msg, true);
+      return;
+    }
     if (!state.queue) state.queue = [];
     if (state.uploading) {
       if (1 + state.queue.length >= MAX_UPLOAD_SESSIONS) {
@@ -443,6 +467,19 @@
     const fileInp = document.getElementById("import-file-input");
     if (!dz || !folderInp || !fileInp || dz.dataset.importWired) return;
     dz.dataset.importWired = "1";
+
+    const chooseFolderBtn = document.getElementById("import-choose-folder-btn");
+    const chooseFilesBtn = document.getElementById("import-choose-files-btn");
+    const resumeBtn = document.getElementById("import-resume-btn");
+    if (chooseFolderBtn) {
+      chooseFolderBtn.addEventListener("click", () => { if (!chooseFolderBtn.disabled) folderInp.click(); });
+    }
+    if (chooseFilesBtn) {
+      chooseFilesBtn.addEventListener("click", () => { if (!chooseFilesBtn.disabled) fileInp.click(); });
+    }
+    if (resumeBtn) {
+      resumeBtn.addEventListener("click", resumeLastUpload);
+    }
 
     folderInp.addEventListener("change", () => {
       const items = Array.from(folderInp.files || []).map(f => ({ file: f, relpath: f.webkitRelativePath || f.name }));

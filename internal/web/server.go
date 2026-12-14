@@ -81,7 +81,7 @@ type staticAssetEntry struct {
 }
 
 const (
-	slowHTTPThreshold = 250 * time.Millisecond
+	slowHTTPThreshold = 150 * time.Millisecond
 	rootsCacheTTL     = 30 * time.Second
 	maxPooledBufCap   = 256 << 10
 )

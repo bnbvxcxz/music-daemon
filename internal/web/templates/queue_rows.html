@@ -47,7 +47,7 @@
       {{if eq .Kind "recording"}}
       <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
       {{end}}
-      <button type="button" class="danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
+      <button type="button" class="danger btn-danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this item from the queue?">Delete</button>
     </div>
   </td>
 </tr>

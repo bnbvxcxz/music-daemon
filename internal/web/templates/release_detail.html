@@ -13,16 +13,19 @@
     {{$localURL := .Detail.LocalURL}}{{if and (not $localURL) .Detail.LocalAlbum (gt .Detail.FirstTrackID 0)}}{{$localURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
     {{$remoteURL := .Detail.RemoteURL}}{{if and (not $remoteURL) (not .Detail.LocalAlbum)}}{{$remoteURL = $curURL}}{{end}}
     {{if or $localURL $remoteURL}}
-    <div class="btn-group" role="group" aria-label="View mode">
-      {{if $localURL}}
-      <a href="{{$localURL}}"><button type="button" {{if .Detail.LocalAlbum}}class="btn-primary"{{end}}>Local View</button></a>
+    <div class="btn-group view-toggle" role="group" aria-label="View mode">
+      {{if .Detail.LocalAlbum}}
+        {{if $remoteURL}}
+        <a href="{{$remoteURL}}"><button type="button">Remote MBZ View</button></a>
+        {{else}}
+        <button type="button" onclick="openMatchAlbumModal()">Remote MBZ View</button>
+        {{end}}
       {{else}}
-      <button type="button" disabled title="No owned local tracks for this release">Local View</button>
-      {{end}}
-      {{if $remoteURL}}
-      <a href="{{$remoteURL}}"><button type="button" {{if not .Detail.LocalAlbum}}class="btn-primary"{{end}}>Remote MBZ View</button></a>
-      {{else}}
-      <button type="button" onclick="openMatchAlbumModal()">Remote MBZ View (Match)</button>
+        {{if $localURL}}
+        <a href="{{$localURL}}"><button type="button" class="btn-primary">Local View</button></a>
+        {{else}}
+        <button type="button" disabled title="No owned local tracks for this release">Local View</button>
+        {{end}}
       {{end}}
     </div>
     {{end}}
@@ -141,12 +144,12 @@
         <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.add('open')" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
         <button type="button" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" onclick="openReplaceAlbumModal(this.dataset.mbid, this.dataset.trackId, this.dataset.title, this.dataset.artist)" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
         {{end}}
-        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/unmatch" style="margin:0;" onsubmit="return confirm('Clear MusicBrainz Release MBID from all local tracks on this album?');">
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/unmatch" style="margin:0;" data-confirm="Clear MusicBrainz Release MBID from all local tracks on this album?">
           <button type="submit">Unmatch</button>
         </form>
         {{if .Detail.HasWritable}}
-        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/delete" style="margin:0;" onsubmit="return confirm('Delete writable files for this release?');">
-          <button type="submit" class="danger">Delete Files</button>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/delete" style="margin:0;" data-confirm="Delete writable files for this release?">
+          <button type="submit" class="danger btn-danger">Delete Files</button>
         </form>
         {{end}}
         {{else if .Detail.FirstTrackID}}

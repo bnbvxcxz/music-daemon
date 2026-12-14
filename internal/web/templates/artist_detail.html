@@ -89,9 +89,9 @@
     </form>
     {{end}}
     {{if or .Detail.Artist.Monitored .Detail.ArtistTracked}}
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/delete" class="inline" onsubmit="return confirm('Delete this artist monitoring record completely? Owned files on disk will not be deleted.');">
+    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/delete" class="inline" data-confirm="Delete this artist monitoring record completely? Owned files on disk will not be deleted.">
       <input type="hidden" name="redirect" value="/artists/mbz/{{.Detail.Artist.MBID}}">
-      <button type="submit" class="danger">Delete Artist</button>
+      <button type="submit" class="danger btn-danger">Delete Artist</button>
     </form>
     {{end}}
     {{end}}

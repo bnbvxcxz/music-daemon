@@ -360,7 +360,7 @@ func serveCoverFileWithDiskCache(w http.ResponseWriter, r *http.Request, localPa
 		etag := `"` + hashKey + `"`
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
-		if r.Header.Get("If-None-Match") == etag {
+		if headerMatchesETag(r.Header.Get("If-None-Match"), etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -378,7 +378,7 @@ func serveRawCoverBytesWithDiskCache(w http.ResponseWriter, r *http.Request, raw
 		etag := `"` + hashKey + `"`
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
-		if r.Header.Get("If-None-Match") == etag {
+		if headerMatchesETag(r.Header.Get("If-None-Match"), etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -398,7 +398,7 @@ func serveRawCoverBytesWithCT(w http.ResponseWriter, r *http.Request, raw []byte
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
-	if r.Header.Get("If-None-Match") == etag {
+	if headerMatchesETag(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

@@ -69,3 +69,20 @@ Every top-level page (`/`, `/library`, `/import`, `/maintenance/health` / `/heal
 - **`OverlayManager` & Z-Index Ladder**: All floating layers follow one strict z-index ladder (`bottom-dock`: `40` < `floating-bulk-bar`: `45` < `player-queue-pop`: `48` < `upload-float-pill`: `52` < `.menu-pop`: `60` < `#album-ctx-menu`: `70` < `.modal-backdrop`: `80` < `.flash-toast`: `90`). Open `<details class="menu">` `.menu-pop` panels are positioned via `position: fixed` using `getBoundingClientRect()` (auto-flipping upward near viewport bottom) so `.table-wrap` never clips them.
 - **Topmost `Esc` & Click-Outside Dismissal**: Opening any overlay pushes onto `OverlayManager`'s stack. Clicking outside closes menus/popovers (and backdrop clicks close modals), while pressing `Esc` closes **only the topmost open overlay**. Non-modal standing alerts (such as `#slskd-leech-banner` on `/`) remain visible until cleared by server state.
 - **Search & Fingerprint Race Guard**: Interactive lookups (`search.js:mdSearchMusicBrainz`, `modals_tags.js:fingerprintEditTrack`) stamp a per-container monotonic request sequence (`dataset.mdSearchSeq`) and cancel superseded fetches via `AbortController`. Async response and retry handlers must check staleness before mutating the DOM so delayed MusicBrainz results can never overwrite newer searches or AcoustID matches (`dataset.mdMatchLock === "acoustid"`).
+
+## 8. UX Structure Guide
+
+1. **Unified View & Mode Toggles**:
+   - Local vs. Remote MusicBrainz views on detail pages (`/artists/*`, `/releases/*`, `/albums/local/*`) use a single-button toggle inside `<div class="btn-group view-toggle" role="group" aria-label="View mode">` (`Remote MBZ View` when viewing local state, `Local View` when viewing remote MBZ state) instead of split/divergent dual-button groups.
+2. **Upload & Import Ergonomics (`/import`)**:
+   - Present a single clear dropzone and action bar without orphaned step numbers.
+   - Validate dropped/selected files inline (`#import-validation-error`) before creating an upload session (flagging unsupported `.rar`/`.7z` archives or empty selections immediately).
+   - Provide live byte/track progress (`#upload-progress-wrap`) and disable upload controls cleanly with a reason when `RootsReadOnlyMode` is active.
+3. **Popup, Modal & Toast Placement**:
+   - `#flash-toast-stack` renders at `top: 4rem; right: 1.25rem; z-index: 90` on desktop and `top: 5.5rem; left: 0.65rem; right: 0.65rem` on mobile (`<= 640px`) so it never overlaps the wrapped mobile topbar or bottom dock.
+   - `.floating-bulk-bar` (`z-index: 45`) and `.upload-float-pill` (`z-index: 52`) shift upward when `body.has-audio-preview` is active (desktop and `<= 920px` two-row dock) so floating controls never overlap `.bottom-dock`, sidebars, or action bars.
+4. **Button & Action Semantics**:
+   - Navigation and filters use `<a>` / `GET` (or `hx-get` for live search/polling); state-changing mutations **never** use `GET` or `hx-get` and must use `<form method="post">`, `hx-post`, or `hx-delete`.
+   - Destructive actions (delete, purge, revert-actor, unmatch/remove) require confirmation (`hx-confirm` on HTMX controls, `data-confirm` on `<form>` submissions) and `.btn-danger` styling.
+   - Disk-mutating buttons disable cleanly with a descriptive `title` when `RootsReadOnlyMode` or `ScanDisabled` is active.
+   - Mutating HTMX controls must reference a valid `hx-target` (an existing template ID, `this`, or `closest ...`, or `hx-swap="none"`), rely on `core.js:setInflightDisabled` double-submit guards, and report outcomes via `#flash-toast-stack` (`showFlashToast`) or inline status containers.

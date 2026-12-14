@@ -63,7 +63,7 @@
           <td><span class="badge">{{.Role}}</span></td>
           <td class="muted">{{.CreatedAt}}</td>
           <td class="col-actions">
-            <form method="post" action="/settings/users/{{.ID}}/delete" class="inline">
+            <form method="post" action="/settings/users/{{.ID}}/delete" class="inline" data-confirm="Delete user '{{.Username}}'?">
               <button type="submit" class="btn-danger">Delete</button>
             </form>
           </td>

@@ -1,4 +1,39 @@
-const FALLBACK_COVER = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%23111318'/%3E%3Ccircle cx='40' cy='40' r='22' fill='none' stroke='%232a2f3a' stroke-width='4'/%3E%3Ccircle cx='40' cy='40' r='6' fill='%232a2f3a'/%3E%3C/svg%3E";
+const FALLBACK_COVER_PALETTE = [
+  ["#1d2433", "#8fa8d6"],
+  ["#1c2a2a", "#7fbab5"],
+  ["#282233", "#b29ad8"],
+  ["#2b241d", "#cfa97a"],
+  ["#2a1f26", "#cf8ea8"],
+  ["#1f2922", "#88b892"],
+  ["#24242b", "#a3a7bd"],
+  ["#2c2020", "#d18f8f"],
+];
+const fallbackCoverCache = new Map();
+
+function fallbackCoverSVG(label) {
+  const key = String(label || "").trim().toLowerCase();
+  if (fallbackCoverCache.has(key)) return fallbackCoverCache.get(key);
+  const words = key.replace(/[^a-z0-9\s]+/gi, " ").trim().split(/\s+/).filter(Boolean);
+  let initials = "♪";
+  if (words.length >= 2) {
+    initials = (words[0][0] + words[1][0]).toUpperCase();
+  } else if (words.length === 1 && words[0].length > 0) {
+    initials = words[0].slice(0, 2).toUpperCase();
+  }
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const [bg, fg] = FALLBACK_COVER_PALETTE[(h >>> 0) % FALLBACK_COVER_PALETTE.length];
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'><rect width='80' height='80' fill='${bg}'/><text x='40' y='49' text-anchor='middle' font-family='system-ui,-apple-system,sans-serif' font-size='28' font-weight='600' letter-spacing='1' fill='${fg}'>${initials}</text></svg>`;
+  const uri = "data:image/svg+xml," + encodeURIComponent(svg);
+  if (fallbackCoverCache.size >= 256) fallbackCoverCache.clear();
+  fallbackCoverCache.set(key, uri);
+  return uri;
+}
+window.fallbackCoverSVG = fallbackCoverSVG;
+const FALLBACK_COVER = fallbackCoverSVG("");
 const MD_THEME_KEYS = ["--bg", "--fg", "--muted", "--card", "--sidebar", "--border", "--accent", "--danger", "--ok", "--warn"];
 const MD_THEME_COLOR_RE = /^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(\s*[0-9.%\s,/+-]+\))$/i;
 
@@ -743,12 +778,20 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (_) {}
   }
 
+  const coverLabelFor = (img) => {
+    const ctx = img.closest ? img.closest("[data-ctx-title],[data-ctx-artist]") : null;
+    return (ctx && (ctx.dataset.ctxTitle || ctx.dataset.ctxArtist)) || img.getAttribute("alt") || "";
+  };
   const bindCoverFallbacks = (root) => {
     for (const img of (root || document).querySelectorAll("img.thumb, img.thumb-sm")) {
-      if (!img.getAttribute("src")) img.src = FALLBACK_COVER;
+      const fb = fallbackCoverSVG(coverLabelFor(img));
+      if (!img.getAttribute("src")) img.src = fb;
       if (!img.dataset.fallbackBound) {
         img.dataset.fallbackBound = "1";
-        img.addEventListener("error", () => { if (img.src !== FALLBACK_COVER) img.src = FALLBACK_COVER; }, { once: true });
+        img.addEventListener("error", () => {
+          const curFb = fallbackCoverSVG(coverLabelFor(img));
+          if (img.src !== curFb) img.src = curFb;
+        }, { once: true });
       }
     }
   };
@@ -781,7 +824,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  function onMainContentReady(fromHistory, targetEl) {
+  function syncSideNavActive() {
     const path = window.location.pathname;
     const isLibraryDetail = path.startsWith("/release-groups/mbz/") || path.startsWith("/releases/mbz/") || path.startsWith("/albums/local");
     for (const a of document.querySelectorAll(".side-nav a")) {
@@ -789,6 +832,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const active = href === "/" ? path === "/" : (path === href || path.startsWith(href + "/") || (href === "/library" && isLibraryDetail));
       a.classList.toggle("active", active);
     }
+  }
+
+  function onMainContentReady(fromHistory, targetEl) {
+    const path = window.location.pathname;
+    syncSideNavActive();
     const h2 = document.querySelector("#main-content h2");
     if (h2 && h2.textContent.trim()) {
       const baseTitle = h2.textContent.trim() + " — Music Daemon";
@@ -914,6 +962,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let hoverPrefetchTimer = null;
   const triggerLinkPrefetch = (a) => {
     if (!a || !a.getAttribute) return;
+    if (navigator.connection && navigator.connection.saveData) return;
     const href = a.getAttribute("href") || "";
     if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/stream/") || href.startsWith("/export/") || href === "/logout") return;
     if (a.getAttribute("hx-boost") === "false" || prefetchedHrefs.has(href)) return;
@@ -982,6 +1031,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.body.addEventListener("htmx:afterSwap", (ev) => onMainContentReady(false, ev.detail && ev.detail.target));
+  document.body.addEventListener("htmx:pushedIntoHistory", syncSideNavActive);
+  window.addEventListener("popstate", syncSideNavActive);
   document.body.addEventListener("htmx:afterSettle", () => {
     wireFlashToasts(document);
     if (typeof window.syncBulkBarBodyClass === "function") window.syncBulkBarBodyClass();

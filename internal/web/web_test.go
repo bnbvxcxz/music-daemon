@@ -1391,7 +1391,7 @@ func (nopExtendedServices) FingerprintAlbumTracks(context.Context, []int64) ([]w
 
 func (nopExtendedServices) IsAdminUser(context.Context, string) bool { return false }
 
-func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
+func TestWebPanicsRoutingAndBackupFixes(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. UpdateTrackTags with nil tagBackend returns error instead of panicking.
@@ -1478,7 +1478,7 @@ func TestBatch1WebPanicsRoutingAndBackupFixes(t *testing.T) {
 	}
 }
 
-func TestBatch3StatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
+func TestStatsQueueReleaseDeleteAndTemplateWiring(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	musicDir := filepath.Join(tmp, "music")
@@ -2287,5 +2287,49 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 	}
 	if strings.Contains(jsBody, `Open the album page to replace this track file.`) {
 		t.Fatal("modals_*.js still contains old replace-track page-specific alert")
+	}
+}
+
+func TestEmptyAndNonExistentLibraryStates(t *testing.T) {
+	srv, err := NewServer(&fakeWebBackend{}, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	for _, path := range []string{
+		"/library?tab=albums",
+		"/library?tab=artists",
+		"/library?tab=tracks",
+		"/library?tab=genres",
+		"/library?tab=genres&genre=NonExistent",
+		"/artists",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, rec.Code)
+		}
+	}
+
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/albums/local/999999", http.StatusOK},
+		{"/artists/local?name=NonExistentArtist", http.StatusOK},
+		{"/artists/mbz/00000000-0000-4000-8000-000000000000", http.StatusOK},
+		{"/releases/mbz/00000000-0000-4000-8000-000000000000", http.StatusOK},
+		{"/release-groups/mbz/00000000-0000-4000-8000-000000000000", http.StatusOK},
+		{"/tracks/999999/inspect", http.StatusOK},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil))
+		if rec.Code >= http.StatusInternalServerError {
+			t.Fatalf("GET %s returned 5xx (%d): %s", tc.path, rec.Code, rec.Body.String())
+		}
+		if rec.Code != tc.want {
+			t.Fatalf("GET %s = %d, want %d", tc.path, rec.Code, tc.want)
+		}
 	}
 }
