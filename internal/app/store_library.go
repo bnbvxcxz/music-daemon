@@ -76,10 +76,6 @@ func NormalizeSortQuery(q LibraryQuery) LibraryQuery {
 	return q
 }
 
-func (b *StoreBackend) loadAllLibraryTracks(ctx context.Context) ([]LibraryTrackRow, error) {
-	return b.loadLibraryTracksFiltered(ctx, "")
-}
-
 func (b *StoreBackend) loadLibraryTracksFiltered(ctx context.Context, normQuery string) ([]LibraryTrackRow, error) {
 	if !b.st.HasDB() {
 		return nil, nil
@@ -237,75 +233,6 @@ func (b *StoreBackend) peekLibrarySnapshot() *librarySnapshot {
 		return snap
 	}
 	return nil
-}
-
-func (b *StoreBackend) getOrBuildLibrarySnapshot(ctx context.Context) (*librarySnapshot, error) {
-	if snap := b.peekLibrarySnapshot(); snap != nil {
-		return snap, nil
-	}
-	seq := b.currentLibrarySeq()
-	key := fmt.Sprintf("lib:%d", seq)
-	v, err, _ := b.libCacheSF.Do(key, func() (any, error) {
-		if snap := b.peekLibrarySnapshot(); snap != nil {
-			return snap, nil
-		}
-		allTracks, err := b.loadAllLibraryTracks(ctx)
-		if err != nil {
-			return nil, err
-		}
-		identity, releaseRGMap := b.buildLibraryArtistIndexAndRGMap(ctx, allTracks, true)
-		splitCache := make(map[string][]string, len(allTracks)/8+16)
-		byNormArtist := make(map[string][]int, len(allTracks)/4+16)
-		addNormKey := func(normKey string, idx int, seen map[string]bool) {
-			if normKey == "" || seen[normKey] {
-				return
-			}
-			seen[normKey] = true
-			byNormArtist[normKey] = append(byNormArtist[normKey], idx)
-		}
-		splitCached := func(raw string) []string {
-			if cached, ok := splitCache[raw]; ok {
-				return cached
-			}
-			parts := matcher.SplitCreditedArtists(ctx, raw, nil, nil, identity)
-			splitCache[raw] = parts
-			return parts
-		}
-		for idx, tr := range allTracks {
-			seen := make(map[string]bool, 4)
-			for _, field := range []string{tr.AlbumArtist, tr.ArtistCredit} {
-				if strings.TrimSpace(field) == "" {
-					continue
-				}
-				addNormKey(matcher.NormalizeText(field), idx, seen)
-				if canon, _, ok := identity.Resolve(field); ok {
-					addNormKey(matcher.NormalizeText(canon), idx, seen)
-				}
-				for _, part := range splitCached(field) {
-					addNormKey(matcher.NormalizeText(part), idx, seen)
-					if canon, _, ok := identity.Resolve(part); ok {
-						addNormKey(matcher.NormalizeText(canon), idx, seen)
-					}
-				}
-			}
-		}
-		snap := &librarySnapshot{
-			seq:            seq,
-			allTracks:      allTracks,
-			artistIdentity: identity,
-			releaseRGMap:   releaseRGMap,
-			byNormArtist:   byNormArtist,
-			aggs:           make(map[libraryAggKey]*libraryAggResult, 4),
-		}
-		b.libCacheMu.Lock()
-		b.libCache = snap
-		b.libCacheMu.Unlock()
-		return snap, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("build library snapshot: %w", err)
-	}
-	return v.(*librarySnapshot), nil
 }
 
 func (s *librarySnapshot) getOrBuildAgg(ctx context.Context, artistMode string, groupByRG bool) *libraryAggResult {
@@ -700,183 +627,196 @@ func (b *StoreBackend) getLibraryAggPageSQL(ctx context.Context, q LibraryQuery,
 		WritableCnt: stats.WritableCnt,
 	}
 
-	identity := matcher.NewArtistIdentityIndex(nil)
-	if q.Tab == "overview" || q.Tab == "albums" || q.Tab == "artists" {
-		b.loadDBArtistsAndRGs(qCtx, identity, false)
-	}
-
 	switch q.Tab {
 	case "overview", "albums":
-		limit := 12
-		page := 1
-		if q.Tab == "albums" {
-			limit = q.Limit
-			if limit <= 0 {
-				limit = 48
-			}
-			if limit > 200 {
-				limit = 200
-			}
-			page = max(1, q.Page)
-		}
-		offset := (page - 1) * limit
-		aq := store.AlbumPageQuery{
-			Query:         q.Query,
-			Genre:         q.Genre,
-			Starred:       q.Starred,
-			StarredCutoff: q.StarredCutoff,
-			GroupByRG:     q.GroupByRG,
-			Sort:          q.Sort,
-			Dir:           q.Dir,
-			Limit:         limit,
-			Offset:        offset,
-		}
-		rows, total, err := b.st.Tracks().ListAlbumsPage(qCtx, aq)
-		if err != nil {
+		if err := b.populateLibraryAlbumsSQL(ctx, qCtx, q, &view); err != nil {
 			return LibraryView{}, false, err
-		}
-		totalPages := max(1, (total+limit-1)/limit)
-		if q.Tab == "albums" && page > totalPages {
-			page = totalPages
-			aq.Offset = (page - 1) * limit
-			rows, total, err = b.st.Tracks().ListAlbumsPage(qCtx, aq)
-			if err != nil {
-				return LibraryView{}, false, err
-			}
-		}
-		albums := make([]LibraryAlbumRow, 0, len(rows))
-		for _, r := range rows {
-			cover := fmt.Sprintf("/covers/track/%d", r.FirstTrackID)
-			if r.ReleaseMBID != "" {
-				cover = "/covers/" + r.ReleaseMBID
-			} else if domain.IsValidMBID(r.ReleaseGroupMBID) {
-				cover = "/covers/" + r.ReleaseGroupMBID
-			}
-			var remoteDetailURL string
-			if domain.IsValidMBID(r.ReleaseGroupMBID) || domain.IsValidMBID(r.ReleaseMBID) {
-				remoteDetailURL = canonicalAlbumURL(r.ReleaseGroupMBID, r.ReleaseMBID, 0)
-			}
-			var artistMBID string
-			if _, mbid, found := identity.Resolve(r.AlbumArtist); found {
-				artistMBID = mbid
-			}
-			tier := judge.ClassifyAdvertisedQuality(r.FirstTrackPath, r.BitrateKbps, r.BitDepth, r.SampleRate)
-			albums = append(albums, LibraryAlbumRow{
-				ReleaseMBID:      r.ReleaseMBID,
-				ReleaseGroupMBID: r.ReleaseGroupMBID,
-				FirstTrackID:     r.FirstTrackID,
-				DetailURL:        localAlbumURL(r.FirstTrackID),
-				RemoteDetailURL:  remoteDetailURL,
-				AlbumArtist:      norm.NFC.String(r.AlbumArtist),
-				ArtistMBID:       artistMBID,
-				Title:            norm.NFC.String(r.Title),
-				Year:             r.Year,
-				TrackCount:       r.TrackCount,
-				DiscCount:        r.DiscCount,
-				CoverURL:         cover,
-				Quality:          string(tier),
-				ReadOnly:         r.ReadOnly,
-				LastAdded:        FormatTimeInCtx(ctx, r.CreatedAt, "2006-01-02 15:04"),
-				CTime:            FormatTimeInCtx(ctx, r.Ctime, "2006-01-02 15:04"),
-			})
-		}
-		view.Albums = albums
-		if q.Tab == "albums" {
-			view.Pagination = buildPageMeta(page, limit, total, totalPages)
 		}
 	case "artists":
-		limit := q.Limit
-		if limit <= 0 {
-			limit = 48
-		}
-		if limit > 200 {
-			limit = 200
-		}
-		page := max(1, q.Page)
-		aq := store.ArtistPageQuery{
-			Query:         q.Query,
-			Genre:         q.Genre,
-			Starred:       q.Starred,
-			StarredCutoff: q.StarredCutoff,
-			ArtistMode:    q.ArtistMode,
-			Sort:          q.Sort,
-			Dir:           q.Dir,
-			Limit:         limit,
-			Offset:        (page - 1) * limit,
-		}
-		rows, total, err := b.st.Tracks().ListArtistsPage(qCtx, aq)
-		if err != nil {
+		if err := b.populateLibraryArtistsSQL(ctx, qCtx, q, &view); err != nil {
 			return LibraryView{}, false, err
 		}
-		totalPages := max(1, (total+limit-1)/limit)
-		if page > totalPages {
-			page = totalPages
-			aq.Offset = (page - 1) * limit
-			rows, total, err = b.st.Tracks().ListArtistsPage(qCtx, aq)
-			if err != nil {
-				return LibraryView{}, false, err
-			}
-		}
-		artists := make([]LibraryArtistRow, 0, len(rows))
-		for _, r := range rows {
-			name := norm.NFC.String(r.Name)
-			var mbid string
-			if _, resolved, found := identity.Resolve(name); found {
-				mbid = resolved
-			}
-			artists = append(artists, LibraryArtistRow{
-				Name:       name,
-				MBID:       mbid,
-				AlbumCount: r.AlbumCount,
-				TrackCount: r.TrackCount,
-				LastAdded:  FormatTimeInCtx(ctx, r.CreatedAt, "2006-01-02 15:04"),
-				CTime:      FormatTimeInCtx(ctx, r.Ctime, "2006-01-02 15:04"),
-			})
-		}
-		view.Artists = artists
-		view.MergeSuggestions = b.suggestOfflineArtistMerges(ctx, artists, nil)
-		view.Pagination = buildPageMeta(page, limit, total, totalPages)
 	case "genres":
-		limit := q.Limit
-		if limit <= 0 {
-			limit = 50
-		}
-		if limit > 200 {
-			limit = 200
-		}
-		page := max(1, q.Page)
-		gq := store.GenrePageQuery{
-			Query:         q.Query,
-			Starred:       q.Starred,
-			StarredCutoff: q.StarredCutoff,
-			Limit:         limit,
-			Offset:        (page - 1) * limit,
-		}
-		rows, total, err := b.st.Tracks().ListGenresPage(qCtx, gq)
-		if err != nil {
+		if err := b.populateLibraryGenresSQL(qCtx, q, &view); err != nil {
 			return LibraryView{}, false, err
 		}
-		totalPages := max(1, (total+limit-1)/limit)
-		if page > totalPages {
-			page = totalPages
-			gq.Offset = (page - 1) * limit
-			rows, total, err = b.st.Tracks().ListGenresPage(qCtx, gq)
-			if err != nil {
-				return LibraryView{}, false, err
-			}
-		}
-		genres := make([]LibraryGenreRow, 0, len(rows))
-		for _, r := range rows {
-			genres = append(genres, LibraryGenreRow{
-				Name:       r.Name,
-				AlbumCount: r.AlbumCount,
-				TrackCount: r.TrackCount,
-			})
-		}
-		view.Genres = genres
-		view.Pagination = buildPageMeta(page, limit, total, totalPages)
 	}
 	return view, true, nil
+}
+
+func clampLibraryPageLimit(raw, def int) (int, int) {
+	limit := raw
+	if limit <= 0 {
+		limit = def
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	return limit, 0
+}
+
+func (b *StoreBackend) populateLibraryAlbumsSQL(ctx, qCtx context.Context, q LibraryQuery, view *LibraryView) error {
+	identity := matcher.NewArtistIdentityIndex(nil)
+	b.loadDBArtistsAndRGs(qCtx, identity, false)
+	limit, _ := clampLibraryPageLimit(q.Limit, 48)
+	page := max(1, q.Page)
+	if q.Tab == "overview" {
+		limit = 12
+		page = 1
+	}
+	aq := store.AlbumPageQuery{
+		Query:         q.Query,
+		Genre:         q.Genre,
+		Starred:       q.Starred,
+		StarredCutoff: q.StarredCutoff,
+		GroupByRG:     q.GroupByRG,
+		Sort:          q.Sort,
+		Dir:           q.Dir,
+		Limit:         limit,
+		Offset:        (page - 1) * limit,
+	}
+	rows, total, err := b.st.Tracks().ListAlbumsPage(qCtx, aq)
+	if err != nil {
+		return err
+	}
+	totalPages := max(1, (total+limit-1)/limit)
+	if q.Tab == "albums" && page > totalPages {
+		page = totalPages
+		aq.Offset = (page - 1) * limit
+		if rows, total, err = b.st.Tracks().ListAlbumsPage(qCtx, aq); err != nil {
+			return err
+		}
+	}
+	albums := make([]LibraryAlbumRow, 0, len(rows))
+	for _, r := range rows {
+		albums = append(albums, mapAlbumPageRow(ctx, r, identity))
+	}
+	view.Albums = albums
+	if q.Tab == "albums" {
+		view.Pagination = buildPageMeta(page, limit, total, totalPages)
+	}
+	return nil
+}
+
+func mapAlbumPageRow(ctx context.Context, r store.AlbumPageRow, identity *matcher.ArtistIdentityIndex) LibraryAlbumRow {
+	cover := fmt.Sprintf("/covers/track/%d", r.FirstTrackID)
+	if r.ReleaseMBID != "" {
+		cover = "/covers/" + r.ReleaseMBID
+	} else if domain.IsValidMBID(r.ReleaseGroupMBID) {
+		cover = "/covers/" + r.ReleaseGroupMBID
+	}
+	var remoteDetailURL string
+	if domain.IsValidMBID(r.ReleaseGroupMBID) || domain.IsValidMBID(r.ReleaseMBID) {
+		remoteDetailURL = canonicalAlbumURL(r.ReleaseGroupMBID, r.ReleaseMBID, 0)
+	}
+	var artistMBID string
+	if _, mbid, found := identity.Resolve(r.AlbumArtist); found {
+		artistMBID = mbid
+	}
+	tier := judge.ClassifyAdvertisedQuality(r.FirstTrackPath, r.BitrateKbps, r.BitDepth, r.SampleRate)
+	return LibraryAlbumRow{
+		ReleaseMBID:      r.ReleaseMBID,
+		ReleaseGroupMBID: r.ReleaseGroupMBID,
+		FirstTrackID:     r.FirstTrackID,
+		DetailURL:        localAlbumURL(r.FirstTrackID),
+		RemoteDetailURL:  remoteDetailURL,
+		AlbumArtist:      norm.NFC.String(r.AlbumArtist),
+		ArtistMBID:       artistMBID,
+		Title:            norm.NFC.String(r.Title),
+		Year:             r.Year,
+		TrackCount:       r.TrackCount,
+		DiscCount:        r.DiscCount,
+		CoverURL:         cover,
+		Quality:          string(tier),
+		ReadOnly:         r.ReadOnly,
+		LastAdded:        FormatTimeInCtx(ctx, r.CreatedAt, "2006-01-02 15:04"),
+		CTime:            FormatTimeInCtx(ctx, r.Ctime, "2006-01-02 15:04"),
+	}
+}
+
+func (b *StoreBackend) populateLibraryArtistsSQL(ctx, qCtx context.Context, q LibraryQuery, view *LibraryView) error {
+	identity := matcher.NewArtistIdentityIndex(nil)
+	b.loadDBArtistsAndRGs(qCtx, identity, false)
+	limit, _ := clampLibraryPageLimit(q.Limit, 48)
+	page := max(1, q.Page)
+	aq := store.ArtistPageQuery{
+		Query:         q.Query,
+		Genre:         q.Genre,
+		Starred:       q.Starred,
+		StarredCutoff: q.StarredCutoff,
+		ArtistMode:    q.ArtistMode,
+		Sort:          q.Sort,
+		Dir:           q.Dir,
+		Limit:         limit,
+		Offset:        (page - 1) * limit,
+	}
+	rows, total, err := b.st.Tracks().ListArtistsPage(qCtx, aq)
+	if err != nil {
+		return err
+	}
+	totalPages := max(1, (total+limit-1)/limit)
+	if page > totalPages {
+		page = totalPages
+		aq.Offset = (page - 1) * limit
+		if rows, total, err = b.st.Tracks().ListArtistsPage(qCtx, aq); err != nil {
+			return err
+		}
+	}
+	artists := make([]LibraryArtistRow, 0, len(rows))
+	for _, r := range rows {
+		name := norm.NFC.String(r.Name)
+		var mbid string
+		if _, resolved, found := identity.Resolve(name); found {
+			mbid = resolved
+		}
+		artists = append(artists, LibraryArtistRow{
+			Name:       name,
+			MBID:       mbid,
+			AlbumCount: r.AlbumCount,
+			TrackCount: r.TrackCount,
+			LastAdded:  FormatTimeInCtx(ctx, r.CreatedAt, "2006-01-02 15:04"),
+			CTime:      FormatTimeInCtx(ctx, r.Ctime, "2006-01-02 15:04"),
+		})
+	}
+	view.Artists = artists
+	view.MergeSuggestions = b.suggestOfflineArtistMerges(ctx, artists, nil)
+	view.Pagination = buildPageMeta(page, limit, total, totalPages)
+	return nil
+}
+
+func (b *StoreBackend) populateLibraryGenresSQL(qCtx context.Context, q LibraryQuery, view *LibraryView) error {
+	limit, _ := clampLibraryPageLimit(q.Limit, 50)
+	page := max(1, q.Page)
+	gq := store.GenrePageQuery{
+		Query:         q.Query,
+		Starred:       q.Starred,
+		StarredCutoff: q.StarredCutoff,
+		Limit:         limit,
+		Offset:        (page - 1) * limit,
+	}
+	rows, total, err := b.st.Tracks().ListGenresPage(qCtx, gq)
+	if err != nil {
+		return err
+	}
+	totalPages := max(1, (total+limit-1)/limit)
+	if page > totalPages {
+		page = totalPages
+		gq.Offset = (page - 1) * limit
+		if rows, total, err = b.st.Tracks().ListGenresPage(qCtx, gq); err != nil {
+			return err
+		}
+	}
+	genres := make([]LibraryGenreRow, 0, len(rows))
+	for _, r := range rows {
+		genres = append(genres, LibraryGenreRow{
+			Name:       r.Name,
+			AlbumCount: r.AlbumCount,
+			TrackCount: r.TrackCount,
+		})
+	}
+	view.Genres = genres
+	view.Pagination = buildPageMeta(page, limit, total, totalPages)
+	return nil
 }
 
 func buildPageMeta(page, limit, total, totalPages int) PageMeta {

@@ -101,6 +101,17 @@ func parseAuditDiffRows(detail string) []auditDiffRow {
 	return out
 }
 
+func thumbURLForCover(u string) string {
+	u = strings.TrimSpace(u)
+	if !strings.HasPrefix(u, "/covers/") || strings.Contains(u, "size=") {
+		return u
+	}
+	if strings.Contains(u, "?") {
+		return u + "&size=thumb"
+	}
+	return u + "?size=thumb"
+}
+
 func templateFuncs() template.FuncMap {
 	return template.FuncMap{
 		"formatGenreAliases": func(m map[string]string) string {
@@ -120,16 +131,7 @@ func templateFuncs() template.FuncMap {
 		},
 		"join":      strings.Join,
 		"hasPrefix": strings.HasPrefix,
-		"thumbURL": func(u string) string {
-			u = strings.TrimSpace(u)
-			if !strings.HasPrefix(u, "/covers/") || strings.Contains(u, "size=") {
-				return u
-			}
-			if strings.Contains(u, "?") {
-				return u + "&size=thumb"
-			}
-			return u + "?size=thumb"
-		},
+		"thumbURL":  thumbURLForCover,
 		"containsFold": func(items []string, target string) bool {
 			for _, item := range items {
 				if strings.EqualFold(strings.TrimSpace(item), strings.TrimSpace(target)) {

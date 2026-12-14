@@ -296,6 +296,17 @@ func TestDefaultPresetsAndConfigSanity(t *testing.T) {
 	if !strings.Contains(string(coreJS), "function validateThemeVars(") || !strings.Contains(string(coreJS), "MD_THEME_KEYS") {
 		t.Fatal("core.js missing validateThemeVars / MD_THEME_KEYS")
 	}
+	if !strings.Contains(string(coreJS), "function updateColorScheme(") || !strings.Contains(string(coreJS), `"light dark"`) || !strings.Contains(string(coreJS), "style.colorScheme") {
+		t.Fatal("core.js missing dynamic color-scheme reporting for system/light/dark")
+	}
+	layoutBytes, err := templateFS.ReadFile("templates/layout.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layoutStr := string(layoutBytes)
+	if !strings.Contains(layoutStr, `<meta name="color-scheme" content="light dark">`) || !strings.Contains(layoutStr, "style.colorScheme") {
+		t.Fatal("layout.html missing dynamic color-scheme meta/style initialization")
+	}
 
 	// 2. Default QualityProfile & UpgradePolicy safety defaults.
 	pol := DefaultUpgradePolicy()

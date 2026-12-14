@@ -315,6 +315,45 @@ async function runForBrowser(browserName) {
       failures.push(`[${browserName}] expected persistent #player-play-btn, got ${hasPlayer}`);
     }
 
+    // Color-scheme reporting check for system / light / dark
+    const colorSchemeCheck = await page.evaluate(() => {
+      if (typeof window.setThemeMode !== "function") return { ok: false, reason: "missing setThemeMode" };
+      const results = {};
+      for (const m of ["system", "light", "dark"]) {
+        window.setThemeMode(m);
+        results[m] = {
+          style: document.documentElement.style.colorScheme,
+          meta: document.querySelector('meta[name="color-scheme"]')?.getAttribute("content") || "",
+        };
+      }
+      window.setThemeMode("system");
+      return { ok: true, results };
+    });
+    if (
+      !colorSchemeCheck.ok ||
+      colorSchemeCheck.results.system.style !== "light dark" ||
+      colorSchemeCheck.results.light.style !== "light" ||
+      colorSchemeCheck.results.dark.style !== "dark"
+    ) {
+      failures.push(`[${browserName}] color-scheme reporting mismatch: ${JSON.stringify(colorSchemeCheck)}`);
+    }
+
+    // Spam-click / double-submit guard check on footer Scan Library button (if enabled)
+    const footerScanBtn = page.locator('#status-footer button[hx-post="/library/scan?inline=1"]');
+    if ((await footerScanBtn.count()) === 1 && !(await footerScanBtn.isDisabled())) {
+      let scanPostCount = 0;
+      const onReq = (req) => {
+        if (req.method() === "POST" && req.url().includes("/library/scan")) scanPostCount++;
+      };
+      page.on("request", onReq);
+      await footerScanBtn.dblclick();
+      await page.waitForTimeout(300);
+      page.off("request", onReq);
+      if (scanPostCount > 1) {
+        failures.push(`[${browserName}] double-clicking Scan Library fired ${scanPostCount} POST requests (expected <= 1)`);
+      }
+    }
+
     // Mobile viewport horizontal-overflow check
     await page.setViewportSize({ width: 390, height: 844 });
     for (const mobilePath of ["/library", "/settings"]) {

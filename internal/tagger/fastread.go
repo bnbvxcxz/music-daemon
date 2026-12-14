@@ -1,6 +1,7 @@
 package tagger
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,12 +22,12 @@ func ReadTagsFast(path string) (tags AudioTags, hasPicture bool, complete bool, 
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return AudioTags{}, false, false, err
+		return AudioTags{}, false, false, fmt.Errorf("open audio file %s: %w", path, err)
 	}
 	defer f.Close()
 	m, err := tag.ReadFrom(f)
 	if err != nil {
-		return AudioTags{}, false, false, err
+		return AudioTags{}, false, false, fmt.Errorf("read tags %s: %w", path, err)
 	}
 	merged := make(map[string]string)
 	MergeRawTagValue(merged, "title", m.Title())
@@ -100,9 +101,9 @@ func HasEmbeddedCoverFast(path string) (has bool, ok bool) {
 func readFLACFast(path string) (AudioTags, bool, bool, error) {
 	stream, err := flac.ParseFile(path)
 	if err != nil {
-		return AudioTags{}, false, false, err
+		return AudioTags{}, false, false, fmt.Errorf("parse flac %s: %w", path, err)
 	}
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	merged := make(map[string]string)
 	hasPicture := false
@@ -110,7 +111,7 @@ func readFLACFast(path string) (AudioTags, bool, bool, error) {
 		if block == nil {
 			continue
 		}
-		switch block.Header.Type {
+		switch block.Type {
 		case meta.TypeVorbisComment:
 			if vc, ok := block.Body.(*meta.VorbisComment); ok && vc != nil {
 				for _, kv := range vc.Tags {

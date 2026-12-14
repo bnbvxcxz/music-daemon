@@ -1425,7 +1425,7 @@ func (r *pgTrackRepo) ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([
 	case "last_added":
 		orderBy = fmt.Sprintf("ORDER BY MAX(lt.created_at) %s, LOWER(MIN(%s)) ASC", d, artistExpr)
 	default:
-		orderBy = fmt.Sprintf("ORDER BY LOWER(MIN(%s)) %s", d, artistExpr)
+		orderBy = fmt.Sprintf("ORDER BY LOWER(MIN(%s)) %s", artistExpr, d)
 	}
 	limit := q.Limit
 	if limit <= 0 {

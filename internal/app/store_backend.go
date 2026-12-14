@@ -111,7 +111,6 @@ type StoreBackend struct {
 
 	libCacheMu sync.RWMutex
 	libCache   *librarySnapshot
-	libCacheSF singleflight.Group
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -792,28 +791,7 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 		hv.QuarantineCnt = len(q)
 	}
 	if b.st != nil && b.st.HasDB() {
-		hv.FailedWanted, _ = b.st.Wanted().CountWantedFailed(ctx)
-		hv.FailedJobs, _ = b.st.Jobs().CountFailed(ctx)
-		if libView, err := b.GetLibrary(ctx, LibraryQuery{Tab: "albums", Sort: "last_added", Dir: "desc", Page: 1, Limit: 6}); err == nil {
-			hv.RecentAlbums = libView.Albums
-		}
-		if wantedRows, err := b.st.Wanted().ListWanted(ctx, ""); err == nil {
-			for _, wr := range wantedRows {
-				if wr.Status == "pending" || wr.Status == "queued" || wr.Status == "searching" || wr.Status == "downloading" || wr.Status == "failed" || wr.Status == "error" {
-					hv.ActiveQueue = append(hv.ActiveQueue, WantedRow{
-						ID:          wr.ID,
-						ArtistName:  wr.ArtistName,
-						Title:       wr.Title,
-						Status:      domain.WantedStatus(wr.Status),
-						LastError:   wr.LastError,
-						ReleaseMBID: wr.ReleaseMBID,
-					})
-					if len(hv.ActiveQueue) >= 6 {
-						break
-					}
-				}
-			}
-		}
+		b.populateHomeDBSections(ctx, &hv)
 	}
 	lb := DefaultLogBuffer()
 	errEntries := lb.Entries("ERROR", "", 50)
@@ -829,6 +807,34 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 		}
 	}
 	return hv, nil
+}
+
+func (b *StoreBackend) populateHomeDBSections(ctx context.Context, hv *HomeView) {
+	hv.FailedWanted, _ = b.st.Wanted().CountWantedFailed(ctx)
+	hv.FailedJobs, _ = b.st.Jobs().CountFailed(ctx)
+	if libView, err := b.GetLibrary(ctx, LibraryQuery{Tab: "albums", Sort: "last_added", Dir: "desc", Page: 1, Limit: 6}); err == nil {
+		hv.RecentAlbums = libView.Albums
+	}
+	wantedRows, err := b.st.Wanted().ListWanted(ctx, "")
+	if err != nil {
+		return
+	}
+	for _, wr := range wantedRows {
+		switch wr.Status {
+		case "pending", "queued", "searching", "downloading", "failed", "error":
+			hv.ActiveQueue = append(hv.ActiveQueue, WantedRow{
+				ID:          wr.ID,
+				ArtistName:  wr.ArtistName,
+				Title:       wr.Title,
+				Status:      domain.WantedStatus(wr.Status),
+				LastError:   wr.LastError,
+				ReleaseMBID: wr.ReleaseMBID,
+			})
+			if len(hv.ActiveQueue) >= 6 {
+				return
+			}
+		}
+	}
 }
 
 // SetAcoustIDBaseURL overrides the AcoustID API base URL (used in tests).

@@ -73,3 +73,9 @@ Keep the codebase lean, obvious, and free of bloat:
 ```bash
 ./scripts/check.sh
 ```
+
+## Commit & Ownership
+
+- Use conventional commit prefixes (`feat:`, `fix:`, `perf:`, `test:`, `docs:`, `chore:`).
+- Never use `Phase N:` prefixes in commit messages, and never add `Co-authored-by:` or AI trailers.
+- Contributors own and are responsible for every line of code they ship, regardless of what tools helped write it.

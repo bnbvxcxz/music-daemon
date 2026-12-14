@@ -74,6 +74,10 @@ For full Postgres integration tests and Playwright browser smoke tests:
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for package layout and [STYLEGUIDE.md](STYLEGUIDE.md) for UI/code conventions.
 
+## Commit & Ownership
+
+Use conventional commit prefixes (`feat:`, `fix:`, `perf:`, `test:`, `docs:`, `chore:`), without `Phase N:` prefixes or `Co-authored-by:` / AI trailers. Contributors own and are responsible for every line of code they ship, regardless of what tools helped write it.
+
 ## License
 
 `AGPL-3.0-or-later` - see [LICENSE](LICENSE.md).
