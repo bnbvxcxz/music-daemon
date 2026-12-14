@@ -156,7 +156,27 @@ func (b *StoreBackend) UpdateTrackCover(ctx context.Context, trackID int64, data
 type cachedCover struct {
 	data      []byte
 	ext       string
+	ct        string
+	etag      string
 	checkedAt time.Time
+}
+
+func newCachedCover(data []byte, extOrCT string) cachedCover {
+	c := cachedCover{
+		data:      data,
+		ext:       extOrCT,
+		checkedAt: time.Now(),
+	}
+	if len(data) > 0 {
+		if strings.Contains(extOrCT, "/") {
+			c.ct = extOrCT
+		} else {
+			c.ct = http.DetectContentType(data)
+		}
+		sum := sha256.Sum256(data)
+		c.etag = fmt.Sprintf(`"%x"`, sum[:16])
+	}
+	return c
 }
 
 func findSidecarCover(dir string) (string, string) {
@@ -195,7 +215,7 @@ func (b *StoreBackend) extractEmbeddedCoverCached(ctx context.Context, audioPath
 		}
 	}
 	b.coverMu.Lock()
-	b.putCoverCacheLocked(dir, cachedCover{data: data, ext: ext, checkedAt: time.Now()})
+	b.putCoverCacheLocked(dir, newCachedCover(data, ext))
 	b.coverMu.Unlock()
 	return data, ext
 }
@@ -276,11 +296,14 @@ func (b *StoreBackend) getCachedRemoteCover(key string) ([]byte, string, bool) {
 		return nil, "", false
 	}
 	ttl := 24 * time.Hour
-	if len(c.data) == 0 {
+	if len(c.data) == 0 && !strings.HasPrefix(key, "artist_neg:") {
 		ttl = 2 * time.Hour
 	}
 	if time.Since(c.checkedAt) >= ttl {
 		return nil, "", false
+	}
+	if c.ct != "" {
+		return c.data, c.ct, true
 	}
 	return c.data, c.ext, true
 }
@@ -457,6 +480,26 @@ func (b *StoreBackend) fetchRemoteCoverFromCAA(ctx context.Context, norm string)
 	return remoteCoverResult{}
 }
 
+func (b *StoreBackend) lookupRemoteCoverCache(ctx context.Context, norm string) ([]byte, string, bool) {
+	key := "caa:" + norm
+	if data, ct, ok := b.getCachedRemoteCover(key); ok {
+		return data, ct, true
+	}
+	if lp, _ := b.readDiskCachedCover(ctx, "cover-"+norm); lp != "" {
+		if raw, err := os.ReadFile(lp); err == nil && len(raw) > 0 {
+			entry := newCachedCover(raw, "")
+			b.coverMu.Lock()
+			b.putCoverCacheLocked(key, entry)
+			b.coverMu.Unlock()
+			return raw, entry.ct, true
+		}
+	}
+	if b.isCAAKnownMissing(ctx, norm) || b.isCAACooldownActive() {
+		return nil, "", true
+	}
+	return nil, "", false
+}
+
 // FetchRemoteCoverCachedAsync returns a cached/disk remote cover immediately or queues a
 // coalesced background CAA lookup without blocking HTTP requests on uncached 404s.
 func (b *StoreBackend) FetchRemoteCoverCachedAsync(ctx context.Context, mbid string) ([]byte, string) {
@@ -464,21 +507,8 @@ func (b *StoreBackend) FetchRemoteCoverCachedAsync(ctx context.Context, mbid str
 	if !domain.IsValidMBID(norm) {
 		return nil, ""
 	}
-	key := "caa:" + norm
-	if data, ext, ok := b.getCachedRemoteCover(key); ok {
-		return data, ext
-	}
-	if lp, _ := b.readDiskCachedCover(ctx, "cover-"+norm); lp != "" {
-		if raw, err := os.ReadFile(lp); err == nil && len(raw) > 0 {
-			ct := http.DetectContentType(raw)
-			b.coverMu.Lock()
-			b.putCoverCacheLocked(key, cachedCover{data: raw, ext: ct, checkedAt: time.Now()})
-			b.coverMu.Unlock()
-			return raw, ct
-		}
-	}
-	if b.isCAAKnownMissing(ctx, norm) || b.isCAACooldownActive() {
-		return nil, ""
+	if data, ct, skipRemote := b.lookupRemoteCoverCache(ctx, norm); skipRemote {
+		return data, ct
 	}
 	syncKey := "cover:" + norm
 	b.relSyncMu.Lock()
@@ -511,22 +541,10 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 	if !domain.IsValidMBID(norm) {
 		return nil, ""
 	}
+	if data, ct, skipRemote := b.lookupRemoteCoverCache(ctx, norm); skipRemote {
+		return data, ct
+	}
 	key := "caa:" + norm
-	if data, ext, ok := b.getCachedRemoteCover(key); ok {
-		return data, ext
-	}
-	if lp, ext := b.readDiskCachedCover(ctx, "cover-"+norm); lp != "" {
-		if raw, err := os.ReadFile(lp); err == nil && len(raw) > 0 {
-			return raw, http.DetectContentType(raw)
-		}
-		_ = ext
-	}
-	if b.isCAAKnownMissing(ctx, norm) {
-		return nil, ""
-	}
-	if b.isCAACooldownActive() {
-		return nil, ""
-	}
 
 	sfVal, _, _ := b.coverSF.Do(key, func() (any, error) {
 		return b.fetchRemoteCoverFromCAA(ctx, norm), nil
@@ -538,7 +556,7 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 	}
 
 	b.coverMu.Lock()
-	b.putCoverCacheLocked(key, cachedCover{data: res.data, ext: res.ct, checkedAt: time.Now()})
+	b.putCoverCacheLocked(key, newCachedCover(res.data, res.ct))
 	b.coverMu.Unlock()
 	if res.notFound {
 		if b.st != nil && b.st.HasDB() {
@@ -888,7 +906,7 @@ func (b *StoreBackend) ResolveArtistCover(ctx context.Context, mbid, name string
 	}
 	negKey := "artist_neg:" + cacheStem
 	_, _, negHit := b.getCachedRemoteCover(negKey)
-	if (!negHit || !domain.IsValidMBID(normMBID)) && (domain.IsValidMBID(normMBID) || resolvedName != "") {
+	if !negHit && (domain.IsValidMBID(normMBID) || resolvedName != "") {
 		if raw, ext := b.fetchRemoteArtistCoverCached(ctx, cacheStem, negKey, normMBID, resolvedName); len(raw) > 0 {
 			return "", raw, ext
 		}

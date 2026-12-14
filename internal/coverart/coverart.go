@@ -117,27 +117,46 @@ type cacheEntry struct {
 	items     []Candidate
 }
 
+type providerStat struct {
+	successes   int
+	failures    int
+	ewmaLatency time.Duration
+}
+
+func (s *providerStat) isDegraded() bool {
+	if s == nil {
+		return false
+	}
+	total := s.successes + s.failures
+	if total >= 3 && s.failures*10 > total*7 {
+		return true
+	}
+	return s.successes > 0 && s.ewmaLatency > 2500*time.Millisecond
+}
+
 // Registry orchestrates concurrent cover art searches across registered providers.
 type Registry struct {
-	mu           sync.RWMutex
-	providers    map[string]CoverProvider
-	cache        map[string]cacheEntry
-	cacheTTL     time.Duration
-	budget       httpclient.ProviderBudget
-	limiters     map[string]*rate.Limiter
-	blockedUntil map[string]time.Time
-	now          func() time.Time
+	mu            sync.RWMutex
+	providers     map[string]CoverProvider
+	cache         map[string]cacheEntry
+	cacheTTL      time.Duration
+	budget        httpclient.ProviderBudget
+	limiters      map[string]*rate.Limiter
+	blockedUntil  map[string]time.Time
+	providerStats map[string]*providerStat
+	now           func() time.Time
 }
 
 // NewRegistry creates an empty cover art registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		providers:    make(map[string]CoverProvider),
-		cache:        make(map[string]cacheEntry),
-		cacheTTL:     15 * time.Minute,
-		limiters:     make(map[string]*rate.Limiter),
-		blockedUntil: make(map[string]time.Time),
-		now:          time.Now,
+		providers:     make(map[string]CoverProvider),
+		cache:         make(map[string]cacheEntry),
+		cacheTTL:      15 * time.Minute,
+		limiters:      make(map[string]*rate.Limiter),
+		blockedUntil:  make(map[string]time.Time),
+		providerStats: make(map[string]*providerStat),
+		now:           time.Now,
 	}
 }
 
@@ -178,6 +197,16 @@ func (r *Registry) Register(p CoverProvider) {
 // Search fans out concurrently to enabled providers in priority order, filters by
 // minimum resolution and near-square aspect ratio, and deduplicates by URL.
 func (r *Registry) Search(ctx context.Context, q Query, cfg Config) []Candidate {
+	return r.search(ctx, q, cfg, false)
+}
+
+// SearchHedged tries the #1 provider first and hedges #2+ after 400ms, cancelling
+// slower providers as soon as a valid candidate is found.
+func (r *Registry) SearchHedged(ctx context.Context, q Query, cfg Config) []Candidate {
+	return r.search(ctx, q, cfg, true)
+}
+
+func (r *Registry) search(ctx context.Context, q Query, cfg Config, hedge bool) []Candidate {
 	cfg = NormalizeConfig(cfg)
 	cacheKey := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%v|%d",
 		q.ReleaseMBID, q.ReleaseGroupMBID, strings.Join(q.PreferredReleaseMBIDs, ","),
@@ -189,7 +218,12 @@ func (r *Registry) Search(ctx context.Context, q Query, cfg Config) []Candidate 
 	if len(ordered) == 0 {
 		return nil
 	}
-	out := r.collectProviderCandidates(ctx, ordered, q, cfg)
+	var out []Candidate
+	if hedge {
+		out = r.collectHedgedCandidates(ctx, ordered, q, cfg)
+	} else {
+		out = r.collectAllCandidates(ctx, ordered, q, cfg)
+	}
 	if len(out) > 0 {
 		r.storeCache(cacheKey, out)
 	}
@@ -280,62 +314,194 @@ func (r *Registry) lookupCache(cacheKey string) ([]Candidate, bool) {
 	return ent.items, true
 }
 
+func (r *Registry) recordProviderOutcome(id string, ok bool, dur time.Duration) {
+	if id == "local" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.providerStats == nil {
+		r.providerStats = make(map[string]*providerStat)
+	}
+	st := r.providerStats[id]
+	if st == nil {
+		st = &providerStat{}
+		r.providerStats[id] = st
+	}
+	if ok {
+		st.successes++
+		if st.ewmaLatency == 0 {
+			st.ewmaLatency = dur
+		} else {
+			st.ewmaLatency = (st.ewmaLatency*3 + dur) / 4
+		}
+	} else {
+		st.failures++
+	}
+}
+
 func (r *Registry) orderedProviders(cfg Config) []CoverProvider {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	ordered := make([]CoverProvider, 0, len(r.providers))
+	var healthy, degraded []CoverProvider
 	seenID := make(map[string]bool)
+	appendProv := func(id string, p CoverProvider) {
+		if r.providerStats[id].isDegraded() {
+			degraded = append(degraded, p)
+		} else {
+			healthy = append(healthy, p)
+		}
+	}
 	for _, id := range cfg.Priority {
 		id = strings.TrimSpace(strings.ToLower(id))
 		if p, ok := r.providers[id]; ok && !seenID[id] && p.Enabled(cfg) {
-			ordered = append(ordered, p)
+			appendProv(id, p)
 			seenID[id] = true
 		}
 	}
 	for id, p := range r.providers {
 		if !seenID[id] && p.Enabled(cfg) {
-			ordered = append(ordered, p)
+			appendProv(id, p)
 		}
 	}
-	return ordered
+	return append(healthy, degraded...)
 }
 
-func (r *Registry) collectProviderCandidates(ctx context.Context, ordered []CoverProvider, q Query, cfg Config) []Candidate {
+func (r *Registry) runProvider(ctx context.Context, prov CoverProvider, q Query, cfg Config) []Candidate {
+	pctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+	if err := r.allowProvider(pctx, prov.ID()); err != nil {
+		return nil
+	}
+	start := time.Now()
+	cands, err := prov.Search(pctx, q, cfg)
+	dur := time.Since(start)
+	if err != nil {
+		r.recordProviderOutcome(prov.ID(), false, dur)
+		r.recordProviderError(pctx, prov.ID(), err)
+		return nil
+	}
+	r.recordProviderOutcome(prov.ID(), true, dur)
+	var valid []Candidate
+	for _, c := range cands {
+		if c.URL != "" && passesQualityFilter(c, cfg) {
+			valid = append(valid, c)
+		}
+	}
+	return valid
+}
+
+func (r *Registry) collectAllCandidates(ctx context.Context, ordered []CoverProvider, q Query, cfg Config) []Candidate {
 	results := make([][]Candidate, len(ordered))
 	var wg sync.WaitGroup
 	for i, p := range ordered {
 		wg.Add(1)
 		go func(idx int, prov CoverProvider) {
 			defer wg.Done()
-			pctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
-			defer cancel()
-			if err := r.allowProvider(pctx, prov.ID()); err != nil {
-				return
-			}
-			cands, err := prov.Search(pctx, q, cfg)
-			if err != nil {
-				r.recordProviderError(pctx, prov.ID(), err)
-				return
-			}
-			if len(cands) > 0 {
-				results[idx] = cands
-			}
+			results[idx] = r.runProvider(ctx, prov, q, cfg)
 		}(i, p)
 	}
 	wg.Wait()
-
 	var out []Candidate
 	seenURL := make(map[string]bool)
 	for _, list := range results {
 		for _, c := range list {
-			if c.URL == "" || seenURL[c.URL] || !passesQualityFilter(c, cfg) {
-				continue
+			if !seenURL[c.URL] {
+				seenURL[c.URL] = true
+				out = append(out, c)
 			}
-			seenURL[c.URL] = true
-			out = append(out, c)
 		}
 	}
 	return out
+}
+
+func (r *Registry) collectHedgedCandidates(ctx context.Context, ordered []CoverProvider, q Query, cfg Config) []Candidate {
+	if len(ordered) == 0 {
+		return nil
+	}
+	const hedgeDelay = 400 * time.Millisecond
+	hedgeCtx, hedgeCancel := context.WithCancel(ctx)
+	defer hedgeCancel()
+
+	type provResult struct {
+		idx   int
+		cands []Candidate
+	}
+	resCh := make(chan provResult, len(ordered))
+	var wg sync.WaitGroup
+
+	launch := func(idx int, prov CoverProvider) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resCh <- provResult{idx: idx, cands: r.runProvider(hedgeCtx, prov, q, cfg)}
+		}()
+	}
+
+	// Start provider #0 immediately; hedge subsequent providers after hedgeDelay or on empty result.
+	launch(0, ordered[0])
+	nextIdx := 1
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	if nextIdx < len(ordered) {
+		timer = time.NewTimer(hedgeDelay)
+		timerC = timer.C
+		defer timer.Stop()
+	}
+
+	completed := 0
+	for completed < len(ordered) {
+		select {
+		case <-ctx.Done():
+			hedgeCancel()
+			wg.Wait()
+			return nil
+		case <-timerC:
+			if nextIdx < len(ordered) {
+				launch(nextIdx, ordered[nextIdx])
+				nextIdx++
+				if nextIdx < len(ordered) {
+					timer.Reset(hedgeDelay)
+				} else {
+					timerC = nil
+				}
+			}
+		case res := <-resCh:
+			completed++
+			if len(res.cands) > 0 {
+				hedgeCancel()
+				wg.Wait()
+				seenURL := make(map[string]bool, len(res.cands))
+				out := make([]Candidate, 0, len(res.cands))
+				for _, c := range res.cands {
+					if !seenURL[c.URL] {
+						seenURL[c.URL] = true
+						out = append(out, c)
+					}
+				}
+				return out
+			}
+			if nextIdx < len(ordered) {
+				launch(nextIdx, ordered[nextIdx])
+				nextIdx++
+				if timer != nil {
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+					if nextIdx < len(ordered) {
+						timer.Reset(hedgeDelay)
+					} else {
+						timerC = nil
+					}
+				}
+			}
+		}
+	}
+	wg.Wait()
+	return nil
 }
 
 func (r *Registry) storeCache(cacheKey string, out []Candidate) {

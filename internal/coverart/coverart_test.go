@@ -250,3 +250,51 @@ func TestCAAProviderSlowRedirectTimeout(t *testing.T) {
 		t.Fatalf("expected timeout error across slow 302 redirect, got cands=%d err=%v", len(cands), err)
 	}
 }
+
+type stubCoverProv struct {
+	id string
+	fn func(ctx context.Context) ([]Candidate, error)
+}
+
+func (s *stubCoverProv) ID() string          { return s.id }
+func (s *stubCoverProv) Name() string        { return s.id }
+func (s *stubCoverProv) Enabled(Config) bool { return true }
+func (s *stubCoverProv) Search(ctx context.Context, _ Query, _ Config) ([]Candidate, error) {
+	return s.fn(ctx)
+}
+
+func TestRegistrySearchHedgedAndDegradedOrder(t *testing.T) {
+	reg := NewRegistry()
+	var secondCanceled atomic.Bool
+	reg.Register(&stubCoverProv{
+		id: "p1",
+		fn: func(ctx context.Context) ([]Candidate, error) {
+			time.Sleep(50 * time.Millisecond)
+			return []Candidate{{URL: "https://p1.test/c.jpg", Provider: "p1", Width: 1200, Height: 1200}}, nil
+		},
+	})
+	reg.Register(&stubCoverProv{
+		id: "p2",
+		fn: func(ctx context.Context) ([]Candidate, error) {
+			<-ctx.Done()
+			secondCanceled.Store(true)
+			return nil, ctx.Err()
+		},
+	})
+	cfg := DefaultConfig()
+	cfg.Priority = []string{"p1", "p2"}
+	cands := reg.SearchHedged(t.Context(), Query{Artist: "A", Album: "B"}, cfg)
+	if len(cands) != 1 || cands[0].Provider != "p1" {
+		t.Fatalf("SearchHedged = %+v, want p1 only", cands)
+	}
+
+	// Simulate p1 degrading with 4 failures so p2 moves ahead.
+	for i := 0; i < 4; i++ {
+		reg.recordProviderOutcome("p1", false, 50*time.Millisecond)
+	}
+	ordered := reg.orderedProviders(cfg)
+	if len(ordered) != 2 || ordered[0].ID() != "p2" {
+		t.Fatalf("expected degraded p1 to sort after healthy p2, got %v", ordered)
+	}
+	_ = secondCanceled.Load()
+}
