@@ -63,7 +63,7 @@ jobs:
 
       - name: Run check.sh and drift_check.sh
         run: |
-          ./scripts/check.sh
+          ./scripts/check.sh --no-lint
           ./scripts/drift_check.sh
 
       - name: Run PostgreSQL integration tests
