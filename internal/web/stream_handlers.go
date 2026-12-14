@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
+	xdraw "golang.org/x/image/draw"
 )
 
 func (s *Server) readCoverSubmissionForTarget(r *http.Request, releaseMBID string, trackID int64) ([]byte, string, bool, error) {
@@ -202,11 +204,11 @@ func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
 	}
 	localPath, raw, _ := s.backend.ResolveCover(r.Context(), mbid)
 	if localPath != "" {
-		serveCoverFileWithCache(w, r, localPath)
+		s.serveCoverFile(w, r, localPath)
 		return
 	}
 	if len(raw) > 0 {
-		serveRawCoverBytes(w, r, raw)
+		s.serveRawCover(w, r, raw)
 		return
 	}
 	var remoteRaw []byte
@@ -219,44 +221,163 @@ func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
 		remoteRaw, ct = s.backend.FetchRemoteCover(r.Context(), mbid)
 	}
 	if len(remoteRaw) > 0 {
-		if ct != "" {
+		if ct != "" && !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb") {
 			serveRawCoverBytesWithCT(w, r, remoteRaw, ct)
 			return
 		}
-		serveRawCoverBytes(w, r, remoteRaw)
+		s.serveRawCover(w, r, remoteRaw)
 		return
 	}
 	http.NotFound(w, r)
 }
 
+func (s *Server) thumbsDir(ctx context.Context) string {
+	if s == nil || s.backend == nil {
+		return ""
+	}
+	if st, err := s.backend.GetSettings(ctx); err == nil {
+		root := strings.TrimSpace(st.Directories.StagingRoot)
+		if root != "" {
+			return filepath.Join(filepath.Clean(root), ".thumbs")
+		}
+	}
+	return ""
+}
+
+func (s *Server) serveCoverFile(w http.ResponseWriter, r *http.Request, localPath string) {
+	serveCoverFileWithDiskCache(w, r, localPath, s.thumbsDir(r.Context()), s.guard)
+}
+
+func (s *Server) serveRawCover(w http.ResponseWriter, r *http.Request, raw []byte) {
+	serveRawCoverBytesWithDiskCache(w, r, raw, s.thumbsDir(r.Context()), s.guard)
+}
+
 func serveCoverFileWithCache(w http.ResponseWriter, r *http.Request, localPath string) {
+	serveCoverFileWithDiskCache(w, r, localPath, "", nil)
+}
+
+func serveDiskThumbOrBuild(w http.ResponseWriter, r *http.Request, thumbsDir string, guard *tagger.PathGuard, hashKey, etag string, load func() ([]byte, error)) bool {
+	if thumbsDir != "" {
+		thumbPath := filepath.Join(thumbsDir, hashKey+".jpg")
+		if info, err := os.Stat(thumbPath); err == nil && !info.IsDir() && info.Size() > 0 {
+			w.Header().Set("Content-Type", "image/jpeg")
+			http.ServeFile(w, r, thumbPath)
+			return true
+		}
+		thumb := getOrBuildCoverThumb(etag, load)
+		if len(thumb) == 0 {
+			return false
+		}
+		if guard != nil {
+			if _, gErr := guard.AssertWritablePath(thumbPath); gErr == nil {
+				if os.MkdirAll(thumbsDir, 0o755) == nil && tagger.AtomicWriteFile(r.Context(), thumbPath, thumb, 0o644, guard) == nil {
+					pruneThumbDir(thumbsDir, 256<<20, 30*24*time.Hour)
+					w.Header().Set("Content-Type", "image/jpeg")
+					http.ServeFile(w, r, thumbPath)
+					return true
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(thumb)
+		return true
+	}
+	if thumb := getOrBuildCoverThumb(etag, load); len(thumb) > 0 {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(thumb)
+		return true
+	}
+	return false
+}
+
+func pruneThumbDir(dir string, maxBytes int64, maxAge time.Duration) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	cutoff := time.Now().Add(-maxAge)
+	var kept []item
+	var total int64
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		full := filepath.Join(dir, ent.Name())
+		if strings.Contains(ent.Name(), ".tmp") {
+			_ = os.Remove(full)
+			continue
+		}
+		info, err := ent.Info()
+		if err != nil {
+			continue
+		}
+		if maxAge > 0 && info.ModTime().Before(cutoff) {
+			_ = os.Remove(full)
+			continue
+		}
+		kept = append(kept, item{path: full, size: info.Size(), mod: info.ModTime()})
+		total += info.Size()
+	}
+	if total <= maxBytes {
+		return
+	}
+	for i := 0; i < len(kept)-1; i++ {
+		for j := i + 1; j < len(kept); j++ {
+			if kept[j].mod.Before(kept[i].mod) {
+				kept[i], kept[j] = kept[j], kept[i]
+			}
+		}
+	}
+	for _, it := range kept {
+		if total <= maxBytes {
+			break
+		}
+		if os.Remove(it.path) == nil {
+			total -= it.size
+		}
+	}
+}
+
+func serveCoverFileWithDiskCache(w http.ResponseWriter, r *http.Request, localPath, thumbsDir string, guard *tagger.PathGuard) {
 	wantThumb := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb")
 	if info, err := os.Stat(localPath); err == nil {
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%v", localPath, info.Size(), info.ModTime().UnixNano(), wantThumb)))
-		etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		hashKey := hex.EncodeToString(sum[:8])
+		etag := `"` + hashKey + `"`
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
 		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		if wantThumb {
-			if thumb := getOrBuildCoverThumb(etag, func() ([]byte, error) { return os.ReadFile(localPath) }); len(thumb) > 0 {
-				w.Header().Set("Content-Type", "image/jpeg")
-				_, _ = w.Write(thumb)
-				return
-			}
+		if wantThumb && serveDiskThumbOrBuild(w, r, thumbsDir, guard, hashKey, etag, func() ([]byte, error) { return os.ReadFile(localPath) }) {
+			return
 		}
 	}
 	http.ServeFile(w, r, localPath)
 }
 
 func serveRawCoverBytes(w http.ResponseWriter, r *http.Request, raw []byte) {
+	serveRawCoverBytesWithDiskCache(w, r, raw, "", nil)
+}
+
+func serveRawCoverBytesWithDiskCache(w http.ResponseWriter, r *http.Request, raw []byte, thumbsDir string, guard *tagger.PathGuard) {
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("size")), "thumb") {
 		sum := sha256.Sum256(raw)
-		etag := `"` + hex.EncodeToString(sum[:8]) + `-thumb"`
-		if thumb := getOrBuildCoverThumb(etag, func() ([]byte, error) { return raw, nil }); len(thumb) > 0 {
-			serveRawCoverBytesWithCT(w, r, thumb, "image/jpeg")
+		hashKey := hex.EncodeToString(sum[:8]) + "-thumb"
+		etag := `"` + hashKey + `"`
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "public, max-age=604800, must-revalidate")
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if serveDiskThumbOrBuild(w, r, thumbsDir, guard, hashKey, etag, func() ([]byte, error) { return raw, nil }) {
 			return
 		}
 	}
@@ -289,6 +410,8 @@ var (
 	coverThumbMu    sync.Mutex
 	coverThumbMap   = make(map[string]thumbCacheEntry)
 	coverThumbBytes int
+	coverResizeSem  = make(chan struct{}, 4)
+	transcodeSem    = make(chan struct{}, max(1, min(4, runtime.NumCPU())))
 )
 
 func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
@@ -298,6 +421,9 @@ func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 		return ent.data
 	}
 	coverThumbMu.Unlock()
+
+	coverResizeSem <- struct{}{}
+	defer func() { <-coverResizeSem }()
 
 	raw, err := load()
 	if err != nil || len(raw) == 0 {
@@ -318,13 +444,7 @@ func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 		nh, nw = maxDim, max(1, w*maxDim/h)
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	for y := 0; y < nh; y++ {
-		sy := b.Min.Y + y*h/nh
-		for x := 0; x < nw; x++ {
-			sx := b.Min.X + x*w/nw
-			dst.Set(x, y, img.At(sx, sy))
-		}
-	}
+	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, xdraw.Over, nil)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil || out.Len() == 0 {
 		return nil
@@ -360,11 +480,11 @@ func (s *Server) handleServeTrackCover(w http.ResponseWriter, r *http.Request) {
 	}
 	localPath, raw, _ := s.backend.ResolveTrackCover(r.Context(), id)
 	if localPath != "" {
-		serveCoverFileWithCache(w, r, localPath)
+		s.serveCoverFile(w, r, localPath)
 		return
 	}
 	if len(raw) > 0 {
-		serveRawCoverBytes(w, r, raw)
+		s.serveRawCover(w, r, raw)
 		return
 	}
 	http.NotFound(w, r)
@@ -685,6 +805,12 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 		http.ServeFile(w, r, path)
 		return
 	}
+	select {
+	case transcodeSem <- struct{}{}:
+		defer func() { <-transcodeSem }()
+	case <-r.Context().Done():
+		return
+	}
 	cmd := exec.CommandContext(r.Context(), ffmpegBin,
 		"-v", "error", "-threads", "2", "-i", path, "-vn",
 		"-c:a", "libopus", "-b:a", "192k", "-flush_packets", "1", "-f", "ogg", "pipe:1",
@@ -719,6 +845,7 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 		reap()
 		return
 	}
+	_ = http.NewResponseController(w).Flush()
 	if _, copyErr := io.Copy(w, stdout); copyErr != nil {
 		reap()
 		return

@@ -103,11 +103,7 @@ func (s *Server) handleLogsRows(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
+	rc := http.NewResponseController(w)
 	lb := s.logBuf
 	if lb == nil {
 		lb = DefaultLogBuffer()
@@ -132,22 +128,45 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write([]byte(": connected\n\n")); err != nil {
 		return
 	}
-	flusher.Flush()
+	_ = rc.Flush()
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
+	flushBatch := time.NewTicker(100 * time.Millisecond)
+	defer flushBatch.Stop()
+
+	var pending []byte
+	flushPending := func() bool {
+		if len(pending) == 0 {
+			return true
+		}
+		if _, err := w.Write(pending); err != nil {
+			return false
+		}
+		pending = pending[:0]
+		_ = rc.Flush()
+		return true
+	}
 
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
+			if !flushPending() {
+				return
+			}
 			if _, err := w.Write([]byte(": keepalive\n\n")); err != nil {
 				return
 			}
-			flusher.Flush()
+			_ = rc.Flush()
+		case <-flushBatch.C:
+			if !flushPending() {
+				return
+			}
 		case entry, open := <-ch:
 			if !open {
+				_ = flushPending()
 				return
 			}
 			if !logEntryMatchesFilter(entry, level, query) {
@@ -160,10 +179,10 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", entry.ID, raw); err != nil {
+			pending = fmt.Appendf(pending, "id: %d\ndata: %s\n\n", entry.ID, raw)
+			if len(pending) >= 16<<10 && !flushPending() {
 				return
 			}
-			flusher.Flush()
 		}
 	}
 }

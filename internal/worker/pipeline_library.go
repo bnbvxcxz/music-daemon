@@ -807,25 +807,39 @@ func pruneBackupDir(dir string, retain int) {
 	}
 	type item struct {
 		path string
+		size int64
 		mod  time.Time
 	}
 	var items []item
+	var totalBytes int64
 	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json.gz") {
+		if ent.IsDir() {
+			continue
+		}
+		name := ent.Name()
+		full := filepath.Join(dir, name)
+		if strings.HasSuffix(name, ".tmp") || strings.Contains(name, ".tmp.") {
+			_ = os.Remove(full)
+			continue
+		}
+		if !strings.HasSuffix(name, ".json.gz") {
 			continue
 		}
 		if info, iErr := ent.Info(); iErr == nil {
-			items = append(items, item{path: filepath.Join(dir, ent.Name()), mod: info.ModTime()})
+			items = append(items, item{path: full, size: info.Size(), mod: info.ModTime()})
+			totalBytes += info.Size()
 		}
-	}
-	if len(items) <= retain {
-		return
 	}
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].mod.After(items[j].mod)
 	})
-	for _, old := range items[retain:] {
-		_ = os.Remove(old.path)
+	const maxBackupBytes int64 = 256 << 20
+	for i, it := range items {
+		if i >= retain || totalBytes > maxBackupBytes {
+			if os.Remove(it.path) == nil {
+				totalBytes -= it.size
+			}
+		}
 	}
 }
 

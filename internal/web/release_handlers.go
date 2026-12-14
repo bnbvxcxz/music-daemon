@@ -230,11 +230,11 @@ func (s *Server) handleServeArtistCover(w http.ResponseWriter, r *http.Request) 
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	localPath, raw, _ := s.backend.ResolveArtistCover(r.Context(), mbid, name)
 	if localPath != "" {
-		serveCoverFileWithCache(w, r, localPath)
+		s.serveCoverFile(w, r, localPath)
 		return
 	}
 	if len(raw) > 0 {
-		serveRawCoverBytes(w, r, raw)
+		s.serveRawCover(w, r, raw)
 		return
 	}
 	http.NotFound(w, r)

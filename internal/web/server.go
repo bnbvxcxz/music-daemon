@@ -22,11 +22,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"golang.org/x/time/rate"
 )
 
 //go:embed templates/*.html
@@ -37,20 +39,20 @@ var staticFS embed.FS
 
 // Server represents Server data.
 type Server struct {
-	backend            Backend
-	guard              *tagger.PathGuard
-	templates          map[string]*template.Template
-	rowsTmpl           *template.Template
-	logRowsTmpl        *template.Template
-	importSessionsTmpl *template.Template
-	logBuf             *LogBuffer
-	auth               *AuthManager
-	authTmpls          map[string]*template.Template
-	setupPrompt        bool
-	trustedProxyHeader string
-	trustedProxyCIDRs  []*net.IPNet
-	prometheusMetrics  bool
-	webhookClient      *http.Client
+	backend             Backend
+	guard               *tagger.PathGuard
+	templates           map[string]*template.Template
+	rowsTmpl            *template.Template
+	logRowsTmpl         *template.Template
+	importSessionsTmpl  *template.Template
+	logBuf              *LogBuffer
+	auth                *AuthManager
+	authTmpls           map[string]*template.Template
+	setupPrompt         bool
+	trustedProxyHeader  string
+	trustedProxyCIDRs   []*net.IPNet
+	prometheusMetrics   bool
+	webhookClient       *http.Client
 	assetVersion        string
 	staticAssets        map[string]staticAssetEntry
 	startedAt           time.Time
@@ -62,6 +64,14 @@ type Server struct {
 	rootsCheckedAt      time.Time
 	slowMu              sync.Mutex
 	slowReqs            []slowRequestRecord
+	inFlight            atomic.Int64
+	rateMu              sync.Mutex
+	rateBuckets         map[string]*rateBucket
+}
+
+type rateBucket struct {
+	lim      *rate.Limiter
+	lastSeen time.Time
 }
 
 type staticAssetEntry struct {
@@ -624,6 +634,18 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 			return
 		}
 		p := r.URL.Path
+		if isSheddablePoll(p) && s.inFlight.Load() > 64 {
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "server busy", http.StatusServiceUnavailable)
+			return
+		}
+		s.inFlight.Add(1)
+		defer s.inFlight.Add(-1)
+		if !s.allowExpensiveRoute(r, p) {
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
 		if (!needSetup || (p != "/setup" && p != "/api/fs/browse")) && isAdminRoute(p) && !s.isAdminRequest(r) {
 			http.Error(w, "admin privileges required", http.StatusForbidden)
 			return
@@ -664,6 +686,59 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 			log.Printf("WARN slow http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
 		}
 	})
+}
+
+func isSheddablePoll(p string) bool {
+	return p == "/status/footer" || p == "/queue/rows"
+}
+
+func expensiveRouteTier(p string) (tier string, rps rate.Limit, burst int, ok bool) {
+	switch {
+	case p == "/library/scan":
+		return "scan", rate.Limit(1), 5, true
+	case p == "/search":
+		return "search", rate.Limit(5), 20, true
+	case strings.HasPrefix(p, "/stream/"):
+		return "stream", rate.Limit(8), 30, true
+	case strings.HasPrefix(p, "/artists/mbz/"):
+		return "mbz", rate.Limit(5), 20, true
+	default:
+		return "", 0, 0, false
+	}
+}
+
+func (s *Server) allowExpensiveRoute(r *http.Request, p string) bool {
+	tier, rps, burst, ok := expensiveRouteTier(p)
+	if !ok {
+		return true
+	}
+	ident := s.clientIP(r)
+	if ident == "" {
+		ident = "unknown"
+	}
+	key := tier + ":" + ident
+	now := time.Now()
+	s.rateMu.Lock()
+	if s.rateBuckets == nil {
+		s.rateBuckets = make(map[string]*rateBucket)
+	}
+	if len(s.rateBuckets) > 1024 {
+		cutoff := now.Add(-5 * time.Minute)
+		for k, b := range s.rateBuckets {
+			if b.lastSeen.Before(cutoff) {
+				delete(s.rateBuckets, k)
+			}
+		}
+	}
+	b, exists := s.rateBuckets[key]
+	if !exists {
+		b = &rateBucket{lim: rate.NewLimiter(rps, burst)}
+		s.rateBuckets[key] = b
+	}
+	b.lastSeen = now
+	lim := b.lim
+	s.rateMu.Unlock()
+	return lim.AllowN(now, 1)
 }
 
 func isExcludedSlowPath(p string) bool {

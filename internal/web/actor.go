@@ -110,6 +110,9 @@ func (s *Server) clientIP(r *http.Request) string {
 }
 
 func forwardedClientIP(r *http.Request) string {
+	if cf := parseValidIP(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); cf != "" {
+		return cf
+	}
 	for _, part := range strings.Split(strings.TrimSpace(r.Header.Get("X-Forwarded-For")), ",") {
 		if ip := parseValidIP(part); ip != "" {
 			return ip
