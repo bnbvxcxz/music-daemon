@@ -42,6 +42,16 @@
 
 * **Multiple versions & primary edition**: Allow multiple installed versions of a Release Group at once, deduplicate cleanly if one is switched to match another, and use a designated primary version for initial auto-matching/acquisition (remembered across re-scans and `Sync MB`).
 
+### Artist & Album View Consistency
+
+* Remove the duplicate `Search MusicBrainz` button on the local artist profile card (`artist_detail.html`), and align the second hero box layout with the album view (artwork + metadata/badges on the left, action buttons on the right, moving artist photo upload into an action/modal like `Change Artwork`).
+
+* Drop clickable / Alt-clickable artist links when they're redundant: on an artist's own page, don't link album cards back to the same artist (keep links for `Various Artists` or differing credits), and on single-artist album pages, don't repeat clickable artist links on every track row.
+
+### Artist Discography Grouping (Local View)
+
+* Group the local artist page into separate sections instead of one flat `Local Albums` grid: **Albums**, **EPs**, **Singles**, **Compilations**, and **Appears On** (releases/soundtracks where the artist only has a few tracks on a `Various Artists` or multi-artist release).
+
 ### Local Artists, URLs & Homonym Handling
 
 * **Persist artist matches in DB**: `MatchLocalArtist` (`internal/app/catalog_artists.go:382-392`) currently skips saving `artist_mbid` / `album_artist_mbid` to `library_tracks` in Postgres (and `:ro` files can't be tagged on disk). Persist matched Artist MBIDs in the DB so local views reflect matched, monitored, or cached artists right away.
