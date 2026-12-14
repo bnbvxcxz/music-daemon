@@ -38,3 +38,7 @@
 ### Post-Import slskd Download Cleanup
 
 - Optionally remove completed download files/transfers from `slskd` (`/downloads` and via `slskd` API) after successful import/promotion—strictly scoped to transfers queued by `music-daemon` itself so manual `slskd` downloads are never touched.
+
+### Low-Data Mode
+
+- Add a Settings toggle for Low-Data Mode to disable cover art delivery and avoid offloading external web requests (remote covers, external artist photos) to the browser.

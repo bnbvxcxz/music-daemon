@@ -59,6 +59,10 @@ CLI subcommands: `status`, `scan`, `organize`, `backup`.
 | `FANART_TV_API_KEY` | Optional [invalid URL] API key for cover art |
 | `DEEZER_ARL` | Optional Deezer ARL token for cover art |
 
+## Database & Upgrades
+
+The `pgdata` volume must stay backwards-compatible across releases. Startup migrations are additive and run inside transactions under a Postgres advisory lock, so upgrading the container image never requires manual database surgery. If a database was migrated by a newer version, an older binary refuses to start instead of mutating data. Back up `pgdata` (or download a backup from `/settings?tab=backup`) before major version bumps.
+
 ## Development
 
 ```bash
