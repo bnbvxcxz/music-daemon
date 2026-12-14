@@ -103,8 +103,11 @@ type StoreBackend struct {
 	binDiagYtdlp    string
 	binDiagCachedAt time.Time
 
-	sidecarMu    sync.RWMutex
-	sidecarCache map[string]sidecarCacheEntry
+	sidecarMu             sync.RWMutex
+	sidecarCache          map[string]sidecarCacheEntry
+	missingCoversTotal    int
+	missingCoversTotalAt  time.Time
+	missingCoversHasTotal bool
 
 	belowCutoffMu       sync.Mutex
 	belowCutoffCached   int

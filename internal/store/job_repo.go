@@ -39,6 +39,8 @@ type JobRepo interface {
 	CountStale(ctx context.Context) (int, error)
 	ListRecent(ctx context.Context, limit int) ([]JobRow, error)
 	ListFailedOrStale(ctx context.Context, limit int) ([]JobRow, error)
+	CountFailedOrStale(ctx context.Context) (int, error)
+	ListFailedOrStalePage(ctx context.Context, limit, offset int) ([]JobRow, error)
 	ClearCompletedAndFailed(ctx context.Context) (int64, error)
 	ClearFailedOrStale(ctx context.Context) (int64, error)
 	RetryFailed(ctx context.Context) (int64, error)
@@ -378,19 +380,44 @@ func (r *pgJobRepo) CountStale(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+func (r *pgJobRepo) CountFailedOrStale(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var n int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM jobs
+		WHERE status = 'failed' OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())`).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count failed or stale jobs: %w", err)
+	}
+	return n, nil
+}
+
 func (r *pgJobRepo) ListFailedOrStale(ctx context.Context, limit int) ([]JobRow, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	return r.ListFailedOrStalePage(ctx, limit, 0)
+}
+
+func (r *pgJobRepo) ListFailedOrStalePage(ctx context.Context, limit, offset int) ([]JobRow, error) {
 	if r.db == nil {
 		return nil, nil
 	}
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, kind, COALESCE(payload, '{}'::jsonb), status, attempts, max_attempts, run_at, lease_expires_at, COALESCE(last_error, ''), updated_at
 		FROM jobs
 		WHERE status = 'failed' OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())
 		ORDER BY updated_at DESC, id DESC
-		LIMIT $1`, limit)
+		LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list failed or stale jobs: %w", err)
 	}

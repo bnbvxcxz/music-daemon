@@ -342,60 +342,117 @@ func (b *StoreBackend) CheckTrackTranscode(ctx context.Context, trackID int64) (
 
 // GetLibraryHealth implements GetLibraryHealth.
 func (b *StoreBackend) GetLibraryHealth(ctx context.Context) (LibraryHealthView, error) {
+	return b.GetLibraryHealthTab(ctx, "overview", 1, 50)
+}
+
+// GetLibraryHealthTab loads only the fast badge counts plus the active health tab's paginated data.
+func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error) {
 	var out LibraryHealthView
-	dirRep := make(map[string]LibraryTrackRow)
-	dirCounts := make(map[string]int)
-	var dirs []string
+	switch strings.ToLower(strings.TrimSpace(tab)) {
+	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":
+		tab = strings.ToLower(strings.TrimSpace(tab))
+	default:
+		tab = "overview"
+	}
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := (page - 1) * limit
 
 	if snap := b.peekLibrarySnapshot(); snap != nil {
-		dirs = collectHealthFromSnapshot(snap, &out, dirRep, dirCounts)
+		b.collectHealthFromSnapshotTab(ctx, snap, tab, page, limit, offset, &out)
 	} else if b.st != nil && b.st.HasDB() {
-		var err error
-		dirs, err = b.collectHealthFromDB(ctx, &out, dirRep, dirCounts)
-		if err != nil {
+		if err := b.collectHealthFromDBTab(ctx, tab, page, limit, offset, &out); err != nil {
 			return out, err
 		}
 	}
-	out.MissingCovers, out.MissingCoversTotal = b.collectMissingCovers(ctx, dirs, dirRep, dirCounts)
-	out.Diagnostics = b.collectHealthDiagnostics(ctx)
-	b.populateHealthJobs(ctx, &out)
+
+	if b.st != nil && b.st.HasDB() {
+		if total, err := b.st.Jobs().CountFailedOrStale(ctx); err == nil {
+			out.JobsTotal = total
+		}
+		if tab == "jobs" {
+			b.populateHealthJobsPage(ctx, &out, limit, offset)
+		}
+	}
+
+	if tab != "missing_covers" {
+		b.sidecarMu.RLock()
+		if b.missingCoversHasTotal && time.Since(b.missingCoversTotalAt) < 5*time.Minute {
+			out.MissingCoversTotal = b.missingCoversTotal
+		}
+		b.sidecarMu.RUnlock()
+	}
+
+	if tab == "overview" {
+		out.Diagnostics = b.collectHealthDiagnostics(ctx)
+	}
 	return out, nil
 }
 
-const healthTrackLimit = 500
+func paginateHealthSlice[T any](items []T, offset, limit int) []T {
+	if offset >= len(items) {
+		return nil
+	}
+	end := min(offset+limit, len(items))
+	return append([]T(nil), items[offset:end]...)
+}
 
-func collectHealthFromSnapshot(snap *librarySnapshot, out *LibraryHealthView, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) []string {
+func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *librarySnapshot, tab string, page, limit, offset int, out *LibraryHealthView) {
+	var corruptAll, missingTagsAll, missingMBIDsAll []LibraryTrackRow
+	var dirRep map[string]LibraryTrackRow
+	var dirCounts map[string]int
 	var dirs []string
+	if tab == "missing_covers" {
+		dirRep = make(map[string]LibraryTrackRow)
+		dirCounts = make(map[string]int)
+	}
+
 	for _, tr := range snap.allTracks {
 		if tr.DurationMS <= 0 {
 			out.CorruptTotal++
-			if len(out.CorruptTracks) < healthTrackLimit {
-				out.CorruptTracks = append(out.CorruptTracks, tr)
+			if tab == "corrupt" {
+				corruptAll = append(corruptAll, tr)
 			}
 		}
 		if tr.ArtistCredit == "Unknown Artist" || tr.AlbumTitle == "Unknown Album" || tr.TrackNumber <= 0 {
 			out.MissingTagsTotal++
-			if len(out.MissingTags) < healthTrackLimit {
-				out.MissingTags = append(out.MissingTags, tr)
+			if tab == "missing_tags" {
+				missingTagsAll = append(missingTagsAll, tr)
 			}
 		}
 		if tr.ReleaseMBID == "" && !tr.IgnoreMBMatching {
 			out.MissingMBIDsTotal++
-			if len(out.MissingMBIDs) < healthTrackLimit {
-				out.MissingMBIDs = append(out.MissingMBIDs, tr)
+			if tab == "missing_mbids" {
+				missingMBIDsAll = append(missingMBIDsAll, tr)
 			}
 		}
-		dir := filepath.Dir(tr.Path)
-		dirCounts[dir]++
-		if _, exists := dirRep[dir]; !exists {
-			dirRep[dir] = tr
-			dirs = append(dirs, dir)
+		if tab == "missing_covers" {
+			dir := filepath.Dir(tr.Path)
+			dirCounts[dir]++
+			if _, exists := dirRep[dir]; !exists {
+				dirRep[dir] = tr
+				dirs = append(dirs, dir)
+			}
 		}
 	}
-	return dirs
+
+	switch tab {
+	case "corrupt":
+		out.CorruptTracks = paginateHealthSlice(corruptAll, offset, limit)
+	case "missing_tags":
+		out.MissingTags = paginateHealthSlice(missingTagsAll, offset, limit)
+	case "missing_mbids":
+		out.MissingMBIDs = paginateHealthSlice(missingMBIDsAll, offset, limit)
+	case "missing_covers":
+		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversPage(ctx, dirs, dirRep, dirCounts, page, limit)
+	}
 }
 
-func (b *StoreBackend) collectHealthFromDB(ctx context.Context, out *LibraryHealthView, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) ([]string, error) {
+func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, page, limit, offset int, out *LibraryHealthView) error {
 	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
 	defer cancel()
 	b.mu.RLock()
@@ -403,53 +460,66 @@ func (b *StoreBackend) collectHealthFromDB(ctx context.Context, out *LibraryHeal
 	b.mu.RUnlock()
 	prof := QualityProfileForRule(defRule)
 
-	const healthTrackLimit = 500
-	corruptRows, err := b.st.Tracks().ListTracksWithZeroDuration(qCtx, healthTrackLimit)
-	if err != nil {
-		return nil, err
+	var err error
+	if out.CorruptTotal, err = b.st.Tracks().CountTracksWithZeroDuration(qCtx); err != nil {
+		return err
 	}
-	out.CorruptTracks = mapStoreTracksToWeb(ctx, corruptRows, prof)
+	if out.MissingTagsTotal, err = b.st.Tracks().CountTracksWithMissingTags(qCtx); err != nil {
+		return err
+	}
+	if out.MissingMBIDsTotal, err = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx); err != nil {
+		return err
+	}
 
-	missingTagRows, err := b.st.Tracks().ListTracksWithMissingTags(qCtx, healthTrackLimit)
-	if err != nil {
-		return nil, err
-	}
-	out.MissingTags = mapStoreTracksToWeb(ctx, missingTagRows, prof)
-
-	missingMBIDRows, err := b.st.Tracks().ListTracksMissingReleaseMBID(qCtx, healthTrackLimit)
-	if err != nil {
-		return nil, err
-	}
-	out.MissingMBIDs = mapStoreTracksToWeb(ctx, missingMBIDRows, prof)
-	out.CorruptTotal = len(out.CorruptTracks)
-	out.MissingTagsTotal = len(out.MissingTags)
-	out.MissingMBIDsTotal = len(out.MissingMBIDs)
-
-	repRows, repCounts, err := b.st.Tracks().ListAlbumDirReps(qCtx)
-	if err != nil {
-		return nil, err
-	}
-	var dirs []string
-	for i, tr := range mapStoreTracksToWeb(ctx, repRows, prof) {
-		dir := filepath.Dir(tr.Path)
-		cnt := 1
-		if i < len(repCounts) {
-			cnt = repCounts[i]
+	switch tab {
+	case "corrupt":
+		rows, err := b.st.Tracks().ListTracksWithZeroDurationPage(qCtx, limit, offset)
+		if err != nil {
+			return err
 		}
-		dirCounts[dir] += cnt
-		if _, exists := dirRep[dir]; !exists {
-			dirRep[dir] = tr
-			dirs = append(dirs, dir)
+		out.CorruptTracks = mapStoreTracksToWeb(ctx, rows, prof)
+	case "missing_tags":
+		rows, err := b.st.Tracks().ListTracksWithMissingTagsPage(qCtx, limit, offset)
+		if err != nil {
+			return err
 		}
+		out.MissingTags = mapStoreTracksToWeb(ctx, rows, prof)
+	case "missing_mbids":
+		rows, err := b.st.Tracks().ListTracksMissingReleaseMBIDPage(qCtx, limit, offset)
+		if err != nil {
+			return err
+		}
+		out.MissingMBIDs = mapStoreTracksToWeb(ctx, rows, prof)
+	case "missing_covers":
+		repRows, repCounts, err := b.st.Tracks().ListAlbumDirReps(qCtx)
+		if err != nil {
+			return err
+		}
+		dirRep := make(map[string]LibraryTrackRow)
+		dirCounts := make(map[string]int)
+		var dirs []string
+		for i, tr := range mapStoreTracksToWeb(ctx, repRows, prof) {
+			dir := filepath.Dir(tr.Path)
+			cnt := 1
+			if i < len(repCounts) {
+				cnt = repCounts[i]
+			}
+			dirCounts[dir] += cnt
+			if _, exists := dirRep[dir]; !exists {
+				dirRep[dir] = tr
+				dirs = append(dirs, dir)
+			}
+		}
+		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversPage(ctx, dirs, dirRep, dirCounts, page, limit)
 	}
-	return dirs, nil
+	return nil
 }
 
-func (b *StoreBackend) populateHealthJobs(ctx context.Context, out *LibraryHealthView) {
+func (b *StoreBackend) populateHealthJobsPage(ctx context.Context, out *LibraryHealthView, limit, offset int) {
 	if b.st == nil || !b.st.HasDB() {
 		return
 	}
-	jobRows, jErr := b.st.Jobs().ListFailedOrStale(ctx, 100)
+	jobRows, jErr := b.st.Jobs().ListFailedOrStalePage(ctx, limit, offset)
 	if jErr != nil {
 		return
 	}
@@ -614,11 +684,10 @@ func (b *StoreBackend) HasCachedRemoteCoverForIDs(ctx context.Context, relMBID, 
 	return false
 }
 
-func (b *StoreBackend) collectMissingCovers(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) ([]LibraryAlbumRow, int) {
+func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int, page, limit int) ([]LibraryAlbumRow, int) {
 	hasCover := b.checkCoverSidecarsBatch(ctx, dirs)
 	embedChecks := 0
-	var missing []LibraryAlbumRow
-	total := 0
+	var allMissing []LibraryAlbumRow
 	for _, dir := range dirs {
 		if hasCover[dir] {
 			continue
@@ -643,20 +712,31 @@ func (b *StoreBackend) collectMissingCovers(ctx context.Context, dirs []string, 
 		if hasEmbedded || hasCached {
 			continue
 		}
-		total++
-		if len(missing) < healthTrackLimit {
-			missing = append(missing, LibraryAlbumRow{
-				ReleaseMBID:      tr.ReleaseMBID,
-				ReleaseGroupMBID: tr.ReleaseGroupMBID,
-				FirstTrackID:     tr.ID,
-				DetailURL:        canonicalAlbumURL(rgMBID, relMBID, tr.ID),
-				CoverURL:         coverURL,
-				AlbumArtist:      tr.AlbumArtist,
-				Title:            tr.AlbumTitle,
-				TrackCount:       dirCounts[dir],
-				ReadOnly:         tr.ReadOnly,
-			})
-		}
+		allMissing = append(allMissing, LibraryAlbumRow{
+			ReleaseMBID:      tr.ReleaseMBID,
+			ReleaseGroupMBID: tr.ReleaseGroupMBID,
+			FirstTrackID:     tr.ID,
+			DetailURL:        canonicalAlbumURL(rgMBID, relMBID, tr.ID),
+			CoverURL:         coverURL,
+			AlbumArtist:      tr.AlbumArtist,
+			Title:            tr.AlbumTitle,
+			TrackCount:       dirCounts[dir],
+			ReadOnly:         tr.ReadOnly,
+		})
 	}
-	return missing, total
+	total := len(allMissing)
+	b.sidecarMu.Lock()
+	b.missingCoversTotal = total
+	b.missingCoversTotalAt = time.Now()
+	b.missingCoversHasTotal = true
+	b.sidecarMu.Unlock()
+
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := (page - 1) * limit
+	return paginateHealthSlice(allMissing, offset, limit), total
 }

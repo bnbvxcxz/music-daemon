@@ -438,6 +438,7 @@ type LibraryHealthView struct {
 	MissingTagsTotal   int
 	MissingMBIDsTotal  int
 	MissingCoversTotal int
+	JobsTotal          int
 	Jobs               []HealthJobRow
 	Diagnostics        HealthDiagnostics
 }

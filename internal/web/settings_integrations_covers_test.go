@@ -19,6 +19,10 @@ func (b *batch3HealthBackend) GetLibraryHealth(context.Context) (LibraryHealthVi
 	return b.health, nil
 }
 
+func (b *batch3HealthBackend) GetLibraryHealthTab(context.Context, string, int, int) (LibraryHealthView, error) {
+	return b.health, nil
+}
+
 func TestSettingsIntegrationCardAlignmentAndPerServiceTest(t *testing.T) {
 	fb := &fakeWebBackend{
 		dlCfg: DownloaderConfig{
@@ -112,9 +116,9 @@ func TestMissingCoversHealthDistinguishesLocalVsCachedAndTrackCount(t *testing.T
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_covers", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /maintenance/health status = %d", rec.Code)
+		t.Fatalf("GET /maintenance/health?tab=missing_covers status = %d", rec.Code)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, "/releases/mbz/"+rel1) || !strings.Contains(body, "/release-groups/mbz/"+rg2) {

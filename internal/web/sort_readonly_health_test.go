@@ -21,6 +21,10 @@ func (b *healthViewBackend) GetLibraryHealth(context.Context) (LibraryHealthView
 	return b.hv, nil
 }
 
+func (b *healthViewBackend) GetLibraryHealthTab(context.Context, string, int, int) (LibraryHealthView, error) {
+	return b.hv, nil
+}
+
 func TestTabAwareDefaultSortAndStatsAlias(t *testing.T) {
 	artQ := app.NormalizeSortQuery(app.LibraryQuery{Tab: "artists"})
 	if artQ.Sort != "alb_artist" || artQ.Dir != "asc" {
@@ -52,13 +56,13 @@ func TestTabAwareDefaultSortAndStatsAlias(t *testing.T) {
 	}
 
 	recH := httptest.NewRecorder()
-	h.ServeHTTP(recH, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
+	h.ServeHTTP(recH, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids", nil))
 	if recH.Code != http.StatusOK {
-		t.Fatalf("GET /maintenance/health status = %d", recH.Code)
+		t.Fatalf("GET /maintenance/health?tab=missing_mbids status = %d", recH.Code)
 	}
 	body := recH.Body.String()
 	if strings.Contains(body, `action="/tracks/`) && strings.Contains(body, `>Ignore MB<`) {
-		t.Fatalf("/maintenance/health should not render per-row <form> for Ignore MB")
+		t.Fatalf("/maintenance/health?tab=missing_mbids should not render per-row <form> for Ignore MB")
 	}
 }
 
@@ -97,9 +101,22 @@ func TestHealthRowBounds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	recOverview := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recOverview, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
+	if recOverview.Code != http.StatusOK {
+		t.Fatalf("GET /maintenance/health status = %d", recOverview.Code)
+	}
+	ovBody := recOverview.Body.String()
+	if strings.Contains(ovBody, "Tracks Missing Release MBID (") || strings.Contains(ovBody, "Corrupt / Zero-Duration Files (") {
+		t.Fatalf("overview tab should not render full health tables")
+	}
+
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids&page=12", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Tracks Missing Release MBID (600)") {
-		t.Fatalf("expected total count 600 in /maintenance/health heading, status=%d", rec.Code)
+		t.Fatalf("expected total count 600 in /maintenance/health?tab=missing_mbids heading, status=%d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Page 12 of 12 (600 items)") || !strings.Contains(rec.Body.String(), "Track 600") {
+		t.Fatalf("expected page 12 of 12 with Track 600 (no 500-row cap)")
 	}
 }

@@ -307,8 +307,14 @@ type TrackRepo interface {
 	ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error)
 	ListRootCounts(ctx context.Context, roots []string) (map[string]int, error)
 	ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	CountTracksWithMissingTags(ctx context.Context) (int, error)
+	ListTracksWithMissingTagsPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
 	ListTracksWithZeroDuration(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	CountTracksWithZeroDuration(ctx context.Context) (int, error)
+	ListTracksWithZeroDurationPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
 	ListTracksMissingReleaseMBID(ctx context.Context, limit int) ([]LibraryTrackRow, error)
+	CountTracksMissingReleaseMBID(ctx context.Context) (int, error)
+	ListTracksMissingReleaseMBIDPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
 	ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error)
 	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
 
@@ -1122,33 +1128,111 @@ func (r *pgTrackRepo) ListTracksWithMissingTags(ctx context.Context, limit int) 
 	if limit <= 0 {
 		limit = 200
 	}
-	return r.queryTracks(ctx, "ListTracksWithMissingTags", `
+	return r.ListTracksWithMissingTagsPage(ctx, limit, 0)
+}
+
+func (r *pgTrackRepo) CountTracksWithMissingTags(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var cnt int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM library_tracks lt
+		WHERE lt.artist_credit IN ('', 'Unknown Artist')
+		   OR lt.album_title IN ('', 'Unknown Album')
+		   OR lt.track_number <= 0`).Scan(&cnt)
+	if err != nil {
+		return 0, fmt.Errorf("count tracks with missing tags: %w", err)
+	}
+	return cnt, nil
+}
+
+func (r *pgTrackRepo) ListTracksWithMissingTagsPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return r.queryTracks(ctx, "ListTracksWithMissingTagsPage", `
 		WHERE lt.artist_credit IN ('', 'Unknown Artist')
 		   OR lt.album_title IN ('', 'Unknown Album')
 		   OR lt.track_number <= 0
 		ORDER BY lt.id ASC
-		LIMIT $1`, limit)
+		LIMIT $1 OFFSET $2`, limit, offset)
 }
 
 func (r *pgTrackRepo) ListTracksWithZeroDuration(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	return r.queryTracks(ctx, "ListTracksWithZeroDuration", `
+	return r.ListTracksWithZeroDurationPage(ctx, limit, 0)
+}
+
+func (r *pgTrackRepo) CountTracksWithZeroDuration(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var cnt int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM library_tracks lt
+		WHERE COALESCE(lt.duration_ms, 0) <= 0`).Scan(&cnt)
+	if err != nil {
+		return 0, fmt.Errorf("count tracks with zero duration: %w", err)
+	}
+	return cnt, nil
+}
+
+func (r *pgTrackRepo) ListTracksWithZeroDurationPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return r.queryTracks(ctx, "ListTracksWithZeroDurationPage", `
 		WHERE COALESCE(lt.duration_ms, 0) <= 0
 		ORDER BY lt.id ASC
-		LIMIT $1`, limit)
+		LIMIT $1 OFFSET $2`, limit, offset)
 }
 
 func (r *pgTrackRepo) ListTracksMissingReleaseMBID(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	return r.queryTracks(ctx, "ListTracksMissingReleaseMBID", `
+	return r.ListTracksMissingReleaseMBIDPage(ctx, limit, 0)
+}
+
+func (r *pgTrackRepo) CountTracksMissingReleaseMBID(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var cnt int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM library_tracks lt
+		WHERE lt.release_mbid IS NULL
+		  AND COALESCE(lt.ignore_mb_matching, FALSE) = FALSE`).Scan(&cnt)
+	if err != nil {
+		return 0, fmt.Errorf("count tracks missing release mbid: %w", err)
+	}
+	return cnt, nil
+}
+
+func (r *pgTrackRepo) ListTracksMissingReleaseMBIDPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return r.queryTracks(ctx, "ListTracksMissingReleaseMBIDPage", `
 		WHERE lt.release_mbid IS NULL
 		  AND COALESCE(lt.ignore_mb_matching, FALSE) = FALSE
 		ORDER BY lt.id ASC
-		LIMIT $1`, limit)
+		LIMIT $1 OFFSET $2`, limit, offset)
 }
 
 func (r *pgTrackRepo) ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error) {

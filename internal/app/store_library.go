@@ -799,6 +799,24 @@ func (b *StoreBackend) populateLibraryGenresSQL(qCtx context.Context, q LibraryQ
 	return nil
 }
 
+// BuildPageMeta constructs pagination metadata for an already-sliced or SQL-paginated result set.
+func BuildPageMeta(page, limit, total int) PageMeta {
+	if limit <= 0 {
+		limit = 50
+	}
+	totalPages := (total + limit - 1) / limit
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page < 1 {
+		page = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	return buildPageMeta(page, limit, total, totalPages)
+}
+
 func buildPageMeta(page, limit, total, totalPages int) PageMeta {
 	return PageMeta{
 		Page:       page,

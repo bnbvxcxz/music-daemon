@@ -22,29 +22,29 @@
 
 {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
 <div class="grid">
-  <div class="grid-card"><div class="muted">Corrupt / 0-Duration</div><strong>{{index .HealthCounts "corrupt"}}</strong></div>
-  <div class="grid-card"><div class="muted">Missing Core Tags</div><strong>{{index .HealthCounts "missing_tags"}}</strong></div>
-  <div class="grid-card"><div class="muted">Missing Release MBID</div><strong>{{index .HealthCounts "missing_mbids"}}</strong></div>
-  <div class="grid-card"><div class="muted">Missing Cover Art</div><strong>{{index .HealthCounts "missing_covers"}}</strong></div>
+  <a href="/maintenance/health?tab=corrupt" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Corrupt / 0-Duration</div><strong>{{index .HealthCounts "corrupt"}}</strong></a>
+  <a href="/maintenance/health?tab=missing_tags" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Missing Core Tags</div><strong>{{index .HealthCounts "missing_tags"}}</strong></a>
+  <a href="/maintenance/health?tab=missing_mbids" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Missing Release MBID</div><strong>{{index .HealthCounts "missing_mbids"}}</strong></a>
+  <a href="/maintenance/health?tab=missing_covers" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Missing Cover Art</div><strong>{{index .HealthCounts "missing_covers"}}</strong></a>
 </div>
 
 <div class="grid" style="margin-bottom:1.25rem;">
-  <div class="grid-card"><div class="muted">Active Wanted</div><strong>{{.Health.Diagnostics.ActiveWanted}}</strong></div>
-  <div class="grid-card"><div class="muted">Failed Wanted</div><strong>{{.Health.Diagnostics.FailedWanted}}</strong></div>
-  <div class="grid-card"><div class="muted">Stale Jobs (Expired Lease)</div><strong>{{.Health.Diagnostics.StaleJobs}}</strong></div>
-  <div class="grid-card"><div class="muted">Failed Jobs</div><strong>{{.Health.Diagnostics.FailedJobs}}</strong></div>
+  <a href="/activity?tab=wanted" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Active Wanted</div><strong>{{.Health.Diagnostics.ActiveWanted}}</strong></a>
+  <a href="/review?tab=failed" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Failed Wanted</div><strong>{{.Health.Diagnostics.FailedWanted}}</strong></a>
+  <a href="/maintenance/health?tab=jobs" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Stale Jobs (Expired Lease)</div><strong>{{.Health.Diagnostics.StaleJobs}}</strong></a>
+  <a href="/maintenance/health?tab=jobs" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Failed Jobs</div><strong>{{.Health.Diagnostics.FailedJobs}}</strong></a>
 </div>
 {{end}}
 
 {{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 
-{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "jobs")}}
+{{if eq .HealthTab "jobs"}}
 
 <div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">
-  <h3 style="margin:0;">Failed &amp; Stale Background Jobs ({{len .Health.Jobs}})</h3>
+  <h3 style="margin:0;">Failed &amp; Stale Background Jobs ({{index .HealthCounts "jobs"}})</h3>
   {{if .Health.Jobs}}
   <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" onsubmit="return confirm('Dismiss all failed and stale jobs from the queue?');">
-    <input type="hidden" name="redirect" value="/maintenance/health">
+    <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
     <button type="submit" class="danger">Dismiss All Failed / Stale</button>
   </form>
   {{end}}
@@ -79,11 +79,11 @@
       <td class="col-actions">
         <div class="actions">
           <form method="post" action="/maintenance/health/jobs/{{.ID}}/retry" class="inline" hx-boost="false">
-            <input type="hidden" name="redirect" value="/maintenance/health">
+            <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
             <button type="submit">Retry</button>
           </form>
           <form method="post" action="/maintenance/health/jobs/{{.ID}}/dismiss" class="inline" hx-boost="false">
-            <input type="hidden" name="redirect" value="/maintenance/health">
+            <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
             <button type="submit" class="danger">Dismiss</button>
           </form>
         </div>
@@ -116,7 +116,7 @@
       <a href="https://github.com/slskd/slskd/releases/latest" target="_blank" rel="noopener" class="badge badge-warn" style="margin-left:0.4rem;text-decoration:none;">Update available: {{.Health.Diagnostics.Slskd.LatestVersion}}</a>
     {{end}}
     <form method="post" action="/maintenance/health/slskd/refresh" class="inline" style="margin-left:0.5rem;">
-      <input type="hidden" name="redirect" value="/health">
+      <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
       <button type="submit" style="min-height:0;padding:0.15rem 0.5rem;font-size:0.78rem;">Refresh</button>
     </form>
     {{if .Health.Diagnostics.Slskd.SharesLoaded}}
@@ -163,7 +163,7 @@
 {{end}}
 {{end}}
 
-{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "corrupt")}}
+{{if eq .HealthTab "corrupt"}}
 <h3>Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Title</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
@@ -185,7 +185,7 @@
 </table></div>
 {{end}}
 
-{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "missing_tags")}}
+{{if eq .HealthTab "missing_tags"}}
 <h3>Missing Core Tags ({{if .Health.MissingTagsTotal}}{{.Health.MissingTagsTotal}}{{else}}{{len .Health.MissingTags}}{{end}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
@@ -208,7 +208,7 @@
 </table></div>
 {{end}}
 
-{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "missing_covers")}}
+{{if eq .HealthTab "missing_covers"}}
 <h3>Albums Missing Cover Art ({{if .Health.MissingCoversTotal}}{{.Health.MissingCoversTotal}}{{else}}{{len .Health.MissingCovers}}{{end}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Album</th><th>Artist</th><th>Tracks</th><th>Cover Status</th><th>Actions</th></tr></thead>
@@ -234,7 +234,7 @@
 </table></div>
 {{end}}
 
-{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "missing_mbids")}}
+{{if eq .HealthTab "missing_mbids"}}
 <h3>Tracks Missing Release MBID ({{if .Health.MissingMBIDsTotal}}{{.Health.MissingMBIDsTotal}}{{else}}{{len .Health.MissingMBIDs}}{{end}})</h3>
 <div class="table-wrap"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Actions</th></tr></thead>
@@ -247,7 +247,7 @@
       <td class="actions">
         <a href="/albums/local/{{.ID}}"><button type="button">Open Album</button></a>
         <button type="button" data-edit-track="{{.ID}}">Edit / Match</button>
-        <button type="button" hx-post="/tracks/{{.ID}}/toggle-ignore-mb" hx-vals='{"redirect":"/maintenance/health"}' title="Mark local-only and exclude from Missing Release MBID">Ignore MB</button>
+        <button type="button" hx-post="/tracks/{{.ID}}/toggle-ignore-mb" hx-vals='{"redirect":"{{$.HealthReturnURL}}"}' title="Mark local-only and exclude from Missing Release MBID">Ignore MB</button>
       </td>
     </tr>
     {{else}}

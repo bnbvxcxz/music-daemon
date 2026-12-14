@@ -156,6 +156,7 @@ type LibraryService interface {
 	ExportMultiM3U(ctx context.Context, trackIDs, albumFirstTrackIDs []int64) (string, error)
 	InspectTrack(ctx context.Context, trackID int64) (FileInspectInfo, error)
 	GetLibraryHealth(ctx context.Context) (LibraryHealthView, error)
+	GetLibraryHealthTab(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error)
 	RetryHealthJob(ctx context.Context, jobID int64) error
 	DismissHealthJob(ctx context.Context, jobID int64) error
 	ClearHealthJobs(ctx context.Context) (int64, error)

@@ -241,3 +241,8 @@ var (
 func PaginateSlice[T any](items []T, page, limit, defaultLimit int) ([]T, PageMeta) {
 	return app.PaginateSlice(items, page, limit, defaultLimit)
 }
+
+// BuildPageMeta delegates to app.BuildPageMeta.
+func BuildPageMeta(page, limit, total int) PageMeta {
+	return app.BuildPageMeta(page, limit, total)
+}

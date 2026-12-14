@@ -28,11 +28,16 @@ type batch1Backend struct {
 
 func (b *batch1Backend) GetLibraryHealth(context.Context) (LibraryHealthView, error) {
 	return LibraryHealthView{
-		Jobs: b.jobs,
+		Jobs:      b.jobs,
+		JobsTotal: len(b.jobs),
 		Diagnostics: HealthDiagnostics{
 			FailedJobs: len(b.jobs),
 		},
 	}, nil
+}
+
+func (b *batch1Backend) GetLibraryHealthTab(ctx context.Context, _ string, _, _ int) (LibraryHealthView, error) {
+	return b.GetLibraryHealth(ctx)
 }
 
 func (b *batch1Backend) RetryHealthJob(_ context.Context, id int64) error {
@@ -94,14 +99,14 @@ func TestHealthJobsAndAdminRoutes(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	rec := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health", nil)
+	rec := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=jobs", nil)
 	rw := httptest.NewRecorder()
 	h.ServeHTTP(rw, rec)
 	if rw.Code != http.StatusOK {
-		t.Fatalf("GET /maintenance/health = %d", rw.Code)
+		t.Fatalf("GET /maintenance/health?tab=jobs = %d", rw.Code)
 	}
 	body := rw.Body.String()
-	for _, want := range []string{"#99", "release_acquire", "Midori · Aratamemashite", "no matching release", "/maintenance/health/jobs/99/retry", "/maintenance/health/jobs/99/dismiss"} {
+	for _, want := range []string{"#99", "release_acquire", "Midori · Aratamemashite", "no matching release", "/maintenance/health/jobs/99/retry", "/maintenance/health/jobs/99/dismiss", `value="/maintenance/health?tab=jobs&amp;page=1&amp;limit=50"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("health page missing %q", want)
 		}

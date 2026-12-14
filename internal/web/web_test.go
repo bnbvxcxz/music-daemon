@@ -1236,6 +1236,10 @@ func (nopExtendedServices) GetLibraryHealth(context.Context) (LibraryHealthView,
 	return LibraryHealthView{}, nil
 }
 
+func (nopExtendedServices) GetLibraryHealthTab(context.Context, string, int, int) (LibraryHealthView, error) {
+	return LibraryHealthView{}, nil
+}
+
 func (nopExtendedServices) RetryHealthJob(context.Context, int64) error {
 	return nil
 }

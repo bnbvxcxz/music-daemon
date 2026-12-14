@@ -920,46 +920,71 @@ func (s *Server) handleFingerprintQuarantine(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request) {
-	hv, err := s.backend.GetLibraryHealth(r.Context())
-	if err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
-		return
-	}
 	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
 	switch tab {
 	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":
 	default:
 		tab = "overview"
 	}
+	page, limit := parsePageParams(r, 50)
+	hv, err := s.backend.GetLibraryHealthTab(r.Context(), tab, page, limit)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
 	counts := map[string]int{
-		"jobs":           len(hv.Jobs),
-		"corrupt":        len(hv.CorruptTracks),
+		"jobs":           max(hv.JobsTotal, len(hv.Jobs)),
+		"corrupt":        max(hv.CorruptTotal, len(hv.CorruptTracks)),
 		"missing_tags":   max(hv.MissingTagsTotal, len(hv.MissingTags)),
 		"missing_covers": max(hv.MissingCoversTotal, len(hv.MissingCovers)),
 		"missing_mbids":  max(hv.MissingMBIDsTotal, len(hv.MissingMBIDs)),
 	}
-	page, limit := parsePageParams(r, 50)
 	var pg PageMeta
 	switch tab {
 	case "jobs":
-		hv.Jobs, pg = PaginateSlice(hv.Jobs, page, limit, 50)
+		if len(hv.Jobs) > limit {
+			hv.Jobs, pg = PaginateSlice(hv.Jobs, page, limit, 50)
+		} else {
+			pg = BuildPageMeta(page, limit, counts["jobs"])
+		}
 	case "corrupt":
-		hv.CorruptTracks, pg = PaginateSlice(hv.CorruptTracks, page, limit, 50)
+		if len(hv.CorruptTracks) > limit {
+			hv.CorruptTracks, pg = PaginateSlice(hv.CorruptTracks, page, limit, 50)
+		} else {
+			pg = BuildPageMeta(page, limit, counts["corrupt"])
+		}
 	case "missing_tags":
-		hv.MissingTags, pg = PaginateSlice(hv.MissingTags, page, limit, 50)
+		if len(hv.MissingTags) > limit {
+			hv.MissingTags, pg = PaginateSlice(hv.MissingTags, page, limit, 50)
+		} else {
+			pg = BuildPageMeta(page, limit, counts["missing_tags"])
+		}
 	case "missing_covers":
-		hv.MissingCovers, pg = PaginateSlice(hv.MissingCovers, page, limit, 50)
+		if len(hv.MissingCovers) > limit {
+			hv.MissingCovers, pg = PaginateSlice(hv.MissingCovers, page, limit, 50)
+		} else {
+			pg = BuildPageMeta(page, limit, counts["missing_covers"])
+		}
 	case "missing_mbids":
-		hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
+		if len(hv.MissingMBIDs) > limit {
+			hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
+		} else {
+			pg = BuildPageMeta(page, limit, counts["missing_mbids"])
+		}
+	}
+	retURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
+	if tab != "overview" {
+		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
 	}
 	s.renderPage(w, r, "health", map[string]any{
-		"Title":        "Library Health",
-		"Nav":          "health",
-		"Health":       hv,
-		"HealthTab":    tab,
-		"HealthCounts": counts,
-		"Pagination":   pg,
-		"Message":      strings.TrimSpace(r.URL.Query().Get("msg")),
+		"Title":           "Library Health",
+		"Nav":             "health",
+		"Health":          hv,
+		"HealthTab":       tab,
+		"HealthCounts":    counts,
+		"HealthReturnURL": retURL,
+		"Pagination":      pg,
+		"Message":         strings.TrimSpace(r.URL.Query().Get("msg")),
 	})
 }
 

@@ -70,6 +70,10 @@ func (s *stubChunk5Backend) GetLibraryHealth(_ context.Context) (LibraryHealthVi
 	}, nil
 }
 
+func (s *stubChunk5Backend) GetLibraryHealthTab(ctx context.Context, _ string, _, _ int) (LibraryHealthView, error) {
+	return s.GetLibraryHealth(ctx)
+}
+
 func TestCutoffLockAndHealthDiagnostics(t *testing.T) {
 	t.Parallel()
 	b := &stubChunk5Backend{fakeWebBackend: &fakeWebBackend{}}
