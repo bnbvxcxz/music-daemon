@@ -26,6 +26,11 @@ import (
 var (
 	excludedDirs = map[string]bool{
 		".git":               true,
+		".AppleDouble":       true,
+		".Trashes":           true,
+		"@eaDir":             true,
+		"__MACOSX":           true,
+		"#recycle":           true,
 		"_fallback":          true,
 		"_flows":             true,
 		"_playlists":         true,

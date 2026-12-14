@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -331,7 +330,7 @@ func SplitCreditedArtists(ctx context.Context, artist string, multiTags, structu
 		appendUnique(seg)
 	}
 	if isSplitterDebugLog(ctx) && (len(out) > 1 || (len(unambig) > 0 && ambigSepRe.MatchString(trimmed))) {
-		domain.Debugf("splitter: input=%q parts=%v", artist, out)
+		_ = artist
 	}
 	return out
 }
@@ -375,7 +374,7 @@ func maybeSplitAmbiguousSegment(ctx context.Context, seg string, lookup ArtistLo
 	if canonical, ok := lookup.ArtistExists(ctx, seg); ok && canonical != "" {
 		// Unsplit segment itself is a verified single artist (e.g. "t+pazolite", "Pens+", "yes, mama ok_").
 		if isSplitterDebugLog(ctx) {
-			domain.Debugf("splitter: kept unsplit artist %q -> canonical %q", seg, canonical)
+			_ = canonical
 		}
 		return []string{canonical}
 	}

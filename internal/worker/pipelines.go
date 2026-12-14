@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -193,6 +194,18 @@ type Worker struct {
 	upgradePassFn  func(context.Context) error
 	albumLockMu    sync.Mutex
 	albumLocks     map[string]*sync.Mutex
+	wakeCh         chan struct{}
+}
+
+// Wake nudges the worker loop to poll immediately instead of waiting for PollInterval.
+func (w *Worker) Wake() {
+	if w == nil || w.wakeCh == nil {
+		return
+	}
+	select {
+	case w.wakeCh <- struct{}{}:
+	default:
+	}
 }
 
 func (w *Worker) lockAlbumDir(dir string) func() {
@@ -250,6 +263,7 @@ func NewWorker(
 		lyrics:         lyr,
 		subsonic:       sub,
 		releaseChecker: slskd.NewReleaseChecker(),
+		wakeCh:         make(chan struct{}, 1),
 	}
 }
 
@@ -304,10 +318,14 @@ func (w *Worker) Start(ctx context.Context) error {
 				return ctx.Err()
 			}
 			if !worked {
+				t := time.NewTimer(w.cfg.PollInterval)
 				select {
 				case <-ctx.Done():
+					t.Stop()
 					return ctx.Err()
-				case <-time.After(w.cfg.PollInterval):
+				case <-w.wakeCh:
+					t.Stop()
+				case <-t.C:
 				}
 			}
 		}
@@ -327,12 +345,16 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	log.Printf("worker claimed job #%d (%s, attempt %d)", job.ID, job.Kind, job.Attempts)
+	log.Printf("worker claimed job_id=%d kind=%s attempt=%d", job.ID, job.Kind, job.Attempts)
+	start := time.Now()
 	stopLease := w.startLeaseHeartbeat(ctx, job.ID)
 	dispatchErr := w.Dispatch(ctx, job)
 	stopLease()
+	dur := time.Since(start).Round(time.Millisecond)
 	if dispatchErr != nil {
-		log.Printf("ERROR worker job #%d (%s) failed: %v", job.ID, job.Kind, dispatchErr)
+		if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
+			log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
+		}
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
@@ -344,10 +366,10 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := w.queue.Complete(completeCtx, job.ID); err != nil {
-		log.Printf("ERROR worker job #%d (%s) complete error: %v", job.ID, job.Kind, err)
+		log.Printf("ERROR worker job_id=%d kind=%s dur=%s complete_err=%v", job.ID, job.Kind, dur, err)
 		return true, err
 	}
-	log.Printf("worker completed job #%d (%s)", job.ID, job.Kind)
+	log.Printf("worker completed job_id=%d kind=%s dur=%s", job.ID, job.Kind, dur)
 	return true, nil
 }
 

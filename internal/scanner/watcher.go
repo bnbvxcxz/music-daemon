@@ -232,6 +232,9 @@ func (w *Watcher) shouldIgnorePath(p string) bool {
 	if strings.HasPrefix(base, ".music-daemon-") || strings.HasPrefix(base, ".md-") || strings.HasPrefix(base, ".quarantine-copy-") {
 		return true
 	}
+	if base == "@eaDir" || base == ".AppleDouble" || base == "__MACOSX" || base == ".git" || base == ".Trashes" || base == "#recycle" {
+		return true
+	}
 	for _, ign := range w.cfg.IgnoreDirs {
 		ign = strings.TrimSpace(ign)
 		if ign == "" {

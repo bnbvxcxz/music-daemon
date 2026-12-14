@@ -57,6 +57,8 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 	}
 	cmd := exec.CommandContext(ctx, bin,
 		"-v", "quiet",
+		"-probesize", "32768",
+		"-analyzeduration", "100000",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",

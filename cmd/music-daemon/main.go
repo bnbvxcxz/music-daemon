@@ -351,6 +351,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	_, _ = st.State().GetJSON(ctx, store.StateKeySleepConfig, &sleepCfg)
 	sched := worker.NewUsageScheduler(sleepCfg, time.Now())
 	wrk.SetScheduler(sched)
+	queue.SetOnEnqueue(wrk.Wake)
 	webBackend := app.NewStoreBackend(ctx, st, queue, scn, guard)
 	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
 	webBackend.SetScheduler(sched)

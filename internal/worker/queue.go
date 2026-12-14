@@ -64,6 +64,14 @@ type PostgresQueue struct {
 	st          *store.Store
 	baseBackoff time.Duration
 	maxBackoff  time.Duration
+	onEnqueue   func()
+}
+
+// SetOnEnqueue registers a callback invoked after a job is enqueued (e.g. Worker.Wake).
+func (q *PostgresQueue) SetOnEnqueue(fn func()) {
+	if q != nil {
+		q.onEnqueue = fn
+	}
 }
 
 // NewPostgresQueue performs NewPostgresQueue.
@@ -147,7 +155,11 @@ func (q *PostgresQueue) Enqueue(ctx context.Context, kind string, payload any, r
 	if runAt.IsZero() {
 		runAt = time.Now().UTC()
 	}
-	return q.st.Jobs().Enqueue(ctx, kind, raw, runAt)
+	id, err := q.st.Jobs().Enqueue(ctx, kind, raw, runAt)
+	if err == nil && id > 0 && q.onEnqueue != nil {
+		q.onEnqueue()
+	}
+	return id, err
 }
 
 // EnqueueIdempotent avoids queueing duplicate pending/running jobs for the same entity MBID.
@@ -166,7 +178,11 @@ func (q *PostgresQueue) EnqueueIdempotent(ctx context.Context, kind string, payl
 	if runAt.IsZero() {
 		runAt = time.Now().UTC()
 	}
-	return q.st.Jobs().EnqueueIdempotent(ctx, kind, raw, entityField, entityMBID, runAt)
+	id, err := q.st.Jobs().EnqueueIdempotent(ctx, kind, raw, entityField, entityMBID, runAt)
+	if err == nil && id > 0 && q.onEnqueue != nil {
+		q.onEnqueue()
+	}
+	return id, err
 }
 
 // ClaimNext claims one due pending job inside a short FOR UPDATE SKIP LOCKED transaction.
