@@ -31,7 +31,7 @@ func (s *Server) logsViewFromRequest(w http.ResponseWriter, r *http.Request) Log
 
 	qParams := r.URL.Query()
 	tab := strings.ToLower(strings.TrimSpace(qParams.Get("tab")))
-	if tab != "problems" {
+	if tab != "problems" && tab != "audit" {
 		tab = "all"
 	}
 	reset := qParams.Get("reset") == "1"
@@ -84,11 +84,34 @@ func (s *Server) logsViewFromRequest(w http.ResponseWriter, r *http.Request) Log
 
 func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	view := s.logsViewFromRequest(w, r)
-	s.renderPage(w, r, "logs", map[string]any{
+	data := map[string]any{
 		"Title": "Logs",
 		"Nav":   "logs",
 		"Logs":  view,
-	})
+	}
+	page, limit := parsePageParams(r, 100)
+	switch view.Tab {
+	case "audit":
+		auditView, pg, err := s.loadAuditPageData(r)
+		if err != nil {
+			writeUserError(w, http.StatusInternalServerError, err)
+			return
+		}
+		data["Title"] = "Logs — Audit"
+		data["Audit"] = auditView
+		data["Pagination"] = pg
+	case "problems":
+		paged, pg := PaginateSlice(view.Problems, page, limit, 100)
+		view.Problems = paged
+		data["Logs"] = view
+		data["Pagination"] = pg
+	default:
+		paged, pg := PaginateSlice(view.Entries, page, limit, 100)
+		view.Entries = paged
+		data["Logs"] = view
+		data["Pagination"] = pg
+	}
+	s.renderPage(w, r, "logs", data)
 }
 
 func (s *Server) handleLogsRows(w http.ResponseWriter, r *http.Request) {

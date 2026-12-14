@@ -1,4 +1,5 @@
 {{define "content"}}
+<div id="release-detail-sync-wrap" hx-disinherit="hx-select hx-target hx-swap">
 {{$artMBID := ""}}{{if gt (len .Detail.Release.ArtistMBIDs) 0}}{{$artMBID = index .Detail.Release.ArtistMBIDs 0}}{{end}}
 {{$curURL := printf "/releases/mbz/%s" .Detail.Release.MBID}}{{if and .Detail.IsReleaseGroupView .Detail.ReleaseGroupMBID}}{{$curURL = printf "/release-groups/mbz/%s" .Detail.ReleaseGroupMBID}}{{if .Detail.Release.MBID}}{{$curURL = printf "/release-groups/mbz/%s?release=%s" .Detail.ReleaseGroupMBID .Detail.Release.MBID}}{{end}}{{else if .Detail.LocalAlbum}}{{$curURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
 {{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
@@ -94,7 +95,7 @@
     </div>
   </div>
   <div class="actions">
-    {{if .Detail.Syncing}}<span class="badge badge-warn" hx-get="{{$curURL}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#main-content" hx-target="#main-content" hx-swap="outerHTML"><span class="md-spinner"></span>Syncing MB metadata...</span>{{end}}
+    {{if .Detail.Syncing}}<span class="badge badge-warn" hx-get="{{$curURL}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#release-detail-sync-wrap" hx-target="#release-detail-sync-wrap" hx-swap="outerHTML"><span class="md-spinner"></span>Syncing MB metadata...</span>{{end}}
     {{if and (not .Detail.Release.MBID) .Detail.ReleaseGroupMBID}}
     <form method="post" action="/wanted" class="inline">
       <input type="hidden" name="kind" value="release_group">
@@ -443,4 +444,5 @@ function toggleHarmonyBtn(inp) {
   btn.disabled = !ok;
 }
 </script>
+</div>
 {{end}}

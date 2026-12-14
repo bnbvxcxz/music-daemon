@@ -558,36 +558,36 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(csvData))
 }
 
-func (s *Server) handleAuditPage(w http.ResponseWriter, r *http.Request) {
+func (s *Server) loadAuditPageData(r *http.Request) (AuditView, PageMeta, error) {
 	actionFilter := strings.TrimSpace(r.URL.Query().Get("action"))
 	actorFilter := strings.TrimSpace(r.URL.Query().Get("actor"))
 	entries, actors, err := s.backend.ListAuditFiltered(r.Context(), actionFilter, actorFilter)
 	if err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
-		return
+		return AuditView{}, PageMeta{}, err
 	}
 	if len(entries) == 0 && actorFilter == "" {
 		entries, err = s.backend.ListAudit(r.Context(), actionFilter)
 		if err != nil {
-			writeUserError(w, http.StatusInternalServerError, err)
-			return
+			return AuditView{}, PageMeta{}, err
 		}
 	}
 	page, limit := parsePageParams(r, 50)
 	entries, pg := PaginateSlice(entries, page, limit, 50)
-	s.renderPage(w, r, "audit", map[string]any{
-		"Title":      "Audit Log",
-		"Nav":        "audit",
-		"Pagination": pg,
-		"Audit": AuditView{
-			Entries:      entries,
-			Actors:       actors,
-			ActionFilter: actionFilter,
-			ActorFilter:  actorFilter,
-			Message:      r.URL.Query().Get("msg"),
-			Error:        r.URL.Query().Get("err"),
-		},
-	})
+	return AuditView{
+		Entries:      entries,
+		Actors:       actors,
+		ActionFilter: actionFilter,
+		ActorFilter:  actorFilter,
+		Message:      r.URL.Query().Get("msg"),
+		Error:        r.URL.Query().Get("err"),
+	}, pg, nil
+}
+
+func (s *Server) handleAuditPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	q.Set("tab", "audit")
+	dest := "/logs?" + q.Encode()
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 func (s *Server) handleRevertActorAudit(w http.ResponseWriter, r *http.Request) {
@@ -925,11 +925,41 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
+	switch tab {
+	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":
+	default:
+		tab = "overview"
+	}
+	counts := map[string]int{
+		"jobs":           len(hv.Jobs),
+		"corrupt":        len(hv.CorruptTracks),
+		"missing_tags":   max(hv.MissingTagsTotal, len(hv.MissingTags)),
+		"missing_covers": max(hv.MissingCoversTotal, len(hv.MissingCovers)),
+		"missing_mbids":  max(hv.MissingMBIDsTotal, len(hv.MissingMBIDs)),
+	}
+	page, limit := parsePageParams(r, 50)
+	var pg PageMeta
+	switch tab {
+	case "jobs":
+		hv.Jobs, pg = PaginateSlice(hv.Jobs, page, limit, 50)
+	case "corrupt":
+		hv.CorruptTracks, pg = PaginateSlice(hv.CorruptTracks, page, limit, 50)
+	case "missing_tags":
+		hv.MissingTags, pg = PaginateSlice(hv.MissingTags, page, limit, 50)
+	case "missing_covers":
+		hv.MissingCovers, pg = PaginateSlice(hv.MissingCovers, page, limit, 50)
+	case "missing_mbids":
+		hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
+	}
 	s.renderPage(w, r, "health", map[string]any{
-		"Title":   "Library Health",
-		"Nav":     "health",
-		"Health":  hv,
-		"Message": strings.TrimSpace(r.URL.Query().Get("msg")),
+		"Title":        "Library Health",
+		"Nav":          "health",
+		"Health":       hv,
+		"HealthTab":    tab,
+		"HealthCounts": counts,
+		"Pagination":   pg,
+		"Message":      strings.TrimSpace(r.URL.Query().Get("msg")),
 	})
 }
 

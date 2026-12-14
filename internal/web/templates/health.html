@@ -11,13 +11,22 @@
   </div>
 </div>
 
-<div class="grid">
-  <div class="grid-card"><div class="muted">Corrupt / 0-Duration</div><strong>{{len .Health.CorruptTracks}}</strong></div>
-  <div class="grid-card"><div class="muted">Missing Core Tags</div><strong>{{len .Health.MissingTags}}</strong></div>
-  <div class="grid-card"><div class="muted">Missing Release MBID</div><strong>{{len .Health.MissingMBIDs}}</strong></div>
-  <div class="grid-card"><div class="muted">Missing Cover Art</div><strong>{{len .Health.MissingCovers}}</strong></div>
+<div class="tabs" style="margin-bottom:1rem;">
+  <a href="/maintenance/health?tab=overview" {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}class="active"{{end}}>Overview</a>
+  <a href="/maintenance/health?tab=jobs" {{if eq .HealthTab "jobs"}}class="active"{{end}}>Jobs ({{index .HealthCounts "jobs"}})</a>
+  <a href="/maintenance/health?tab=corrupt" {{if eq .HealthTab "corrupt"}}class="active"{{end}}>Corrupt ({{index .HealthCounts "corrupt"}})</a>
+  <a href="/maintenance/health?tab=missing_tags" {{if eq .HealthTab "missing_tags"}}class="active"{{end}}>Missing Tags ({{index .HealthCounts "missing_tags"}})</a>
+  <a href="/maintenance/health?tab=missing_covers" {{if eq .HealthTab "missing_covers"}}class="active"{{end}}>Missing Covers ({{index .HealthCounts "missing_covers"}})</a>
+  <a href="/maintenance/health?tab=missing_mbids" {{if eq .HealthTab "missing_mbids"}}class="active"{{end}}>Missing MBIDs ({{index .HealthCounts "missing_mbids"}})</a>
 </div>
 
+{{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
+<div class="grid">
+  <div class="grid-card"><div class="muted">Corrupt / 0-Duration</div><strong>{{index .HealthCounts "corrupt"}}</strong></div>
+  <div class="grid-card"><div class="muted">Missing Core Tags</div><strong>{{index .HealthCounts "missing_tags"}}</strong></div>
+  <div class="grid-card"><div class="muted">Missing Release MBID</div><strong>{{index .HealthCounts "missing_mbids"}}</strong></div>
+  <div class="grid-card"><div class="muted">Missing Cover Art</div><strong>{{index .HealthCounts "missing_covers"}}</strong></div>
+</div>
 
 <div class="grid" style="margin-bottom:1.25rem;">
   <div class="grid-card"><div class="muted">Active Wanted</div><strong>{{.Health.Diagnostics.ActiveWanted}}</strong></div>
@@ -25,8 +34,11 @@
   <div class="grid-card"><div class="muted">Stale Jobs (Expired Lease)</div><strong>{{.Health.Diagnostics.StaleJobs}}</strong></div>
   <div class="grid-card"><div class="muted">Failed Jobs</div><strong>{{.Health.Diagnostics.FailedJobs}}</strong></div>
 </div>
+{{end}}
 
 {{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+
+{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "jobs")}}
 
 <div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">
   <h3 style="margin:0;">Failed &amp; Stale Background Jobs ({{len .Health.Jobs}})</h3>
@@ -82,7 +94,9 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
 
+{{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
 <h3>System Tools &amp; Storage Diagnostics</h3>
 {{if .Health.Diagnostics.Slskd.Configured}}
 <div class="card" style="margin-bottom:1rem;{{if .Health.Diagnostics.Slskd.Disconnected}}border-color:var(--err);background:#2a1215;{{else if .Health.Diagnostics.Slskd.NotSharing}}border-color:var(--warn);background:#1c1917;{{end}}">
@@ -147,8 +161,10 @@
   </tbody>
 </table></div>
 {{end}}
+{{end}}
 
-<h3>Corrupt / Zero-Duration Files ({{len .Health.CorruptTracks}})</h3>
+{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "corrupt")}}
+<h3>Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Title</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
   <tbody>
@@ -167,7 +183,9 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
 
+{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "missing_tags")}}
 <h3>Missing Core Tags ({{if .Health.MissingTagsTotal}}{{.Health.MissingTagsTotal}}{{else}}{{len .Health.MissingTags}}{{end}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
@@ -188,7 +206,9 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
 
+{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "missing_covers")}}
 <h3>Albums Missing Cover Art ({{if .Health.MissingCoversTotal}}{{.Health.MissingCoversTotal}}{{else}}{{len .Health.MissingCovers}}{{end}})</h3>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Album</th><th>Artist</th><th>Tracks</th><th>Cover Status</th><th>Actions</th></tr></thead>
@@ -212,7 +232,9 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
 
+{{if or (eq .HealthTab "overview") (eq .HealthTab "") (eq .HealthTab "missing_mbids")}}
 <h3>Tracks Missing Release MBID ({{if .Health.MissingMBIDsTotal}}{{.Health.MissingMBIDsTotal}}{{else}}{{len .Health.MissingMBIDs}}{{end}})</h3>
 <div class="table-wrap"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Actions</th></tr></thead>
@@ -233,4 +255,14 @@
     {{end}}
   </tbody>
 </table></div>
+{{end}}
+{{if gt .Pagination.TotalPages 1}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} items)</span>
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="/maintenance/health?tab={{.HealthTab}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="/maintenance/health?tab={{.HealthTab}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+</div>
+{{end}}
 {{end}}

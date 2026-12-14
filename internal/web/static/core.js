@@ -867,8 +867,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  const activePollXHRs = new Set();
+  const isPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every "));
+
   document.body.addEventListener("htmx:beforeRequest", (ev) => {
     const elt = ev.detail && ev.detail.elt;
+    const xhr = ev.detail && ev.detail.xhr;
+    const target = ev.detail && ev.detail.target;
+    if (target && target.id === "main-content" && !isPollElt(elt)) {
+      for (const pXhr of activePollXHRs) {
+        try { pXhr.abort(); } catch (_) {}
+      }
+      activePollXHRs.clear();
+    }
+    if (isPollElt(elt) && xhr) {
+      xhr._mdPollPath = window.location.pathname;
+      activePollXHRs.add(xhr);
+    }
     const verb = ((ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.verb) || "get").toLowerCase();
     if (!elt || verb === "get") return;
     if (elt.dataset && elt.dataset.mdInflight === "1") {
@@ -878,8 +893,17 @@ document.addEventListener("DOMContentLoaded", () => {
     setInflightDisabled(elt, true);
   });
 
+  document.body.addEventListener("htmx:beforeSwap", (ev) => {
+    const xhr = ev.detail && ev.detail.xhr;
+    if (xhr && xhr._mdPollPath && xhr._mdPollPath !== window.location.pathname) {
+      ev.detail.shouldSwap = false;
+    }
+  });
+
   const clearHtmxInflight = (ev) => {
     const elt = ev.detail && ev.detail.elt;
+    const xhr = ev.detail && ev.detail.xhr;
+    if (xhr) activePollXHRs.delete(xhr);
     if (elt) setInflightDisabled(elt, false);
   };
   document.body.addEventListener("htmx:afterRequest", clearHtmxInflight);

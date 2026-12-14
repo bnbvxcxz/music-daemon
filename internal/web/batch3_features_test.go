@@ -121,12 +121,18 @@ func TestActorAuditFilterBackupAndRevertEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Render /audit?actor=alice -> displays Actor column + Revert button.
-	getReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit?actor=alice", nil)
+	// Render /audit?actor=alice -> redirects to /logs?tab=audit&actor=alice, which displays Actor column + Revert button.
+	redirReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit?actor=alice", nil)
+	redirRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(redirRec, redirReq)
+	if redirRec.Code != http.StatusSeeOther || !strings.Contains(redirRec.Header().Get("Location"), "/logs?") {
+		t.Fatalf("GET /audit?actor=alice status=%d location=%q", redirRec.Code, redirRec.Header().Get("Location"))
+	}
+	getReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs?tab=audit&actor=alice", nil)
 	getRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), "Revert Unreverted Actions by alice") {
-		t.Fatalf("GET /audit?actor=alice status=%d body missing actor revert control", getRec.Code)
+		t.Fatalf("GET /logs?tab=audit&actor=alice status=%d body missing actor revert control", getRec.Code)
 	}
 
 	// POST /audit/revert-actor for alice (JSON) -> restores lrc, skips modified cover cleanly.

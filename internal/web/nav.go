@@ -65,7 +65,6 @@ func BuildNavSections(footer FooterStatus) []NavSection {
 			Title: "System",
 			Items: []NavItem{
 				{Key: "settings", Label: "Settings", Href: "/settings"},
-				{Key: "audit", Label: "Audit", Href: "/audit"},
 				{Key: "logs", Label: "Logs", Href: "/logs"},
 			},
 		},

@@ -115,10 +115,11 @@
           <div><label class="muted">Year</label><input type="number" class="wiz-year" value="${firstYear || ''}" placeholder="YYYY"></div>
           <div><label class="muted">Genres (semicolon-separated)</label><input type="text" class="wiz-genres" value="${escHtml(firstGenres)}" placeholder="Electronic; Ambient"></div>
           <div style="grid-column:1 / -1;">
-            <label class="muted">Release MBID (optional)</label>
+            <label class="muted">Release MBID (optional — leave blank to keep local tags)</label>
             <div class="actions" style="flex-wrap:nowrap;">
               <input type="text" class="wiz-mbid" value="${escHtml(grp.release_mbid || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="flex:1;">
               <button type="button" onclick="searchGroupMB(this.closest('.wiz-album-card'))">Search MB</button>
+              <button type="button" onclick="const c=this.closest('.wiz-album-card');const i=c.querySelector('.wiz-mbid');if(i)i.value='';c.dataset.mbidEdited='1';const r=c.querySelector('.wiz-mb-results');if(r)r.innerHTML='';">Clear MBID / Keep Local Tags</button>
             </div>
             <div class="wiz-mb-results" style="margin-top:0.35rem;font-size:0.82rem;"></div>
           </div>

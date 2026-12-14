@@ -387,7 +387,7 @@ func TestSmokeHTTPAllCoreRoutesAndEdgeCases(t *testing.T) {
 		{"/review?tab=quarantine", ""},
 		{"/health", ""},
 		{"/stats", ""},
-		{"/audit", ""},
+		{"/logs?tab=audit", ""},
 		{"/settings", ""},
 		{"/import", ""},
 		{"/logs", ""},
