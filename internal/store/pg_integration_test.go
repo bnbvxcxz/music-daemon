@@ -466,3 +466,91 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestSequentialMigrationUpgradeNoDataLoss(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := t.Context()
+
+	migs, err := LoadMigrations()
+	if err != nil {
+		t.Fatalf("LoadMigrations: %v", err)
+	}
+	if len(migs) < 2 {
+		t.Fatalf("expected at least 2 migrations, got %d", len(migs))
+	}
+
+	conn, err := st.DB().Conn(ctx)
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version    INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`); err != nil {
+		t.Fatalf("ensure schema_migrations: %v", err)
+	}
+	if err := applyOneConn(ctx, conn, migs[0]); err != nil {
+		t.Fatalf("apply 001_init: %v", err)
+	}
+
+	// Seed sample rows under the 001_init schema before applying subsequent migrations.
+	const (
+		artistMBID = "11111111-1111-4111-8111-111111111111"
+		rgMBID     = "22222222-2222-4222-8222-222222222222"
+		relMBID    = "33333333-3333-4333-8333-333333333333"
+		recMBID    = "44444444-4444-4444-8444-444444444444"
+		trackPath  = "/music/Upgrade Artist/Upgrade Album/01 - Track.flac"
+	)
+	seedStmts := []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO artists (mbid, name, monitored) VALUES ($1, $2, true)`, []any{artistMBID, "Upgrade Artist"}},
+		{`INSERT INTO release_groups (mbid, artist_mbid, title, primary_type, monitored) VALUES ($1, $2, $3, 'Album', true)`, []any{rgMBID, artistMBID, "Upgrade Album"}},
+		{`INSERT INTO releases (mbid, release_group_mbid, title, artist_credit, track_count) VALUES ($1, $2, $3, $4, 1)`, []any{relMBID, rgMBID, "Upgrade Album", "Upgrade Artist"}},
+		{`INSERT INTO wanted_items (kind, release_mbid, artist_name, title, status) VALUES ('release', $1, $2, $3, 'pending')`, []any{relMBID, "Upgrade Artist", "Upgrade Album"}},
+		{`INSERT INTO library_tracks (path, release_mbid, recording_mbid, artist_credit, album_title, track_title, disc_number, track_number, duration_ms) VALUES ($1, $2, $3, $4, $5, $6, 1, 1, 180000)`, []any{trackPath, relMBID, recMBID, "Upgrade Artist", "Upgrade Album", "Track"}},
+		{`INSERT INTO library_track_meta (path, format, bitrate_kbps, bit_depth, sample_rate, size_bytes, album_artist, year) VALUES ($1, 'flac', 900, 16, 44100, 1234567, 'Upgrade Artist', 2024)`, []any{trackPath}},
+		{`INSERT INTO daemon_state (key, value) VALUES ('upgrade_sentinel', '"ok"')`, nil},
+	}
+	for _, s := range seedStmts {
+		if _, err := conn.ExecContext(ctx, s.q, s.args...); err != nil {
+			t.Fatalf("seed 001_init (%s): %v", s.q, err)
+		}
+	}
+
+	// Run Store.Migrate to apply migrations 2..N sequentially.
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("sequential Migrate: %v", err)
+	}
+
+	// Verify all seeded rows and foreign-key relationships survived intact.
+	var artistName, albumTitle, trackTitle, stateVal, fmtVal string
+	if err := st.DB().QueryRowContext(ctx, `SELECT name FROM artists WHERE mbid = $1`, artistMBID).Scan(&artistName); err != nil || artistName != "Upgrade Artist" {
+		t.Fatalf("artist row after upgrade = (%q, %v)", artistName, err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT r.title FROM releases r JOIN release_groups rg ON rg.mbid = r.release_group_mbid WHERE r.mbid = $1`, relMBID).Scan(&albumTitle); err != nil || albumTitle != "Upgrade Album" {
+		t.Fatalf("release row after upgrade = (%q, %v)", albumTitle, err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT t.track_title, m.format FROM library_tracks t JOIN library_track_meta m ON m.path = t.path WHERE t.path = $1`, trackPath).Scan(&trackTitle, &fmtVal); err != nil || trackTitle != "Track" || fmtVal != "flac" {
+		t.Fatalf("track+meta row after upgrade = (%q, %q, %v)", trackTitle, fmtVal, err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT value FROM daemon_state WHERE key = 'upgrade_sentinel'`).Scan(&stateVal); err != nil || stateVal != `"ok"` {
+		t.Fatalf("daemon_state row after upgrade = (%q, %v)", stateVal, err)
+	}
+	var wantedCnt int
+	if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE release_mbid = $1`, relMBID).Scan(&wantedCnt); err != nil || wantedCnt != 1 {
+		t.Fatalf("wanted_items count after upgrade = (%d, %v), want 1", wantedCnt, err)
+	}
+
+	// Verify newer schema version check rejects downgrades.
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO schema_migrations (version, name) VALUES (99999, 'future_schema')`); err != nil {
+		t.Fatalf("insert future schema_migrations: %v", err)
+	}
+	if err := st.Migrate(ctx); err == nil {
+		t.Fatal("expected Migrate() to fail when DB has newer schema version 99999")
+	}
+}

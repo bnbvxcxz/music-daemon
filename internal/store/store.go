@@ -52,6 +52,7 @@ func New(db *sql.DB) *Store {
 	if db != nil {
 		db.SetMaxOpenConns(25)
 		db.SetMaxIdleConns(10)
+		db.SetConnMaxIdleTime(5 * time.Minute)
 		db.SetConnMaxLifetime(30 * time.Minute)
 	}
 	return &Store{db: db, librarySeq: &atomic.Uint64{}}
@@ -232,6 +233,20 @@ func (s *Store) Migrate(ctx context.Context) error {
 	migs, err := LoadMigrations()
 	if err != nil {
 		return err
+	}
+
+	maxKnown := 0
+	if len(migs) > 0 {
+		maxKnown = migs[len(migs)-1].Version
+	}
+	maxApplied := 0
+	for ver := range applied {
+		if ver > maxApplied {
+			maxApplied = ver
+		}
+	}
+	if maxApplied > maxKnown {
+		return fmt.Errorf("database schema version %d is newer than this binary supports (max %d); upgrade binary before starting", maxApplied, maxKnown)
 	}
 
 	for _, m := range migs {

@@ -82,6 +82,20 @@ func TestMigrateIdempotentAndRollback(t *testing.T) {
 	}
 }
 
+func TestMigrateRejectsNewerSchemaVersion(t *testing.T) {
+	state := &stubState{
+		applied: map[int]bool{1: true, 9999: true},
+	}
+	db := openStubDB(t, state)
+	err := New(db).Migrate(t.Context())
+	if err == nil {
+		t.Fatal("expected Migrate() to fail when DB schema version is newer than binary")
+	}
+	if !strings.Contains(err.Error(), "9999") {
+		t.Fatalf("expected error to mention newer schema version 9999, got: %v", err)
+	}
+}
+
 type stubState struct {
 	mu              sync.Mutex
 	applied         map[int]bool
