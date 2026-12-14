@@ -23,7 +23,7 @@ services:
       retries: 10
 
   music-daemon:
-    image: ghcr.io/bnbvxcxz/music-daemon:${IMAGE_TAG:-v0.1.0-beta.2}
+    image: ghcr.io/bnbvxcxz/music-daemon:${IMAGE_TAG:-v0.1.0-beta.3}
     # Uncomment to build locally instead of pulling from GHCR:
     # build:
     #   context: .
