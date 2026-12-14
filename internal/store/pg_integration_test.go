@@ -997,3 +997,162 @@ func TestPostgresLibrarySummarySyncOnMutations(t *testing.T) {
 	}
 	assertEmpty("after delete")
 }
+
+func TestPostgresWorkerRetryAndCrashRecovery(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+	// 1. FailWithBackoff: exponential requeue until max_attempts, then terminal 'failed'.
+	jobID, err := st.Jobs().Enqueue(ctx, "acquire_wanted", []byte(`{"wanted_id":1}`), t0)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	job, ok, err := st.Jobs().ClaimNext(ctx, t0, 30*time.Second)
+	if err != nil || !ok || job.ID != jobID || job.Attempts != 1 {
+		t.Fatalf("ClaimNext #1 = (%+v, %v, %v)", job, ok, err)
+	}
+
+	if err := st.Jobs().FailWithBackoff(ctx, jobID, "transient timeout", func(attempts int) time.Time {
+		return t0.Add(time.Duration(attempts) * time.Minute)
+	}); err != nil {
+		t.Fatalf("FailWithBackoff #1: %v", err)
+	}
+	// Should not be claimable before backoff run_at (t0 + 1m).
+	if _, early, err := st.Jobs().ClaimNext(ctx, t0.Add(30*time.Second), 30*time.Second); err != nil || early {
+		t.Fatalf("expected job not claimable before backoff, got (%v, %v)", early, err)
+	}
+
+	// Exhaust remaining attempts until terminal 'failed'.
+	cur := t0.Add(61 * time.Second)
+	for attempt := 2; attempt <= job.MaxAttempts; attempt++ {
+		claimed, ok, err := st.Jobs().ClaimNext(ctx, cur, 30*time.Second)
+		if err != nil || !ok || claimed.Attempts != attempt {
+			t.Fatalf("ClaimNext #%d = (%+v, %v, %v)", attempt, claimed, ok, err)
+		}
+		if err := st.Jobs().FailWithBackoff(ctx, jobID, fmt.Sprintf("err-%d", attempt), func(a int) time.Time {
+			return cur.Add(time.Duration(a) * time.Minute)
+		}); err != nil {
+			t.Fatalf("FailWithBackoff #%d: %v", attempt, err)
+		}
+		cur = cur.Add(time.Duration(attempt)*time.Minute + time.Second)
+	}
+	var status, lastErr string
+	var lease sql.NullTime
+	if err := st.DB().QueryRowContext(ctx, `SELECT status, last_error, lease_expires_at FROM jobs WHERE id = $1`, jobID).Scan(&status, &lastErr, &lease); err != nil {
+		t.Fatalf("query failed job: %v", err)
+	}
+	if status != "failed" || lease.Valid || lastErr == "" {
+		t.Fatalf("expected terminal failed job with null lease, got status=%q lease=%v lastErr=%q", status, lease, lastErr)
+	}
+
+	// 2. Lease-heartbeat extension + SweepExpiredLeasesWithDelay crash recovery.
+	crashJobID, err := st.Jobs().Enqueue(ctx, "library_scan", []byte(`{"path":"/music"}`), t0)
+	if err != nil {
+		t.Fatalf("Enqueue crash job: %v", err)
+	}
+	cJob, ok, err := st.Jobs().ClaimNext(ctx, t0, 30*time.Second)
+	if err != nil || !ok || cJob.ID != crashJobID || cJob.Attempts != 1 {
+		t.Fatalf("ClaimNext crash job = (%+v, %v, %v)", cJob, ok, err)
+	}
+	// Heartbeat at t0+20s extends lease to t0+50s.
+	if err := st.Jobs().ExtendLease(ctx, crashJobID, t0.Add(20*time.Second), 30*time.Second); err != nil {
+		t.Fatalf("ExtendLease: %v", err)
+	}
+	// Sweep at t0+40s must NOT expire the active heartbeated lease.
+	swept, err := st.Jobs().SweepExpiredLeasesWithDelay(ctx, t0.Add(40*time.Second), 15*time.Second)
+	if err != nil || swept != 0 {
+		t.Fatalf("expected 0 swept while lease active, got (%d, %v)", swept, err)
+	}
+	// Worker crashes (no more heartbeats); sweep at t0+51s requeues with 15s delay.
+	swept, err = st.Jobs().SweepExpiredLeasesWithDelay(ctx, t0.Add(51*time.Second), 15*time.Second)
+	if err != nil || swept != 1 {
+		t.Fatalf("expected 1 swept after lease expiry, got (%d, %v)", swept, err)
+	}
+	// Not claimable before retryDelay (t0+51s+15s = t0+66s).
+	if _, early, err := st.Jobs().ClaimNext(ctx, t0.Add(60*time.Second), 30*time.Second); err != nil || early {
+		t.Fatalf("expected swept job delayed until run_at, got (%v, %v)", early, err)
+	}
+
+	// 3. Partial-failure retry without duplicate track imports.
+	reclaimed, ok, err := st.Jobs().ClaimNext(ctx, t0.Add(67*time.Second), 30*time.Second)
+	if err != nil || !ok || reclaimed.ID != crashJobID || reclaimed.Attempts != 2 {
+		t.Fatalf("ClaimNext reclaimed = (%+v, %v, %v)", reclaimed, ok, err)
+	}
+	track1 := ScannedTrackInput{
+		Path:         "/tmp/music/Artist/Album/01 - One.flac",
+		ArtistCredit: "Artist",
+		AlbumArtist:  "Artist",
+		AlbumTitle:   "Album",
+		TrackTitle:   "One",
+		DiscNumber:   1,
+		TrackNumber:  1,
+		DurationMS:   180000,
+		Format:       "flac",
+		BitrateKbps:  900,
+	}
+	track2 := ScannedTrackInput{
+		Path:         "/tmp/music/Artist/Album/02 - Two.flac",
+		ArtistCredit: "Artist",
+		AlbumArtist:  "Artist",
+		AlbumTitle:   "Album",
+		TrackTitle:   "Two",
+		DiscNumber:   1,
+		TrackNumber:  2,
+		DurationMS:   200000,
+		Format:       "flac",
+		BitrateKbps:  900,
+	}
+	// First attempt imported track1 before crashing on track2.
+	if err := st.Tracks().PersistScannedTracks(ctx, []ScannedTrackInput{track1}); err != nil {
+		t.Fatalf("partial PersistScannedTracks: %v", err)
+	}
+	if err := st.Tracks().PersistScannedTrackMeta(ctx, []ScannedTrackInput{track1}); err != nil {
+		t.Fatalf("partial PersistScannedTrackMeta: %v", err)
+	}
+	// Retry attempt re-imports both track1 and track2.
+	if err := st.Tracks().PersistScannedTracks(ctx, []ScannedTrackInput{track1, track2}); err != nil {
+		t.Fatalf("retry PersistScannedTracks: %v", err)
+	}
+	if err := st.Tracks().PersistScannedTrackMeta(ctx, []ScannedTrackInput{track1, track2}); err != nil {
+		t.Fatalf("retry PersistScannedTrackMeta: %v", err)
+	}
+	if err := st.Jobs().Complete(ctx, crashJobID); err != nil {
+		t.Fatalf("Complete reclaimed job: %v", err)
+	}
+
+	var trackCount int
+	if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks`).Scan(&trackCount); err != nil {
+		t.Fatalf("count tracks: %v", err)
+	}
+	if trackCount != 2 {
+		t.Fatalf("expected exactly 2 tracks after partial-failure retry (no duplicates), got %d", trackCount)
+	}
+
+	// 4. SweepExpiredLeasesWithDelay transitions to 'failed' when attempts >= max_attempts.
+	var maxAtt int
+	if err := st.DB().QueryRowContext(ctx, `SELECT max_attempts FROM jobs WHERE id = $1`, crashJobID).Scan(&maxAtt); err != nil {
+		t.Fatalf("read max_attempts: %v", err)
+	}
+	exhaustID, err := st.Jobs().Enqueue(ctx, "lyrics_backfill", []byte(`{}`), t0)
+	if err != nil {
+		t.Fatalf("Enqueue exhaust job: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `UPDATE jobs SET attempts = $2, status = 'running', lease_expires_at = $3 WHERE id = $1`, exhaustID, maxAtt, t0.Add(-time.Second)); err != nil {
+		t.Fatalf("force max attempts running: %v", err)
+	}
+	sweptMax, err := st.Jobs().SweepExpiredLeasesWithDelay(ctx, t0, 15*time.Second)
+	if err != nil || sweptMax != 1 {
+		t.Fatalf("expected 1 swept at max_attempts, got (%d, %v)", sweptMax, err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT status, last_error FROM jobs WHERE id = $1`, exhaustID).Scan(&status, &lastErr); err != nil {
+		t.Fatalf("query exhausted job: %v", err)
+	}
+	if status != "failed" || lastErr != "lease expired after max attempts" {
+		t.Fatalf("expected failed/'lease expired after max attempts', got %q/%q", status, lastErr)
+	}
+}
