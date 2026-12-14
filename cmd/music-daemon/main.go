@@ -466,9 +466,13 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	if onReady != nil {
 		onReady(ln.Addr().String())
 	}
+	prots := new(http.Protocols)
+	prots.SetHTTP1(true)
+	prots.SetUnencryptedHTTP2(true)
 	httpSrv := &http.Server{
 		Handler: rt.webSrv.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
+		Protocols: prots,
 	}
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -649,6 +653,7 @@ func setupProcessLogging(cfg appConfig) func() {
 	}
 	log.SetOutput(io.MultiWriter(writers...))
 	v, c := resolveBuildMeta()
+	httpclient.SetUserAgentVersion(v)
 	log.Printf("[STARTUP] version=%s git_commit=%s pid=%d log_level=%s", v, c, os.Getpid(), stderrLvl.String())
 	return func() {
 		log.Printf("[SHUTDOWN] pid=%d", os.Getpid())

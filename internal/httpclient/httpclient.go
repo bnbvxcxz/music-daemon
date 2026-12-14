@@ -26,7 +26,16 @@ import (
 var slowLogThreshold = 3 * time.Second
 
 // DefaultUserAgent identifies music-daemon on outbound metadata and cover art requests.
-const DefaultUserAgent = "music-daemon/0.1.0 ( https://github.com/bnbvxcxz/music-daemon )"
+var DefaultUserAgent = "music-daemon/0.1.0 ( https://github.com/bnbvxcxz/music-daemon )"
+
+// SetUserAgentVersion updates DefaultUserAgent to report the running build version.
+func SetUserAgentVersion(version string) {
+	v := strings.TrimSpace(version)
+	if v == "" || v == "dev" {
+		return
+	}
+	DefaultUserAgent = fmt.Sprintf("music-daemon/%s ( https://github.com/bnbvxcxz/music-daemon )", v)
+}
 
 type interactivePriorityKey struct{}
 

@@ -46,6 +46,7 @@ services:
       READ_ONLY_ROOTS: ${READ_ONLY_ROOTS:-}
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       SCAN_CONCURRENCY: ${SCAN_CONCURRENCY:-2}
+      GOMEMLIMIT: ${GOMEMLIMIT:-384MiB}
     volumes:
       - ${STAGING_ROOT_HOST:-./staging}:/staging
       - ${MUSIC_ROOT_HOST:-./music}:/music

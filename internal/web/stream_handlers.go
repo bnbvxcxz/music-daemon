@@ -499,6 +499,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.invalidateRootsCache()
 	if authEnabled {
 		user := r.FormValue("username")
 		pass := r.FormValue("password")
@@ -543,6 +544,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.invalidateRootsCache()
 
 	rules := tagger.DefaultPathRulesConfig()
 	if st := strings.TrimSpace(r.FormValue("standard_template")); st != "" {

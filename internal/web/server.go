@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -49,10 +51,43 @@ type Server struct {
 	trustedProxyCIDRs  []*net.IPNet
 	prometheusMetrics  bool
 	webhookClient      *http.Client
-	assetVersion       string
-	slowMu             sync.Mutex
-	slowReqs           []slowRequestRecord
+	assetVersion        string
+	staticAssets        map[string]staticAssetEntry
+	startedAt           time.Time
+	rootsMu             sync.Mutex
+	rootsSig            string
+	rootsWritableOK     bool
+	rootsWritableReason string
+	rootsReadableOK     bool
+	rootsCheckedAt      time.Time
+	slowMu              sync.Mutex
+	slowReqs            []slowRequestRecord
 }
+
+type staticAssetEntry struct {
+	data        []byte
+	etag        string
+	contentType string
+}
+
+const (
+	slowHTTPThreshold = 250 * time.Millisecond
+	rootsCacheTTL     = 30 * time.Second
+	maxPooledBufCap   = 256 << 10
+)
+
+var (
+	gzipWriterPool = sync.Pool{
+		New: func() any {
+			return gzip.NewWriter(io.Discard)
+		},
+	}
+	renderBufPool = sync.Pool{
+		New: func() any {
+			return new(bytes.Buffer)
+		},
+	}
+)
 
 type slowRequestRecord struct {
 	at     time.Time
@@ -258,6 +293,7 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		}
 		authTmpls[name] = t
 	}
+	assets, assetVer := loadStaticAssets()
 	return &Server{
 		backend:            backend,
 		guard:              guard,
@@ -268,26 +304,44 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		logBuf:             DefaultLogBuffer(),
 		auth:               NewAuthManager(false),
 		authTmpls:          authTmpls,
-		assetVersion:       computeStaticAssetVersion(),
+		assetVersion:       assetVer,
+		staticAssets:       assets,
+		startedAt:          time.Now(),
 	}, nil
 }
 
-func computeStaticAssetVersion() string {
+func loadStaticAssets() (map[string]staticAssetEntry, string) {
+	assets := make(map[string]staticAssetEntry)
 	h := sha256.New()
 	entries, err := staticFS.ReadDir("static")
 	if err != nil {
-		return "1"
+		return assets, "1"
 	}
 	for _, ent := range entries {
 		if ent.IsDir() {
 			continue
 		}
-		_, _ = io.WriteString(h, ent.Name())
-		if data, rErr := staticFS.ReadFile("static/" + ent.Name()); rErr == nil {
-			_, _ = h.Write(data)
+		name := ent.Name()
+		data, rErr := staticFS.ReadFile("static/" + name)
+		if rErr != nil {
+			continue
+		}
+		_, _ = io.WriteString(h, name)
+		_, _ = h.Write(data)
+		var ct string
+		switch path.Ext(name) {
+		case ".js":
+			ct = "application/javascript; charset=utf-8"
+		case ".css":
+			ct = "text/css; charset=utf-8"
+		}
+		assets[name] = staticAssetEntry{
+			data:        data,
+			etag:        staticAssetETag(data),
+			contentType: ct,
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))[:12]
+	return assets, hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // EnableAuth implements EnableAuth.
@@ -333,6 +387,10 @@ func (s *Server) routesMux() *http.ServeMux {
 
 func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /status/footer", s.handleFooterStatus)
 	mux.HandleFunc("GET /static/{file}", s.handleStaticAsset)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
@@ -580,15 +638,20 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		}
 		start := time.Now()
-		outW := w
+		outW := http.ResponseWriter(&timingResponseWriter{ResponseWriter: w, start: start})
 		var gz *gzip.Writer
 		if shouldCompressHTTP(r, p) {
 			w.Header().Add("Vary", "Accept-Encoding")
 			w.Header().Set("Content-Encoding", "gzip")
 			w.Header().Del("Content-Length")
-			gz = gzip.NewWriter(w)
-			defer func() { _ = gz.Close() }()
-			outW = &gzipResponseWriter{ResponseWriter: w, Writer: gz}
+			gz, _ = gzipWriterPool.Get().(*gzip.Writer)
+			gz.Reset(outW)
+			defer func() {
+				_ = gz.Close()
+				gz.Reset(io.Discard)
+				gzipWriterPool.Put(gz)
+			}()
+			outW = &gzipResponseWriter{ResponseWriter: outW, Writer: gz, gz: gz}
 		}
 		rec := &statusRecorder{ResponseWriter: outW, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
@@ -596,11 +659,53 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		switch {
 		case rec.status >= http.StatusInternalServerError:
 			log.Printf("ERROR http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
-		case dur >= time.Second && !strings.HasPrefix(p, "/stream/") && !strings.HasPrefix(p, "/static/") && !strings.HasSuffix(p, "/chunk") && p != "/logs/stream":
+		case dur >= slowHTTPThreshold && !isExcludedSlowPath(p):
 			s.recordSlowRequest(r.Method, p, dur)
 			log.Printf("WARN slow http %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), rec.status, dur.Round(time.Millisecond))
 		}
 	})
+}
+
+func isExcludedSlowPath(p string) bool {
+	return strings.HasPrefix(p, "/stream/") ||
+		strings.HasPrefix(p, "/static/") ||
+		strings.HasSuffix(p, "/chunk") ||
+		p == "/logs/stream" ||
+		p == "/settings/test-connection"
+}
+
+type timingResponseWriter struct {
+	http.ResponseWriter
+	start       time.Time
+	wroteHeader bool
+}
+
+func (t *timingResponseWriter) WriteHeader(code int) {
+	if !t.wroteHeader {
+		t.wroteHeader = true
+		ms := float64(time.Since(t.start).Microseconds()) / 1000.0
+		t.Header().Set("Server-Timing", fmt.Sprintf("app;dur=%.1f", ms))
+	}
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *timingResponseWriter) Write(b []byte) (int, error) {
+	if !t.wroteHeader {
+		t.WriteHeader(http.StatusOK)
+	}
+	n, err := t.ResponseWriter.Write(b)
+	if err != nil {
+		return n, fmt.Errorf("write response: %w", err)
+	}
+	return n, nil
+}
+
+func (t *timingResponseWriter) Flush() {
+	_ = http.NewResponseController(t.ResponseWriter).Flush()
+}
+
+func (t *timingResponseWriter) Unwrap() http.ResponseWriter {
+	return t.ResponseWriter
 }
 
 func shouldCapRequestBody(r *http.Request, p string) bool {
@@ -622,7 +727,7 @@ func shouldCompressHTTP(r *http.Request, p string) bool {
 	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
 		return false
 	}
-	if strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
+	if p == "/logs/stream" || strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
 		return false
 	}
 	if strings.HasPrefix(p, "/static/") {
@@ -634,6 +739,18 @@ func shouldCompressHTTP(r *http.Request, p string) bool {
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	io.Writer
+	gz *gzip.Writer
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if g.gz != nil {
+		_ = g.gz.Flush()
+	}
+	_ = http.NewResponseController(g.ResponseWriter).Flush()
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
 }
 
 func (g *gzipResponseWriter) Write(b []byte) (int, error) {
@@ -642,19 +759,6 @@ func (g *gzipResponseWriter) Write(b []byte) (int, error) {
 		return n, fmt.Errorf("gzip write: %w", err)
 	}
 	return n, nil
-}
-
-func (g *gzipResponseWriter) Flush() {
-	if gw, ok := g.Writer.(*gzip.Writer); ok {
-		_ = gw.Flush()
-	}
-	if fl, ok := g.ResponseWriter.(http.Flusher); ok {
-		fl.Flush()
-	}
-}
-
-func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
-	return g.ResponseWriter
 }
 
 func (sr *statusRecorder) Unwrap() http.ResponseWriter {
@@ -821,11 +925,58 @@ func parseMonitoringRuleFromForm(r *http.Request) MonitoringRule {
 	return rule
 }
 
+func (s *Server) invalidateRootsCache() {
+	s.rootsMu.Lock()
+	s.rootsCheckedAt = time.Time{}
+	s.rootsMu.Unlock()
+}
+
+func (s *Server) rootsSignature() string {
+	if s.guard == nil {
+		return ""
+	}
+	w, r := s.guard.Roots()
+	return strings.Join(w, "|") + "::" + strings.Join(r, "|")
+}
+
+func (s *Server) refreshRootsCache(ctx context.Context) (writable bool, reason string, readable bool) {
+	sig := s.rootsSignature()
+	s.rootsMu.Lock()
+	if !s.rootsCheckedAt.IsZero() && s.rootsSig == sig && time.Since(s.rootsCheckedAt) < rootsCacheTTL {
+		w, rsn, rd := s.rootsWritableOK, s.rootsWritableReason, s.rootsReadableOK
+		s.rootsMu.Unlock()
+		return w, rsn, rd
+	}
+	s.rootsMu.Unlock()
+
+	w, rsn := s.backend.RootsWritableStatus(ctx)
+	rd := s.checkReadableRoots()
+
+	s.rootsMu.Lock()
+	s.rootsSig = sig
+	s.rootsWritableOK = w
+	s.rootsWritableReason = rsn
+	s.rootsReadableOK = rd
+	if w {
+		s.rootsCheckedAt = time.Now()
+	} else {
+		s.rootsCheckedAt = time.Time{}
+	}
+	s.rootsMu.Unlock()
+	return w, rsn, rd
+}
+
 func (s *Server) rootsWritable(ctx context.Context) (bool, string) {
-	return s.backend.RootsWritableStatus(ctx)
+	w, rsn, _ := s.refreshRootsCache(ctx)
+	return w, rsn
 }
 
 func (s *Server) hasReadableRoots() bool {
+	_, _, rd := s.refreshRootsCache(context.TODO())
+	return rd
+}
+
+func (s *Server) checkReadableRoots() bool {
 	if s.guard == nil {
 		return false
 	}
@@ -880,25 +1031,35 @@ func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := staticFS.ReadFile("static/" + name)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	ent, ok := s.staticAssets[name]
+	if !ok {
+		data, err := staticFS.ReadFile("static/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ent = staticAssetEntry{data: data, etag: staticAssetETag(data)}
+		switch path.Ext(name) {
+		case ".js":
+			ent.contentType = "application/javascript; charset=utf-8"
+		case ".css":
+			ent.contentType = "text/css; charset=utf-8"
+		}
 	}
-	switch path.Ext(name) {
-	case ".js":
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	case ".css":
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	if ent.contentType != "" {
+		w.Header().Set("Content-Type", ent.contentType)
 	}
-	etag := staticAssetETag(data)
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
-	if headerMatchesETag(r.Header.Get("If-None-Match"), etag) {
+	w.Header().Set("ETag", ent.etag)
+	if v := strings.TrimSpace(r.URL.Query().Get("v")); v != "" && v == s.assetVersion {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	}
+	if headerMatchesETag(r.Header.Get("If-None-Match"), ent.etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	_, _ = w.Write(data)
+	_, _ = w.Write(ent.data)
 }
 
 func staticAssetETag(data []byte) string {
@@ -929,7 +1090,36 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	if r.URL.Query().Get("detail") != "1" {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	ft := s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
+	uptime := time.Since(s.startedAt).Round(time.Second)
+	payload := map[string]any{
+		"status":          "ok",
+		"uptime":          uptime.String(),
+		"uptime_seconds":  int64(uptime.Seconds()),
+		"goroutines":      runtime.NumGoroutine(),
+		"heap_alloc_mb":   ms.HeapAlloc / (1024 * 1024),
+		"heap_inuse_mb":   ms.HeapInuse / (1024 * 1024),
+		"pending_wanted":  ft.PendingJobs,
+		"failed_wanted":   ft.FailedWanted,
+		"failed_jobs":     ft.HealthCnt,
+		"quarantine_cnt":  ft.QuarantineCnt,
+		"slow_http_count": ft.SlowRequestCount,
+		"open_circuits":   httpclient.OpenCircuits(),
+	}
+	if provider, ok := s.backend.(interface {
+		DBStats() (map[string]any, bool)
+	}); ok {
+		if dbs, has := provider.DBStats(); has {
+			payload["db_stats"] = dbs
+		}
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
@@ -941,25 +1131,28 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	if data == nil {
 		data = map[string]any{}
 	}
+	boostedMain := r.Header.Get("HX-Boosted") == "true" && r.Header.Get("HX-Target") == "main-content"
 	if _, ok := data["View"]; !ok {
 		data["View"] = resolveViewMode(w, r)
 	}
-	if _, ok := data["Footer"]; !ok {
-		data["Footer"] = s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
-	}
-	if _, ok := data["NavSections"]; !ok {
-		if ft, okFt := data["Footer"].(FooterStatus); okFt {
-			data["NavSections"] = BuildNavSections(ft)
+	if !boostedMain {
+		if _, ok := data["Footer"]; !ok {
+			data["Footer"] = s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
 		}
-	}
-	if _, ok := data["AuthEnabled"]; !ok {
-		data["AuthEnabled"] = s.auth != nil && s.auth.Enabled()
+		if _, ok := data["NavSections"]; !ok {
+			if ft, okFt := data["Footer"].(FooterStatus); okFt {
+				data["NavSections"] = BuildNavSections(ft)
+			}
+		}
+		if _, ok := data["AuthEnabled"]; !ok {
+			data["AuthEnabled"] = s.auth != nil && s.auth.Enabled()
+		}
+		if _, ok := data["TopbarSearchScope"]; !ok {
+			data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
+		}
 	}
 	if _, ok := data["Query"]; !ok {
 		data["Query"] = r.URL.Query().Get("q")
-	}
-	if _, ok := data["TopbarSearchScope"]; !ok {
-		data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
 	}
 	if _, ok := data["AssetVersion"]; !ok {
 		data["AssetVersion"] = s.assetVersion
@@ -985,9 +1178,20 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 		okRoots, _ := s.rootsWritable(r.Context())
 		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots()
 	}
-	var buf bytes.Buffer
-	if err := t.ExecuteTemplate(&buf, "layout", data); err != nil {
-		log.Printf("ERROR template %s: %v", page, err)
+	tmplName := "layout"
+	if boostedMain {
+		tmplName = "boosted_main"
+	}
+	buf, _ := renderBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledBufCap {
+			buf.Reset()
+			renderBufPool.Put(buf)
+		}
+	}()
+	if err := t.ExecuteTemplate(buf, tmplName, data); err != nil {
+		log.Printf("ERROR template %s (%s): %v", page, tmplName, err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

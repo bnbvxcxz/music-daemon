@@ -500,6 +500,22 @@ func (b *StoreBackend) PingDB(ctx context.Context) error {
 	return b.st.Ping(ctx)
 }
 
+// DBStats returns the underlying *sql.DB connection pool stats when configured.
+func (b *StoreBackend) DBStats() (map[string]any, bool) {
+	if b == nil || b.st == nil || b.st.DB() == nil {
+		return nil, false
+	}
+	dbs := b.st.DB().Stats()
+	return map[string]any{
+		"open":       dbs.OpenConnections,
+		"in_use":     dbs.InUse,
+		"idle":       dbs.Idle,
+		"wait_count": dbs.WaitCount,
+		"wait_ms":    dbs.WaitDuration.Milliseconds(),
+		"max_open":   dbs.MaxOpenConnections,
+	}, true
+}
+
 // IsQueuePaused implements IsQueuePaused.
 func (b *StoreBackend) IsQueuePaused(ctx context.Context) (bool, error) {
 	if b.queue == nil {
@@ -546,25 +562,31 @@ func (b *StoreBackend) countQuarantineFiles(ctx context.Context) int {
 func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	const footerCacheTTL = 5 * time.Second
 	seq := b.currentLibrarySeq()
+	var paused bool
+	var pending, failed, healthCnt, qCount int
 	b.homeCacheMu.Lock()
-	if !b.footerCachedAt.IsZero() && b.footerCachedSeq == seq && time.Since(b.footerCachedAt) < footerCacheTTL {
-		cached := b.footerCached
-		b.homeCacheMu.Unlock()
-		return cached
+	cacheHit := !b.footerCachedAt.IsZero() && b.footerCachedSeq == seq && time.Since(b.footerCachedAt) < footerCacheTTL
+	if cacheHit {
+		paused = b.footerCached.QueuePaused
+		pending = b.footerCached.PendingJobs
+		failed = b.footerCached.FailedWanted
+		healthCnt = b.footerCached.HealthCnt
+		qCount = b.footerCached.QuarantineCnt
 	}
 	b.homeCacheMu.Unlock()
 
-	paused, _ := b.IsQueuePaused(ctx)
-	var pending, failed, reviewCnt, healthCnt int
-	if b.st.HasDB() {
-		pending, _ = b.st.Wanted().CountActiveWanted(ctx)
-		failed, _ = b.st.Wanted().CountWantedFailed(ctx)
-		healthCnt, _ = b.st.Jobs().CountFailed(ctx)
-		staleJobs, _ := b.st.Jobs().CountStale(ctx)
-		healthCnt += staleJobs
+	if !cacheHit {
+		paused, _ = b.IsQueuePaused(ctx)
+		if b.st.HasDB() {
+			pending, _ = b.st.Wanted().CountActiveWanted(ctx)
+			failed, _ = b.st.Wanted().CountWantedFailed(ctx)
+			healthCnt, _ = b.st.Jobs().CountFailed(ctx)
+			staleJobs, _ := b.st.Jobs().CountStale(ctx)
+			healthCnt += staleJobs
+		}
+		qCount = b.countQuarantineFiles(ctx)
 	}
-	qCount := b.countQuarantineFiles(ctx)
-	reviewCnt = failed + qCount
+	reviewCnt := failed + qCount
 	b.scanMu.Lock()
 	scanning := b.scanRunning
 	b.scanMu.Unlock()

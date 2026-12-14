@@ -113,6 +113,7 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateRootsCache()
 	view.Message = qp.Get("msg")
 	view.Error = qp.Get("err")
 	s.renderPage(w, r, "library", map[string]any{
@@ -161,6 +162,7 @@ func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateRootsCache()
 	if r.URL.Query().Get("inline") == "1" {
 		setHXToast(w, "Library scan started", false)
 		s.handleFooterStatus(w, r)
@@ -229,6 +231,7 @@ func (s *Server) handleSaveDownloaders(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateRootsCache()
 	redirectWithFlash(w, r, "/settings?tab=downloaders", "Downloader settings saved")
 }
 
@@ -271,6 +274,7 @@ func (s *Server) handleSaveDirectories(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateRootsCache()
 	redirectWithFlash(w, r, "/settings?tab=roots", "Library roots saved")
 }
 
@@ -350,6 +354,7 @@ func (s *Server) handleDeleteImportList(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateRootsCache()
 	redirectWithFlash(w, r, "/settings?tab=downloaders", "Import list removed")
 }
 
