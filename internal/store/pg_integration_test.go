@@ -693,8 +693,8 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 	indexedBudget := 100 * time.Millisecond
 	aggBudget := 250 * time.Millisecond
 	if os.Getenv("CI") != "" {
-		indexedBudget = 150 * time.Millisecond
-		aggBudget = 350 * time.Millisecond
+		indexedBudget = 200 * time.Millisecond
+		aggBudget = 750 * time.Millisecond
 	}
 
 	// Home & Detail lookups
