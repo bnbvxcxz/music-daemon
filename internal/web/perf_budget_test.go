@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
@@ -273,6 +274,57 @@ func TestMBZSyncTabAndSaturationFooterAndEscBulkBar(t *testing.T) {
 		if !strings.Contains(string(coreJS), id) {
 			t.Fatalf("core.js missing Esc dismissal check for %s", id)
 		}
+	}
+}
+
+func TestDefaultPresetsAndConfigSanity(t *testing.T) {
+	// 1. UI theme CSS tokens & validateThemeVars completeness.
+	cssBytes, err := staticFS.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(cssBytes)
+	for _, tok := range []string{"--bg:", "--fg:", "--muted:", "--card:", "--sidebar:", "--border:", "--accent:", "--danger:", "--ok:", "--warn:", `data-theme="default-light"`} {
+		if !strings.Contains(css, tok) {
+			t.Fatalf("app.css missing required theme token %q", tok)
+		}
+	}
+	coreJS, err := staticFS.ReadFile("static/core.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(coreJS), "function validateThemeVars(") || !strings.Contains(string(coreJS), "MD_THEME_KEYS") {
+		t.Fatal("core.js missing validateThemeVars / MD_THEME_KEYS")
+	}
+
+	// 2. Default QualityProfile & UpgradePolicy safety defaults.
+	pol := DefaultUpgradePolicy()
+	if pol.Enabled {
+		t.Fatal("expected DefaultUpgradePolicy().Enabled to be false")
+	}
+	if !pol.SkipReadOnly || !pol.RequireReleaseMBID {
+		t.Fatalf("expected safe UpgradePolicy defaults (SkipReadOnly=true, RequireReleaseMBID=true), got %+v", pol)
+	}
+	prof := judge.DefaultQualityProfile()
+	if judge.RankTier(judge.TierFLACStandard, prof) >= judge.RankTier(judge.TierMP3320, prof) {
+		t.Fatalf("expected FLAC ranked ahead of MP3 320 in DefaultQualityProfile")
+	}
+
+	// 3. DefaultDownloaderConfig, DefaultDirectoryConfig, and NormalizeSortQuery.
+	dl := DefaultDownloaderConfig()
+	if len(dl.Priority) == 0 || !dl.IsSourceEnabled("slskd") {
+		t.Fatalf("expected non-empty Priority and enabled slskd in DefaultDownloaderConfig, got %+v", dl)
+	}
+	if err := app.ValidateDirectoryConfig(app.DirectoryConfig{}); err == nil {
+		t.Fatal("expected ValidateDirectoryConfig(empty) to return validation error")
+	}
+	sb := NewStoreBackend(nil, nil, nil, nil)
+	if sv, err := sb.GetSettings(context.Background()); err != nil || sv.UpgradePolicy.Enabled {
+		t.Fatalf("unexpected fresh GetSettings = (%+v, %v)", sv, err)
+	}
+	nq := app.NormalizeSortQuery(LibraryQuery{})
+	if nq.Tab != "overview" || nq.Sort == "" || nq.Dir == "" {
+		t.Fatalf("unexpected NormalizeSortQuery(empty) = %+v", nq)
 	}
 }
 

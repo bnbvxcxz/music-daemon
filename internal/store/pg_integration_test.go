@@ -421,4 +421,48 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 		)`).Scan(&idxCnt); err != nil || idxCnt != 6 {
 		t.Fatalf("migration 015 index count = (%d, %v), want 6", idxCnt, err)
 	}
+
+	// 10. Verify indexed query plans (no accidental Seq Scan regressions on seeded tables).
+	explainPlan := func(query string, args ...any) string {
+		t.Helper()
+		tx, err := st.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin explain tx: %v", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+			t.Fatalf("SET LOCAL enable_seqscan: %v", err)
+		}
+		rows, err := tx.QueryContext(ctx, "EXPLAIN "+query, args...)
+		if err != nil {
+			t.Fatalf("EXPLAIN %s: %v", query, err)
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatalf("scan explain: %v", err)
+			}
+			lines = append(lines, line)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("explain rows.Err: %v", err)
+		}
+		return strings.Join(lines, "\n")
+	}
+	for _, tc := range []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"release_mbid_lookup", `SELECT id, path FROM library_tracks WHERE release_mbid = $1::uuid`, []any{chunkRelMBID}},
+		{"trgm_artist_search", `SELECT id, path FROM library_tracks WHERE LOWER(artist_credit) LIKE '%chunk%'`, nil},
+		{"pkey_ordered_page", `SELECT id, path FROM library_tracks ORDER BY id DESC LIMIT 50`, nil},
+	} {
+		plan := explainPlan(tc.query, tc.args...)
+		if !strings.Contains(plan, "Index") {
+			t.Fatalf("%s expected Index Scan / Bitmap Index Scan, got:\n%s", tc.name, plan)
+		}
+	}
 }

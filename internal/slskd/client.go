@@ -775,21 +775,9 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 	}
 
 	for {
-		all, err := c.ListDownloads(ctx)
+		all, err := c.pollDownloadsOnce(ctx, lastProgress, poll)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if time.Since(lastProgress) >= c.stallTimeout {
-				return nil, fmt.Errorf("%w (slskd unreachable: %v)", ErrTransferStalled, err)
-			}
-			domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(poll):
-			}
-			continue
+			return nil, err
 		}
 
 		matched := make([]Transfer, 0, len(transferIDs))
@@ -828,6 +816,27 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 		select {
 		case <-ctx.Done():
 			return matched, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+func (c *Client) pollDownloadsOnce(ctx context.Context, lastProgress time.Time, poll time.Duration) ([]Transfer, error) {
+	for {
+		all, err := c.ListDownloads(ctx)
+		if err == nil {
+			return all, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if time.Since(lastProgress) >= c.stallTimeout {
+			return nil, fmt.Errorf("%w (slskd unreachable: %w)", ErrTransferStalled, err)
+		}
+		domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		case <-time.After(poll):
 		}
 	}

@@ -291,6 +291,30 @@ async function runForBrowser(browserName) {
       await assertLayoutClean("queue row delete");
     }
 
+    // Stateful HTMX flow: live filter focus preservation + MBZ Sync tab + persistent player check
+    await page.goto(`${BASE_URL}/library?tab=tracks`, { waitUntil: "networkidle" });
+    await assertLayoutClean("library tracks");
+    await page.evaluate(() => { window.__e2eFilterMarker = "alive"; });
+    const filterInput = page.locator('#main-content input[name="q"]').first();
+    await filterInput.click();
+    await filterInput.type("test", { delay: 20 });
+    await page.waitForTimeout(450);
+    await assertLayoutClean("library live filter");
+    const focusPreserved = await page.evaluate(() => {
+      const ae = document.activeElement;
+      return window.__e2eFilterMarker === "alive" && ae && ae.tagName === "INPUT" && ae.getAttribute("name") === "q" && !!document.getElementById("library-results");
+    });
+    if (!focusPreserved) {
+      failures.push(`[${browserName}] library live filter lost focus or reloaded page`);
+    }
+
+    await page.goto(`${BASE_URL}/activity?tab=mbz_sync`, { waitUntil: "networkidle" });
+    await assertLayoutClean("activity mbz_sync");
+    const hasPlayer = await page.locator("#player-play-btn").count();
+    if (hasPlayer !== 1) {
+      failures.push(`[${browserName}] expected persistent #player-play-btn, got ${hasPlayer}`);
+    }
+
     // Mobile viewport horizontal-overflow check
     await page.setViewportSize({ width: 390, height: 844 });
     for (const mobilePath of ["/library", "/settings"]) {

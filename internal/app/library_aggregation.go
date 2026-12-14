@@ -242,27 +242,8 @@ func (a *LibraryAggregator) addArtistTrack(ctx context.Context, tr LibraryTrackR
 	}
 	seenInTrack := make(map[string]bool, len(artistNames))
 	for _, rawName := range artistNames {
-		canonName := strings.TrimSpace(rawName)
-		if canonName == "" {
-			continue
-		}
-		mbid := domain.NormalizeMBID(tr.ArtistMBID)
-		if mbid == "" {
-			if resolvedName, resolvedMBID, ok := identityIdx.Resolve(canonName); ok {
-				canonName = resolvedName
-				mbid = domain.NormalizeMBID(resolvedMBID)
-			}
-		}
-		artKey := matcher.ArtistExactFoldKey(canonName)
-		if artKey == "" {
-			continue
-		}
-		if mbid != "" {
-			if existing, ok := a.artistMap[artKey]; ok && existing.MBID != "" && existing.MBID != mbid {
-				artKey = artKey + "|mbid:" + mbid
-			}
-		}
-		if seenInTrack[artKey] {
+		artKey, canonName, mbid := a.resolveArtistKey(rawName, tr.ArtistMBID, identityIdx)
+		if artKey == "" || seenInTrack[artKey] {
 			continue
 		}
 		seenInTrack[artKey] = true
@@ -289,6 +270,30 @@ func (a *LibraryAggregator) addArtistTrack(ctx context.Context, tr LibraryTrackR
 			art.CTime = tr.CTime
 		}
 	}
+}
+
+func (a *LibraryAggregator) resolveArtistKey(rawName, trackArtistMBID string, identityIdx *matcher.ArtistIdentityIndex) (artKey, canonName, mbid string) {
+	canonName = strings.TrimSpace(rawName)
+	if canonName == "" {
+		return "", "", ""
+	}
+	mbid = domain.NormalizeMBID(trackArtistMBID)
+	if mbid == "" {
+		if resolvedName, resolvedMBID, ok := identityIdx.Resolve(canonName); ok {
+			canonName = resolvedName
+			mbid = domain.NormalizeMBID(resolvedMBID)
+		}
+	}
+	artKey = matcher.ArtistExactFoldKey(canonName)
+	if artKey == "" {
+		return "", "", ""
+	}
+	if mbid != "" {
+		if existing, ok := a.artistMap[artKey]; ok && existing.MBID != "" && existing.MBID != mbid {
+			artKey += "|mbid:" + mbid
+		}
+	}
+	return artKey, canonName, mbid
 }
 
 func (a *LibraryAggregator) addGenreTrack(tr LibraryTrackRow, albumKey string) {
