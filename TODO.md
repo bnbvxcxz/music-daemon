@@ -24,3 +24,7 @@
 ### Optional Post-Quarantine On-Disk Transcoding
 
 - Optional post-validation FLAC -> Opus/MP3 transcoding step before `promoteStagedTrack`, for users who want smaller on-disk libraries rather than only on-the-fly browser transcoding.
+
+### Post-Import slskd Download Cleanup
+
+- Optionally remove completed download files/transfers from `slskd` (`/downloads` and via `slskd` API) after successful import/promotion—strictly scoped to transfers queued by `music-daemon` itself so manual `slskd` downloads are never touched.
