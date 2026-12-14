@@ -287,6 +287,8 @@ type HomeView struct {
 	Scan           LibraryScanStatus
 	Footer         FooterStatus
 	Health         []HealthCheckItem
+	RecentAlbums   []LibraryAlbumRow
+	ActiveQueue    []WantedRow
 	FailedWanted   int
 	FailedJobs     int
 	QuarantineCnt  int

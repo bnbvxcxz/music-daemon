@@ -703,6 +703,10 @@ func (s *Server) handleDeleteArtist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.backend.DeleteArtist(r.Context(), mbid); err != nil {
+		if isIdempotentNotFoundErr(err) {
+			redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Artist already removed")
+			return
+		}
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}

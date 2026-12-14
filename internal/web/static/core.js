@@ -515,6 +515,18 @@ function clearCustomThemeVars() {
   for (const k of MD_THEME_KEYS) document.documentElement.style.removeProperty(k);
 }
 
+function updateColorScheme(mode) {
+  const scheme = (mode === "light" || mode === "dark") ? mode : "light dark";
+  document.documentElement.style.colorScheme = scheme;
+  let meta = document.querySelector('meta[name="color-scheme"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.name = "color-scheme";
+    document.head && document.head.appendChild(meta);
+  }
+  if (meta) meta.setAttribute("content", scheme);
+}
+
 function applyThemeState() {
   const root = document.documentElement;
   let mode = "system";
@@ -528,6 +540,7 @@ function applyThemeState() {
     ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
     : mode;
   root.dataset.themeMode = mode;
+  updateColorScheme(mode);
   clearCustomThemeVars();
   if (preset === "custom") {
     try {
@@ -816,8 +829,84 @@ document.addEventListener("DOMContentLoaded", () => {
       window.initImportPage();
     }
   }
+  window.syncBulkBarBodyClass = function syncBulkBarBodyClass() {
+    const anyOpen = !!document.querySelector(".floating-bulk-bar.open");
+    document.body.classList.toggle("has-bulk-bar", anyOpen);
+  };
+
+  function collectInflightButtons(elt) {
+    if (!elt) return [];
+    const btns = [];
+    if (elt.tagName === "BUTTON") btns.push(elt);
+    if (elt.querySelectorAll) {
+      for (const b of elt.querySelectorAll('button[type="submit"], button:not([type]), button[hx-post], button[hx-delete], button[hx-put], button[hx-patch]')) {
+        if (!btns.includes(b)) btns.push(b);
+      }
+    }
+    return btns;
+  }
+
+  function setInflightDisabled(elt, disabled) {
+    if (!elt || !elt.dataset) return;
+    if (disabled) {
+      elt.dataset.mdInflight = "1";
+      for (const b of collectInflightButtons(elt)) {
+        if (!b.disabled) {
+          b.disabled = true;
+          b.dataset.mdDisabledByInflight = "1";
+        }
+      }
+    } else {
+      delete elt.dataset.mdInflight;
+      for (const b of collectInflightButtons(elt)) {
+        if (b.dataset.mdDisabledByInflight === "1") {
+          b.disabled = false;
+          delete b.dataset.mdDisabledByInflight;
+        }
+      }
+    }
+  }
+
+  document.body.addEventListener("htmx:beforeRequest", (ev) => {
+    const elt = ev.detail && ev.detail.elt;
+    const verb = ((ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.verb) || "get").toLowerCase();
+    if (!elt || verb === "get") return;
+    if (elt.dataset && elt.dataset.mdInflight === "1") {
+      ev.preventDefault();
+      return;
+    }
+    setInflightDisabled(elt, true);
+  });
+
+  const clearHtmxInflight = (ev) => {
+    const elt = ev.detail && ev.detail.elt;
+    if (elt) setInflightDisabled(elt, false);
+  };
+  document.body.addEventListener("htmx:afterRequest", clearHtmxInflight);
+  document.body.addEventListener("htmx:sendError", clearHtmxInflight);
+
+  document.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (!form || form.tagName !== "FORM") return;
+    if ((form.method || "get").toLowerCase() === "get") return;
+    if (form.hasAttribute("hx-post") || form.hasAttribute("hx-boost")) return;
+    if (form.dataset.mdSubmitting === "1") {
+      ev.preventDefault();
+      return;
+    }
+    setInflightDisabled(form, true);
+    form.dataset.mdSubmitting = "1";
+    window.setTimeout(() => {
+      delete form.dataset.mdSubmitting;
+      setInflightDisabled(form, false);
+    }, 15000);
+  });
+
   document.body.addEventListener("htmx:afterSwap", (ev) => onMainContentReady(false, ev.detail && ev.detail.target));
-  document.body.addEventListener("htmx:afterSettle", () => wireFlashToasts(document));
+  document.body.addEventListener("htmx:afterSettle", () => {
+    wireFlashToasts(document);
+    if (typeof window.syncBulkBarBodyClass === "function") window.syncBulkBarBodyClass();
+  });
   document.body.addEventListener("htmx:historyRestore", () => onMainContentReady(true, document.getElementById("main-content")));
   document.body.addEventListener("showToast", (ev) => {
     const d = ev.detail || {};
@@ -832,7 +921,14 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
   });
-  document.body.addEventListener("htmx:responseError", () => showFlashToast("Request failed — please try again.", true));
+  document.body.addEventListener("htmx:responseError", (ev) => {
+    const status = ev && ev.detail && ev.detail.xhr ? ev.detail.xhr.status : 0;
+    if (status === 404) {
+      showFlashToast("Item no longer exists — refresh to update view.", true);
+      return;
+    }
+    showFlashToast("Request failed — please try again.", true);
+  });
   document.body.addEventListener("htmx:sendError", () => showFlashToast("Network error — request could not be sent.", true));
 
   syncLibraryPrefs();

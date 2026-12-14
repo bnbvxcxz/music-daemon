@@ -85,9 +85,8 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 	outDir, mkErr := os.MkdirTemp(stagingRoot, "ytdlp-*")
 	if mkErr != nil {
 		outDir = filepath.Join(stagingRoot, fmt.Sprintf("ytdlp-%d", time.Now().UnixNano()))
-	} else {
-		defer os.RemoveAll(outDir)
 	}
+	defer os.RemoveAll(outDir)
 	outcome, err := ytdlpCli.DownloadRecording(ctx, req, ytdlp.QueryContext{
 		TrackName:     p.Title,
 		ArtistName:    p.ArtistName,

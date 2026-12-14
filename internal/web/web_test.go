@@ -111,7 +111,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 		t.Fatalf("GET / status = %d", rec.Code)
 	}
 	homeBody := rec.Body.String()
-	for _, want := range []string{"System &amp; Library Overview", "Error Logs / Warnings", `id="global-search"`, `class="status-footer"`} {
+	for _, want := range []string{"Launchpad", "Recently Added", "Active Queue", `id="global-search"`, `class="status-footer"`} {
 		if !strings.Contains(homeBody, want) {
 			t.Fatalf("missing %q in GET /", want)
 		}

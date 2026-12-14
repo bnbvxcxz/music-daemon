@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-header page-header-card">
   <div class="page-header-text">
-    <h2>System &amp; Library Overview</h2>
+    <h2>Launchpad</h2>
     <p class="page-subtitle">
       Worker: {{if .Home.Footer.QueuePaused}}<span class="badge badge-err">Paused</span>{{else}}<span class="badge badge-ok">Active</span>{{end}}
       · Pending Queue: <strong>{{.Home.Footer.PendingJobs}}</strong>
@@ -14,6 +14,18 @@
     <a href="/library"><button type="button">Open Library</button></a>
   </div>
 </div>
+
+{{if $.ScanDisabled}}
+<div class="card" style="border-color:var(--warn);flex-direction:column;align-items:stretch;">
+  <div class="actions" style="justify-content:space-between;">
+    <div>
+      <span class="badge badge-warn">Setup Required</span>
+      <span class="muted" style="margin-left:0.4rem;">Configure your writable Music / Staging roots or Read-Only library roots to enable scanning and imports.</span>
+    </div>
+    <a href="/settings?tab=roots"><button type="button" class="btn-primary">Configure Roots →</button></a>
+  </div>
+</div>
+{{end}}
 
 {{if .Home.Footer.SlskdNotSharing}}
 <div id="slskd-leech-banner" class="card" style="border-color:var(--warn);background:#1c1917;margin-bottom:0.85rem;padding:0.45rem 0.75rem;font-size:0.82rem;gap:0.45rem;">
@@ -32,7 +44,6 @@
 </div>
 {{end}}
 
-
 {{if or (gt .Home.FailedWanted 0) (gt .Home.QuarantineCnt 0) (gt .Home.FailedJobs 0) (gt .Home.ErrorLogCount 0) (gt .Home.Footer.ReviewCnt 0)}}
 <div class="card" style="border-color:var(--warn);flex-direction:column;align-items:stretch;">
   <div class="actions" style="justify-content:space-between;">
@@ -49,23 +60,50 @@
 </div>
 {{end}}
 
-<div class="grid">
-  <div class="grid-card"><div class="muted">Indexed Albums / Groups</div><strong>{{.Home.Stats.ReleaseGroups}}</strong></div>
-  <div class="grid-card"><div class="muted">Indexed Tracks</div><strong>{{.Home.Stats.Tracks}}</strong></div>
-  <div class="grid-card"><div class="muted">Library Size</div><strong>{{formatBytes .Home.Stats.TotalBytes}}</strong></div>
-  <div class="grid-card"><div class="muted">Storage Free</div><strong>{{.Home.Footer.StorageLabel}}</strong></div>
-  <div class="grid-card">
-    <div class="muted">Error Logs / Warnings</div>
-    <div><strong class="{{if gt .Home.ErrorLogCount 0}}badge badge-err{{end}}">{{.Home.ErrorLogCount}} errors</strong> · <span class="{{if gt .Home.WarnLogCount 0}}badge badge-warn{{end}}">{{.Home.WarnLogCount}} warns</span></div>
+<div class="card" style="flex-direction:column;align-items:stretch;">
+  <div class="actions" style="justify-content:space-between;">
+    <strong>Recently Added</strong>
+    <a href="/library?tab=albums&amp;sort=last_added&amp;dir=desc">View All Albums →</a>
   </div>
-  <div class="grid-card">
-    <div class="muted">Failed / Quarantine</div>
-    <div><strong>{{.Home.FailedWanted}}</strong> failed · <strong>{{.Home.QuarantineCnt}}</strong> quarantine</div>
+  {{if .Home.RecentAlbums}}
+  <div class="grid" style="margin-top:0.5rem;">
+    {{range .Home.RecentAlbums}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroupMBID "ArtistMBID" .ArtistMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
+    {{end}}
   </div>
+  {{else}}
+  <p class="muted" style="margin:0.4rem 0 0;">No albums indexed yet. Run a library scan or search MusicBrainz to get started.</p>
+  {{end}}
+</div>
+
+<div class="card" style="flex-direction:column;align-items:stretch;">
+  <div class="actions" style="justify-content:space-between;">
+    <strong>Active Queue</strong>
+    <a href="/activity?tab=queue">View Full Queue →</a>
+  </div>
+  {{if .Home.ActiveQueue}}
+  <div class="table-wrap" style="margin-top:0.5rem;"><table>
+    <thead><tr><th>Artist</th><th>Title</th><th style="width:8rem;">Status</th></tr></thead>
+    <tbody>
+      {{range .Home.ActiveQueue}}
+      <tr>
+        <td>{{.ArtistName}}</td>
+        <td>{{.Title}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
+        <td><span class="badge {{if or (eq .Status "failed") (eq .Status "error")}}badge-err{{else if eq .Status "downloading"}}badge-ok{{else}}badge-warn{{end}}">{{.Status}}</span></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table></div>
+  {{else}}
+  <p class="muted" style="margin:0.4rem 0 0;">Queue is idle.</p>
+  {{end}}
 </div>
 
 <div class="card" style="flex-direction:column; align-items:stretch;">
-  <strong>System Health</strong>
+  <div class="actions" style="justify-content:space-between;">
+    <strong>System Health</strong>
+    <span class="muted">Storage Free: <strong>{{.Home.Footer.StorageLabel}}</strong> · {{.Home.Stats.Tracks}} tracks</span>
+  </div>
   <div class="actions">
     {{range .Home.Health}}
     <span class="badge {{if .OK}}badge-ok{{else}}badge-err{{end}}" title="{{.Detail}}">{{.Name}}</span>
@@ -73,6 +111,7 @@
   </div>
 </div>
 
+{{if .Home.RecentIssues}}
 <div class="card" style="flex-direction:column; align-items:stretch;">
   <div class="actions" style="justify-content:space-between;">
     <strong>Recent Errors &amp; Warnings</strong>
@@ -87,10 +126,9 @@
         <td><span class="badge {{if eq .Level "ERROR"}}badge-err{{else}}badge-warn{{end}}">{{.Level}}</span></td>
         <td><code>{{.Message}}</code></td>
       </tr>
-      {{else}}
-      <tr><td colspan="3" class="muted">No recent warnings or errors recorded.</td></tr>
       {{end}}
     </tbody>
   </table></div>
 </div>
+{{end}}
 {{end}}

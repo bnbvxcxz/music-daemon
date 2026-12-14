@@ -350,6 +350,7 @@ document.addEventListener("DOMContentLoaded", () => {
         albumBar.dataset.firstMbid = firstMeta.mbid;
       }
     }
+    if (typeof window.syncBulkBarBodyClass === "function") window.syncBulkBarBodyClass();
   };
 
   window.clearAlbumSelection = () => {
@@ -382,6 +383,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const selAll = document.getElementById("select-all-tracks");
     if (selAll && checks.length > 0) selAll.checked = checks.every(c => c.checked);
+    if (typeof window.syncBulkBarBodyClass === "function") window.syncBulkBarBodyClass();
   };
 
   window.clearTrackSelection = () => {

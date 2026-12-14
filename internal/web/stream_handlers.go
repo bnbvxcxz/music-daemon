@@ -659,7 +659,19 @@ func needsBrowserTranscode(path string) bool {
 
 func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 	if !needsBrowserTranscode(path) && r.URL.Query().Get("transcode") != "1" {
-		http.ServeFile(w, r, path)
+		f, err := os.Open(path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || info.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
 		return
 	}
 	ffmpegBin, err := exec.LookPath("ffmpeg")

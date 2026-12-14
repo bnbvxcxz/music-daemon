@@ -8,10 +8,22 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
+
+func isIdempotentNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") || strings.Contains(msg, "no rows")
+}
 
 // FormatUserError converts internal Go/SQL/HTTP errors into concise, safe messages for UI display.
 func FormatUserError(err error) string {
@@ -78,6 +90,22 @@ func redirectTarget(r *http.Request, fallback string) string {
 		return ret
 	}
 	return fallback
+}
+
+// setHXToast sets an HX-Trigger header for unified client-side toast notifications.
+func setHXToast(w http.ResponseWriter, msg string, isErr bool) {
+	if msg == "" {
+		return
+	}
+	payload := map[string]any{
+		"showToast": map[string]any{
+			"message": msg,
+			"error":   isErr,
+		},
+	}
+	if b, err := json.Marshal(payload); err == nil {
+		w.Header().Set("HX-Trigger", string(b))
+	}
 }
 
 // redirectWithFlash appends msg as a query parameter to target and redirects (or sets HX-Redirect for HTMX).

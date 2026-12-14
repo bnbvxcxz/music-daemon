@@ -164,6 +164,10 @@ func SplitCueImage(ctx context.Context, ffmpegBin, cuePath, imagePath, outDir st
 		}
 		args = append(args, "-i", src, "-vn", "-c:a", "flac", outFile)
 		if out, err := exec.CommandContext(ctx, ffmpegBin, args...).CombinedOutput(); err != nil {
+			_ = os.Remove(outFile)
+			for _, p := range outPaths {
+				_ = os.Remove(p)
+			}
 			return nil, fmt.Errorf("split cue track %d: %w (%s)", tr.Number, err, strings.TrimSpace(string(out)))
 		}
 		outPaths = append(outPaths, outFile)

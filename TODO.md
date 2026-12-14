@@ -1,10 +1,20 @@
 # music-daemon TODO
 
-## v0.1.0 (Pre-release Soak)
+## v0.1.0 (Release Criteria & Pre-release Soak)
 
-- Run a read-only (`:ro` / `READ_ONLY_ROOTS`) soak test against a ~60k-track NFS library to verify scan throughput, `GetStats()` / `ListGenreCounts` latency, and MusicBrainz cache hit rates.
+- **Automated Test Gates**: `./scripts/check.sh` (unit, race, vet, lint, drift checks, PG integration tests) and `BROWSER=all ./scripts/test-stack.sh --all` (Playwright E2E across Chromium & Firefox, media/stream, auth, and compose stack smoke) pass cleanly.
+- **Structural Performance Budgets**:
+  - SQL-direct `GetLibrary` (`overview`, `albums`, `artists`, `tracks`, `genres`) and `GetStats` without retaining a full-library in-memory track slice.
+  - Pure-Go fast-path tag/artwork/streaminfo reading for FLAC (with `ffprobe` fallback for non-FLAC duration/stream metadata or custom tags).
+  - Bounded DOM pagination (`<= 50` rows / `<= 48` cards per page), resized grid cover thumbnails (`?size=thumb`), capped SSE `/logs/stream` subscribers with non-blocking slow-consumer drop, and bounded daily DB/cache pruning.
+  - Concurrency, goroutine-leak, `Range` (`206 Partial Content`) seeking, and fuzz smoke tests (`cue`, `PathGuard`, `splitter`/CJK) passing.
+- **Read-Only Soak Verification**: Run a read-only (`:ro` / `READ_ONLY_ROOTS`) soak test against a 50k–60k-track NFS library to verify scan throughput, `GetStats()` / `GetLibrary()` / `ListGenreCounts` latency, idle heap footprint, and MusicBrainz cache hit rates.
 
 ## v0.2.0
+
+### Expanded Built-In Theme Presets
+
+- Add curated built-in light and dark theme presets (e.g., Nord, Catppuccin, Solarized, High-Contrast) alongside the default light/dark/system modes and custom token overrides.
 
 ### Health Checking & Maintenance Simplification
 

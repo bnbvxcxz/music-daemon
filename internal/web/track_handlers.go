@@ -397,6 +397,10 @@ func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.backend.DeleteTrack(r.Context(), id); err != nil {
+		if isIdempotentNotFoundErr(err) {
+			redirectWithFlash(w, r, redirectTarget(r, "/library?tab=tracks"), "Track already deleted")
+			return
+		}
 		handlePathGuardError(w, err, false)
 		return
 	}
@@ -579,6 +583,10 @@ func (s *Server) handleToggleTrackIgnoreMBMatching(w http.ResponseWriter, r *htt
 	}
 	ignored, err := s.backend.ToggleTrackIgnoreMBMatching(r.Context(), id)
 	if err != nil {
+		if isIdempotentNotFoundErr(err) {
+			redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), "Track not found")
+			return
+		}
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -596,6 +604,10 @@ func (s *Server) handleToggleLocalAlbumIgnoreMBMatching(w http.ResponseWriter, r
 	}
 	ignored, err := s.backend.ToggleLocalAlbumIgnoreMBMatching(r.Context(), id)
 	if err != nil {
+		if isIdempotentNotFoundErr(err) {
+			redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Album not found")
+			return
+		}
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}

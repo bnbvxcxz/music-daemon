@@ -794,6 +794,26 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 	if b.st != nil && b.st.HasDB() {
 		hv.FailedWanted, _ = b.st.Wanted().CountWantedFailed(ctx)
 		hv.FailedJobs, _ = b.st.Jobs().CountFailed(ctx)
+		if libView, err := b.GetLibrary(ctx, LibraryQuery{Tab: "albums", Sort: "last_added", Dir: "desc", Page: 1, Limit: 6}); err == nil {
+			hv.RecentAlbums = libView.Albums
+		}
+		if wantedRows, err := b.st.Wanted().ListWanted(ctx, ""); err == nil {
+			for _, wr := range wantedRows {
+				if wr.Status == "pending" || wr.Status == "queued" || wr.Status == "searching" || wr.Status == "downloading" || wr.Status == "failed" || wr.Status == "error" {
+					hv.ActiveQueue = append(hv.ActiveQueue, WantedRow{
+						ID:          wr.ID,
+						ArtistName:  wr.ArtistName,
+						Title:       wr.Title,
+						Status:      domain.WantedStatus(wr.Status),
+						LastError:   wr.LastError,
+						ReleaseMBID: wr.ReleaseMBID,
+					})
+					if len(hv.ActiveQueue) >= 6 {
+						break
+					}
+				}
+			}
+		}
 	}
 	lb := DefaultLogBuffer()
 	errEntries := lb.Entries("ERROR", "", 50)

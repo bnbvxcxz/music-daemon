@@ -64,6 +64,8 @@ body.sidebar-collapsed .sidebar { width: 0; padding-left: 0; padding-right: 0; b
 .side-nav a.active { border-left: 2px solid var(--accent); color: var(--accent); }
 .main-content { flex: 1; min-width: 0; padding: 1.25rem 1.4rem 4.25rem; }
 body.has-audio-preview .main-content { padding-bottom: 7.5rem; }
+body.has-bulk-bar .main-content { padding-bottom: 8.5rem; }
+body.has-audio-preview.has-bulk-bar .main-content { padding-bottom: 11.5rem; }
 body.has-audio-preview .floating-bulk-bar { bottom: 5.5rem; }
 .tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; margin-bottom: 1rem; }
 .tabs a { color: var(--muted); text-decoration: none; padding: 0.35rem 0.7rem; border-radius: var(--radius); font-size: 0.86rem; background: var(--surface); border: 1px solid transparent; transition: background 85ms var(--ease-snappy), color 85ms var(--ease-snappy), border-color 85ms var(--ease-snappy); }

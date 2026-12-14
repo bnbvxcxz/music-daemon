@@ -162,6 +162,7 @@ func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("inline") == "1" {
+		setHXToast(w, "Library scan started", false)
 		s.handleFooterStatus(w, r)
 		return
 	}
