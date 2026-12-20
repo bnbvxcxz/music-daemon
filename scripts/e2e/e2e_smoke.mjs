@@ -523,6 +523,60 @@ async function runForBrowser(browserName) {
       }
     }
 
+    // Seeded library scan -> player playback, keyboard shortcuts, bulk bar, and context menu
+    await page.request.post(`${BASE_URL}/library/scan`).catch(() => {});
+    for (let i = 0; i < 15; i++) {
+      await page.goto(`${BASE_URL}/library?tab=tracks`, { waitUntil: "networkidle" });
+      if ((await page.locator("tr.track-row[data-track-id]").count()) >= 2) break;
+      await page.waitForTimeout(300);
+    }
+    const seededCount = await page.locator("tr.track-row[data-track-id]").count();
+    if (seededCount >= 2) {
+      // Click first track play button (or quality badge cell) to launch audio preview bar
+      const playBtn = page.locator("tr.track-row[data-track-id] button[title='Play preview'], tr.track-row[data-track-id] .play-preview-btn").first();
+      if ((await playBtn.count()) === 1) {
+        await playBtn.click();
+      } else {
+        await page.locator("tr.track-row[data-track-id] td:last-child").first().click({ position: { x: 4, y: 4 } });
+      }
+      await page.waitForTimeout(250);
+      const hasPreview = await page.evaluate(() => document.body.classList.contains("has-audio-preview"));
+      if (!hasPreview) {
+        failures.push(`[${browserName}] clicking track row did not activate audio preview bar`);
+      } else {
+        await page.keyboard.press("Space");
+        await page.keyboard.press("ArrowRight");
+        const qBtn = page.locator("#player-queue-btn");
+        if ((await qBtn.count()) === 1) {
+          await qBtn.click();
+          await page.waitForTimeout(100);
+          await page.keyboard.press("Escape");
+        }
+      }
+
+      // Bulk selection bar check
+      const cbs = page.locator("tr.track-row .track-select");
+      await cbs.nth(0).check();
+      await cbs.nth(1).check();
+      await page.waitForTimeout(100);
+      if ((await page.locator("#track-bulk-bar.open").count()) !== 1) {
+        failures.push(`[${browserName}] checking 2 tracks did not open #track-bulk-bar`);
+      }
+      await cbs.nth(0).uncheck();
+      await cbs.nth(1).uncheck();
+
+      // Context menu (⋯) open & Esc close
+      const moreBtn = page.locator("tr.track-row .track-more").first();
+      if ((await moreBtn.count()) === 1) {
+        await moreBtn.click();
+        await page.waitForTimeout(100);
+        if ((await page.locator("#ctx-menu.open, .ctx-menu.open, .menu-pop.open").count()) === 0) {
+          failures.push(`[${browserName}] clicking .track-more did not open context menu`);
+        }
+        await page.keyboard.press("Escape");
+      }
+    }
+
     // Mobile viewport horizontal-overflow + sidebar drawer open/close check
     await page.setViewportSize({ width: 390, height: 844 });
     for (const mobilePath of ["/library", "/settings", "/logs?tab=audit"]) {

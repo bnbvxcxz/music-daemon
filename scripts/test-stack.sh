@@ -101,6 +101,11 @@ if [[ "${RUN_LINT}" == "true" ]] && command -v golangci-lint >/dev/null 2>&1; th
   golangci-lint run --max-issues-per-linter=0 --max-same-issues=0 ./...
 fi
 
+if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && [[ -x "${ROOT_DIR}/scripts/drift_check.sh" ]]; then
+  echo "==> Running drift_check.sh"
+  "${ROOT_DIR}/scripts/drift_check.sh"
+fi
+
 if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && command -v docker >/dev/null 2>&1; then
   for compose_file in "${ROOT_DIR}/compose.yml"; do
     if [[ -f "${compose_file}" ]]; then
@@ -156,6 +161,12 @@ if [[ "${RUN_E2E}" == "true" ]]; then
       docker exec "${PG_CONTAINER}" psql -U music -d music_test -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null
     fi
     echo "==> Starting music-daemon for E2E smoke tests"
+    if command -v ffmpeg >/dev/null 2>&1; then
+      mkdir -p "${WORK_TMP}/music/E2E Artist/E2E Album"
+      ffmpeg -v error -y -f lavfi -i "color=c=0x2563eb:s=320x320" -frames:v 1 "${WORK_TMP}/music/E2E Artist/E2E Album/cover.jpg"
+      ffmpeg -v error -y -f lavfi -i "sine=frequency=440:duration=2" -metadata artist="E2E Artist" -metadata album="E2E Album" -metadata title="Track One" -metadata track="1" "${WORK_TMP}/music/E2E Artist/E2E Album/01 - Track One.mp3"
+      ffmpeg -v error -y -f lavfi -i "sine=frequency=523:duration=2" -metadata artist="E2E Artist" -metadata album="E2E Album" -metadata title="Track Two" -metadata track="2" "${WORK_TMP}/music/E2E Artist/E2E Album/02 - Track Two.mp3"
+    fi
     "${GO_BIN}" build -buildvcs=false -o "${WORK_TMP}/music-daemon" ./cmd/music-daemon
     DATABASE_URL="${PG_TEST_DSN}" \
     HTTP_ADDR="127.0.0.1:18080" \
