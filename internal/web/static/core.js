@@ -625,15 +625,31 @@ function syncThemeButtons(mode, preset) {
   }
 }
 
+function syncUserPreferencesPatch(patch) {
+  try {
+    if (!document.body || !document.body.dataset.authUser) return;
+    fetch("/api/preferences", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+      keepalive: true
+    }).catch(() => {});
+  } catch (_) {}
+}
+
 function setThemeMode(mode) {
   const clean = (mode === "dark" || mode === "light" || mode === "system") ? mode : "system";
+  let nextPreset = "default";
   try {
     localStorage.setItem("md_theme_mode", clean);
     if (localStorage.getItem("md_theme_preset") !== "custom") {
       localStorage.setItem("md_theme_preset", "default");
+    } else {
+      nextPreset = "custom";
     }
   } catch (_) {}
   applyThemeState();
+  syncUserPreferencesPatch({ theme_mode: clean, theme_preset: nextPreset });
 }
 
 function setThemePreset(preset) {
@@ -642,6 +658,7 @@ function setThemePreset(preset) {
     localStorage.setItem("md_theme_preset", clean);
   } catch (_) {}
   applyThemeState();
+  syncUserPreferencesPatch({ theme_preset: clean });
 }
 
 function wireThemeControls() {
@@ -681,6 +698,7 @@ function wireThemeControls() {
         localStorage.setItem("md_theme_custom", JSON.stringify(valid));
         localStorage.setItem("md_theme_preset", "custom");
         applyThemeState();
+        syncUserPreferencesPatch({ theme_preset: "custom", theme_custom: valid });
         if (statusEl) statusEl.innerHTML = '<span class="badge badge-ok">Applied custom theme (' + Object.keys(valid).length + ' variables)</span>';
       } catch (_) {
         if (statusEl) statusEl.innerHTML = '<span class="badge badge-err">Could not parse JSON theme file.</span>';
@@ -712,6 +730,7 @@ function wireThemeControls() {
         localStorage.setItem("md_theme_mode", "system");
       } catch (_) {}
       applyThemeState();
+      syncUserPreferencesPatch({ theme_mode: "system", theme_preset: "default" });
       if (statusEl) statusEl.innerHTML = '<span class="badge">Reset to Default (System)</span>';
     });
   }

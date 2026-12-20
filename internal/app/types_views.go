@@ -524,3 +524,16 @@ type UserRow struct {
 	Role      string
 	CreatedAt string
 }
+
+// UserPreferences stores per-user UI preferences persisted in Postgres for multi-device sync.
+type UserPreferences struct {
+	ThemeMode   string            `json:"theme_mode,omitempty"`
+	ThemePreset string            `json:"theme_preset,omitempty"`
+	ThemeCustom map[string]string `json:"theme_custom,omitempty"`
+	Density     string            `json:"density,omitempty"`
+	LibraryTab  string            `json:"library_tab,omitempty"`
+	LibrarySort string            `json:"library_sort,omitempty"`
+	LibraryDir  string            `json:"library_dir,omitempty"`
+	LibraryView string            `json:"library_view,omitempty"`
+	SearchScope string            `json:"search_scope,omitempty"`
+}

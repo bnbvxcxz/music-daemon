@@ -537,3 +537,5 @@ GROUP BY 1
 ON CONFLICT (name) DO UPDATE SET
     album_count = EXCLUDED.album_count,
     track_count = EXCLUDED.track_count;
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'::jsonb;

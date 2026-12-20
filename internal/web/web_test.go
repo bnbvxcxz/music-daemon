@@ -1395,6 +1395,14 @@ func (nopExtendedServices) FingerprintAlbumTracks(context.Context, []int64) ([]w
 
 func (nopExtendedServices) IsAdminUser(context.Context, string) bool { return false }
 
+func (nopExtendedServices) GetUserPreferences(context.Context, string) (UserPreferences, error) {
+	return UserPreferences{}, nil
+}
+
+func (nopExtendedServices) SaveUserPreferences(context.Context, string, UserPreferences) error {
+	return nil
+}
+
 func TestWebPanicsRoutingAndBackupFixes(t *testing.T) {
 	ctx := context.Background()
 

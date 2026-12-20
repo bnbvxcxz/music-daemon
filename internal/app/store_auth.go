@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -175,4 +176,32 @@ func (b *StoreBackend) IsAdminUser(ctx context.Context, username string) bool {
 	}
 	u, ok, err := b.st.Users().GetByUsername(ctx, strings.TrimSpace(username))
 	return err == nil && ok && strings.EqualFold(u.Role, "admin")
+}
+
+// GetUserPreferences returns saved UI preferences for username, or zero value if none/unavailable.
+func (b *StoreBackend) GetUserPreferences(ctx context.Context, username string) (UserPreferences, error) {
+	if !b.st.HasDB() || strings.TrimSpace(username) == "" {
+		return UserPreferences{}, nil
+	}
+	raw, err := b.st.Users().GetPreferences(ctx, username)
+	if err != nil || len(raw) == 0 {
+		return UserPreferences{}, err
+	}
+	var prefs UserPreferences
+	if err := json.Unmarshal(raw, &prefs); err != nil {
+		return UserPreferences{}, fmt.Errorf("unmarshal user preferences: %w", err)
+	}
+	return prefs, nil
+}
+
+// SaveUserPreferences persists UI preferences for username in Postgres.
+func (b *StoreBackend) SaveUserPreferences(ctx context.Context, username string, prefs UserPreferences) error {
+	if !b.st.HasDB() || strings.TrimSpace(username) == "" {
+		return nil
+	}
+	raw, err := json.Marshal(prefs)
+	if err != nil {
+		return fmt.Errorf("marshal user preferences: %w", err)
+	}
+	return b.st.Users().SavePreferences(ctx, username, raw)
 }

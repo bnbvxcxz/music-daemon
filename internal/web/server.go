@@ -590,6 +590,9 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/import-lists/{id}/sync", s.requireWritable(s.handleSyncImportList))
 	mux.HandleFunc("POST /settings/users", s.handleCreateUser)
 	mux.HandleFunc("POST /settings/users/{id}/delete", s.handleDeleteUser)
+	mux.HandleFunc("GET /api/preferences", s.handleGetUserPreferences)
+	mux.HandleFunc("POST /api/preferences", s.handleSaveUserPreferences)
+	mux.HandleFunc("PUT /api/preferences", s.handleSaveUserPreferences)
 	mux.HandleFunc("GET /stats", s.handleStatsPage)
 	mux.HandleFunc("GET /export/playlist.m3u", s.handleExportM3U)
 	mux.HandleFunc("GET /export/album.zip", s.handleDownloadAlbumZIP)
@@ -1241,6 +1244,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	}
 	if !boostedMain {
 		s.populateShellTemplateData(r, data)
+		s.hydrateUserPreferences(r, data)
 	}
 	if _, ok := data["Query"]; !ok {
 		data["Query"] = r.URL.Query().Get("q")

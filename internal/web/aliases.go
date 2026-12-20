@@ -178,6 +178,8 @@ type (
 	UploadTrackPreview = app.UploadTrackPreview
 	// UserRow aliases app.UserRow.
 	UserRow = app.UserRow
+	// UserPreferences aliases app.UserPreferences.
+	UserPreferences = app.UserPreferences
 	// WantedRow aliases app.WantedRow.
 	WantedRow = app.WantedRow
 )

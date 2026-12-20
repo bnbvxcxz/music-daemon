@@ -29,6 +29,7 @@
   <meta name="htmx-config" content='{"historyCacheSize":10,"refreshOnHistoryMiss":false}'>
   <script>(function(){try{var tz=Intl.DateTimeFormat().resolvedOptions().timeZone;if(tz&&document.cookie.indexOf("md_tz="+encodeURIComponent(tz))===-1){document.cookie="md_tz="+encodeURIComponent(tz)+"; path=/; max-age=31536000; SameSite=Lax";}}catch(_){}})();</script>
   <title>music-daemon — {{.Title}}</title>
+  {{if .UserPrefsJSON}}<script>try{var up=JSON.parse({{.UserPrefsJSON}});window.__MD_USER_PREFS__=up;if(up.theme_mode)localStorage.setItem("md_theme_mode",up.theme_mode);if(up.theme_preset)localStorage.setItem("md_theme_preset",up.theme_preset);if(up.theme_custom)localStorage.setItem("md_theme_custom",JSON.stringify(up.theme_custom));}catch(_){}</script>{{end}}
   <script>(function(){try{var r=document.documentElement,m=localStorage.getItem("md_theme_mode")||"system",p=localStorage.getItem("md_theme_preset")||"default",pm={"nord":"dark","catppuccin-mocha":"dark","catppuccin-latte":"light","solarized-dark":"dark","solarized-light":"light","high-contrast-dark":"dark","high-contrast-light":"light"},d=m==="system"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):m,cs=pm[p]||((m==="light"||m==="dark")?m:"light dark");r.dataset.themeMode=m;r.style.colorScheme=cs;var mc=document.querySelector('meta[name="color-scheme"]');if(mc)mc.setAttribute("content",cs);if(p==="custom"){var raw=JSON.parse(localStorage.getItem("md_theme_custom")||"{}"),ks=["--bg","--fg","--muted","--card","--sidebar","--border","--accent","--danger","--ok","--warn"],re=/^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(\s*[0-9.%\s,/+-]+\))$/i;ks.forEach(function(k){var v=typeof raw[k]==="string"?raw[k].trim():"";if(v&&re.test(v))r.style.setProperty(k,v);});r.dataset.theme="custom";}else if(pm[p]){r.dataset.theme=p;}else{r.dataset.theme=(d==="light"?"default-light":"default-dark");}}catch(_){}})();</script>
   <script src="/static/htmx.min.js?v={{.AssetVersion}}"></script>
   <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
@@ -40,7 +41,7 @@
   <script src="/static/modals_match.js?v={{.AssetVersion}}" defer></script>
   <script src="/static/modals_context.js?v={{.AssetVersion}}" defer></script>
 </head>
-<body{{if .Density}} data-density="{{.Density}}"{{end}}{{if .LowDataMode}} data-low-data="1"{{end}}>
+<body{{if .Density}} data-density="{{.Density}}"{{end}}{{if .LowDataMode}} data-low-data="1"{{end}}{{if .AuthActiveUser}} data-auth-user="{{.AuthActiveUser}}"{{end}}>
   <script>(function(){try{var s=localStorage.getItem("md_sidebar_collapsed");if(s==="1"||(s===null&&window.innerWidth<=1024))document.body.classList.add("sidebar-collapsed");}catch(_){}})();</script>
   <header class="topbar" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
     <div class="topbar-left">

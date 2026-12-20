@@ -76,6 +76,8 @@ type UserRepo interface {
 	Delete(ctx context.Context, id int64) error
 	GetByUsername(ctx context.Context, username string) (UserRecord, bool, error)
 	UpdatePasswordHash(ctx context.Context, username, passwordHash string) error
+	GetPreferences(ctx context.Context, username string) ([]byte, error)
+	SavePreferences(ctx context.Context, username string, prefsJSON []byte) error
 }
 
 type pgStateRepo struct{ db *sql.DB }
@@ -264,6 +266,39 @@ func (r *pgUserRepo) UpdatePasswordHash(ctx context.Context, username, passwordH
 	_, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE username = $1`, strings.TrimSpace(username), passwordHash)
 	if err != nil {
 		return fmt.Errorf("UpdatePasswordHash: %w", err)
+	}
+	return nil
+}
+
+func (r *pgUserRepo) GetPreferences(ctx context.Context, username string) ([]byte, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	var raw string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(preferences, '{}'::jsonb)::text
+		FROM users
+		WHERE username = $1`, strings.TrimSpace(username)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get user preferences: %w", err)
+	}
+	return []byte(raw), nil
+}
+
+func (r *pgUserRepo) SavePreferences(ctx context.Context, username string, prefsJSON []byte) error {
+	if r.db == nil {
+		return nil
+	}
+	payload := strings.TrimSpace(string(prefsJSON))
+	if payload == "" {
+		payload = "{}"
+	}
+	_, err := r.db.ExecContext(ctx, `UPDATE users SET preferences = $2::jsonb WHERE username = $1`, strings.TrimSpace(username), payload)
+	if err != nil {
+		return fmt.Errorf("save user preferences: %w", err)
 	}
 	return nil
 }

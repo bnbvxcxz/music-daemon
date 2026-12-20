@@ -227,6 +227,8 @@ type AuthService interface {
 	DeleteUser(ctx context.Context, id int64) error
 	VerifyUserPassword(ctx context.Context, username, password string) (string, bool)
 	IsAdminUser(ctx context.Context, username string) bool
+	GetUserPreferences(ctx context.Context, username string) (UserPreferences, error)
+	SaveUserPreferences(ctx context.Context, username string, prefs UserPreferences) error
 }
 
 // UploadService groups chunked upload session management, extraction, and import.
