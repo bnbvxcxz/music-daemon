@@ -18,7 +18,7 @@
         {{if $remoteURL}}
         <a href="{{$remoteURL}}"><button type="button">Remote MBZ View</button></a>
         {{else}}
-        <button type="button" onclick="openMatchAlbumModal()">Remote MBZ View</button>
+        <button type="button" data-ui-action="match-album-modal">Remote MBZ View</button>
         {{end}}
       {{else}}
         {{if $localURL}}
@@ -36,7 +36,7 @@
 
 <div id="release-hero-card" class="card release-hero-card">
   <div class="actions">
-    <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" onclick="openCoverLightbox(this.src, this.alt)" style="width:96px;height:96px;cursor:zoom-in;">
+    <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" data-cover-lightbox="1" style="width:96px;height:96px;cursor:zoom-in;">
     <div>
       <h2 style="margin:0;">{{.Detail.Release.Title}}</h2>
       <div>{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}</div>
@@ -50,7 +50,7 @@
       <div class="actions" style="margin-top:0.35rem;">
         {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
         {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code> <a href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</button></a>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code> <a href="https://musicbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</button></a>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
-        {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" onclick="toggleReleasePseudoTitles()" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
+        {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
         {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
         {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
           <span class="badge badge-ok">Local Cover ✓</span>
@@ -110,11 +110,11 @@
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Library / Grab Release</button>
     </form>
     {{end}}
-    <button type="button" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" onclick="openEditAlbumModalFromBtn(this)">Edit Album</button>
+    <button type="button" data-ui-action="edit-album-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}">Edit Album</button>
     {{if not .Detail.Release.MBID}}
-    <button type="button" onclick="openMatchAlbumModal()">Match to MB</button>
+    <button type="button" data-ui-action="match-album-modal">Match to MB</button>
     {{end}}
-    <button type="button" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" onclick="openCoverModalFromBtn(this)">Change Artwork</button>
+    <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}">Change Artwork</button>
     {{if gt .Detail.FirstTrackID 0}}
     <a href="/export/album.zip?album_id={{.Detail.FirstTrackID}}" hx-boost="false" download><button type="button">Download ZIP</button></a>
     {{end}}
@@ -131,7 +131,7 @@
           <input type="hidden" name="redirect" value="{{$curURL}}">
           <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>{{if .Detail.FirstTrackID}}Grab Missing{{else}}Add to Library / Grab Release{{end}}</button>
         </form>
-        <button type="button" onclick="openMatchAlbumModal()">Re-match to MB</button>
+        <button type="button" data-ui-action="match-album-modal">Re-match to MB</button>
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/refresh" style="margin:0;">
           <button type="submit">Sync MB</button>
         </form>
@@ -144,8 +144,8 @@
         <a href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener"><button type="button">Harmony Actions ↗</button></a>
         <a href="/export/playlist.m3u?release_mbid={{.Detail.Release.MBID}}" hx-boost="false"><button type="button">Export M3U</button></a>
         {{if .Detail.HasWritable}}
-        <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.add('open')" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
-        <button type="button" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" onclick="openReplaceAlbumModal(this.dataset.mbid, this.dataset.trackId, this.dataset.title, this.dataset.artist)" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
+        <button type="button" data-modal-open="reassign-tracks-modal" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
+        <button type="button" data-ui-action="replace-album-modal" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
         {{end}}
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/unmatch" style="margin:0;" data-confirm="Clear MusicBrainz Release MBID from all local tracks on this album?">
           <button type="submit">Unmatch</button>
@@ -160,7 +160,7 @@
           <button type="submit">{{if .Detail.IgnoreMBMatching}}Enable MB Matching{{else}}Ignore MB Matching (Local-Only){{end}}</button>
         </form>
         {{if .Detail.HasWritable}}
-        <button type="button" data-mbid="" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" onclick="openReplaceAlbumModal('', this.dataset.trackId, this.dataset.title, this.dataset.artist)" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
+        <button type="button" data-ui-action="replace-album-modal" data-mbid="" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
         {{end}}
         <a href="/export/playlist.m3u?track_id={{.Detail.FirstTrackID}}" hx-boost="false"><button type="button">Export M3U</button></a>
         <form method="post" action="https://musicbrainz.org/release/add" target="_blank" style="margin:0;">
@@ -195,11 +195,11 @@
 
 <div id="wanted-tracks-bar" class="card" style="display:none;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
   <div class="actions">
-    <button type="button" onclick="clearWantedTrackSelection()" title="Clear selection">✕</button>
+    <button type="button" data-ui-action="clear-wanted-sel" title="Clear selection">✕</button>
     <strong id="wanted-tracks-count">0 remote track(s) selected</strong>
   </div>
   <div class="actions">
-    <button type="button" onclick="submitWantedSelectedTracks()" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Selected Tracks</button>
+    <button type="button" data-ui-action="submit-wanted-sel" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Selected Tracks</button>
   </div>
 </div>
 
@@ -225,19 +225,19 @@
   </tbody>
 </table></div>
 
-<div id="match-album-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="match-album-modal" class="modal-backdrop" data-backdrop-close="1">
   <div class="modal-box" style="width:min(640px,100%);">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Match Album to MusicBrainz Release</strong>
-      <button type="button" onclick="document.getElementById('match-album-modal').classList.remove('open')">✕</button>
+      <button type="button" data-modal-close="match-album-modal">✕</button>
     </div>
     <div style="margin-bottom:0.75rem;">
       <label class="muted">Search MusicBrainz (runs directly from browser) or identify via AcoustID</label>
       <div class="actions" style="flex-wrap:wrap;gap:0.4rem;">
         <input type="text" id="match-album-q" value="{{.Detail.Release.Title}}" placeholder="Album title" style="flex:1 1 160px;min-width:0;">
         <input type="text" id="match-album-artist" value="{{.Detail.Release.ArtistCredit}}" placeholder="Artist" style="flex:0.8 1 130px;min-width:0;">
-        <button type="button" onclick="runMatchAlbumSearch()">Search MB</button>
-        <button type="button" id="match-album-acoustid-btn" onclick="fingerprintMatchAlbum()" title="Fingerprint owned album tracks via AcoustID">AcoustID</button>
+        <button type="button" data-ui-action="run-match-album-search">Search MB</button>
+        <button type="button" id="match-album-acoustid-btn" data-ui-action="fingerprint-match-album" title="Fingerprint owned album tracks via AcoustID">AcoustID</button>
       </div>
       <div id="match-album-track-ids" style="display:none;">{{range .Detail.Tracks}}{{if .Owned}}<span data-id="{{.ID}}"></span>{{end}}{{end}}</div>
       <div id="match-album-results" style="margin-top:0.5rem;"></div>
@@ -248,7 +248,7 @@
         <div><label class="muted">Target Release MBID</label><input type="text" id="match-target-mbid" name="target_release_mbid" value="{{.Detail.Release.MBID}}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required></div>
       </div>
       <div class="actions" style="justify-content:flex-end;">
-        <button type="button" onclick="document.getElementById('match-album-modal').classList.remove('open')">Cancel</button>
+        <button type="button" data-modal-close="match-album-modal">Cancel</button>
         <button type="submit">Match Release</button>
       </div>
     </form>
@@ -258,7 +258,7 @@
         <div><label class="muted">Target Release MBID</label><input type="text" id="match-target-mbid" name="target_release_mbid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required></div>
       </div>
       <div class="actions" style="justify-content:flex-end;">
-        <button type="button" onclick="document.getElementById('match-album-modal').classList.remove('open')">Cancel</button>
+        <button type="button" data-modal-close="match-album-modal">Cancel</button>
         <button type="submit">Match Album &amp; Tracks</button>
       </div>
     </form>
@@ -378,11 +378,11 @@
   </div>
 </div>
 
-<div id="reassign-tracks-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="reassign-tracks-modal" class="modal-backdrop" data-backdrop-close="1">
   <div class="modal-box" style="max-width:780px;width:95%;">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Reassign Track Files</strong>
-      <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.remove('open')">✕</button>
+      <button type="button" data-modal-close="reassign-tracks-modal">✕</button>
     </div>
     <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/reassign">
       <div class="table-wrap" style="max-height:55vh;overflow:auto;"><table>
@@ -429,7 +429,7 @@
         </tbody>
       </table></div>
       <div class="actions" style="justify-content:flex-end;margin-top:0.75rem;">
-        <button type="button" onclick="document.getElementById('reassign-tracks-modal').classList.remove('open')">Cancel</button>
+        <button type="button" data-modal-close="reassign-tracks-modal">Cancel</button>
         <button type="submit">Apply Reassignment</button>
       </div>
     </form>

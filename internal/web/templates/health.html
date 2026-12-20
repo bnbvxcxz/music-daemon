@@ -67,7 +67,7 @@
 <div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">
   <h3 style="margin:0;">Failed &amp; Stale Background Jobs ({{index .HealthCounts "jobs"}})</h3>
   {{if .Health.Jobs}}
-  <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" onsubmit="return confirm('Dismiss all failed and stale jobs from the queue?');">
+  <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" data-confirm="Dismiss all failed and stale jobs from the queue?">
     <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
     <button type="submit" class="danger">Dismiss All Failed / Stale</button>
   </form>
@@ -199,8 +199,8 @@
       <td><div class="track-path">{{.Path}}</div></td>
       <td class="actions">
         <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
-        <button type="button" data-track-id="{{.ID}}" data-title="{{.Title}}" onclick="openTranscodeModalFromBtn(this)">Spectrogram</button>
-        <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" onsubmit="return confirm('Delete this track from disk and library?');">
+        <button type="button" data-ui-action="transcode-modal" data-track-id="{{.ID}}" data-title="{{.Title}}">Spectrogram</button>
+        <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" data-confirm="Delete this track from disk and library?">
           <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
           <button type="submit" class="danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
         </form>
@@ -252,7 +252,7 @@
         {{if .HasCachedCover}}<span class="badge badge-ok">Cached Remote Cover ✓</span>{{else}}<span class="badge">Missing Remote / Cached Cover</span>{{end}}
       </td>
       <td class="actions">
-        <button type="button" data-action="{{if .ReleaseMBID}}/releases/mbz/{{.ReleaseMBID}}/cover{{else}}/albums/local/{{.FirstTrackID}}/cover{{end}}" data-cover="{{.CoverURL}}" data-mbid="{{.ReleaseMBID}}" data-track-id="{{.FirstTrackID}}" data-title="{{.Title}}" onclick="openCoverModalFromBtn(this)">Add Artwork</button>
+        <button type="button" data-ui-action="cover-modal" data-action="{{if .ReleaseMBID}}/releases/mbz/{{.ReleaseMBID}}/cover{{else}}/albums/local/{{.FirstTrackID}}/cover{{end}}" data-cover="{{.CoverURL}}" data-mbid="{{.ReleaseMBID}}" data-track-id="{{.FirstTrackID}}" data-title="{{.Title}}">Add Artwork</button>
       </td>
     </tr>
     {{else}}

@@ -71,6 +71,16 @@
     {{end}}
     <button type="submit">Apply</button>
   </form>
+  {{if or .Library.Query.Query .Library.Query.Genre .Library.Query.Starred .Library.Query.StarredCutoff}}
+  <div class="actions" style="width:100%;gap:0.4rem;flex-wrap:wrap;" id="library-active-filters">
+    <span class="muted" style="font-size:0.8rem;">Active filters:</span>
+    {{if .Library.Query.Query}}<span class="badge">Query: {{.Library.Query.Query}}</span>{{end}}
+    {{if .Library.Query.Genre}}<span class="badge">Genre: {{.Library.Query.Genre}}</span>{{end}}
+    {{if .Library.Query.Starred}}<span class="badge">Starred</span>{{end}}
+    {{if .Library.Query.StarredCutoff}}<span class="badge">Starred &amp; Below Cutoff</span>{{end}}
+    <a href="/library?tab={{.Library.Query.Tab}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.ArtistMode}}&artist_mode={{.Library.Query.ArtistMode}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&limit={{.Library.Pagination.Limit}}"><button type="button" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.78rem;">× Clear</button></a>
+  </div>
+  {{end}}
   <div id="library-scan-status" class="actions">
     {{if .Library.Scan.Scanning}}
       <span class="badge badge-warn" hx-get="/library?tab={{.Library.Query.Tab}}" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#library-scan-status" hx-target="#library-scan-status" hx-swap="outerHTML">Scanning...</span>
@@ -332,10 +342,10 @@
   <span class="muted">Page {{.Library.Pagination.Page}} of {{.Library.Pagination.TotalPages}} ({{.Library.Pagination.Total}} items)</span>
   <div class="actions">
     {{if .Library.Pagination.HasPrev}}
-      <a href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.PrevPage}}&limit={{.Library.Pagination.Limit}}"><button type="button">← Prev</button></a>
+      <a data-lib-prev="1" href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.PrevPage}}&limit={{.Library.Pagination.Limit}}"><button type="button">← Prev</button></a>
     {{end}}
     {{if .Library.Pagination.HasNext}}
-      <a href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.NextPage}}&limit={{.Library.Pagination.Limit}}{{if .Library.Pagination.NextCursor}}&cursor={{urlquery .Library.Pagination.NextCursor}}{{end}}"><button type="button">Next →</button></a>
+      <a data-lib-next="1" data-next-cursor="{{.Library.Pagination.NextCursor}}" href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.NextPage}}&limit={{.Library.Pagination.Limit}}{{if .Library.Pagination.NextCursor}}&cursor={{urlquery .Library.Pagination.NextCursor}}{{end}}"><button type="button">Next →</button></a>
     {{end}}
   </div>
 </div>

@@ -35,7 +35,7 @@
       <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
       <button type="submit">Retry Failed</button>
     </form>
-    <form method="post" action="/queue/clear" class="inline" onsubmit="return confirm('Clear all imported and failed items from the wanted list?');">
+    <form method="post" action="/queue/clear" class="inline" data-confirm="Clear all imported and failed items from the wanted list?">
       <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
       <input type="hidden" name="scope" value="{{.Activity.Tab}}">
       <button type="submit">Clear Completed</button>

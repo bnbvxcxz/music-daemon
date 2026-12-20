@@ -51,7 +51,7 @@
       <td>
         <div class="actions" style="justify-content:space-between;">
           <div><strong>{{.Keep.TrackTitle}}</strong> <span class="badge badge-ok">{{.KeepTier}}</span></div>
-          <button type="button" onclick="openInspectInline(this)" data-title="{{.Keep.TrackTitle}}" data-artist="{{.Keep.ArtistCredit}}" data-album="{{.Keep.AlbumTitle}}" data-path="{{.Keep.Path}}" data-bit-depth="{{.Keep.BitDepth}}" data-sample-rate="{{.Keep.SampleRate}}" data-bitrate="{{.Keep.BitrateKbps}}" data-duration="{{.Keep.DurationMS}}" data-tier="{{.KeepTier}}" data-mbid="{{.Keep.ReleaseMBID}}" data-ro="{{.Keep.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
+          <button type="button" data-ui-action="inspect-dup" data-title="{{.Keep.TrackTitle}}" data-artist="{{.Keep.ArtistCredit}}" data-album="{{.Keep.AlbumTitle}}" data-path="{{.Keep.Path}}" data-bit-depth="{{.Keep.BitDepth}}" data-sample-rate="{{.Keep.SampleRate}}" data-bitrate="{{.Keep.BitrateKbps}}" data-duration="{{.Keep.DurationMS}}" data-tier="{{.KeepTier}}" data-mbid="{{.Keep.ReleaseMBID}}" data-ro="{{.Keep.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
         </div>
         <div class="track-path">{{.Keep.Path}}{{if .Keep.ReadOnly}} <span class="badge">read-only</span>{{end}}</div>
       </td>
@@ -67,9 +67,9 @@
             <div class="muted">{{.Reason}}</div>
           </div>
           <div class="actions" style="flex-shrink:0;">
-            <button type="button" onclick="openInspectInline(this)" data-title="{{.Track.TrackTitle}}" data-artist="{{.Track.ArtistCredit}}" data-album="{{.Track.AlbumTitle}}" data-path="{{.Track.Path}}" data-bit-depth="{{.Track.BitDepth}}" data-sample-rate="{{.Track.SampleRate}}" data-bitrate="{{.Track.BitrateKbps}}" data-duration="{{.Track.DurationMS}}" data-tier="{{.Tier}}" data-mbid="{{.Track.ReleaseMBID}}" data-ro="{{.Track.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
+            <button type="button" data-ui-action="inspect-dup" data-title="{{.Track.TrackTitle}}" data-artist="{{.Track.ArtistCredit}}" data-album="{{.Track.AlbumTitle}}" data-path="{{.Track.Path}}" data-bit-depth="{{.Track.BitDepth}}" data-sample-rate="{{.Track.SampleRate}}" data-bitrate="{{.Track.BitrateKbps}}" data-duration="{{.Track.DurationMS}}" data-tier="{{.Tier}}" data-mbid="{{.Track.ReleaseMBID}}" data-ro="{{.Track.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
             {{if .Removable}}
-            <button type="submit" formaction="/duplicates/delete" formmethod="post" name="path" value="{{.Track.Path}}" class="danger" style="min-height:0;padding:0.15rem 0.45rem;" onclick="return confirm('Delete duplicate file?');">Delete</button>
+            <button type="submit" formaction="/duplicates/delete" formmethod="post" name="path" value="{{.Track.Path}}" class="danger" style="min-height:0;padding:0.15rem 0.45rem;" data-confirm="Delete duplicate file?">Delete</button>
             {{else}}
             <span class="badge">Read-Only</span>
             {{end}}

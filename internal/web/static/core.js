@@ -623,6 +623,15 @@ function syncThemeButtons(mode, preset) {
   for (const b of document.querySelectorAll(".theme-preset-btn")) {
     b.classList.toggle("active", b.dataset.preset === preset);
   }
+  const presetNote = document.getElementById("theme-preset-mode-note");
+  if (presetNote) {
+    if (preset && preset !== "default" && preset !== "custom" && MD_THEME_PRESET_MODES[preset]) {
+      const pm = MD_THEME_PRESET_MODES[preset] === "light" ? "Light" : "Dark";
+      presetNote.textContent = "Fixed " + pm + " preset active — selecting a Color Mode above resets to Default.";
+    } else {
+      presetNote.textContent = "";
+    }
+  }
 }
 
 function syncUserPreferencesPatch(patch) {
@@ -896,7 +905,92 @@ document.addEventListener("DOMContentLoaded", () => {
     wireThemeControls();
     wireFlashToasts(document);
     bindCoverFallbacks(document);
-    syncLibraryPrefs();
+    // Keyset cursor stack for /library ← Prev navigation, plus delegated data-confirm & modal actions.
+  const libStackKey = () => {
+    const u = new URL(window.location.href);
+    return "md_lib_cursors:" + ["tab", "sort", "dir", "q", "genre", "artist_mode", "group_rg", "starred", "starred_cutoff", "folder"].map((k) => u.searchParams.get(k) || "").join("|");
+  };
+  document.addEventListener("click", (ev) => {
+    const confirmEl = ev.target.closest("[data-confirm]");
+    if (confirmEl && confirmEl.tagName !== "FORM") {
+      if (!window.confirm(confirmEl.dataset.confirm)) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+    }
+    const nextLink = ev.target.closest("a[data-lib-next]");
+    if (nextLink && nextLink.dataset.nextCursor) {
+      try {
+        const curUrl = new URL(window.location.href);
+        const curCursor = curUrl.searchParams.get("cursor") || "";
+        const key = libStackKey();
+        const stack = JSON.parse(sessionStorage.getItem(key) || "[]");
+        stack.push(curCursor);
+        if (stack.length > 50) stack.shift();
+        sessionStorage.setItem(key, JSON.stringify(stack));
+      } catch (_) {}
+      return;
+    }
+    const prevLink = ev.target.closest("a[data-lib-prev]");
+    if (prevLink) {
+      try {
+        const key = libStackKey();
+        const stack = JSON.parse(sessionStorage.getItem(key) || "[]");
+        if (stack.length > 0) {
+          const prevCursor = stack.pop();
+          sessionStorage.setItem(key, JSON.stringify(stack));
+          const targetUrl = new URL(prevLink.href, window.location.origin);
+          if (prevCursor) targetUrl.searchParams.set("cursor", prevCursor);
+          else targetUrl.searchParams.delete("cursor");
+          prevLink.href = targetUrl.pathname + targetUrl.search;
+        }
+      } catch (_) {}
+      return;
+    }
+    const openId = ev.target.closest("[data-modal-open]");
+    if (openId) {
+      const m = document.getElementById(openId.dataset.modalOpen);
+      if (m) m.classList.add("open");
+      return;
+    }
+    const closeId = ev.target.closest("[data-modal-close]");
+    if (closeId) {
+      const m = document.getElementById(closeId.dataset.modalClose);
+      if (m) m.classList.remove("open");
+      return;
+    }
+    if (ev.target && ev.target.classList && ev.target.classList.contains("modal-backdrop") && ev.target.dataset.backdropClose === "1") {
+      ev.target.classList.remove("open");
+      return;
+    }
+    const lbImg = ev.target.closest("[data-cover-lightbox]");
+    if (lbImg && typeof window.openCoverLightbox === "function") {
+      window.openCoverLightbox(lbImg.src, lbImg.alt || "");
+      return;
+    }
+    const actBtn = ev.target.closest("[data-ui-action]");
+    if (!actBtn) return;
+    const act = actBtn.dataset.uiAction;
+    if (act === "inspect-dup" && typeof window.openInspectInline === "function") window.openInspectInline(actBtn);
+    else if (act === "artist-merge" && typeof window.openArtistMergeModal === "function") window.openArtistMergeModal([actBtn.dataset.artist], actBtn.dataset.artist, actBtn.dataset.mbid);
+    else if (act === "transcode-modal" && typeof window.openTranscodeModalFromBtn === "function") window.openTranscodeModalFromBtn(actBtn);
+    else if (act === "cover-modal" && typeof window.openCoverModalFromBtn === "function") window.openCoverModalFromBtn(actBtn);
+    else if (act === "edit-album-modal" && typeof window.openEditAlbumModalFromBtn === "function") window.openEditAlbumModalFromBtn(actBtn);
+    else if (act === "match-album-modal" && typeof window.openMatchAlbumModal === "function") window.openMatchAlbumModal();
+    else if (act === "replace-album-modal" && typeof window.openReplaceAlbumModal === "function") window.openReplaceAlbumModal(actBtn.dataset.mbid || "", actBtn.dataset.trackId || "", actBtn.dataset.title || "", actBtn.dataset.artist || "");
+    else if (act === "toggle-pseudo-titles" && typeof window.toggleReleasePseudoTitles === "function") window.toggleReleasePseudoTitles();
+    else if (act === "clear-wanted-sel" && typeof window.clearWantedTrackSelection === "function") window.clearWantedTrackSelection();
+    else if (act === "submit-wanted-sel" && typeof window.submitWantedSelectedTracks === "function") window.submitWantedSelectedTracks();
+    else if (act === "run-match-album-search" && typeof window.runMatchAlbumSearch === "function") window.runMatchAlbumSearch();
+    else if (act === "fingerprint-match-album" && typeof window.fingerprintMatchAlbum === "function") window.fingerprintMatchAlbum();
+    else if (act === "logs-pause" && typeof window.toggleLogsPause === "function") window.toggleLogsPause();
+    else if (act === "logs-copy" && typeof window.copyVisibleLogs === "function") window.copyVisibleLogs(actBtn);
+    else if (act === "logs-download" && typeof window.downloadVisibleLogs === "function") window.downloadVisibleLogs();
+    else if (act === "logs-save-prefs" && typeof window.saveLogsPrefsCookie === "function") window.saveLogsPrefsCookie();
+  }, true);
+
+  syncLibraryPrefs();
     syncSlskdThrottleReminder();
     wirePriorityList("lyr-priority-list", ".lyr-prio-row", "lyrics-priority-input", ".lyr-move-up", ".lyr-move-down");
     if (typeof highlightPlayingRow === "function") highlightPlayingRow();
@@ -938,6 +1032,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!b.disabled) {
           b.disabled = true;
           b.dataset.mdDisabledByInflight = "1";
+          b.classList.add("is-loading");
+          b.setAttribute("aria-busy", "true");
         }
       }
     } else {
@@ -946,6 +1042,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (b.dataset.mdDisabledByInflight === "1") {
           b.disabled = false;
           delete b.dataset.mdDisabledByInflight;
+          b.classList.remove("is-loading");
+          b.removeAttribute("aria-busy");
         }
       }
     }
@@ -1103,6 +1201,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
     if (!form || form.tagName !== "FORM") return;
+    if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return;
+    }
     if ((form.method || "get").toLowerCase() === "get") return;
     if (form.hasAttribute("hx-post") || form.hasAttribute("hx-boost")) return;
     if (form.dataset.mdSubmitting === "1") {
@@ -1165,6 +1268,91 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     showFlashToast("Network error — request could not be sent.", true);
   });
+
+  // Keyset cursor stack for /library ← Prev navigation, plus delegated data-confirm & modal actions.
+  const libStackKey = () => {
+    const u = new URL(window.location.href);
+    return "md_lib_cursors:" + ["tab", "sort", "dir", "q", "genre", "artist_mode", "group_rg", "starred", "starred_cutoff", "folder"].map((k) => u.searchParams.get(k) || "").join("|");
+  };
+  document.addEventListener("click", (ev) => {
+    const confirmEl = ev.target.closest("[data-confirm]");
+    if (confirmEl && confirmEl.tagName !== "FORM") {
+      if (!window.confirm(confirmEl.dataset.confirm)) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+    }
+    const nextLink = ev.target.closest("a[data-lib-next]");
+    if (nextLink && nextLink.dataset.nextCursor) {
+      try {
+        const curUrl = new URL(window.location.href);
+        const curCursor = curUrl.searchParams.get("cursor") || "";
+        const key = libStackKey();
+        const stack = JSON.parse(sessionStorage.getItem(key) || "[]");
+        stack.push(curCursor);
+        if (stack.length > 50) stack.shift();
+        sessionStorage.setItem(key, JSON.stringify(stack));
+      } catch (_) {}
+      return;
+    }
+    const prevLink = ev.target.closest("a[data-lib-prev]");
+    if (prevLink) {
+      try {
+        const key = libStackKey();
+        const stack = JSON.parse(sessionStorage.getItem(key) || "[]");
+        if (stack.length > 0) {
+          const prevCursor = stack.pop();
+          sessionStorage.setItem(key, JSON.stringify(stack));
+          const targetUrl = new URL(prevLink.href, window.location.origin);
+          if (prevCursor) targetUrl.searchParams.set("cursor", prevCursor);
+          else targetUrl.searchParams.delete("cursor");
+          prevLink.href = targetUrl.pathname + targetUrl.search;
+        }
+      } catch (_) {}
+      return;
+    }
+    const openId = ev.target.closest("[data-modal-open]");
+    if (openId) {
+      const m = document.getElementById(openId.dataset.modalOpen);
+      if (m) m.classList.add("open");
+      return;
+    }
+    const closeId = ev.target.closest("[data-modal-close]");
+    if (closeId) {
+      const m = document.getElementById(closeId.dataset.modalClose);
+      if (m) m.classList.remove("open");
+      return;
+    }
+    if (ev.target && ev.target.classList && ev.target.classList.contains("modal-backdrop") && ev.target.dataset.backdropClose === "1") {
+      ev.target.classList.remove("open");
+      return;
+    }
+    const lbImg = ev.target.closest("[data-cover-lightbox]");
+    if (lbImg && typeof window.openCoverLightbox === "function") {
+      window.openCoverLightbox(lbImg.src, lbImg.alt || "");
+      return;
+    }
+    const actBtn = ev.target.closest("[data-ui-action]");
+    if (!actBtn) return;
+    const act = actBtn.dataset.uiAction;
+    if (act === "inspect-dup" && typeof window.openInspectInline === "function") window.openInspectInline(actBtn);
+    else if (act === "artist-merge" && typeof window.openArtistMergeModal === "function") window.openArtistMergeModal([actBtn.dataset.artist], actBtn.dataset.artist, actBtn.dataset.mbid);
+    else if (act === "transcode-modal" && typeof window.openTranscodeModalFromBtn === "function") window.openTranscodeModalFromBtn(actBtn);
+    else if (act === "cover-modal" && typeof window.openCoverModalFromBtn === "function") window.openCoverModalFromBtn(actBtn);
+    else if (act === "edit-album-modal" && typeof window.openEditAlbumModalFromBtn === "function") window.openEditAlbumModalFromBtn(actBtn);
+    else if (act === "match-album-modal" && typeof window.openMatchAlbumModal === "function") window.openMatchAlbumModal();
+    else if (act === "replace-album-modal" && typeof window.openReplaceAlbumModal === "function") window.openReplaceAlbumModal(actBtn.dataset.mbid || "", actBtn.dataset.trackId || "", actBtn.dataset.title || "", actBtn.dataset.artist || "");
+    else if (act === "toggle-pseudo-titles" && typeof window.toggleReleasePseudoTitles === "function") window.toggleReleasePseudoTitles();
+    else if (act === "clear-wanted-sel" && typeof window.clearWantedTrackSelection === "function") window.clearWantedTrackSelection();
+    else if (act === "submit-wanted-sel" && typeof window.submitWantedSelectedTracks === "function") window.submitWantedSelectedTracks();
+    else if (act === "run-match-album-search" && typeof window.runMatchAlbumSearch === "function") window.runMatchAlbumSearch();
+    else if (act === "fingerprint-match-album" && typeof window.fingerprintMatchAlbum === "function") window.fingerprintMatchAlbum();
+    else if (act === "logs-pause" && typeof window.toggleLogsPause === "function") window.toggleLogsPause();
+    else if (act === "logs-copy" && typeof window.copyVisibleLogs === "function") window.copyVisibleLogs(actBtn);
+    else if (act === "logs-download" && typeof window.downloadVisibleLogs === "function") window.downloadVisibleLogs();
+    else if (act === "logs-save-prefs" && typeof window.saveLogsPrefsCookie === "function") window.saveLogsPrefsCookie();
+  }, true);
 
   syncLibraryPrefs();
   syncSlskdThrottleReminder();

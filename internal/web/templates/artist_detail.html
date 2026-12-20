@@ -25,7 +25,7 @@
         <a href="/artists/local?name={{urlquery $artName}}"><button type="button" class="btn-primary">Local View</button></a>
       {{end}}
     </div>
-    <button type="button" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}" onclick="openArtistMergeModal([this.dataset.artist], this.dataset.artist, this.dataset.mbid)">Merge Artists...</button>
+    <button type="button" data-ui-action="artist-merge" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}">Merge Artists...</button>
     <a href="/library?tab=artists"><button type="button">← Artists</button></a>
   </div>
 </div>
@@ -70,7 +70,7 @@
       <button type="submit">Refresh Discography</button>
     </form>
     {{if .Detail.Artist.Monitored}}
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/toggle" class="inline" onsubmit="return confirm('Unmonitor this artist and cancel all pending/retrying tasks? Owned files and profile remain intact.');">
+    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/toggle" class="inline" data-confirm="Unmonitor this artist and cancel all pending/retrying tasks? Owned files and profile remain intact.">
       <input type="hidden" name="redirect" value="/artists/mbz/{{.Detail.Artist.MBID}}">
       <button type="submit">Unmonitor</button>
     </form>

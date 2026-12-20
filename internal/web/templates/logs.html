@@ -6,15 +6,15 @@
   </div>
   <div class="actions page-header-actions">
     {{if ne .Logs.Tab "problems"}}
-      <button type="button" id="logs-pause-btn" onclick="toggleLogsPause()">{{if .Logs.Paused}}Resume Live Tail{{else}}Pause Live Tail{{end}}</button>
-      <button type="button" id="logs-copy-btn" onclick="copyVisibleLogs(this)">Copy Visible</button>
+      <button type="button" id="logs-pause-btn" data-ui-action="logs-pause">{{if .Logs.Paused}}Resume Live Tail{{else}}Pause Live Tail{{end}}</button>
+      <button type="button" id="logs-copy-btn" data-ui-action="logs-copy">Copy Visible</button>
     {{else}}
-      <button type="button" id="logs-copy-btn" onclick="copyVisibleLogs(this)">Copy Problems</button>
+      <button type="button" id="logs-copy-btn" data-ui-action="logs-copy">Copy Problems</button>
       <form method="post" action="/logs/problems/ack" class="inline">
         <button type="submit">Start fresh</button>
       </form>
     {{end}}
-    <button type="button" onclick="downloadVisibleLogs()">Download .log</button>
+    <button type="button" data-ui-action="logs-download">Download .log</button>
     <form method="post" action="/logs/debug" class="inline">
       <button type="submit">{{if .Logs.DebugEnabled}}Debug Logging: ON{{else}}Debug Logging: OFF{{end}}</button>
     </form>
@@ -131,7 +131,7 @@
       <option value="ERROR" {{if eq .Logs.Level "ERROR"}}selected{{end}}>ERROR</option>
     </select>
     <input type="search" name="q" value="{{.Logs.Query}}" placeholder="Filter log messages..." size="28" onchange="saveLogsPrefsCookie()" hx-get="/logs" hx-trigger="input changed delay:250ms, search" hx-target="#logs-results" hx-select="#logs-results" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
-    <button type="submit" onclick="saveLogsPrefsCookie()">Filter</button>
+    <button type="submit" data-ui-action="logs-save-prefs">Filter</button>
     {{if or (and (ne .Logs.Level "INFO+") (ne .Logs.Level "")) .Logs.Query}}
       <a href="/logs?reset=1"><button type="button">Reset</button></a>
     {{end}}
