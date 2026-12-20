@@ -140,6 +140,7 @@ const (
 // Scanner walks library trees and detects duplicate copies without mutating files.
 type Scanner struct {
 	mu           sync.RWMutex
+	scanRunMu    sync.Mutex
 	roots        RootConfig
 	guard        *tagger.PathGuard
 	reader       TagReader
@@ -170,6 +171,12 @@ type scanCandidate struct {
 	sizeBytes int64
 	mtimeNs   int64
 }
+
+// LockScan serializes full/incremental library scan runs across UI and worker callers.
+func (s *Scanner) LockScan() { s.scanRunMu.Lock() }
+
+// UnlockScan releases the scan serialization lock.
+func (s *Scanner) UnlockScan() { s.scanRunMu.Unlock() }
 
 // SetRoots updates the writable and read-only library roots on the scanner.
 func (s *Scanner) SetRoots(roots RootConfig) {
@@ -1170,4 +1177,67 @@ func parseTagYear(year int, date string) int {
 		}
 	}
 	return 0
+}
+
+// FilterHealthyRoots returns roots whose directory walk did not itself fail, so
+// unrelated per-file tag errors do not block pruning deleted tracks on healthy roots.
+func FilterHealthyRoots(roots []string, errs []ScanError) []string {
+	if len(roots) == 0 {
+		return nil
+	}
+	if len(errs) == 0 {
+		return append([]string(nil), roots...)
+	}
+	errPaths := make(map[string]struct{}, len(errs))
+	for _, se := range errs {
+		clean := filepath.Clean(strings.TrimSpace(se.Path))
+		if clean != "" && clean != "." {
+			errPaths[clean] = struct{}{}
+		}
+	}
+	healthy := make([]string, 0, len(roots))
+	for _, raw := range roots {
+		clean := filepath.Clean(strings.TrimSpace(raw))
+		if clean == "" || clean == "." {
+			continue
+		}
+		if _, bad := errPaths[clean]; bad {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+			if _, bad := errPaths[filepath.Clean(resolved)]; bad {
+				continue
+			}
+		}
+		healthy = append(healthy, raw)
+	}
+	return healthy
+}
+
+// UpdateScannedAlbumCoverPresence marks has_cover=true for scanned album directories
+// containing a non-empty sidecar cover image.
+func UpdateScannedAlbumCoverPresence(ctx context.Context, st *store.Store, tracks []ScannedTrack) error {
+	if st == nil || !st.HasDB() || len(tracks) == 0 {
+		return nil
+	}
+	seenDirs := make(map[string]bool)
+	var coveredDirs []string
+	sidecars := []string{"cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "album.jpg", "album.png"}
+	for _, tr := range tracks {
+		dir := filepath.Dir(tr.Path)
+		if dir == "" || dir == "." || seenDirs[dir] {
+			continue
+		}
+		seenDirs[dir] = true
+		for _, name := range sidecars {
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() && info.Size() > 0 {
+				coveredDirs = append(coveredDirs, dir)
+				break
+			}
+		}
+	}
+	if len(coveredDirs) == 0 {
+		return nil
+	}
+	return st.Tracks().SetAlbumCoverPresenceByDirs(ctx, coveredDirs)
 }

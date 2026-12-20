@@ -446,6 +446,8 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	}
 	log.Printf("worker library_scan started (full=%v)", full)
 	w.cleanupOrphanedTempRoots(ctx, 10*time.Minute)
+	w.scanner.LockScan()
+	defer w.scanner.UnlockScan()
 	if full {
 		w.scanner.WithExistingTracks(nil)
 	} else if w.st.HasDB() {
@@ -471,45 +473,37 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	return nil
 }
 
-func hasRootWalkError(roots []string, errs []scanner.ScanError) bool {
-	if len(errs) == 0 {
-		return false
-	}
-	rootSet := make(map[string]struct{}, len(roots))
-	for _, r := range roots {
-		if clean := filepath.Clean(strings.TrimSpace(r)); clean != "" && clean != "." {
-			rootSet[clean] = struct{}{}
-		}
-	}
-	for _, se := range errs {
-		if _, isRoot := rootSet[filepath.Clean(strings.TrimSpace(se.Path))]; isRoot {
-			return true
-		}
-	}
-	return false
-}
-
 func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult) error {
 	if err := scanner.PersistTracks(ctx, w.st, res.Tracks); err != nil {
 		return err
 	}
 	rc := w.scanner.Roots()
 	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
-	rootErr := hasRootWalkError(allRoots, res.Errors)
-	if !rootErr {
-		if _, pErr := scanner.PruneMissingTracksForRoots(ctx, w.st, allRoots, res.Tracks); pErr != nil {
+	healthyRoots := scanner.FilterHealthyRoots(allRoots, res.Errors)
+	var pruned int64
+	if len(healthyRoots) > 0 {
+		var pErr error
+		pruned, pErr = scanner.PruneMissingTracksForRoots(ctx, w.st, healthyRoots, res.Tracks)
+		if pErr != nil {
 			log.Printf("WARN prune missing tracks: %v", pErr)
 		}
 	}
 	if mErr := scanner.PersistTrackMeta(ctx, w.st, res.Tracks); mErr != nil {
 		log.Printf("WARN persist scanned track meta: %v", mErr)
 	}
+	if err := scanner.UpdateScannedAlbumCoverPresence(ctx, w.st, res.Tracks); err != nil {
+		log.Printf("WARN update album cover presence: %v", err)
+	}
+	if pruned > 0 {
+		if err := w.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+			log.Printf("WARN refresh library summaries: %v", err)
+		}
+	}
 	if len(res.Tracks) > 500 {
 		if aErr := w.st.Tracks().AnalyzeLibraryTables(ctx); aErr != nil {
 			log.Printf("WARN analyze library tables: %v", aErr)
 		}
 	}
-	w.updateScannedAlbumCoverPresence(ctx, res.Tracks)
 	if reconciled, rErr := w.st.Wanted().ReconcileWantedWithLibrary(ctx); rErr != nil {
 		log.Printf("WARN reconcile wanted items: %v", rErr)
 	} else if reconciled > 0 {
@@ -713,33 +707,6 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 type DailyBackupConfig struct {
 	Enabled     bool `json:"enabled"`
 	RetainCount int  `json:"retain_count"`
-}
-
-func (w *Worker) updateScannedAlbumCoverPresence(ctx context.Context, tracks []scanner.ScannedTrack) {
-	if !w.st.HasDB() || len(tracks) == 0 {
-		return
-	}
-	seenDirs := make(map[string]bool)
-	var coveredDirs []string
-	sidecars := []string{"cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "album.jpg", "album.png"}
-	for _, tr := range tracks {
-		dir := filepath.Dir(tr.Path)
-		if dir == "" || dir == "." || seenDirs[dir] {
-			continue
-		}
-		seenDirs[dir] = true
-		for _, name := range sidecars {
-			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() && info.Size() > 0 {
-				coveredDirs = append(coveredDirs, dir)
-				break
-			}
-		}
-	}
-	if len(coveredDirs) > 0 {
-		if err := w.st.Tracks().SetAlbumCoverPresenceByDirs(ctx, coveredDirs); err != nil {
-			log.Printf("WARN update album cover presence: %v", err)
-		}
-	}
 }
 
 // RunDailyMaintenanceAndBackup runs once every 24h to ANALYZE library tables

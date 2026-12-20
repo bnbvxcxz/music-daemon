@@ -241,6 +241,8 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 
 	log.Printf("library scan started (full=%v)", full)
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		b.scanner.LockScan()
+		defer b.scanner.UnlockScan()
 		b.prepareScanSnapshots(bgCtx, full)
 		const scanBatchSize = 300
 		dirtyCount := 0
@@ -307,11 +309,23 @@ func (b *StoreBackend) persistScanBatch(scanCtx context.Context, batch []scanner
 func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.ScanResult, dirtyCount int) error {
 	finCtx, finCancel := context.WithTimeout(bgCtx, 90*time.Second)
 	defer finCancel()
-	if len(res.Errors) == 0 {
-		rc := b.scanner.Roots()
-		allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
-		if _, err := scanner.PruneMissingTracksForRoots(finCtx, b.st, allRoots, res.Tracks); err != nil {
+	rc := b.scanner.Roots()
+	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
+	healthyRoots := scanner.FilterHealthyRoots(allRoots, res.Errors)
+	var prunedCount int64
+	if len(healthyRoots) > 0 {
+		var err error
+		prunedCount, err = scanner.PruneMissingTracksForRoots(finCtx, b.st, healthyRoots, res.Tracks)
+		if err != nil {
 			return err
+		}
+	}
+	if err := scanner.UpdateScannedAlbumCoverPresence(finCtx, b.st, res.Tracks); err != nil {
+		log.Printf("WARN update album cover presence: %v", err)
+	}
+	if dirtyCount > 0 || prunedCount > 0 {
+		if err := b.st.Tracks().RefreshLibrarySummaries(finCtx); err != nil {
+			log.Printf("WARN refresh library summaries: %v", err)
 		}
 	}
 	if dirtyCount > 100 {

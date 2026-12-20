@@ -19,11 +19,11 @@ func TestReadOnlyScanAndRootWalkErrorHelper(t *testing.T) {
 		t.Fatalf("handleLibraryScan with read-only root failed: %v", err)
 	}
 
-	if hasRootWalkError([]string{roDir}, []scanner.ScanError{{Path: roDir + "/bad.mp3", Err: errors.New("probe")}}) {
-		t.Fatalf("single-file probe error must not be treated as root walk error")
+	if got := scanner.FilterHealthyRoots([]string{roDir}, []scanner.ScanError{{Path: roDir + "/bad.mp3", Err: errors.New("probe")}}); len(got) != 1 || got[0] != roDir {
+		t.Fatalf("single-file probe error must not filter out healthy root, got %v", got)
 	}
-	if !hasRootWalkError([]string{roDir}, []scanner.ScanError{{Path: roDir, Err: errors.New("permission denied")}}) {
-		t.Fatalf("root-level walk error must be detected")
+	if got := scanner.FilterHealthyRoots([]string{roDir}, []scanner.ScanError{{Path: roDir, Err: errors.New("permission denied")}}); len(got) != 0 {
+		t.Fatalf("root-level walk error must filter out failed root, got %v", got)
 	}
 }
 
