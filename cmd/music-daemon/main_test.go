@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -252,4 +253,43 @@ func (r *savedCfgRows) Next(dest []driver.Value) error {
 	dest[0] = r.val
 	dest[1] = time.Now().UTC()
 	return nil
+}
+
+func TestHealthcheckFlagAndProbe(t *testing.T) {
+	cfg, err := loadConfig([]string{"--healthcheck", "--http-addr=127.0.0.1:9090"}, func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("loadConfig --healthcheck: %v", err)
+	}
+	if !cfg.Healthcheck {
+		t.Fatal("expected cfg.Healthcheck=true")
+	}
+	if got := healthcheckURL(":8080"); got != "http://127.0.0.1:8080/healthz" {
+		t.Fatalf("healthcheckURL(:8080) = %q", got)
+	}
+	if got := healthcheckURL("0.0.0.0:9090"); got != "http://127.0.0.1:9090/healthz" {
+		t.Fatalf("healthcheckURL(0.0.0.0:9090) = %q", got)
+	}
+
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	}))
+	defer okSrv.Close()
+	okAddr := strings.TrimPrefix(okSrv.URL, "http://")
+	if err := runHealthcheck(context.Background(), okAddr); err != nil {
+		t.Fatalf("runHealthcheck healthy server: %v", err)
+	}
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+	failAddr := strings.TrimPrefix(failSrv.URL, "http://")
+	if err := runHealthcheck(context.Background(), failAddr); err == nil {
+		t.Fatal("expected runHealthcheck to fail on 503")
+	}
 }

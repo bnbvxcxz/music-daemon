@@ -24,5 +24,5 @@ COPY --from=builder /out/music-daemon /usr/local/bin/music-daemon
 USER 1000:1000
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
-    CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
+    CMD ["music-daemon", "--healthcheck"]
 ENTRYPOINT ["music-daemon"]

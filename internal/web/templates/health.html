@@ -11,6 +11,30 @@
   </div>
 </div>
 
+<div class="card" style="padding:0.6rem 0.9rem;margin-bottom:0.85rem;display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between;">
+  <div class="actions" style="gap:0.5rem;flex-wrap:wrap;">
+    <span class="muted" style="font-size:0.82rem;font-weight:600;">System Status:</span>
+    {{range .Health.Diagnostics.Binaries}}
+      <span class="badge {{if .Available}}badge-ok{{else}}badge-err{{end}}" title="{{if .Path}}{{.Path}}{{else}}Not found{{end}}">{{.Name}}{{if not .Available}} missing{{end}}</span>
+    {{end}}
+    {{if .Health.Diagnostics.Slskd.Configured}}
+      {{if .Health.Diagnostics.Slskd.Disconnected}}
+        <span class="badge badge-err">slskd: disconnected</span>
+      {{else if .Health.Diagnostics.Slskd.NotSharing}}
+        <span class="badge badge-warn">slskd: not sharing</span>
+      {{else if .Health.Diagnostics.Slskd.Reachable}}
+        <span class="badge badge-ok">slskd: ok</span>
+      {{else}}
+        <span class="badge badge-err">slskd: unreachable</span>
+      {{end}}
+    {{end}}
+  </div>
+  <div class="actions" style="gap:0.5rem;">
+    {{if gt .Health.Diagnostics.FailedJobs 0}}<a href="/maintenance/health?tab=jobs" class="badge badge-err" style="text-decoration:none;">{{.Health.Diagnostics.FailedJobs}} failed job(s)</a>{{end}}
+    {{if gt .Health.Diagnostics.StaleJobs 0}}<a href="/maintenance/health?tab=jobs" class="badge badge-warn" style="text-decoration:none;">{{.Health.Diagnostics.StaleJobs}} stale job(s)</a>{{end}}
+  </div>
+</div>
+
 <div class="tabs" style="margin-bottom:1rem;">
   <a href="/maintenance/health?tab=overview" {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}class="active"{{end}}>Overview</a>
   <a href="/maintenance/health?tab=jobs" {{if eq .HealthTab "jobs"}}class="active"{{end}}>Jobs ({{index .HealthCounts "jobs"}})</a>
@@ -176,6 +200,10 @@
       <td class="actions">
         <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
         <button type="button" data-track-id="{{.ID}}" data-title="{{.Title}}" onclick="openTranscodeModalFromBtn(this)">Spectrogram</button>
+        <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" onsubmit="return confirm('Delete this track from disk and library?');">
+          <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+          <button type="submit" class="danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
+        </form>
       </td>
     </tr>
     {{else}}

@@ -73,6 +73,7 @@ type appConfig struct {
 	LogLevel               string
 	MonitorInterval        time.Duration
 	ScanConcurrency        int
+	Healthcheck            bool
 }
 
 func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
@@ -149,6 +150,7 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 	fs.DurationVar(&cfg.MonitorInterval, "monitor-interval", cfg.MonitorInterval, "artist monitoring interval")
 	fs.IntVar(&cfg.ScanConcurrency, "scan-concurrency", cfg.ScanConcurrency, "scanner ffprobe worker concurrency")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log verbosity (debug, info, warn, error)")
+	fs.BoolVar(&cfg.Healthcheck, "healthcheck", false, "probe local /healthz endpoint and exit 0 if healthy, 1 otherwise")
 	if err := fs.Parse(args); err != nil {
 		return appConfig{}, fmt.Errorf("parse flags: %w", err)
 	}
@@ -677,6 +679,16 @@ func main() {
 		}
 		log.Fatalf("config: %v", err)
 	}
+	if cfg.Healthcheck {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := runHealthcheck(ctx, cfg.HTTPAddr)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "healthcheck failed: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if cfg.DatabaseURL == "" {
 		log.Fatal("DATABASE_URL or --database-url is required")
 	}
@@ -760,4 +772,41 @@ func rootsContainAudio(ctx context.Context, roots []string) bool {
 		}
 	}
 	return false
+}
+
+func healthcheckURL(httpAddr string) string {
+	addr := strings.TrimSpace(httpAddr)
+	if addr == "" {
+		addr = ":8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		if strings.HasPrefix(addr, ":") {
+			return "http://127.0.0.1" + addr + "/healthz"
+		}
+		return "http://" + addr + "/healthz"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/healthz"
+}
+
+func runHealthcheck(ctx context.Context, httpAddr string) error {
+	target := healthcheckURL(httpAddr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return fmt.Errorf("build healthcheck request: %w", err)
+	}
+	client := httpclient.NewClient(4 * time.Second)
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("healthcheck request %s: %w", target, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s returned HTTP %d", target, resp.StatusCode)
+	}
+	return nil
 }
