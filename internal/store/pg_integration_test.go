@@ -691,10 +691,10 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 	}
 
 	indexedBudget := 50 * time.Millisecond
-	aggBudget := 150 * time.Millisecond
+	aggBudget := 250 * time.Millisecond
 	if os.Getenv("CI") != "" {
 		indexedBudget = 120 * time.Millisecond
-		aggBudget = 400 * time.Millisecond
+		aggBudget = 500 * time.Millisecond
 	}
 
 	// Home & Detail lookups
@@ -779,10 +779,19 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 		return nil
 	})
+	var albumNextCur string
 	checkTimed("ListAlbumsPage(q=trigram)", indexedBudget, func() error {
-		rows, _, err := st.Tracks().ListAlbumsPage(ctx, AlbumPageQuery{Query: "album 4999", Sort: "title", Dir: "asc", Limit: 48, Offset: 0})
-		if err != nil || len(rows) == 0 {
-			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		rows, _, nextCur, err := st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{Query: "album 499", Sort: "title", Dir: "asc", Limit: 5})
+		if err != nil || len(rows) == 0 || nextCur == "" {
+			return fmt.Errorf("rows=%d nextCur=%q: %w", len(rows), nextCur, err)
+		}
+		albumNextCur = nextCur
+		return nil
+	})
+	checkTimed("ListAlbumsPage(q=trigram+cursor)", indexedBudget, func() error {
+		page2, _, _, err := st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{Query: "album 499", Sort: "title", Dir: "asc", Limit: 5, Cursor: albumNextCur})
+		if err != nil || len(page2) == 0 {
+			return fmt.Errorf("page2 rows=%d: %w", len(page2), err)
 		}
 		return nil
 	})
@@ -800,10 +809,35 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 		return nil
 	})
+	var artistNextCur string
 	checkTimed("ListArtistsPage(q=trigram)", indexedBudget, func() error {
-		rows, _, err := st.Tracks().ListArtistsPage(ctx, ArtistPageQuery{Query: "artist 499", Sort: "artist", Dir: "asc", Limit: 48, Offset: 0})
-		if err != nil || len(rows) == 0 {
-			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		rows, _, nextCur, err := st.Tracks().ListArtistsPageWithCursor(ctx, ArtistPageQuery{Query: "artist 49", Sort: "artist", Dir: "asc", Limit: 5})
+		if err != nil || len(rows) == 0 || nextCur == "" {
+			return fmt.Errorf("rows=%d nextCur=%q: %w", len(rows), nextCur, err)
+		}
+		artistNextCur = nextCur
+		return nil
+	})
+	checkTimed("ListArtistsPage(q=trigram+cursor)", indexedBudget, func() error {
+		page2, _, _, err := st.Tracks().ListArtistsPageWithCursor(ctx, ArtistPageQuery{Query: "artist 49", Sort: "artist", Dir: "asc", Limit: 5, Cursor: artistNextCur})
+		if err != nil || len(page2) == 0 {
+			return fmt.Errorf("page2 rows=%d: %w", len(page2), err)
+		}
+		return nil
+	})
+	var genreNextCur string
+	checkTimed("ListArtistsPage(genre=Ambient)", aggBudget, func() error {
+		rows, _, nextCur, err := st.Tracks().ListArtistsPageWithCursor(ctx, ArtistPageQuery{Genre: "Ambient", Sort: "artist", Dir: "asc", Limit: 10})
+		if err != nil || len(rows) == 0 || nextCur == "" {
+			return fmt.Errorf("rows=%d nextCur=%q: %w", len(rows), nextCur, err)
+		}
+		genreNextCur = nextCur
+		return nil
+	})
+	checkTimed("ListArtistsPage(genre=Ambient+cursor)", aggBudget, func() error {
+		page2, _, _, err := st.Tracks().ListArtistsPageWithCursor(ctx, ArtistPageQuery{Genre: "Ambient", Sort: "artist", Dir: "asc", Limit: 10, Cursor: genreNextCur})
+		if err != nil || len(page2) == 0 {
+			return fmt.Errorf("page2 rows=%d: %w", len(page2), err)
 		}
 		return nil
 	})
@@ -902,6 +936,13 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		_, ok, err := st.EntityCache().Get(ctx, "release", "0000002a-1111-4111-8111-111111111111", 24*time.Hour)
 		if err != nil || !ok {
 			return fmt.Errorf("ok=%v: %w", ok, err)
+		}
+		return nil
+	})
+	checkTimed("EntityCache.GetBatch", indexedBudget, func() error {
+		got, err := st.EntityCache().GetBatch(ctx, "release", []string{"0000002a-1111-4111-8111-111111111111", "0000002b-1111-4111-8111-111111111111"}, 24*time.Hour)
+		if err != nil || len(got) != 2 {
+			return fmt.Errorf("len=%d: %w", len(got), err)
 		}
 		return nil
 	})

@@ -174,6 +174,17 @@ async function runForBrowser(browserName) {
       page.waitForLoadState("networkidle").catch(() => {}),
       page.locator('select[name="level"]').first().selectOption("ALL"),
     ]);
+    const pauseBtn = page.locator('#logs-pause-btn[data-ui-action="logs-pause"]');
+    if ((await pauseBtn.count()) === 1) {
+      const beforeTxt = (await pauseBtn.textContent() || "").trim();
+      await pauseBtn.click();
+      await page.waitForTimeout(100);
+      const afterTxt = (await pauseBtn.textContent() || "").trim();
+      if (beforeTxt === afterTxt) {
+        failures.push(`[${browserName}] delegated logs-pause did not toggle button text (${beforeTxt})`);
+      }
+      await pauseBtn.click();
+    }
 
     // Local search + Cover endpoint graceful degradation (must not 5xx)
     await page.goto(`${BASE_URL}/search?scope=local&q=test`, { waitUntil: "networkidle" });
@@ -310,6 +321,17 @@ async function runForBrowser(browserName) {
     });
     if (!focusPreserved) {
       failures.push(`[${browserName}] library live filter lost focus or reloaded page`);
+    }
+    await page.goto(`${BASE_URL}/library?tab=tracks&q=test`, { waitUntil: "networkidle" });
+    const activeChip = page.locator("#library-active-filters");
+    if ((await activeChip.count()) !== 1) {
+      failures.push(`[${browserName}] expected #library-active-filters chip on filtered /library`);
+    } else {
+      await activeChip.locator("a button").click();
+      await page.locator("#library-active-filters").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+      if ((await page.locator("#library-active-filters").count()) !== 0) {
+        failures.push(`[${browserName}] clicking Clear on #library-active-filters did not clear filter`);
+      }
     }
 
     await page.goto(`${BASE_URL}/activity?tab=mbz_sync`, { waitUntil: "networkidle" });
