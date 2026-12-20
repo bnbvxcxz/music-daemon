@@ -36,6 +36,27 @@ Implementation items are ordered from lowest to highest difficulty and arranged 
 
 - Optional post-validation transcoding/downsampling step before `promoteStagedTrack` (reusing shared `ffmpeg` transcoding helpers): downsample hi-res FLAC (`flac-hires`, e.g. 24-bit/96kHz+) to standard 16-bit/44.1kHz FLAC (`flac-standard`), or transcode FLAC -> Opus/MP3 for users who want smaller on-disk libraries rather than only on-the-fly browser transcoding.
 
+### SQL & Database Performance Improvements (Ordered by Difficulty)
+
+1. **Align Partial Index Predicates & Add Missing Zero-Duration Index** (`internal/store/track_repo.go`, `internal/store/migrations/`)
+   - Rewrite `CountTracksMissingReleaseMBID` / `ListTracksMissingReleaseMBIDPage` to use `ignore_mb_matching = FALSE` (instead of `COALESCE(lt.ignore_mb_matching, FALSE) = FALSE`) so Postgres uses `idx_library_tracks_missing_mbid`.
+   - Add a partial index on `library_tracks (id) WHERE duration_ms IS NULL OR duration_ms <= 0` and align `CountTracksWithZeroDuration` / `ListTracksWithZeroDurationPage` to match it.
+2. **Use Existing Summary Tables in `GetLibraryStatsSummary`** (`internal/store/track_repo.go`)
+   - Stop running a full `library_tracks LEFT JOIN library_track_meta` with two `COUNT(DISTINCT ...)` expressions plus `ListGenreCounts` on every `/library` load (`overview`, `albums`, `artists`, `genres`).
+   - Read `AlbumCount`, `ArtistCount`, and `GenreCount` from `library_album_summaries`, `library_artist_summaries`, and `library_genre_summaries`, and count `TrackCount` / `ReadOnlyCnt` / `WritableCnt` from `library_tracks` alone.
+3. **Eliminate Full `artists` Table Load on `/library` Page Renders** (`internal/app/store_library.go`, `internal/store/artist_repo.go`)
+   - `populateLibraryAlbumsSQL` and `populateLibraryArtistsSQL` currently call `loadDBArtistsAndRGs` (which loads all rows from `artists`) on every page load just to resolve MBIDs for 12–48 items.
+   - Replace with a batch lookup for only the current page's artist names (or store `artist_mbid` directly in `library_artist_summaries` / `library_album_summaries`).
+4. **Push `/activity` Filtering & Pagination into SQL** (`internal/store/artist_repo.go`, `internal/store/track_repo.go`, `internal/app/store_activity.go`)
+   - Add SQL `WHERE` filtering and `LIMIT`/`OFFSET` to `ListMonitoredReleaseGroupsMissingOwned`, `ListMonitoredReleaseGroupsWithCounts`, and `ListTracksCandidateCutoff` instead of loading unbounded rows and filtering in Go (`loadActivityMissingItems`, `loadActivityCutoffUnmet`).
+5. **Consolidate `buildTrackPageWhere` Search into `search_norm`** (`internal/store/track_repo.go`)
+   - Replace the 5-branch `lt.id IN (SELECT ... UNION ...)` subquery (including the `library_track_meta` join) with a single indexed `search_norm` trigram/FTS query by ensuring `album_artist` is included in `search_norm`.
+6. **Persist Cover Presence & Quality Rollups for `/maintenance/health` and Stats** (`internal/store/migrations/`, `internal/store/track_repo.go`, `internal/app/store_health_ops.go`)
+   - Replace `ListAlbumDirReps` (which groups all `library_tracks` by directory via `strpos`/`reverse` and `os.Stat`s every album folder before paginating `missing_covers`) with a persisted `has_cover` flag on `library_album_summaries` updated during scans.
+   - Roll up format/quality bucket counts in summary tables instead of scanning `library_tracks LEFT JOIN library_track_meta` with `LOWER(COALESCE(...))` in `ListFormatCounts`, `listQualityCounts`, and `GetStatsSummary`.
+7. **Keyset/Cursor Pagination for Deep `/library` Pages** (`internal/store/track_repo.go`, `internal/app/store_library.go`)
+   - Replace `OFFSET` + full `COUNT(*)` / `COUNT(*) OVER()` on large `ListTracksPage`, `ListAlbumsPage`, and `ListArtistsPage` queries with keyset pagination (and `LIMIT + 1` or cached summary totals for unfiltered views).
+
 ### Release Criteria & Pre-Release Soak
 
 - **Automated Test Gates**: `./scripts/check.sh` (unit, race, vet, lint, drift checks, PG integration tests) and `BROWSER=all ./scripts/test-stack.sh --all` (Playwright E2E across Chromium & Firefox, media/stream, auth, and compose stack smoke) pass cleanly.
