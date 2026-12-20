@@ -1383,20 +1383,17 @@ func (r *pgTrackRepo) GetLibraryStatsSummary(ctx context.Context) (LibraryStatsS
 	}
 	var s LibraryStatsSummary
 	err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*),
-		       COUNT(*) FILTER (WHERE lt.read_only),
-		       COUNT(*) FILTER (WHERE NOT lt.read_only),
-		       COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title)),
-		       COUNT(DISTINCT LOWER(COALESCE(NULLIF(m.album_artist, ''), lt.artist_credit)))
-		FROM library_tracks lt
-		LEFT JOIN library_track_meta m ON m.path = lt.path`).Scan(
-		&s.TrackCount, &s.ReadOnlyCnt, &s.WritableCnt, &s.AlbumCount, &s.ArtistCount,
+		SELECT
+			(SELECT COUNT(*) FROM library_tracks),
+			(SELECT COUNT(*) FROM library_tracks WHERE read_only),
+			(SELECT COUNT(*) FROM library_tracks WHERE NOT read_only),
+			(SELECT COUNT(*) FROM library_album_summaries),
+			(SELECT COUNT(*) FROM library_artist_summaries),
+			(SELECT COUNT(*) FROM library_genre_summaries)`).Scan(
+		&s.TrackCount, &s.ReadOnlyCnt, &s.WritableCnt, &s.AlbumCount, &s.ArtistCount, &s.GenreCount,
 	)
 	if err != nil {
 		return s, fmt.Errorf("GetLibraryStatsSummary: %w", err)
-	}
-	if genres, gErr := r.ListGenreCounts(ctx); gErr == nil {
-		s.GenreCount = len(genres)
 	}
 	return s, nil
 }
