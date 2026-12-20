@@ -1944,7 +1944,7 @@ func scanAlbumPageRows(rows *sql.Rows, op string, withTotal bool) ([]AlbumPageRo
 	return out, total, nil
 }
 
-func albumSummaryKeyset(sortCol, dir, cursor string) (condSQL string, args []any, ok bool) {
+func albumSummaryKeyset(sortCol, dir, cursor string, argOffset int) (condSQL string, args []any, ok bool) {
 	parts, decOK := decodeKeysetCursor(cursor, 2)
 	if !decOK {
 		return "", nil, false
@@ -1953,29 +1953,31 @@ func albumSummaryKeyset(sortCol, dir, cursor string) (condSQL string, args []any
 	if dir == "DESC" {
 		op = "<"
 	}
+	p1 := fmt.Sprintf("$%d", argOffset)
+	p2 := fmt.Sprintf("$%d", argOffset+1)
 	switch sortCol {
 	case "alb_artist":
-		return fmt.Sprintf("(LOWER(album_artist), LOWER(title)) %s ($1, $2)", op), []any{parts[0], parts[1]}, true
+		return fmt.Sprintf("(LOWER(album_artist), LOWER(title)) %s (%s, %s)", op, p1, p2), []any{parts[0], parts[1]}, true
 	case "ctime":
 		t, err := time.Parse(time.RFC3339Nano, parts[0])
 		if err != nil {
 			return "", nil, false
 		}
-		return fmt.Sprintf("(ctime %s $1 OR (ctime = $1 AND LOWER(title) > $2))", op), []any{t, parts[1]}, true
+		return fmt.Sprintf("(ctime %s %s OR (ctime = %s AND LOWER(title) > %s))", op, p1, p1, p2), []any{t, parts[1]}, true
 	case "last_added":
 		t, err := time.Parse(time.RFC3339Nano, parts[0])
 		if err != nil {
 			return "", nil, false
 		}
-		return fmt.Sprintf("(created_at %s $1 OR (created_at = $1 AND LOWER(title) > $2))", op), []any{t, parts[1]}, true
+		return fmt.Sprintf("(created_at %s %s OR (created_at = %s AND LOWER(title) > %s))", op, p1, p1, p2), []any{t, parts[1]}, true
 	case "year":
 		yr, err := strconv.Atoi(parts[0])
 		if err != nil {
 			return "", nil, false
 		}
-		return fmt.Sprintf("(year %s $1 OR (year = $1 AND LOWER(title) > $2))", op), []any{yr, parts[1]}, true
+		return fmt.Sprintf("(year %s %s OR (year = %s AND LOWER(title) > %s))", op, p1, p1, p2), []any{yr, parts[1]}, true
 	case "", "title":
-		return fmt.Sprintf("(LOWER(title), LOWER(album_artist)) %s ($1, $2)", op), []any{parts[0], parts[1]}, true
+		return fmt.Sprintf("(LOWER(title), LOWER(album_artist)) %s (%s, %s)", op, p1, p2), []any{parts[0], parts[1]}, true
 	default:
 		return "", nil, false
 	}
@@ -2030,7 +2032,7 @@ func (r *pgTrackRepo) listAlbumsFromSummaryWithCursor(ctx context.Context, q Alb
 	}
 	var limitSQL string
 	pageArgs := append([]any{}, args...)
-	if ksSQL, ksArgs, ok := albumSummaryKeyset(q.Sort, dir, q.Cursor); ok && len(conds) == 0 {
+	if ksSQL, ksArgs, ok := albumSummaryKeyset(q.Sort, dir, q.Cursor, len(pageArgs)+1); ok {
 		conds = append(conds, ksSQL)
 		pageArgs = append(pageArgs, ksArgs...)
 		pageArgs = append(pageArgs, limit+1)
@@ -2135,7 +2137,7 @@ func (r *pgTrackRepo) ListArtistsPageWithCursor(ctx context.Context, q ArtistPag
 	return out, total, "", nil
 }
 
-func artistSummaryKeyset(sortCol, dir, cursor string) (condSQL string, args []any, ok bool) {
+func artistSummaryKeyset(sortCol, dir, cursor string, argOffset int) (condSQL string, args []any, ok bool) {
 	parts, decOK := decodeKeysetCursor(cursor, 2)
 	if !decOK {
 		return "", nil, false
@@ -2144,21 +2146,23 @@ func artistSummaryKeyset(sortCol, dir, cursor string) (condSQL string, args []an
 	if dir == "DESC" {
 		op = "<"
 	}
+	p1 := fmt.Sprintf("$%d", argOffset)
+	p2 := fmt.Sprintf("$%d", argOffset+1)
 	switch sortCol {
 	case "ctime":
 		t, err := time.Parse(time.RFC3339Nano, parts[0])
 		if err != nil {
 			return "", nil, false
 		}
-		return fmt.Sprintf("(ctime %s $1 OR (ctime = $1 AND LOWER(name) > $2))", op), []any{t, parts[1]}, true
+		return fmt.Sprintf("(ctime %s %s OR (ctime = %s AND LOWER(name) > %s))", op, p1, p1, p2), []any{t, parts[1]}, true
 	case "last_added":
 		t, err := time.Parse(time.RFC3339Nano, parts[0])
 		if err != nil {
 			return "", nil, false
 		}
-		return fmt.Sprintf("(created_at %s $1 OR (created_at = $1 AND LOWER(name) > $2))", op), []any{t, parts[1]}, true
+		return fmt.Sprintf("(created_at %s %s OR (created_at = %s AND LOWER(name) > %s))", op, p1, p1, p2), []any{t, parts[1]}, true
 	default:
-		return fmt.Sprintf("LOWER(name) %s $1", op), []any{parts[0]}, true
+		return fmt.Sprintf("LOWER(name) %s %s", op, p1), []any{parts[0]}, true
 	}
 }
 
@@ -2203,7 +2207,7 @@ func (r *pgTrackRepo) listArtistsFromSummaryWithCursor(ctx context.Context, q Ar
 	}
 	var limitSQL string
 	pageArgs := append([]any{}, args...)
-	if ksSQL, ksArgs, ok := artistSummaryKeyset(q.Sort, dir, q.Cursor); ok && len(conds) == 0 {
+	if ksSQL, ksArgs, ok := artistSummaryKeyset(q.Sort, dir, q.Cursor, len(pageArgs)+1); ok {
 		conds = append(conds, ksSQL)
 		pageArgs = append(pageArgs, ksArgs...)
 		pageArgs = append(pageArgs, limit+1)

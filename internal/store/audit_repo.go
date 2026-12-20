@@ -28,6 +28,7 @@ type AuditRepo interface {
 	List(ctx context.Context, actionFilter string, limit int) ([]AuditRecord, error)
 	ListFiltered(ctx context.Context, actionFilter, actorFilter string, limit int) ([]AuditRecord, error)
 	ListPage(ctx context.Context, actionFilter, actorFilter string, limit, offset int) ([]AuditRecord, int, error)
+	ListPageWithCursor(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]AuditRecord, int, int64, error)
 	ListActors(ctx context.Context) ([]string, error)
 	ListUnrevertedByActor(ctx context.Context, actor string, limit int) ([]AuditRecord, error)
 	HasNewerUnrevertedTarget(ctx context.Context, afterID int64, target string) (bool, error)
@@ -111,6 +112,71 @@ func (r *pgAuditRepo) ListPage(ctx context.Context, actionFilter, actorFilter st
 		return nil, 0, fmt.Errorf("iterate audit page records: %w", err)
 	}
 	return out, total, nil
+}
+
+func (r *pgAuditRepo) ListPageWithCursor(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]AuditRecord, int, int64, error) {
+	if r.db == nil {
+		return nil, 0, 0, nil
+	}
+	limit = clampPageLimit(limit, 50, 500)
+	act := strings.TrimSpace(actionFilter)
+	actor := strings.TrimSpace(actorFilter)
+	var conds []string
+	var args []any
+	if act != "" {
+		args = append(args, act)
+		conds = append(conds, fmt.Sprintf("action = $%d", len(args)))
+	}
+	if actor != "" {
+		args = append(args, actor)
+		conds = append(conds, fmt.Sprintf("actor = $%d", len(args)))
+	}
+	countWhere := ""
+	if len(conds) > 0 {
+		countWhere = "WHERE " + strings.Join(conds, " AND ")
+	}
+	var total int
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_log "+countWhere, args...).Scan(&total); err != nil {
+		return nil, 0, 0, fmt.Errorf("count audit cursor page: %w", err)
+	}
+	pageConds := append([]string(nil), conds...)
+	pageArgs := append([]any(nil), args...)
+	if cursorID > 0 {
+		pageArgs = append(pageArgs, cursorID)
+		pageConds = append(pageConds, fmt.Sprintf("id < $%d", len(pageArgs)))
+	}
+	pageWhere := ""
+	if len(pageConds) > 0 {
+		pageWhere = "WHERE " + strings.Join(pageConds, " AND ")
+	}
+	pageArgs = append(pageArgs, limit+1)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT id, created_at, action, target, detail, undo_kind, undo_payload, actor, reverted
+		FROM audit_log
+		%s
+		ORDER BY id DESC
+		LIMIT $%d`, pageWhere, len(pageArgs)), pageArgs...)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("list audit cursor page: %w", err)
+	}
+	defer rows.Close()
+	var out []AuditRecord
+	for rows.Next() {
+		var rec AuditRecord
+		if err := rows.Scan(&rec.ID, &rec.CreatedAt, &rec.Action, &rec.Target, &rec.Detail, &rec.UndoKind, &rec.UndoPayload, &rec.Actor, &rec.Reverted); err != nil {
+			return nil, 0, 0, fmt.Errorf("scan audit cursor record: %w", err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, 0, fmt.Errorf("iterate audit cursor records: %w", err)
+	}
+	var nextCursor int64
+	if len(out) > limit {
+		out = out[:limit]
+		nextCursor = out[len(out)-1].ID
+	}
+	return out, total, nextCursor, nil
 }
 
 func (r *pgAuditRepo) ListFiltered(ctx context.Context, actionFilter, actorFilter string, limit int) ([]AuditRecord, error) {

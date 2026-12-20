@@ -1052,6 +1052,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const activePollXHRs = new Set();
   const pollTrackers = new Map();
   const isPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every "));
+  const isBoundedPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every 1s"));
+  const isRecoverablePollElt = (elt) => {
+    const trig = (elt && elt.getAttribute && elt.getAttribute("hx-trigger")) || "";
+    return trig.includes("every 1s") || trig.includes("every 2s");
+  };
   const pollKeyFor = (elt) => (elt && (elt.id || (elt.getAttribute && elt.getAttribute("hx-get")))) || "";
   const stopPollingWithNotice = (elt, reason) => {
     if (!elt) return;
@@ -1098,7 +1103,7 @@ document.addEventListener("DOMContentLoaded", () => {
       activePollXHRs.clear();
       pollTrackers.clear();
     }
-    if (isPollElt(elt)) {
+    if (isBoundedPollElt(elt)) {
       const key = pollKeyFor(elt);
       const now = Date.now();
       let st = pollTrackers.get(key);
@@ -1112,10 +1117,10 @@ document.addEventListener("DOMContentLoaded", () => {
         stopPollingWithNotice(elt, "Still waiting on remote response — polling paused after 30s.");
         return;
       }
-      if (xhr) {
-        xhr._mdPollPath = window.location.pathname;
-        activePollXHRs.add(xhr);
-      }
+    }
+    if (isPollElt(elt) && xhr) {
+      xhr._mdPollPath = window.location.pathname;
+      activePollXHRs.add(xhr);
     }
     const verb = ((ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.verb) || "get").toLowerCase();
     if (!elt || verb === "get") return;
@@ -1250,7 +1255,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("htmx:responseError", (ev) => {
     const elt = ev && ev.detail && ev.detail.elt;
     const status = ev && ev.detail && ev.detail.xhr ? ev.detail.xhr.status : 0;
-    if (isPollElt(elt)) {
+    if (isRecoverablePollElt(elt)) {
       stopPollingWithNotice(elt, "Live update failed (HTTP " + (status || "error") + ").");
       return;
     }
@@ -1262,7 +1267,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.body.addEventListener("htmx:sendError", (ev) => {
     const elt = ev && ev.detail && ev.detail.elt;
-    if (isPollElt(elt)) {
+    if (isRecoverablePollElt(elt)) {
       stopPollingWithNotice(elt, "Network error during live update.");
       return;
     }
