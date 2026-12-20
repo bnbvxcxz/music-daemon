@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -36,9 +37,27 @@ var ErrNotFound = errors.New("record not found")
 
 // Store wraps the PostgreSQL connection pool and exposes domain-oriented repositories.
 type Store struct {
-	db         *sql.DB
-	tx         *sql.Tx
-	librarySeq *atomic.Uint64
+	db           *sql.DB
+	tx           *sql.Tx
+	librarySeq   *atomic.Uint64
+	summarySched *summaryScheduler
+}
+
+type summaryScheduler struct {
+	mu    sync.Mutex
+	timer *time.Timer
+}
+
+func (sc *summaryScheduler) schedule(fn func()) {
+	if sc == nil {
+		return
+	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.timer != nil {
+		sc.timer.Stop()
+	}
+	sc.timer = time.AfterFunc(1500*time.Millisecond, fn)
 }
 
 type dbConn interface {
@@ -55,7 +74,7 @@ func New(db *sql.DB) *Store {
 		db.SetConnMaxIdleTime(5 * time.Minute)
 		db.SetConnMaxLifetime(30 * time.Minute)
 	}
-	return &Store{db: db, librarySeq: &atomic.Uint64{}}
+	return &Store{db: db, librarySeq: &atomic.Uint64{}, summarySched: &summaryScheduler{}}
 }
 
 // LibrarySeq returns a monotonically increasing sequence number bumped on library/catalog mutations.
@@ -111,7 +130,7 @@ func (s *Store) InTx(ctx context.Context, op string, fn func(txStore *Store) err
 		return fn(s)
 	}
 	return withTx(ctx, s.db, op, func(tx *sql.Tx) error {
-		return fn(&Store{db: s.db, tx: tx, librarySeq: s.librarySeq})
+		return fn(&Store{db: s.db, tx: tx, librarySeq: s.librarySeq, summarySched: s.summarySched})
 	})
 }
 
@@ -143,7 +162,7 @@ func (s *Store) Wanted() WantedRepo { return &pgWantedRepo{db: s.db} }
 
 // Tracks returns the TrackRepo backed by this Store.
 func (s *Store) Tracks() TrackRepo {
-	return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx, librarySeq: s.librarySeq}
+	return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx, librarySeq: s.librarySeq, summarySched: s.summarySched}
 }
 
 // Users returns the UserRepo backed by this Store.

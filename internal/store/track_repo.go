@@ -365,10 +365,11 @@ type TrackRepo interface {
 }
 
 type pgTrackRepo struct {
-	db         dbConn
-	rawDB      *sql.DB
-	inTx       *sql.Tx
-	librarySeq *atomic.Uint64
+	db           dbConn
+	rawDB        *sql.DB
+	inTx         *sql.Tx
+	librarySeq   *atomic.Uint64
+	summarySched *summaryScheduler
 }
 
 func (r *pgTrackRepo) bumpSeq() {
@@ -1014,14 +1015,14 @@ func smartViewWhereClause(smartView string, excludeStandardLossless bool) string
 	case "missing_lyrics":
 		return `WHERE COALESCE(lt.lyric_status, '') IN ('', 'not_found')`
 	case "missing_mbid":
-		return `WHERE NOT COALESCE(lt.ignore_mb_matching, FALSE) AND (COALESCE(lt.release_mbid, '') = '' OR COALESCE(lt.recording_mbid, '') = '')`
+		return `WHERE lt.ignore_mb_matching = FALSE AND (COALESCE(lt.release_mbid::text, '') = '' OR COALESCE(lt.recording_mbid::text, '') = '')`
 	case "read_only":
-		return `WHERE COALESCE(lt.read_only, FALSE)`
+		return `WHERE lt.read_only = TRUE`
 	case "below_cutoff":
 		if excludeStandardLossless {
-			return `WHERE NOT COALESCE(lt.ignore_cutoff, FALSE) AND NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`
+			return `WHERE lt.ignore_cutoff = FALSE AND NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`
 		}
-		return `WHERE NOT COALESCE(lt.ignore_cutoff, FALSE)`
+		return `WHERE lt.ignore_cutoff = FALSE`
 	default:
 		return ""
 	}
@@ -1379,14 +1380,14 @@ func (r *pgTrackRepo) ListTracksCandidateCutoff(ctx context.Context, normQuery s
 func (r *pgTrackRepo) ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error) {
 	var conds []string
 	var args []any
-	conds = append(conds, "NOT COALESCE(lt.ignore_cutoff, FALSE)")
+	conds = append(conds, "lt.ignore_cutoff = FALSE")
 	if excludeStandardLossless {
 		conds = append(conds, `NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
 	}
 	if q := strings.TrimSpace(normQuery); q != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))
 		args = append(args, "%"+escaped+"%")
-		conds = append(conds, fmt.Sprintf(`(lt.search_norm LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.track_title, '')) LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.artist_credit, '')) LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.album_title, '')) LIKE $%d ESCAPE '\')`, len(args), len(args), len(args), len(args)))
+		conds = append(conds, fmt.Sprintf(`lt.search_norm LIKE $%d ESCAPE '\'`, len(args)))
 	}
 	tail := "WHERE " + strings.Join(conds, " AND ") + " ORDER BY lt.id ASC"
 	if limit > 0 {
@@ -2335,6 +2336,16 @@ func (r *pgTrackRepo) RefreshLibrarySummaries(ctx context.Context) error {
 
 func (r *pgTrackRepo) refreshSummariesIfStandalone(ctx context.Context) error {
 	if r == nil || r.db == nil || r.inTx != nil {
+		return nil
+	}
+	if r.summarySched != nil && r.rawDB != nil {
+		bgRepo := &pgTrackRepo{db: r.rawDB, rawDB: r.rawDB, librarySeq: r.librarySeq}
+		baseCtx := context.WithoutCancel(ctx)
+		r.summarySched.schedule(func() {
+			bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			defer cancel()
+			_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+		})
 		return nil
 	}
 	return r.RefreshLibrarySummaries(ctx)

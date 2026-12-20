@@ -601,14 +601,14 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	b.homeCacheMu.Unlock()
 
 	if !cacheHit {
-		paused, _ = b.IsQueuePaused(ctx)
+		qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
+		paused, _ = b.IsQueuePaused(qCtx)
 		if b.st.HasDB() {
-			pending, _ = b.st.Wanted().CountActiveWanted(ctx)
-			failed, _ = b.st.Wanted().CountWantedFailed(ctx)
-			healthCnt, _ = b.st.Jobs().CountFailed(ctx)
-			staleJobs, _ := b.st.Jobs().CountStale(ctx)
-			healthCnt += staleJobs
+			pending, failed, _ = b.st.Wanted().CountWantedHealth(qCtx)
+			_, failedJobs, staleJobs, _ := b.st.Jobs().CountJobHealth(qCtx)
+			healthCnt = failedJobs + staleJobs
 		}
+		qCancel()
 		qCount = b.countQuarantineFiles(ctx)
 	}
 	reviewCnt := failed + qCount

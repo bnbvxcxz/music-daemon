@@ -37,6 +37,7 @@ type JobRepo interface {
 	CountPending(ctx context.Context) (int, error)
 	CountFailed(ctx context.Context) (int, error)
 	CountStale(ctx context.Context) (int, error)
+	CountJobHealth(ctx context.Context) (active, failed, stale int, err error)
 	ListRecent(ctx context.Context, limit int) ([]JobRow, error)
 	ListFailedOrStale(ctx context.Context, limit int) ([]JobRow, error)
 	CountFailedOrStale(ctx context.Context) (int, error)
@@ -378,6 +379,21 @@ func (r *pgJobRepo) CountStale(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("fail stuck jobs: %w", err)
 	}
 	return n, nil
+}
+
+func (r *pgJobRepo) CountJobHealth(ctx context.Context) (active, failed, stale int, err error) {
+	if r.db == nil {
+		return 0, 0, 0, nil
+	}
+	err = r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE status IN ('pending', 'running')),
+		       COUNT(*) FILTER (WHERE status = 'failed'),
+		       COUNT(*) FILTER (WHERE status = 'running' AND lease_expires_at < NOW())
+		FROM jobs`).Scan(&active, &failed, &stale)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("CountJobHealth: %w", err)
+	}
+	return active, failed, stale, nil
 }
 
 func (r *pgJobRepo) CountFailedOrStale(ctx context.Context) (int, error) {

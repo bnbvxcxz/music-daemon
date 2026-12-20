@@ -10,6 +10,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
 // GetSearch performs a local or remote catalog search.
@@ -19,11 +20,13 @@ func (b *StoreBackend) GetSearch(ctx context.Context, rawQuery string) (SearchVi
 	if q == "" {
 		return SearchView{Status: "idle", Scope: "local"}, nil
 	}
-	if localView, ok := b.resolveSearchMBIDLocal(ctx, q); ok {
+	qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
+	defer qCancel()
+	if localView, ok := b.resolveSearchMBIDLocal(qCtx, q); ok {
 		return localView, nil
 	}
-	view := b.loadCachedSearchView(ctx, q)
-	if libView, err := b.GetLibrary(ctx, LibraryQuery{Query: q, Tab: "search", Sort: "album", Dir: "asc"}); err == nil {
+	view := b.loadCachedSearchView(qCtx, q)
+	if libView, err := b.GetLibrary(qCtx, LibraryQuery{Query: q, Tab: "search", Sort: "album", Dir: "asc"}); err == nil {
 		view.LocalAlbums = libView.Albums
 		view.LocalArtists = libView.Artists
 		view.LocalTracks = libView.Tracks

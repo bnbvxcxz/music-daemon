@@ -402,32 +402,40 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 			SmartView: smartView,
 		}, 0, nil
 	}
-	if smartView == "" {
-		const statsCacheTTL = 5 * time.Second
-		seq := b.currentLibrarySeq()
-		b.homeCacheMu.Lock()
-		if !b.statsCachedAt.IsZero() && b.statsCachedSeq == seq && time.Since(b.statsCachedAt) < statsCacheTTL {
-			cached := b.statsCached
-			b.homeCacheMu.Unlock()
-			return cached, 0, nil
-		}
-		b.homeCacheMu.Unlock()
+	const statsCacheTTL = 5 * time.Second
+	seq := b.currentLibrarySeq()
+	b.homeCacheMu.Lock()
+	cacheWarm := !b.statsCachedAt.IsZero() && b.statsCachedSeq == seq && time.Since(b.statsCachedAt) < statsCacheTTL
+	cachedView := b.statsCached
+	b.homeCacheMu.Unlock()
+
+	if smartView == "" && cacheWarm {
+		return cachedView, 0, nil
 	}
-	artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(ctx)
-	view, ok := b.getStatsSummaryView(ctx, artists, rgs, rels, prof)
-	if !ok {
-		view = StatsView{
-			Stats: worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
+	qCtx, qCancel := store.WithStatementTimeout(ctx, 10*time.Second)
+	defer qCancel()
+
+	var view StatsView
+	if cacheWarm {
+		view = cachedView
+		view.Tracks = nil
+	} else {
+		artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(qCtx)
+		var ok bool
+		view, ok = b.getStatsSummaryView(qCtx, artists, rgs, rels, prof)
+		if !ok {
+			view = StatsView{
+				Stats: worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
+			}
 		}
-	}
-	view.SmartView = smartView
-	if smartView == "" {
-		seq := b.currentLibrarySeq()
 		b.homeCacheMu.Lock()
 		b.statsCached = view
 		b.statsCachedAt = time.Now()
 		b.statsCachedSeq = seq
 		b.homeCacheMu.Unlock()
+	}
+	view.SmartView = smartView
+	if smartView == "" {
 		return view, len(view.Tracks), nil
 	}
 	if page < 1 {
@@ -437,12 +445,12 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 		limit = 50
 	}
 	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
-	total, err := b.st.Tracks().CountSmartViewTracks(ctx, smartView, excludeLossless)
+	total, err := b.st.Tracks().CountSmartViewTracks(qCtx, smartView, excludeLossless)
 	if err != nil {
 		return view, 0, err
 	}
 	offset := (page - 1) * limit
-	dbRows, err := b.st.Tracks().ListSmartViewTracks(ctx, smartView, excludeLossless, limit, offset)
+	dbRows, err := b.st.Tracks().ListSmartViewTracks(qCtx, smartView, excludeLossless, limit, offset)
 	if err != nil {
 		return view, 0, err
 	}

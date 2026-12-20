@@ -85,6 +85,7 @@ type WantedRepo interface {
 	CountActiveWanted(ctx context.Context) (int, error)
 	CountStagedWanted(ctx context.Context) (int, error)
 	CountWantedFailed(ctx context.Context) (int, error)
+	CountWantedHealth(ctx context.Context) (active, failed int, err error)
 	ListActiveOrFailedWanted(ctx context.Context, limit int) ([]WantedRow, error)
 	ListActivePeersByStatuses(ctx context.Context, statuses []string) ([]string, error)
 	FindActiveWantedForRelease(ctx context.Context, mbid, artistName, title string) (int64, bool, error)
@@ -477,6 +478,20 @@ func (r *pgWantedRepo) CountActiveWanted(ctx context.Context) (int, error) {
 		return n, fmt.Errorf("CountActiveWanted: %w", err)
 	}
 	return n, nil
+}
+
+func (r *pgWantedRepo) CountWantedHealth(ctx context.Context) (active, failed int, err error) {
+	if r.db == nil {
+		return 0, 0, nil
+	}
+	err = r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE status IN ('pending','searching','downloading')),
+		       COUNT(*) FILTER (WHERE status = 'failed')
+		FROM wanted_items`).Scan(&active, &failed)
+	if err != nil {
+		return 0, 0, fmt.Errorf("CountWantedHealth: %w", err)
+	}
+	return active, failed, nil
 }
 
 func (r *pgWantedRepo) ListActivePeersByStatuses(ctx context.Context, statuses []string) ([]string, error) {
@@ -1037,12 +1052,13 @@ func (r *pgWantedRepo) ReconcileWantedWithLibrary(ctx context.Context) (int64, e
 			(w.kind = 'release' AND w.release_mbid IS NOT NULL AND EXISTS (
 				SELECT 1 FROM library_tracks lt WHERE lt.release_mbid = w.release_mbid
 			))
-			OR (w.kind = 'release_group' AND w.release_mbid IS NOT NULL AND EXISTS (
-				SELECT 1 FROM library_tracks lt
-				LEFT JOIN library_track_meta m ON m.path = lt.path
-				LEFT JOIN releases r ON r.mbid = lt.release_mbid
-				WHERE m.release_group_mbid = w.release_mbid::text
-				   OR r.release_group_mbid = w.release_mbid
+			OR (w.kind = 'release_group' AND w.release_mbid IS NOT NULL AND (
+				EXISTS (SELECT 1 FROM library_track_meta m WHERE m.release_group_mbid = w.release_mbid::text)
+				OR EXISTS (
+					SELECT 1 FROM releases r
+					JOIN library_tracks lt ON lt.release_mbid = r.mbid
+					WHERE r.release_group_mbid = w.release_mbid
+				)
 			))
 			OR (w.kind = 'recording' AND w.recording_mbid IS NOT NULL AND EXISTS (
 				SELECT 1 FROM library_tracks lt WHERE lt.recording_mbid = w.recording_mbid
