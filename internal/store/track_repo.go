@@ -3,10 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -160,6 +163,8 @@ type TrackPageQuery struct {
 	Dir           string
 	Limit         int
 	Offset        int
+	Cursor        string
+	KnownTotal    int
 }
 
 // AlbumPageQuery defines SQL-pushed filtering, sorting, and pagination for the Albums/Overview tabs.
@@ -173,6 +178,8 @@ type AlbumPageQuery struct {
 	Dir           string
 	Limit         int
 	Offset        int
+	Cursor        string
+	KnownTotal    int
 }
 
 // AlbumPageRow holds an aggregated album row returned by SQL.
@@ -205,6 +212,8 @@ type ArtistPageQuery struct {
 	Dir           string
 	Limit         int
 	Offset        int
+	Cursor        string
+	KnownTotal    int
 }
 
 // ArtistPageRow holds an aggregated artist row returned by SQL.
@@ -342,9 +351,12 @@ type TrackRepo interface {
 	UpsertReassignedTrack(ctx context.Context, path, releaseMBID, recMBID, title string, disc, track int) error
 	ListTrackFileSnapshots(ctx context.Context) (map[string]TrackFileSnapshot, error)
 	ListTracksPage(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, error)
+	ListTracksPageWithCursor(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, string, error)
 	ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, error)
+	ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, string, error)
 	ListRecentAlbums(ctx context.Context, limit int) ([]AlbumPageRow, error)
 	ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, error)
+	ListArtistsPageWithCursor(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, string, error)
 	ListGenresPage(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, error)
 	GetLibraryStatsSummary(ctx context.Context) (LibraryStatsSummary, error)
 	RefreshLibrarySummaries(ctx context.Context) error
@@ -1539,40 +1551,139 @@ func trackPageOrderBy(sortCol, dir string) string {
 	}
 }
 
-func (r *pgTrackRepo) listUnfilteredTracksPage(ctx context.Context, orderSQL string, limit, offset int) ([]LibraryTrackRow, int, error) {
-	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks`).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("ListTracksPage count: %w", err)
+func encodeKeysetCursor(parts ...string) string {
+	raw, err := json.Marshal(parts)
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeKeysetCursor(cursor string, wantLen int) ([]string, bool) {
+	if strings.TrimSpace(cursor) == "" {
+		return nil, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(cursor))
+	if err != nil {
+		return nil, false
+	}
+	var parts []string
+	if err := json.Unmarshal(raw, &parts); err != nil || len(parts) != wantLen {
+		return nil, false
+	}
+	return parts, true
+}
+
+func trackKeysetInfo(sortCol, dir string, cursor string) (colExpr string, op string, val any, idVal int64, ok bool) {
+	d := sortDir(dir)
+	op = ">"
+	if d == "DESC" {
+		op = "<"
+	}
+	parts, decOK := decodeKeysetCursor(cursor, 2)
+	if !decOK {
+		return "", "", nil, 0, false
+	}
+	id, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || id <= 0 {
+		return "", "", nil, 0, false
+	}
+	switch sortCol {
+	case "artist":
+		return "LOWER(lt.artist_credit)", op, parts[0], id, true
+	case "album":
+		return "LOWER(lt.album_title)", op, parts[0], id, true
+	case "last_added":
+		t, tErr := time.Parse(time.RFC3339Nano, parts[0])
+		if tErr != nil {
+			return "", "", nil, 0, false
+		}
+		return "lt.created_at", op, t, id, true
+	case "", "title":
+		return "LOWER(lt.track_title)", op, parts[0], id, true
+	default:
+		return "", "", nil, 0, false
+	}
+}
+
+func nextTrackCursor(sortCol string, row LibraryTrackRow) string {
+	switch sortCol {
+	case "artist":
+		return encodeKeysetCursor(strings.ToLower(row.ArtistCredit), strconv.FormatInt(row.ID, 10))
+	case "album":
+		return encodeKeysetCursor(strings.ToLower(row.AlbumTitle), strconv.FormatInt(row.ID, 10))
+	case "last_added":
+		return encodeKeysetCursor(row.CreatedAt.UTC().Format(time.RFC3339Nano), strconv.FormatInt(row.ID, 10))
+	case "", "title":
+		return encodeKeysetCursor(strings.ToLower(row.TrackTitle), strconv.FormatInt(row.ID, 10))
+	default:
+		return ""
+	}
+}
+
+func (r *pgTrackRepo) listUnfilteredTracksPage(ctx context.Context, q TrackPageQuery, orderSQL string, limit, offset int) ([]LibraryTrackRow, int, string, error) {
+	total := q.KnownTotal
+	if total <= 0 {
+		if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_tracks`).Scan(&total); err != nil {
+			return nil, 0, "", fmt.Errorf("ListTracksPage count: %w", err)
+		}
 	}
 	if strings.Contains(orderSQL, "m.") {
 		rows, err := r.queryTracks(ctx, "ListTracksPage", fmt.Sprintf("%s LIMIT $1 OFFSET $2", orderSQL), limit, offset)
-		return rows, total, err
+		return rows, total, "", err
 	}
-	pageSQL := fmt.Sprintf(`
-		WITH paged AS (
-			SELECT lt.id, row_number() OVER () AS rn
-			FROM (SELECT id FROM library_tracks lt %s LIMIT $1 OFFSET $2) lt
-		)
-		SELECT %s
-		FROM paged p
-		JOIN library_tracks lt ON lt.id = p.id
-		LEFT JOIN library_track_meta m ON m.path = lt.path
-		ORDER BY p.rn ASC`, orderSQL, trackSelectCols)
-	qRows, err := r.db.QueryContext(ctx, pageSQL, limit, offset)
+	var pageSQL string
+	var qArgs []any
+	if colExpr, op, val, idVal, ok := trackKeysetInfo(q.Sort, q.Dir, q.Cursor); ok {
+		pageSQL = fmt.Sprintf(`
+			WITH paged AS (
+				SELECT lt.id, row_number() OVER () AS rn
+				FROM (SELECT id FROM library_tracks lt WHERE (%s, lt.id) %s ($1, $2) %s LIMIT $3) lt
+			)
+			SELECT %s
+			FROM paged p
+			JOIN library_tracks lt ON lt.id = p.id
+			LEFT JOIN library_track_meta m ON m.path = lt.path
+			ORDER BY p.rn ASC`, colExpr, op, orderSQL, trackSelectCols)
+		qArgs = []any{val, idVal, limit + 1}
+	} else {
+		pageSQL = fmt.Sprintf(`
+			WITH paged AS (
+				SELECT lt.id, row_number() OVER () AS rn
+				FROM (SELECT id FROM library_tracks lt %s LIMIT $1 OFFSET $2) lt
+			)
+			SELECT %s
+			FROM paged p
+			JOIN library_tracks lt ON lt.id = p.id
+			LEFT JOIN library_track_meta m ON m.path = lt.path
+			ORDER BY p.rn ASC`, orderSQL, trackSelectCols)
+		qArgs = []any{limit + 1, offset}
+	}
+	qRows, err := r.db.QueryContext(ctx, pageSQL, qArgs...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ListTracksPage: %w", err)
+		return nil, 0, "", fmt.Errorf("ListTracksPage: %w", err)
 	}
 	defer qRows.Close()
 	rows, err := scanTrackRows(qRows)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
-	return rows, total, nil
+	var nextCursor string
+	if len(rows) > limit {
+		rows = rows[:limit]
+		nextCursor = nextTrackCursor(q.Sort, rows[len(rows)-1])
+	}
+	return rows, total, nextCursor, nil
 }
 
 func (r *pgTrackRepo) ListTracksPage(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, error) {
+	rows, total, _, err := r.ListTracksPageWithCursor(ctx, q)
+	return rows, total, err
+}
+
+func (r *pgTrackRepo) ListTracksPageWithCursor(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, string, error) {
 	if r.db == nil {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
 	whereSQL, args := buildTrackPageWhere(q)
 	limit := clampPageLimit(q.Limit, 50, 500)
@@ -1580,7 +1691,7 @@ func (r *pgTrackRepo) ListTracksPage(ctx context.Context, q TrackPageQuery) ([]L
 	orderSQL := trackPageOrderBy(q.Sort, q.Dir)
 
 	if whereSQL == "" {
-		return r.listUnfilteredTracksPage(ctx, orderSQL, limit, offset)
+		return r.listUnfilteredTracksPage(ctx, q, orderSQL, limit, offset)
 	}
 
 	countFrom := "FROM library_tracks lt"
@@ -1589,25 +1700,30 @@ func (r *pgTrackRepo) ListTracksPage(ctx context.Context, q TrackPageQuery) ([]L
 	}
 	var total int
 	if err := r.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) %s %s", countFrom, whereSQL), args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("ListTracksPage count: %w", err)
+		return nil, 0, "", fmt.Errorf("ListTracksPage count: %w", err)
 	}
 	rows, err := r.queryTracks(ctx, "ListTracksPage", fmt.Sprintf("%s %s LIMIT $%d OFFSET $%d", whereSQL, orderSQL, len(args)+1, len(args)+2), append(args, limit, offset)...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
-	return rows, total, nil
+	return rows, total, "", nil
 }
 
 func (r *pgTrackRepo) ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, error) {
+	rows, total, _, err := r.ListAlbumsPageWithCursor(ctx, q)
+	return rows, total, err
+}
+
+func (r *pgTrackRepo) ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, string, error) {
 	if r.db == nil {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
 	limit := clampPageLimit(q.Limit, 48, 500)
 	offset := max(0, q.Offset)
 	d := sortDir(q.Dir)
 
 	if q.Genre == "" && !q.Starred && !q.StarredCutoff && !q.GroupByRG {
-		return r.listAlbumsFromSummary(ctx, q.Query, q.Sort, d, limit, offset)
+		return r.listAlbumsFromSummaryWithCursor(ctx, q, d, limit, offset)
 	}
 
 	whereSQL, args := buildTrackPageWhere(TrackPageQuery{
@@ -1712,10 +1828,11 @@ func (r *pgTrackRepo) ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]A
 	}
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ListAlbumsPage: %w", err)
+		return nil, 0, "", fmt.Errorf("ListAlbumsPage: %w", err)
 	}
 	defer rows.Close()
-	return scanAlbumPageRows(rows, "ListAlbumsPage", true)
+	out, total, err := scanAlbumPageRows(rows, "ListAlbumsPage", true)
+	return out, total, "", err
 }
 
 const recentAlbumsQuerySQL = `
@@ -1799,21 +1916,79 @@ func scanAlbumPageRows(rows *sql.Rows, op string, withTotal bool) ([]AlbumPageRo
 	return out, total, nil
 }
 
-func (r *pgTrackRepo) listAlbumsFromSummary(ctx context.Context, query, sortCol, dir string, limit, offset int) ([]AlbumPageRow, int, error) {
-	var whereSQL string
+func albumSummaryKeyset(sortCol, dir, cursor string) (condSQL string, args []any, ok bool) {
+	parts, decOK := decodeKeysetCursor(cursor, 2)
+	if !decOK {
+		return "", nil, false
+	}
+	op := ">"
+	if dir == "DESC" {
+		op = "<"
+	}
+	switch sortCol {
+	case "alb_artist":
+		return fmt.Sprintf("(LOWER(album_artist), LOWER(title)) %s ($1, $2)", op), []any{parts[0], parts[1]}, true
+	case "ctime":
+		t, err := time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(ctime %s $1 OR (ctime = $1 AND LOWER(title) > $2))", op), []any{t, parts[1]}, true
+	case "last_added":
+		t, err := time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(created_at %s $1 OR (created_at = $1 AND LOWER(title) > $2))", op), []any{t, parts[1]}, true
+	case "year":
+		yr, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(year %s $1 OR (year = $1 AND LOWER(title) > $2))", op), []any{yr, parts[1]}, true
+	case "", "title":
+		return fmt.Sprintf("(LOWER(title), LOWER(album_artist)) %s ($1, $2)", op), []any{parts[0], parts[1]}, true
+	default:
+		return "", nil, false
+	}
+}
+
+func nextAlbumSummaryCursor(sortCol string, row AlbumPageRow) string {
+	switch sortCol {
+	case "alb_artist":
+		return encodeKeysetCursor(strings.ToLower(row.AlbumArtist), strings.ToLower(row.Title))
+	case "ctime":
+		return encodeKeysetCursor(row.Ctime.UTC().Format(time.RFC3339Nano), strings.ToLower(row.Title))
+	case "last_added":
+		return encodeKeysetCursor(row.CreatedAt.UTC().Format(time.RFC3339Nano), strings.ToLower(row.Title))
+	case "year":
+		return encodeKeysetCursor(strconv.Itoa(row.Year), strings.ToLower(row.Title))
+	default:
+		return encodeKeysetCursor(strings.ToLower(row.Title), strings.ToLower(row.AlbumArtist))
+	}
+}
+
+func (r *pgTrackRepo) listAlbumsFromSummaryWithCursor(ctx context.Context, q AlbumPageQuery, dir string, limit, offset int) ([]AlbumPageRow, int, string, error) {
+	var conds []string
 	var args []any
-	if trimmed := strings.TrimSpace(query); trimmed != "" {
+	if trimmed := strings.TrimSpace(q.Query); trimmed != "" {
 		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 		pat := "%" + esc.Replace(strings.ToLower(trimmed)) + "%"
 		args = append(args, pat)
-		whereSQL = `WHERE (LOWER(title) LIKE $1 ESCAPE '\' OR LOWER(album_artist) LIKE $1 ESCAPE '\')`
+		conds = append(conds, `(LOWER(title) LIKE $1 ESCAPE '\' OR LOWER(album_artist) LIKE $1 ESCAPE '\')`)
 	}
-	var total int
-	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM library_album_summaries "+whereSQL, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("ListAlbumsPage summary count: %w", err)
+	total := q.KnownTotal
+	if len(conds) > 0 || total <= 0 {
+		whereCount := ""
+		if len(conds) > 0 {
+			whereCount = "WHERE " + strings.Join(conds, " AND ")
+		}
+		if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM library_album_summaries "+whereCount, args...).Scan(&total); err != nil {
+			return nil, 0, "", fmt.Errorf("ListAlbumsPage summary count: %w", err)
+		}
 	}
 	var orderBy string
-	switch sortCol {
+	switch q.Sort {
 	case "ctime":
 		orderBy = fmt.Sprintf("ORDER BY ctime %s, LOWER(title) ASC", dir)
 	case "last_added":
@@ -1825,7 +2000,21 @@ func (r *pgTrackRepo) listAlbumsFromSummary(ctx context.Context, query, sortCol,
 	default:
 		orderBy = fmt.Sprintf("ORDER BY LOWER(title) %s, LOWER(album_artist) ASC", dir)
 	}
-	pageArgs := append(append([]any{}, args...), limit, offset)
+	var limitSQL string
+	pageArgs := append([]any{}, args...)
+	if ksSQL, ksArgs, ok := albumSummaryKeyset(q.Sort, dir, q.Cursor); ok && len(conds) == 0 {
+		conds = append(conds, ksSQL)
+		pageArgs = append(pageArgs, ksArgs...)
+		pageArgs = append(pageArgs, limit+1)
+		limitSQL = fmt.Sprintf("LIMIT $%d", len(pageArgs))
+	} else {
+		pageArgs = append(pageArgs, limit+1, offset)
+		limitSQL = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(pageArgs)-1, len(pageArgs))
+	}
+	whereSQL := ""
+	if len(conds) > 0 {
+		whereSQL = "WHERE " + strings.Join(conds, " AND ")
+	}
 	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT first_track_id, first_track_path, release_mbid, release_group_mbid,
 		       album_artist, title, year, track_count, disc_count, read_only,
@@ -1833,24 +2022,37 @@ func (r *pgTrackRepo) listAlbumsFromSummary(ctx context.Context, query, sortCol,
 		FROM library_album_summaries
 		%s
 		%s
-		LIMIT $%d OFFSET $%d`, whereSQL, orderBy, len(pageArgs)-1, len(pageArgs)), pageArgs...)
+		%s`, whereSQL, orderBy, limitSQL), pageArgs...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ListAlbumsPage summary: %w", err)
+		return nil, 0, "", fmt.Errorf("ListAlbumsPage summary: %w", err)
 	}
 	defer rows.Close()
 	out, _, err := scanAlbumPageRows(rows, "ListAlbumsPage", false)
-	return out, total, err
+	if err != nil {
+		return nil, 0, "", err
+	}
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		nextCursor = nextAlbumSummaryCursor(q.Sort, out[len(out)-1])
+	}
+	return out, total, nextCursor, nil
 }
 
 func (r *pgTrackRepo) ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, error) {
+	rows, total, _, err := r.ListArtistsPageWithCursor(ctx, q)
+	return rows, total, err
+}
+
+func (r *pgTrackRepo) ListArtistsPageWithCursor(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, string, error) {
 	if r.db == nil {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
 	limit := clampPageLimit(q.Limit, 48, 500)
 	offset := max(0, q.Offset)
 	d := sortDir(q.Dir)
 	if q.Genre == "" && !q.Starred && !q.StarredCutoff && !strings.EqualFold(q.ArtistMode, "track_artists") {
-		return r.listArtistsFromSummary(ctx, q.Query, q.Sort, d, limit, offset)
+		return r.listArtistsFromSummaryWithCursor(ctx, q, d, limit, offset)
 	}
 	whereSQL, args := buildTrackPageWhere(TrackPageQuery{
 		Query:         q.Query,
@@ -1887,7 +2089,7 @@ func (r *pgTrackRepo) ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([
 		artistExpr, trackFromJoin, whereSQL, artistExpr, orderBy, len(args)-1, len(args))
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ListArtistsPage: %w", err)
+		return nil, 0, "", fmt.Errorf("ListArtistsPage: %w", err)
 	}
 	defer rows.Close()
 	var out []ArtistPageRow
@@ -1895,31 +2097,75 @@ func (r *pgTrackRepo) ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([
 	for rows.Next() {
 		var row ArtistPageRow
 		if err := rows.Scan(&row.Name, &row.AlbumCount, &row.TrackCount, &row.CreatedAt, &row.Ctime, &total); err != nil {
-			return nil, 0, fmt.Errorf("ListArtistsPage scan: %w", err)
+			return nil, 0, "", fmt.Errorf("ListArtistsPage scan: %w", err)
 		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("ListArtistsPage rows: %w", err)
+		return nil, 0, "", fmt.Errorf("ListArtistsPage rows: %w", err)
 	}
-	return out, total, nil
+	return out, total, "", nil
 }
 
-func (r *pgTrackRepo) listArtistsFromSummary(ctx context.Context, query, sortCol, dir string, limit, offset int) ([]ArtistPageRow, int, error) {
-	var whereSQL string
+func artistSummaryKeyset(sortCol, dir, cursor string) (condSQL string, args []any, ok bool) {
+	parts, decOK := decodeKeysetCursor(cursor, 2)
+	if !decOK {
+		return "", nil, false
+	}
+	op := ">"
+	if dir == "DESC" {
+		op = "<"
+	}
+	switch sortCol {
+	case "ctime":
+		t, err := time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(ctime %s $1 OR (ctime = $1 AND LOWER(name) > $2))", op), []any{t, parts[1]}, true
+	case "last_added":
+		t, err := time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(created_at %s $1 OR (created_at = $1 AND LOWER(name) > $2))", op), []any{t, parts[1]}, true
+	default:
+		return fmt.Sprintf("LOWER(name) %s $1", op), []any{parts[0]}, true
+	}
+}
+
+func nextArtistSummaryCursor(sortCol string, row ArtistPageRow) string {
+	switch sortCol {
+	case "ctime":
+		return encodeKeysetCursor(row.Ctime.UTC().Format(time.RFC3339Nano), strings.ToLower(row.Name))
+	case "last_added":
+		return encodeKeysetCursor(row.CreatedAt.UTC().Format(time.RFC3339Nano), strings.ToLower(row.Name))
+	default:
+		return encodeKeysetCursor(strings.ToLower(row.Name), "")
+	}
+}
+
+func (r *pgTrackRepo) listArtistsFromSummaryWithCursor(ctx context.Context, q ArtistPageQuery, dir string, limit, offset int) ([]ArtistPageRow, int, string, error) {
+	var conds []string
 	var args []any
-	if trimmed := strings.TrimSpace(query); trimmed != "" {
+	if trimmed := strings.TrimSpace(q.Query); trimmed != "" {
 		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 		pat := "%" + esc.Replace(strings.ToLower(trimmed)) + "%"
 		args = append(args, pat)
-		whereSQL = `WHERE LOWER(name) LIKE $1 ESCAPE '\'`
+		conds = append(conds, `LOWER(name) LIKE $1 ESCAPE '\'`)
 	}
-	var total int
-	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM library_artist_summaries "+whereSQL, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("ListArtistsPage summary count: %w", err)
+	total := q.KnownTotal
+	if len(conds) > 0 || total <= 0 {
+		whereCount := ""
+		if len(conds) > 0 {
+			whereCount = "WHERE " + strings.Join(conds, " AND ")
+		}
+		if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM library_artist_summaries "+whereCount, args...).Scan(&total); err != nil {
+			return nil, 0, "", fmt.Errorf("ListArtistsPage summary count: %w", err)
+		}
 	}
 	var orderBy string
-	switch sortCol {
+	switch q.Sort {
 	case "ctime":
 		orderBy = fmt.Sprintf("ORDER BY ctime %s, LOWER(name) ASC", dir)
 	case "last_added":
@@ -1927,29 +2173,48 @@ func (r *pgTrackRepo) listArtistsFromSummary(ctx context.Context, query, sortCol
 	default:
 		orderBy = fmt.Sprintf("ORDER BY LOWER(name) %s", dir)
 	}
-	pageArgs := append(append([]any{}, args...), limit, offset)
+	var limitSQL string
+	pageArgs := append([]any{}, args...)
+	if ksSQL, ksArgs, ok := artistSummaryKeyset(q.Sort, dir, q.Cursor); ok && len(conds) == 0 {
+		conds = append(conds, ksSQL)
+		pageArgs = append(pageArgs, ksArgs...)
+		pageArgs = append(pageArgs, limit+1)
+		limitSQL = fmt.Sprintf("LIMIT $%d", len(pageArgs))
+	} else {
+		pageArgs = append(pageArgs, limit+1, offset)
+		limitSQL = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(pageArgs)-1, len(pageArgs))
+	}
+	whereSQL := ""
+	if len(conds) > 0 {
+		whereSQL = "WHERE " + strings.Join(conds, " AND ")
+	}
 	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT name, album_count, track_count, created_at, ctime
 		FROM library_artist_summaries
 		%s
 		%s
-		LIMIT $%d OFFSET $%d`, whereSQL, orderBy, len(pageArgs)-1, len(pageArgs)), pageArgs...)
+		%s`, whereSQL, orderBy, limitSQL), pageArgs...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ListArtistsPage summary: %w", err)
+		return nil, 0, "", fmt.Errorf("ListArtistsPage summary: %w", err)
 	}
 	defer rows.Close()
 	var out []ArtistPageRow
 	for rows.Next() {
 		var row ArtistPageRow
 		if err := rows.Scan(&row.Name, &row.AlbumCount, &row.TrackCount, &row.CreatedAt, &row.Ctime); err != nil {
-			return nil, 0, fmt.Errorf("ListArtistsPage summary scan: %w", err)
+			return nil, 0, "", fmt.Errorf("ListArtistsPage summary scan: %w", err)
 		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("ListArtistsPage summary rows: %w", err)
+		return nil, 0, "", fmt.Errorf("ListArtistsPage summary rows: %w", err)
 	}
-	return out, total, nil
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		nextCursor = nextArtistSummaryCursor(q.Sort, out[len(out)-1])
+	}
+	return out, total, nextCursor, nil
 }
 
 func (r *pgTrackRepo) ListGenresPage(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, error) {

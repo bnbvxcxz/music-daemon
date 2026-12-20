@@ -335,7 +335,7 @@
       <a href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.PrevPage}}&limit={{.Library.Pagination.Limit}}"><button type="button">← Prev</button></a>
     {{end}}
     {{if .Library.Pagination.HasNext}}
-      <a href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.NextPage}}&limit={{.Library.Pagination.Limit}}"><button type="button">Next →</button></a>
+      <a href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.NextPage}}&limit={{.Library.Pagination.Limit}}{{if .Library.Pagination.NextCursor}}&cursor={{urlquery .Library.Pagination.NextCursor}}{{end}}"><button type="button">Next →</button></a>
     {{end}}
   </div>
 </div>

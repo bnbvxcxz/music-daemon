@@ -107,6 +107,7 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 		StarredCutoff: qp.Get("starred_cutoff") == "1",
 		Page:          page,
 		Limit:         limit,
+		Cursor:        strings.TrimSpace(qp.Get("cursor")),
 	}
 	view, err := s.backend.GetLibrary(r.Context(), q)
 	if err != nil {

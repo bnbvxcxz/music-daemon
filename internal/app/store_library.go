@@ -529,7 +529,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 	}
 	page := max(1, q.Page)
 	offset := (page - 1) * limit
-	dbRows, total, err := b.st.Tracks().ListTracksPage(qCtx, store.TrackPageQuery{
+	dbRows, total, nextCursor, err := b.st.Tracks().ListTracksPageWithCursor(qCtx, store.TrackPageQuery{
 		Query:         q.Query,
 		Genre:         q.Genre,
 		Starred:       q.Starred,
@@ -538,6 +538,8 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 		Dir:           q.Dir,
 		Limit:         limit,
 		Offset:        offset,
+		Cursor:        q.Cursor,
+		KnownTotal:    stats.TrackCount,
 	})
 	if err != nil {
 		return LibraryView{}, false, err
@@ -546,7 +548,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 	if page > totalPages {
 		page = totalPages
 		offset = (page - 1) * limit
-		dbRows, total, err = b.st.Tracks().ListTracksPage(qCtx, store.TrackPageQuery{
+		dbRows, total, nextCursor, err = b.st.Tracks().ListTracksPageWithCursor(qCtx, store.TrackPageQuery{
 			Query:         q.Query,
 			Genre:         q.Genre,
 			Starred:       q.Starred,
@@ -555,6 +557,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 			Dir:           q.Dir,
 			Limit:         limit,
 			Offset:        offset,
+			KnownTotal:    stats.TrackCount,
 		})
 		if err != nil {
 			return LibraryView{}, false, err
@@ -575,7 +578,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 		ReadOnlyCnt: stats.ReadOnlyCnt,
 		WritableCnt: stats.WritableCnt,
 		Tracks:      mapStoreTracksToWeb(ctx, dbRows, prof),
-		Pagination: PageMeta{
+		Pagination: withNextCursor(PageMeta{
 			Page:       page,
 			Limit:      limit,
 			Total:      total,
@@ -584,7 +587,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 			HasNext:    page < totalPages,
 			PrevPage:   max(1, page-1),
 			NextPage:   min(totalPages, page+1),
-		},
+		}, nextCursor),
 	}, true, nil
 }
 
@@ -652,8 +655,10 @@ func (b *StoreBackend) populateLibraryAlbumsSQL(ctx, qCtx context.Context, q Lib
 		Dir:           q.Dir,
 		Limit:         limit,
 		Offset:        (page - 1) * limit,
+		Cursor:        q.Cursor,
+		KnownTotal:    view.AlbumCount,
 	}
-	rows, total, err := b.st.Tracks().ListAlbumsPage(qCtx, aq)
+	rows, total, nextCursor, err := b.st.Tracks().ListAlbumsPageWithCursor(qCtx, aq)
 	if err != nil {
 		return err
 	}
@@ -661,7 +666,8 @@ func (b *StoreBackend) populateLibraryAlbumsSQL(ctx, qCtx context.Context, q Lib
 	if q.Tab == "albums" && page > totalPages {
 		page = totalPages
 		aq.Offset = (page - 1) * limit
-		if rows, total, err = b.st.Tracks().ListAlbumsPage(qCtx, aq); err != nil {
+		aq.Cursor = ""
+		if rows, total, nextCursor, err = b.st.Tracks().ListAlbumsPageWithCursor(qCtx, aq); err != nil {
 			return err
 		}
 	}
@@ -679,7 +685,7 @@ func (b *StoreBackend) populateLibraryAlbumsSQL(ctx, qCtx context.Context, q Lib
 	}
 	view.Albums = albums
 	if q.Tab == "albums" {
-		view.Pagination = buildPageMeta(page, limit, total, totalPages)
+		view.Pagination = withNextCursor(buildPageMeta(page, limit, total, totalPages), nextCursor)
 	}
 	return nil
 }
@@ -733,8 +739,10 @@ func (b *StoreBackend) populateLibraryArtistsSQL(ctx, qCtx context.Context, q Li
 		Dir:           q.Dir,
 		Limit:         limit,
 		Offset:        (page - 1) * limit,
+		Cursor:        q.Cursor,
+		KnownTotal:    view.ArtistCount,
 	}
-	rows, total, err := b.st.Tracks().ListArtistsPage(qCtx, aq)
+	rows, total, nextCursor, err := b.st.Tracks().ListArtistsPageWithCursor(qCtx, aq)
 	if err != nil {
 		return err
 	}
@@ -742,7 +750,8 @@ func (b *StoreBackend) populateLibraryArtistsSQL(ctx, qCtx context.Context, q Li
 	if page > totalPages {
 		page = totalPages
 		aq.Offset = (page - 1) * limit
-		if rows, total, err = b.st.Tracks().ListArtistsPage(qCtx, aq); err != nil {
+		aq.Cursor = ""
+		if rows, total, nextCursor, err = b.st.Tracks().ListArtistsPageWithCursor(qCtx, aq); err != nil {
 			return err
 		}
 	}
@@ -772,8 +781,13 @@ func (b *StoreBackend) populateLibraryArtistsSQL(ctx, qCtx context.Context, q Li
 	}
 	view.Artists = artists
 	view.MergeSuggestions = b.suggestOfflineArtistMerges(ctx, artists, nil)
-	view.Pagination = buildPageMeta(page, limit, total, totalPages)
+	view.Pagination = withNextCursor(buildPageMeta(page, limit, total, totalPages), nextCursor)
 	return nil
+}
+
+func withNextCursor(pg PageMeta, cursor string) PageMeta {
+	pg.NextCursor = cursor
+	return pg
 }
 
 func (b *StoreBackend) populateLibraryGenresSQL(qCtx context.Context, q LibraryQuery, view *LibraryView) error {

@@ -25,6 +25,7 @@ type LibraryQuery struct {
 	StarredCutoff bool
 	Page          int
 	Limit         int
+	Cursor        string
 }
 
 // PageMeta represents PageMeta data.
@@ -37,6 +38,7 @@ type PageMeta struct {
 	HasNext    bool
 	PrevPage   int
 	NextPage   int
+	NextCursor string
 }
 
 // LibraryScanStatus represents LibraryScanStatus data.
