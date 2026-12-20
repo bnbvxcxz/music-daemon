@@ -122,6 +122,14 @@ Implementation items are ordered from lowest to highest difficulty and arranged 
 * **Double-submit protection & loading feedback on mutating actions** (`internal/web/static/core.js`): Disable submit/trigger buttons (`hx-disabled-elt` / `submit` guard) with a brief busy state during `Scan Library`, `Sync MB`, `Grab All Missing`, and `Queue All Upgrades` requests.
 * **Overflow scroll indicator on `.table-wrap` for narrow screens** (`internal/web/static/app.css`): Add a subtle right-edge scroll shadow/gradient on horizontally scrollable tables at `<= 1024px` so off-screen `Actions` columns are discoverable.
 
+#### Remote Fetching & Async UX Logic Fixes
+
+* **Cancel retry sleeps on abort in `mdSearchMusicBrainz` and don't block global `mdMBChain` on stale searches** (`internal/web/static/search.js`): `mdSearchMusicBrainz` aborts `fetch` via `AbortController`, but `setTimeout` sleeps in `fetchWithRetry` (`1150ms` rate-limit wait and `1500ms–6000ms` backoff) are not abort-aware, keeping the global `mdMBChain` Promise queue blocked for up to ~10s after the user closes the modal or types a new query. Reject/resolve sleep promises immediately on `ctrl.signal` abort and skip `mdMBChain` queuing when `isStale()` is already true.
+* **Strip placeholder `"Unknown Artist"` / `"Unknown Album"` before querying MusicBrainz** (`internal/web/static/search.js`, `internal/web/static/modals_match.js`): `mdBuildMBQuery` currently sends `artist:"Unknown Artist"` / `album:"Unknown Album"` to MusicBrainz for untagged local files, producing garbage or empty results. Treat `"Unknown Artist"` / `"Unknown Album"` as empty so the query falls back cleanly to the non-empty field or user input.
+* **Bound & recover HTMX `every 1s` polling on async remote pages** (`internal/web/templates/search.html`, `artist_detail.html`, `label_detail.html`, `release_detail.html`): Add a client-side max-poll cap/backoff and error recovery banner if `Status == "loading"` persists past a reasonable timeout (e.g., 30s) or if the polling endpoint returns an HTTP error, instead of polling `every 1s` indefinitely with a frozen spinner.
+* **Prevent stuck `Status == "loading"` and stale error caching in async catalog state** (`internal/app/catalog_artists.go`, `catalog_search.go`, `catalog_labels.go`): Expire stale `loading` entries in `artistState` / `searchState` / `labelState` if their background fetch fails or times out so revisiting the page re-triggers a fresh fetch instead of returning `Status: "loading"` forever, and never cache failed/error responses in `artistCache`.
+* **Surface actual server error messages in `modals_match.js` / `modals_tags.js`** (`internal/web/static/modals_match.js`): Parse error responses (`r.text()` / `r.json()`) instead of `Promise.reject()` with no message so users see why a preview or match request failed (e.g., `409 Conflict` read-only root vs. `503` upstream rate limit).
+
 ## v0.2.0
 
 ### Release Groups, Editions & Smart Auto-Matching
