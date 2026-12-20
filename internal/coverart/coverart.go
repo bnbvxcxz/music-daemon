@@ -50,6 +50,7 @@ type Config struct {
 	DeezerARL          string          `json:"deezer_arl,omitempty"`
 	MinResolution      int             `json:"min_resolution"`
 	MaxAspectRatioDiff float64         `json:"max_aspect_ratio_diff"`
+	LowDataMode        bool            `json:"low_data_mode,omitempty"`
 }
 
 // DefaultConfig returns the default pluggable cover art configuration.

@@ -14,8 +14,8 @@
       <div><code>{{.ActiveMBID}}</code> <button type="button" data-mbid="{{.ActiveMBID}}" onclick="copyMBID(this.dataset.mbid, this)">Copy MBID</button></div>
       <div class="muted">
         {{if eq .Kind "release"}}
-          <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a> ·
-          <a href="https://coverartarchive.org/release/{{.ActiveMBID}}/front-250" target="_blank" rel="noopener">CAA Cover</a>
+          <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a><span class="caa-cover-link"> ·
+          <a href="https://coverartarchive.org/release/{{.ActiveMBID}}/front-250" target="_blank" rel="noopener">CAA Cover</a></span>
         {{else}}
           <a href="https://musicbrainz.org/recording/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a>
         {{end}}

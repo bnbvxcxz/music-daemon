@@ -201,6 +201,11 @@ func fetchCoverURL(ctx context.Context, rawURL string) ([]byte, string, error) {
 }
 
 func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
+	if s.isLowDataMode(r.Context()) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {
 		return
@@ -482,6 +487,11 @@ func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 }
 
 func (s *Server) handleServeTrackCover(w http.ResponseWriter, r *http.Request) {
+	if s.isLowDataMode(r.Context()) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
 	id, ok := parsePathID(w, r, "id")
 	if !ok {
 		return

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/coverart"
 )
 
 type batch3HealthBackend struct {
@@ -126,5 +128,75 @@ func TestMissingCoversHealthDistinguishesLocalVsCachedAndTrackCount(t *testing.T
 	}
 	if !strings.Contains(body, "Missing Local Cover") || !strings.Contains(body, "Cached Remote Cover ✓") || !strings.Contains(body, "Missing Remote / Cached Cover") {
 		t.Fatalf("expected MissingCovers badges to distinguish local vs cached/remote cover")
+	}
+}
+
+type lowDataTestBackend struct {
+	*fakeWebBackend
+	coverCfg coverart.Config
+}
+
+func (b *lowDataTestBackend) GetSettings(ctx context.Context) (SettingsView, error) {
+	sv, err := b.fakeWebBackend.GetSettings(ctx)
+	sv.CoverArt = b.coverCfg
+	return sv, err
+}
+
+func (b *lowDataTestBackend) SaveCoverArtConfig(_ context.Context, cfg coverart.Config) error {
+	b.coverCfg = cfg
+	return nil
+}
+
+func TestLowDataModeBlocksCoversAndCandidates(t *testing.T) {
+	sb := &lowDataTestBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		coverCfg:       coverart.DefaultConfig(),
+	}
+	srv, err := NewServer(sb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	saveReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/covers", strings.NewReader("low_data_mode=1&prov_caa=1"))
+	saveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	saveRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(saveRec, saveReq)
+	if saveRec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/covers = %d, want 303", saveRec.Code)
+	}
+
+	mbid := "11111111-1111-1111-1111-111111111111"
+	for _, ep := range []string{
+		"/covers/" + mbid,
+		"/covers/track/1",
+		"/covers/artist?mbid=" + mbid,
+		"/covers/local-file?track_id=1&name=cover.jpg",
+	} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, ep, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s in low-data mode = %d, want 404", ep, rec.Code)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("GET %s Cache-Control = %q, want no-store", ep, cc)
+		}
+	}
+
+	candRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(candRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/covers/candidates?mbid="+mbid, nil))
+	if candRec.Code != http.StatusOK {
+		t.Fatalf("GET /covers/candidates = %d", candRec.Code)
+	}
+	if strings.TrimSpace(candRec.Body.String()) != "[]" {
+		t.Fatalf("expected empty candidates in low-data mode, got %q", candRec.Body.String())
+	}
+
+	pageRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(pageRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
+	if pageRec.Code != http.StatusOK {
+		t.Fatalf("GET /settings?tab=downloaders = %d", pageRec.Code)
+	}
+	if !strings.Contains(pageRec.Body.String(), `data-low-data="1"`) || !strings.Contains(pageRec.Body.String(), `name="low_data_mode"`) {
+		t.Fatalf("expected low-data attribute and settings checkbox in HTML")
 	}
 }

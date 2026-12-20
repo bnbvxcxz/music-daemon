@@ -1215,6 +1215,17 @@ func (s *Server) populateShellTemplateData(r *http.Request, data map[string]any)
 	}
 }
 
+func (s *Server) isLowDataMode(ctx context.Context) bool {
+	if s == nil || s.backend == nil {
+		return false
+	}
+	sv, err := s.backend.GetSettings(ctx)
+	if err != nil {
+		return false
+	}
+	return sv.CoverArt.LowDataMode
+}
+
 func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
 	t := s.templates[page]
 	if t == nil {
@@ -1236,6 +1247,9 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	}
 	if _, ok := data["AssetVersion"]; !ok {
 		data["AssetVersion"] = s.assetVersion
+	}
+	if _, ok := data["LowDataMode"]; !ok {
+		data["LowDataMode"] = s.isLowDataMode(r.Context())
 	}
 	if page == "settings" {
 		if _, ok := data["SlskdThrottleDismissed"]; !ok {
