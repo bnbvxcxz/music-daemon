@@ -129,6 +129,7 @@ func TestLibraryAndHealthNonNPlusOneQueryBudget(t *testing.T) {
 		{"health", 10, func() { _, _ = sb.GetLibraryHealth(ctx) }},
 		{"stats", 10, func() { _, _ = sb.GetStats(ctx, "") }},
 		{"duplicates", 10, func() { _, _ = sb.GetDuplicatesView(ctx) }},
+		{"footer_status", 4, func() { _ = sb.FooterStatus(ctx) }},
 	}
 	for _, tc := range cases {
 		qCount.Store(0)
@@ -136,6 +137,18 @@ func TestLibraryAndHealthNonNPlusOneQueryBudget(t *testing.T) {
 		if got := qCount.Load(); got > tc.maxQ {
 			t.Fatalf("%s query count = %d, want <= %d (non-N+1)", tc.name, got, tc.maxQ)
 		}
+	}
+	// Cached FooterStatus and GetSettings repeats must issue 0 DB queries.
+	qCount.Store(0)
+	_ = sb.FooterStatus(ctx)
+	if got := qCount.Load(); got != 0 {
+		t.Fatalf("cached FooterStatus query count = %d, want 0", got)
+	}
+	_, _ = sb.GetSettings(ctx)
+	qCount.Store(0)
+	_, _ = sb.GetSettings(ctx)
+	if got := qCount.Load(); got != 0 {
+		t.Fatalf("cached GetSettings query count = %d, want 0", got)
 	}
 }
 

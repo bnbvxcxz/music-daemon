@@ -690,11 +690,11 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 	}
 
-	indexedBudget := 100 * time.Millisecond
-	aggBudget := 250 * time.Millisecond
+	indexedBudget := 50 * time.Millisecond
+	aggBudget := 150 * time.Millisecond
 	if os.Getenv("CI") != "" {
-		indexedBudget = 200 * time.Millisecond
-		aggBudget = 750 * time.Millisecond
+		indexedBudget = 120 * time.Millisecond
+		aggBudget = 400 * time.Millisecond
 	}
 
 	// Home & Detail lookups
@@ -878,6 +878,25 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 			return fmt.Errorf("rows=%d total=%d: %w", len(rows), total, err)
 		}
 		return nil
+	})
+	checkTimed("Audit.ListPageWithCursor", indexedBudget, func() error {
+		rows, total, nextCursor, err := st.Audit().ListPageWithCursor(ctx, "", "", 50, 45000)
+		if err != nil || len(rows) != 50 || total != 50000 || nextCursor == 0 {
+			return fmt.Errorf("rows=%d total=%d next=%d: %w", len(rows), total, nextCursor, err)
+		}
+		return nil
+	})
+	checkTimed("Wanted.CountWantedHealth", indexedBudget, func() error {
+		_, _, err := st.Wanted().CountWantedHealth(ctx)
+		return err
+	})
+	checkTimed("Jobs.CountJobHealth", indexedBudget, func() error {
+		_, _, _, err := st.Jobs().CountJobHealth(ctx)
+		return err
+	})
+	checkTimed("Wanted.ReconcileWantedWithLibrary", aggBudget, func() error {
+		_, err := st.Wanted().ReconcileWantedWithLibrary(ctx)
+		return err
 	})
 	checkTimed("EntityCache.Get", indexedBudget, func() error {
 		_, ok, err := st.EntityCache().Get(ctx, "release", "0000002a-1111-4111-8111-111111111111", 24*time.Hour)

@@ -116,13 +116,14 @@ type StoreBackend struct {
 	libCacheMu sync.RWMutex
 	libCache   *librarySnapshot
 
-	homeCacheMu     sync.Mutex
-	footerCached    FooterStatus
-	footerCachedAt  time.Time
-	footerCachedSeq uint64
-	statsCached     StatsView
-	statsCachedAt   time.Time
-	statsCachedSeq  uint64
+	homeCacheMu        sync.Mutex
+	footerCached       FooterStatus
+	footerCachedAt     time.Time
+	footerCachedSeq    uint64
+	footerSlskdEnabled bool
+	statsCached        StatsView
+	statsCachedAt      time.Time
+	statsCachedSeq     uint64
 
 	settingsMu       sync.Mutex
 	settingsCached   SettingsView
@@ -587,7 +588,7 @@ func (b *StoreBackend) countQuarantineFiles(ctx context.Context) int {
 func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	const footerCacheTTL = 5 * time.Second
 	seq := b.currentLibrarySeq()
-	var paused bool
+	var paused, slEnabled bool
 	var pending, failed, healthCnt, qCount int
 	b.homeCacheMu.Lock()
 	cacheHit := !b.footerCachedAt.IsZero() && b.footerCachedSeq == seq && time.Since(b.footerCachedAt) < footerCacheTTL
@@ -597,6 +598,7 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		failed = b.footerCached.FailedWanted
 		healthCnt = b.footerCached.HealthCnt
 		qCount = b.footerCached.QuarantineCnt
+		slEnabled = b.footerSlskdEnabled
 	}
 	b.homeCacheMu.Unlock()
 
@@ -608,6 +610,7 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 			_, failedJobs, staleJobs, _ := b.st.Jobs().CountJobHealth(qCtx)
 			healthCnt = failedJobs + staleJobs
 		}
+		slEnabled = b.loadDownloaderConfig(qCtx).IsSourceEnabled("slskd")
 		qCancel()
 		qCount = b.countQuarantineFiles(ctx)
 	}
@@ -649,7 +652,6 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	b.mu.RLock()
 	hReg := b.health
 	b.mu.RUnlock()
-	slEnabled := b.loadDownloaderConfig(ctx).IsSourceEnabled("slskd")
 	if hReg != nil && slEnabled {
 		if sl, ok := hReg.Get("slskd"); ok && !sl.OK {
 			st.SlskdDown = true
@@ -683,6 +685,7 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	b.footerCached = st
 	b.footerCachedAt = time.Now()
 	b.footerCachedSeq = seq
+	b.footerSlskdEnabled = slEnabled
 	b.homeCacheMu.Unlock()
 	return st
 }
