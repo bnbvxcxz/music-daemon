@@ -337,13 +337,16 @@ func (w *Worker) tryRecordingSearchCandidates(
 		if !ok {
 			return "", ""
 		}
-		localPath, dlOK := w.downloadSlskdRecordingCandidate(ctx, p.WantedID, slskdCli, chosenUser, chosenFile, failedPeers)
+		localPath, transferID, dlOK := w.downloadSlskdRecordingCandidate(ctx, p.WantedID, slskdCli, chosenUser, chosenFile, failedPeers)
 		*lastPeer = chosenUser
 		if !dlOK {
 			continue
 		}
 		dstPath, _, pErr := w.promoteStagedTrackInternal(ctx, localPath, rel, tr, domain.FirstNonEmpty(p.AlbumName, "Singles"), false, nil, HygieneOptions{SkipReplayGain: true}, p.ForceReplace, nil)
 		if pErr == nil {
+			if w.loadHygieneConfig(ctx).CleanupSlskdDownloads && transferID != "" {
+				cleanupSlskdTransfers(ctx, slskdCli, chosenUser, []string{transferID})
+			}
 			w.RecordPeerOutcome(ctx, chosenUser, true, false, "")
 			return dstPath, chosenUser
 		}
@@ -407,32 +410,33 @@ func acquirePeerSlot(ctx context.Context, cli SlskdClient, user string) (func(),
 	return func() {}, nil
 }
 
-func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID int64, slskdCli SlskdClient, user string, file slskd.SearchFile, failedPeers *[]string) (string, bool) {
+func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID int64, slskdCli SlskdClient, user string, file slskd.SearchFile, failedPeers *[]string) (string, string, bool) {
 	releasePeer, pErr := acquirePeerSlot(ctx, slskdCli, user)
 	if pErr != nil {
 		*failedPeers = append(*failedPeers, user)
-		return "", false
+		return "", "", false
 	}
 	defer releasePeer()
 	enq, err := slskdCli.EnqueueBatch(ctx, user, []slskd.EnqueueFile{{Filename: file.Filename, Size: file.Size}})
 	if err != nil || len(enq.Transfers) == 0 {
 		*failedPeers = append(*failedPeers, user)
 		w.blacklistPeer(ctx, wantedID, user, err)
-		return "", false
+		return "", "", false
 	}
-	if _, err := slskdCli.WaitForTransfers(ctx, user, []string{enq.Transfers[0].ID}); err != nil {
+	transferID := enq.Transfers[0].ID
+	if _, err := slskdCli.WaitForTransfers(ctx, user, []string{transferID}); err != nil {
 		*failedPeers = append(*failedPeers, user)
 		w.blacklistPeer(ctx, wantedID, user, err)
-		_ = slskdCli.DeleteTransfer(ctx, user, enq.Transfers[0].ID, true)
-		return "", false
+		_ = slskdCli.DeleteTransfer(ctx, user, transferID, true)
+		return "", "", false
 	}
 	localPath, err := slskdCli.TranslatePath(file.Filename)
 	if err != nil {
 		*failedPeers = append(*failedPeers, user)
 		w.blacklistPeer(ctx, wantedID, user, err)
-		return "", false
+		return "", "", false
 	}
-	return localPath, true
+	return localPath, transferID, true
 }
 
 func (w *Worker) ensureStagedCopy(src string) (string, bool, error) {

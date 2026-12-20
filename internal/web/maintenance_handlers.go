@@ -672,14 +672,15 @@ func (s *Server) handleSaveExtendedSettings(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	hygieneCfg := worker.HygieneConfig{
-		GenreAliases:     aliases,
-		MaxGenres:        maxGenres,
-		StripJunkTags:    r.FormValue("strip_junk_tags") == "1" || r.FormValue("strip_junk_tags") == "on",
-		JunkTagKeys:      junkKeys,
-		EnableReplayGain: r.FormValue("enable_replaygain") == "1" || r.FormValue("enable_replaygain") == "on",
-		FetchCoverArt:    r.FormValue("fetch_cover_art") == "1" || r.FormValue("fetch_cover_art") == "on",
-		EmbedCoverArt:    r.FormValue("embed_cover_art") == "1" || r.FormValue("embed_cover_art") == "on",
-		LyricsMode:       strings.TrimSpace(r.FormValue("lyrics_mode")),
+		GenreAliases:          aliases,
+		MaxGenres:             maxGenres,
+		StripJunkTags:         r.FormValue("strip_junk_tags") == "1" || r.FormValue("strip_junk_tags") == "on",
+		JunkTagKeys:           junkKeys,
+		EnableReplayGain:      r.FormValue("enable_replaygain") == "1" || r.FormValue("enable_replaygain") == "on",
+		FetchCoverArt:         r.FormValue("fetch_cover_art") == "1" || r.FormValue("fetch_cover_art") == "on",
+		EmbedCoverArt:         r.FormValue("embed_cover_art") == "1" || r.FormValue("embed_cover_art") == "on",
+		CleanupSlskdDownloads: r.FormValue("cleanup_slskd_downloads") == "1" || r.FormValue("cleanup_slskd_downloads") == "on",
+		LyricsMode:            strings.TrimSpace(r.FormValue("lyrics_mode")),
 	}
 	var countries, media []string
 	for _, c := range strings.Split(r.FormValue("preferred_countries"), ",") {

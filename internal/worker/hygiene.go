@@ -23,14 +23,15 @@ import (
 
 // HygieneConfig represents HygieneConfig data.
 type HygieneConfig struct {
-	GenreAliases     map[string]string `json:"genre_aliases"`
-	MaxGenres        int               `json:"max_genres"`
-	StripJunkTags    bool              `json:"strip_junk_tags"`
-	JunkTagKeys      []string          `json:"junk_tag_keys"`
-	EnableReplayGain bool              `json:"enable_replaygain"`
-	FetchCoverArt    bool              `json:"fetch_cover_art"`
-	EmbedCoverArt    bool              `json:"embed_cover_art"`
-	LyricsMode       string            `json:"lyrics_mode"` // embed | sidecar | both
+	GenreAliases          map[string]string `json:"genre_aliases"`
+	MaxGenres             int               `json:"max_genres"`
+	StripJunkTags         bool              `json:"strip_junk_tags"`
+	JunkTagKeys           []string          `json:"junk_tag_keys"`
+	EnableReplayGain      bool              `json:"enable_replaygain"`
+	FetchCoverArt         bool              `json:"fetch_cover_art"`
+	EmbedCoverArt         bool              `json:"embed_cover_art"`
+	CleanupSlskdDownloads bool              `json:"cleanup_slskd_downloads"`
+	LyricsMode            string            `json:"lyrics_mode"` // embed | sidecar | both
 }
 
 // DefaultHygieneConfig performs DefaultHygieneConfig.

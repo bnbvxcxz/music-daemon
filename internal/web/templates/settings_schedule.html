@@ -49,6 +49,7 @@
           <summary class="muted" style="cursor:pointer;font-size:0.85rem;">Advanced Hygiene &amp; Release Options</summary>
           <div style="margin-top:0.4rem;padding-left:0.5rem;border-left:2px solid var(--border);">
             <label><input type="checkbox" name="strip_junk_tags" value="1" {{if .Settings.HygieneConfig.StripJunkTags}}checked{{end}}> Strip Junk Tags</label><br>
+            <label><input type="checkbox" name="cleanup_slskd_downloads" value="1" {{if .Settings.HygieneConfig.CleanupSlskdDownloads}}checked{{end}}> Remove completed slskd transfers/files after import</label><br>
             <label><input type="checkbox" name="prefer_pseudo_release" value="1" {{if .Settings.ReleasePrefs.PreferPseudoRelease}}checked{{end}}> Prefer Pseudo-Release (Transliterated)</label><br>
             <label><input type="checkbox" name="per_release_dedupe" value="1" {{if .Settings.ReleasePrefs.PerReleaseDedupe}}checked{{end}}> Per-Release Deduplication (don't skip releases sharing tracks)</label><br>
             <label><input type="checkbox" name="cross_release_copy" value="1" {{if .Settings.ReleasePrefs.CrossReleaseCopy}}checked{{end}}> Cross-Release File Reuse (copy &amp; re-tag owned tracks before downloading)</label>

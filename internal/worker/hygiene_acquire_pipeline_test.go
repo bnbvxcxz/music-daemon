@@ -1005,3 +1005,23 @@ func TestVerifyYtdlpAcoustIDAndMultiPressingAcquire(t *testing.T) {
 		t.Fatalf("expected transient AcoustID outage not to block track, got %v", err)
 	}
 }
+
+type spyCleanupSlskd struct {
+	*fakeSlskdClient
+	deleted []string
+}
+
+func (s *spyCleanupSlskd) DeleteTransfer(_ context.Context, user, id string, remove bool) error {
+	if remove {
+		s.deleted = append(s.deleted, user+":"+id)
+	}
+	return nil
+}
+
+func TestCleanupSlskdTransfersScopedToQueuedIDs(t *testing.T) {
+	cli := &spyCleanupSlskd{fakeSlskdClient: &fakeSlskdClient{}}
+	cleanupSlskdTransfers(context.Background(), cli, "peer1", []string{"tx-1", "", "tx-2"})
+	if len(cli.deleted) != 2 || cli.deleted[0] != "peer1:tx-1" || cli.deleted[1] != "peer1:tx-2" {
+		t.Fatalf("unexpected deleted transfers: %+v", cli.deleted)
+	}
+}

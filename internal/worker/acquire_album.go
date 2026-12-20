@@ -615,11 +615,28 @@ func (w *Worker) attemptCandidateDownload(
 		return nil, cand.folder.Username, true, stageErr
 	}
 	cleanupRollbackBackups(rollbacks)
+	if hyg.CleanupSlskdDownloads {
+		cleanupSlskdTransfers(ctx, slskdCli, cand.folder.Username, ids)
+	}
 	if len(importedPaths) > 0 && targetRel.MBID != "" && targetRel.MBID != rel.MBID {
 		w.persistFallbackRelease(ctx, p.WantedID, targetRel)
 	}
 	w.RecordPeerOutcome(ctx, cand.folder.Username, true, false, "")
 	return importedPaths, cand.folder.Username, true, nil
+}
+
+func cleanupSlskdTransfers(ctx context.Context, slskdCli SlskdClient, username string, transferIDs []string) {
+	if slskdCli == nil || strings.TrimSpace(username) == "" {
+		return
+	}
+	for _, id := range transferIDs {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		if err := slskdCli.DeleteTransfer(ctx, username, id, true); err != nil {
+			log.Printf("WARN slskd post-import cleanup user=%s id=%s err=%v", username, id, err)
+		}
+	}
 }
 
 func (w *Worker) recordCandidateFailure(ctx context.Context, wantedID int64, username, releaseMBID string, err error, quarantined bool) {
