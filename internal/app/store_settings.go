@@ -46,6 +46,41 @@ func (b *StoreBackend) refreshLiveSettingsFields(sv *SettingsView) {
 	}
 }
 
+func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[string]string, belowCutoff int, importLists []ImportListRow, users []UserRow) {
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func(ctx context.Context) {
+		defer wg.Done()
+		states = b.getStatesMap(ctx, []string{
+			"path_rules",
+			"default_monitoring_rule",
+			store.StateKeySleepConfig,
+			"hygiene_config",
+			"release_prefs",
+			"coverart_config",
+			store.StateKeyLyricsConfig,
+			store.StateKeyDownloaderConfig,
+			"daily_backup_config",
+			store.StateKeyDirectoryConfig,
+			"upgrade_policy",
+		})
+	}(ctx)
+	go func(ctx context.Context) {
+		defer wg.Done()
+		belowCutoff = b.cachedBelowCutoffCount(ctx)
+	}(ctx)
+	go func(ctx context.Context) {
+		defer wg.Done()
+		importLists = b.loadImportListsSilent(ctx)
+	}(ctx)
+	go func(ctx context.Context) {
+		defer wg.Done()
+		users, _ = b.ListUsers(ctx)
+	}(ctx)
+	wg.Wait()
+	return states, belowCutoff, importLists, users
+}
+
 // GetSettings implements GetSettings.
 func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	b.settingsMu.Lock()
@@ -57,30 +92,32 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	}
 	b.settingsMu.Unlock()
 
+	states, belowCutoff, importLists, users := b.preloadSettingsInputs(ctx)
+
 	var rules tagger.PathRulesConfig
-	if found, err := b.getStateJSON(ctx, "path_rules", &rules); err == nil && found {
+	if found, err := b.decodeStateFromMapOrDB(ctx, states, "path_rules", &rules); err == nil && found {
 		b.mu.Lock()
 		b.pathRules = rules
 		b.mu.Unlock()
 	}
 	var defRule MonitoringRule
-	if found, err := b.getStateJSON(ctx, "default_monitoring_rule", &defRule); err == nil && found {
+	if found, err := b.decodeStateFromMapOrDB(ctx, states, "default_monitoring_rule", &defRule); err == nil && found {
 		b.mu.Lock()
 		b.defaultRule = defRule
 		b.mu.Unlock()
 	}
 	var savedSleep worker.SleepConfig
-	if found, err := b.getStateJSON(ctx, store.StateKeySleepConfig, &savedSleep); err == nil && found && b.scheduler != nil {
+	if found, err := b.decodeStateFromMapOrDB(ctx, states, store.StateKeySleepConfig, &savedSleep); err == nil && found && b.scheduler != nil {
 		b.scheduler.UpdateConfig(savedSleep)
 	}
 	var savedHygiene worker.HygieneConfig
-	if found, err := b.getStateJSON(ctx, "hygiene_config", &savedHygiene); err == nil && found {
+	if found, err := b.decodeStateFromMapOrDB(ctx, states, "hygiene_config", &savedHygiene); err == nil && found {
 		b.mu.Lock()
 		b.hygiene = savedHygiene
 		b.mu.Unlock()
 	}
 	var savedPrefs worker.ReleasePreferences
-	if found, err := b.getStateJSON(ctx, "release_prefs", &savedPrefs); err == nil && found {
+	if found, err := b.decodeStateFromMapOrDB(ctx, states, "release_prefs", &savedPrefs); err == nil && found {
 		b.mu.Lock()
 		b.releasePrefs = savedPrefs
 		b.mu.Unlock()
@@ -121,9 +158,9 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		}
 	}
 
-	coverCfg := b.GetCoverArtConfig(ctx)
-	lyricsCfg := b.GetLyricsConfig(ctx)
-	dlCfg := b.loadDownloaderConfig(ctx)
+	coverCfg := b.getCoverArtConfigWithStates(ctx, states)
+	lyricsCfg := b.getLyricsConfigWithStates(ctx, states)
+	dlCfg := b.loadDownloaderConfigWithStates(ctx, states)
 	slEnabled := dlCfg.IsSourceEnabled("slskd")
 	var slskConfigured, slskReachable, slskNotSharing, slskShareAutoRescan bool
 	var slskSharedFiles int
@@ -135,9 +172,8 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		slskSharedFiles = sl.SharedFiles
 		slskShareAutoRescan = sl.ShareAutoRescan
 	}
-	belowCutoff := b.cachedBelowCutoffCount(ctx)
 	dailyBackup := worker.DailyBackupConfig{Enabled: true, RetainCount: 7}
-	_, _ = b.getStateJSON(ctx, "daily_backup_config", &dailyBackup)
+	_, _ = b.decodeStateFromMapOrDB(ctx, states, "daily_backup_config", &dailyBackup)
 	if dailyBackup.RetainCount <= 0 {
 		dailyBackup.RetainCount = 7
 	}
@@ -157,8 +193,8 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		PreviewComp:          tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
 		PreviewSingle:        tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
 		Downloaders:          dlCfg,
-		Directories:          b.loadDirectoryConfig(ctx),
-		UpgradePolicy:        b.loadUpgradePolicy(ctx),
+		Directories:          b.loadDirectoryConfigWithStates(ctx, states),
+		UpgradePolicy:        b.loadUpgradePolicyWithStates(ctx, states),
 		BelowCutoffCount:     belowCutoff,
 		SlskdConfigured:      slskConfigured,
 		SlskdReachable:       slskReachable,
@@ -167,8 +203,8 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		SlskdShareAutoRescan: slskShareAutoRescan,
 		RootStatuses:         rootStatuses,
 		DailyBackup:          dailyBackup,
-		ImportLists:          b.loadImportListsSilent(ctx),
-		Users:                func() []UserRow { u, _ := b.ListUsers(ctx); return u }(),
+		ImportLists:          importLists,
+		Users:                users,
 	}
 	b.settingsMu.Lock()
 	b.settingsCached = sv
@@ -420,13 +456,26 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 		view = cachedView
 		view.Tracks = nil
 	} else {
-		artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(qCtx)
 		var ok bool
-		view, ok = b.getStatsSummaryView(qCtx, artists, rgs, rels, prof)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			artists, rgs, rels, _ = b.st.Artists().CountCatalogEntities(qCtx)
+		}()
+		go func() {
+			defer wg.Done()
+			view, ok = b.getStatsSummaryView(qCtx, 0, 0, 0, prof)
+		}()
+		wg.Wait()
 		if !ok {
 			view = StatsView{
 				Stats: worker.AggregateLibraryStats(artists, rgs, rels, nil, 0),
 			}
+		} else {
+			view.Stats.Artists = artists
+			view.Stats.ReleaseGroups = rgs
+			view.Stats.Releases = rels
 		}
 		b.homeCacheMu.Lock()
 		b.statsCached = view
@@ -490,10 +539,45 @@ func (b *StoreBackend) getStatsSummaryView(ctx context.Context, artists, rgs, re
 	if artists == 0 && sum.TotalArtists > 0 {
 		artists = sum.TotalArtists
 	}
-	formats, _ := b.st.Tracks().ListFormatCounts(ctx)
-	genres, _ := b.st.Tracks().ListGenreCounts(ctx)
+	var (
+		formats    map[string]int
+		genres     map[string]int
+		qRows      []store.QualityCountRow
+		qErr       error
+		rootCounts map[string]int
+		recent     []store.LibraryTrackRow
+		wg         sync.WaitGroup
+	)
+	var allRoots []string
+	if b.guard != nil {
+		wRoots, rRoots := b.guard.Roots()
+		allRoots = append(append(allRoots, wRoots...), rRoots...)
+	}
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		formats, _ = b.st.Tracks().ListFormatCounts(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		genres, _ = b.st.Tracks().ListGenreCounts(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		qRows, qErr = b.st.Tracks().ListQualityCounts(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		rootCounts, _ = b.st.Tracks().ListRootCounts(ctx, allRoots)
+	}()
+	go func() {
+		defer wg.Done()
+		recent, _ = b.st.Tracks().ListRecentTracks(ctx, 50)
+	}()
+	wg.Wait()
+
 	tierCounts := make(map[string]int)
-	if qRows, qErr := b.st.Tracks().ListQualityCounts(ctx); qErr == nil {
+	if qErr == nil {
 		for _, qr := range qRows {
 			fakePath := "track"
 			if qr.Format != "" {
@@ -503,13 +587,6 @@ func (b *StoreBackend) getStatsSummaryView(ctx context.Context, artists, rgs, re
 			tierCounts[string(tier)] += qr.Count
 		}
 	}
-	var allRoots []string
-	if b.guard != nil {
-		wRoots, rRoots := b.guard.Roots()
-		allRoots = append(append(allRoots, wRoots...), rRoots...)
-	}
-	rootCounts, _ := b.st.Tracks().ListRootCounts(ctx, allRoots)
-	recent, _ := b.st.Tracks().ListRecentTracks(ctx, 50)
 	rowsOut := make([]TrackRow, 0, len(recent))
 	for _, r := range recent {
 		rowsOut = append(rowsOut, mapStoreTrackToWebTrackRow(r, prof))
@@ -716,9 +793,13 @@ func (b *StoreBackend) ToggleSleepMode(ctx context.Context, manualSleep bool) er
 }
 
 func (b *StoreBackend) loadUpgradePolicy(ctx context.Context) UpgradePolicy {
+	return b.loadUpgradePolicyWithStates(ctx, nil)
+}
+
+func (b *StoreBackend) loadUpgradePolicyWithStates(ctx context.Context, preloaded map[string]string) UpgradePolicy {
 	pol := DefaultUpgradePolicy()
 	var saved UpgradePolicy
-	if ok, _ := b.getStateJSON(ctx, "upgrade_policy", &saved); ok {
+	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, "upgrade_policy", &saved); ok {
 		pol = saved
 	}
 	if pol.MaxPerRun <= 0 {
@@ -989,6 +1070,10 @@ func (b *StoreBackend) hasExistingRecordingMeetingCutoff(ctx context.Context, re
 
 // GetCoverArtConfig implements GetCoverArtConfig.
 func (b *StoreBackend) GetCoverArtConfig(ctx context.Context) coverart.Config {
+	return b.getCoverArtConfigWithStates(ctx, nil)
+}
+
+func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloaded map[string]string) coverart.Config {
 	b.settingsMu.Lock()
 	if b.coverArtValid {
 		cfg := b.coverArtCached
@@ -1002,7 +1087,7 @@ func (b *StoreBackend) GetCoverArtConfig(ctx context.Context) coverart.Config {
 	b.mu.RUnlock()
 	cfg := coverart.NormalizeConfig(base)
 	var stored coverart.Config
-	if ok, _ := b.getStateJSON(ctx, "coverart_config", &stored); ok {
+	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, "coverart_config", &stored); ok {
 		cfg = coverart.NormalizeConfig(stored)
 		if cfg.FanartTVAPIKey == "" {
 			cfg.FanartTVAPIKey = base.FanartTVAPIKey
@@ -1027,9 +1112,13 @@ func (b *StoreBackend) SaveCoverArtConfig(ctx context.Context, cfg coverart.Conf
 
 // GetLyricsConfig implements GetLyricsConfig.
 func (b *StoreBackend) GetLyricsConfig(ctx context.Context) lyrics.Config {
+	return b.getLyricsConfigWithStates(ctx, nil)
+}
+
+func (b *StoreBackend) getLyricsConfigWithStates(ctx context.Context, preloaded map[string]string) lyrics.Config {
 	cfg := lyrics.DefaultConfig()
 	var stored lyrics.Config
-	if ok, _ := b.getStateJSON(ctx, store.StateKeyLyricsConfig, &stored); ok {
+	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyLyricsConfig, &stored); ok {
 		cfg = lyrics.NormalizeConfig(stored)
 	}
 	return cfg
@@ -1210,7 +1299,12 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 	if ytdlpBin == "" {
 		ytdlpBin = "yt-dlp"
 	}
-	d.Binaries = b.probeBinariesCached(ctx, ytdlpBin)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.Binaries = b.probeBinariesCached(ctx, ytdlpBin)
+	}()
 	for _, vol := range []struct{ label, path string }{
 		{"Music Root", musicRoot},
 		{"Staging Root", stagingRoot},
@@ -1230,17 +1324,29 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 		}
 	}
 	if b.st != nil && b.st.HasDB() {
-		d.StaleJobs, _ = b.st.Jobs().CountStale(ctx)
-		d.FailedJobs, _ = b.st.Jobs().CountFailed(ctx)
-		d.FailedWanted, _ = b.st.Wanted().CountWantedFailed(ctx)
-		d.ActiveWanted, _ = b.st.Wanted().CountActiveWanted(ctx)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, d.FailedJobs, d.StaleJobs, _ = b.st.Jobs().CountJobHealth(ctx)
+		}()
+		go func() {
+			defer wg.Done()
+			d.ActiveWanted, d.FailedWanted, _, _ = b.st.Wanted().CountWantedHealth(ctx)
+		}()
 	}
 	b.mu.RLock()
 	hReg := b.health
 	b.mu.RUnlock()
-	if hReg != nil && b.loadDownloaderConfig(ctx).IsSourceEnabled("slskd") {
-		d.Slskd = hReg.Slskd()
+	if hReg != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if b.loadDownloaderConfig(ctx).IsSourceEnabled("slskd") {
+				d.Slskd = hReg.Slskd()
+			}
+		}()
 	}
+	wg.Wait()
 	return d
 }
 

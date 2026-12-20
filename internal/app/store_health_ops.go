@@ -362,21 +362,50 @@ func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page
 	}
 	offset := (page - 1) * limit
 
+	var wg sync.WaitGroup
+	var dbErr error
 	if snap := b.peekLibrarySnapshot(); snap != nil {
 		b.collectHealthFromSnapshotTab(ctx, snap, tab, page, limit, offset, &out)
 	} else if b.st != nil && b.st.HasDB() {
-		if err := b.collectHealthFromDBTab(ctx, tab, page, limit, offset, &out); err != nil {
-			return out, err
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dbErr = b.collectHealthFromDBTab(ctx, tab, page, limit, offset, &out)
+		}()
 	}
 
 	if b.st != nil && b.st.HasDB() {
-		if total, err := b.st.Jobs().CountFailedOrStale(ctx); err == nil {
-			out.JobsTotal = total
+		if tab != "overview" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if total, err := b.st.Jobs().CountFailedOrStale(ctx); err == nil {
+					out.JobsTotal = total
+				}
+			}()
 		}
 		if tab == "jobs" {
-			b.populateHealthJobsPage(ctx, &out, limit, offset)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				b.populateHealthJobsPage(ctx, &out, limit, offset)
+			}()
 		}
+	}
+
+	if tab == "overview" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out.Diagnostics = b.collectHealthDiagnostics(ctx)
+		}()
+	}
+	wg.Wait()
+	if dbErr != nil {
+		return out, dbErr
+	}
+	if tab == "overview" && out.JobsTotal == 0 {
+		out.JobsTotal = out.Diagnostics.FailedJobs + out.Diagnostics.StaleJobs
 	}
 
 	if tab != "missing_covers" {
@@ -387,9 +416,6 @@ func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page
 		b.sidecarMu.RUnlock()
 	}
 
-	if tab == "overview" {
-		out.Diagnostics = b.collectHealthDiagnostics(ctx)
-	}
 	return out, nil
 }
 
@@ -473,18 +499,18 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 		out.MissingMBIDsTotal = hc.missingMBIDs
 		out.MissingCoversTotal = hc.missingCovers
 	} else {
-		var err error
-		if hc.corrupt, err = b.st.Tracks().CountTracksWithZeroDuration(qCtx); err != nil {
-			return err
-		}
-		if hc.missingTags, err = b.st.Tracks().CountTracksWithMissingTags(qCtx); err != nil {
-			return err
-		}
-		if hc.missingMBIDs, err = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx); err != nil {
-			return err
-		}
-		if hc.missingCovers, err = b.st.Tracks().CountAlbumsMissingCover(qCtx); err != nil {
-			return err
+		var err0, err1, err2, err3 error
+		var wg sync.WaitGroup
+		wg.Add(4)
+		go func() { defer wg.Done(); hc.corrupt, err0 = b.st.Tracks().CountTracksWithZeroDuration(qCtx) }()
+		go func() { defer wg.Done(); hc.missingTags, err1 = b.st.Tracks().CountTracksWithMissingTags(qCtx) }()
+		go func() { defer wg.Done(); hc.missingMBIDs, err2 = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx) }()
+		go func() { defer wg.Done(); hc.missingCovers, err3 = b.st.Tracks().CountAlbumsMissingCover(qCtx) }()
+		wg.Wait()
+		for _, err := range []error{err0, err1, err2, err3} {
+			if err != nil {
+				return err
+			}
 		}
 		b.homeCacheMu.Lock()
 		b.healthCountsCached = hc

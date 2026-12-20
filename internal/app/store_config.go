@@ -42,6 +42,10 @@ func (b *StoreBackend) SetOnDirectoryChange(fn func(DirectoryConfig)) {
 }
 
 func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfig {
+	return b.loadDownloaderConfigWithStates(ctx, nil)
+}
+
+func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, preloaded map[string]string) DownloaderConfig {
 	if b.st != nil && b.st.HasDB() {
 		b.settingsMu.Lock()
 		if b.dlCfgValid {
@@ -55,7 +59,7 @@ func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfi
 	cfg := b.downloaderCfg
 	b.mu.RUnlock()
 	var saved DownloaderConfig
-	if ok, _ := b.getStateJSON(ctx, "downloader_config", &saved); !ok {
+	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyDownloaderConfig, &saved); !ok {
 		norm := NormalizeDownloaderConfig(cfg)
 		if b.st != nil && b.st.HasDB() {
 			b.settingsMu.Lock()
@@ -135,6 +139,10 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 }
 
 func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig {
+	return b.loadDirectoryConfigWithStates(ctx, nil)
+}
+
+func (b *StoreBackend) loadDirectoryConfigWithStates(ctx context.Context, preloaded map[string]string) DirectoryConfig {
 	if b.st != nil && b.st.HasDB() {
 		b.settingsMu.Lock()
 		if b.dirCfgValid {
@@ -148,7 +156,7 @@ func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig 
 	cfg := b.directoryCfg
 	b.mu.RUnlock()
 	var saved DirectoryConfig
-	if ok, _ := b.getStateJSON(ctx, "directory_config", &saved); ok {
+	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyDirectoryConfig, &saved); ok {
 		if strings.TrimSpace(saved.MusicRoot) != "" {
 			cfg.MusicRoot = saved.MusicRoot
 		}

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/coverart"
@@ -960,7 +961,33 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		tab = "overview"
 	}
 	page, limit := parsePageParams(r, 50)
-	hv, err := s.backend.GetLibraryHealthTab(r.Context(), tab, page, limit)
+	var (
+		hv       LibraryHealthView
+		err      error
+		footer   FooterStatus
+		lowData  bool
+		hasShell bool
+		wg       sync.WaitGroup
+	)
+	ctx := r.Context()
+	wg.Add(1)
+	go func(ctx context.Context) {
+		defer wg.Done()
+		hv, err = s.backend.GetLibraryHealthTab(ctx, tab, page, limit)
+	}(ctx)
+	if r.Header.Get("HX-Boosted") != "true" || r.Header.Get("HX-Target") != "main-content" {
+		hasShell = true
+		wg.Add(2)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			footer = s.applyRuntimeSaturation(s.backend.FooterStatus(ctx))
+		}(ctx)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			lowData = s.isLowDataMode(ctx)
+		}(ctx)
+	}
+	wg.Wait()
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
@@ -1009,7 +1036,7 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	if tab != "overview" {
 		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
 	}
-	s.renderPage(w, r, "health", map[string]any{
+	pageData := map[string]any{
 		"Title":           "Library Health",
 		"Nav":             "health",
 		"Health":          hv,
@@ -1018,7 +1045,12 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		"HealthReturnURL": retURL,
 		"Pagination":      pg,
 		"Message":         strings.TrimSpace(r.URL.Query().Get("msg")),
-	})
+	}
+	if hasShell {
+		pageData["Footer"] = footer
+		pageData["LowDataMode"] = lowData
+	}
+	s.renderPage(w, r, "health", pageData)
 }
 
 func (s *Server) handleRetryHealthJob(w http.ResponseWriter, r *http.Request) {

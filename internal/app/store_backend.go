@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -422,6 +423,31 @@ func (b *StoreBackend) getStateJSON(ctx context.Context, key string, dst any) (b
 	return b.st.State().GetJSON(ctx, key, dst)
 }
 
+func (b *StoreBackend) getStatesMap(ctx context.Context, keys []string) map[string]string {
+	if b.st == nil || !b.st.HasDB() || len(keys) == 0 {
+		return nil
+	}
+	m, err := b.st.State().GetMany(ctx, keys)
+	if err != nil {
+		return nil
+	}
+	return m
+}
+
+func (b *StoreBackend) decodeStateFromMapOrDB(ctx context.Context, preloaded map[string]string, key string, dst any) (bool, error) {
+	if preloaded != nil {
+		raw, ok := preloaded[key]
+		if !ok {
+			return false, nil
+		}
+		if err := json.Unmarshal([]byte(raw), dst); err != nil {
+			return false, fmt.Errorf("unmarshal state %s: %w", key, err)
+		}
+		return true, nil
+	}
+	return b.getStateJSON(ctx, key, dst)
+}
+
 func (b *StoreBackend) setStateJSON(ctx context.Context, key string, val any) error {
 	if !b.st.HasDB() {
 		return nil
@@ -601,6 +627,39 @@ func (b *StoreBackend) countQuarantineFiles(ctx context.Context) int {
 	return cnt
 }
 
+func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnabled bool, pending, failed, healthCnt, qCount int) {
+	qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
+	defer qCancel()
+	if b.st != nil && b.st.HasDB() {
+		var wg sync.WaitGroup
+		var states map[string]string
+		wg.Add(3)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			states = b.getStatesMap(ctx, []string{store.StateKeyQueuePaused, store.StateKeyDownloaderConfig})
+		}(qCtx)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			pending, failed, qCount, _ = b.st.Wanted().CountWantedHealth(ctx)
+		}(qCtx)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			_, failedJobs, staleJobs, _ := b.st.Jobs().CountJobHealth(ctx)
+			healthCnt = failedJobs + staleJobs
+		}(qCtx)
+		wg.Wait()
+		if raw, ok := states[store.StateKeyQueuePaused]; ok {
+			paused = strings.TrimSpace(strings.Trim(raw, `"`)) == "true"
+		}
+		slEnabled = b.loadDownloaderConfigWithStates(qCtx, states).IsSourceEnabled("slskd")
+		return paused, slEnabled, pending, failed, healthCnt, qCount
+	}
+	paused, _ = b.IsQueuePaused(qCtx)
+	qCount = b.countQuarantineFiles(ctx)
+	slEnabled = b.loadDownloaderConfig(qCtx).IsSourceEnabled("slskd")
+	return paused, slEnabled, pending, failed, healthCnt, qCount
+}
+
 // FooterStatus implements FooterStatus.
 func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	const footerCacheTTL = 5 * time.Second
@@ -620,17 +679,7 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	b.homeCacheMu.Unlock()
 
 	if !cacheHit {
-		qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
-		paused, _ = b.IsQueuePaused(qCtx)
-		if b.st.HasDB() {
-			pending, failed, qCount, _ = b.st.Wanted().CountWantedHealth(qCtx)
-			_, failedJobs, staleJobs, _ := b.st.Jobs().CountJobHealth(qCtx)
-			healthCnt = failedJobs + staleJobs
-		} else {
-			qCount = b.countQuarantineFiles(ctx)
-		}
-		slEnabled = b.loadDownloaderConfig(qCtx).IsSourceEnabled("slskd")
-		qCancel()
+		paused, slEnabled, pending, failed, healthCnt, qCount = b.loadFooterDBCounts(ctx)
 	}
 	reviewCnt := failed + qCount
 	b.scanMu.Lock()
@@ -894,7 +943,6 @@ func (b *StoreBackend) SaveAuth(ctx context.Context, rec AuthRecord) error {
 // GetHome implements GetHome.
 func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 	var hv HomeView
-	hv.Footer = b.FooterStatus(ctx)
 	b.scanMu.RLock()
 	hv.Scan = LibraryScanStatus{
 		Scanning:  b.scanRunning,
@@ -905,19 +953,37 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 	}
 	b.scanMu.RUnlock()
 
-	if st, err := b.GetStats(ctx, ""); err == nil {
-		hv.Stats = st.Stats
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		hv.Footer = b.FooterStatus(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		if st, err := b.GetStats(ctx, ""); err == nil {
+			hv.Stats = st.Stats
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if sv, err := b.GetSettings(ctx); err == nil {
+			hv.Health = sv.Health
+			hv.UpgradeEnabled = sv.UpgradePolicy.Enabled
+		}
+	}()
+	if b.st != nil && b.st.HasDB() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.populateHomeDBSections(ctx, &hv)
+		}()
 	}
-	if sv, err := b.GetSettings(ctx); err == nil {
-		hv.Health = sv.Health
-		hv.UpgradeEnabled = sv.UpgradePolicy.Enabled
-	}
+	wg.Wait()
+
 	hv.QuarantineCnt = hv.Footer.QuarantineCnt
 	hv.FailedWanted = hv.Footer.FailedWanted
 	hv.FailedJobs = hv.Footer.HealthCnt
-	if b.st != nil && b.st.HasDB() {
-		b.populateHomeDBSections(ctx, &hv)
-	}
 	lb := DefaultLogBuffer()
 	errEntries := lb.Entries("ERROR", "", 50)
 	warnEntries := lb.Entries("WARN", "", 50)

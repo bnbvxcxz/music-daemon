@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // Typed daemon_state keys shared across web and worker packages.
@@ -33,6 +35,7 @@ const (
 // as well as external_link_cache entries.
 type StateRepo interface {
 	Get(ctx context.Context, key string) (value string, updatedAt time.Time, found bool, err error)
+	GetMany(ctx context.Context, keys []string) (map[string]string, error)
 	GetJSON(ctx context.Context, key string, dst any) (bool, error)
 	GetCachedJSON(ctx context.Context, key string, maxAge time.Duration, dst any) (bool, error)
 	Set(ctx context.Context, key, value string) error
@@ -96,6 +99,29 @@ func (r *pgStateRepo) Get(ctx context.Context, key string) (string, time.Time, b
 		return "", time.Time{}, false, fmt.Errorf("get state %s: %w", key, err)
 	}
 	return raw, updatedAt, true, nil
+}
+
+func (r *pgStateRepo) GetMany(ctx context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	if r.db == nil || len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM daemon_state WHERE key = ANY($1)`, pq.Array(keys))
+	if err != nil {
+		return out, fmt.Errorf("get many states: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return out, fmt.Errorf("scan many states: %w", err)
+		}
+		out[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("rows many states: %w", err)
+	}
+	return out, nil
 }
 
 func (r *pgStateRepo) GetJSON(ctx context.Context, key string, dst any) (bool, error) {

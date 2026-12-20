@@ -1244,6 +1244,20 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	if _, ok := data["View"]; !ok {
 		data["View"] = resolveViewMode(w, r)
 	}
+	var lowData bool
+	var lowDataOnce bool
+	if _, ok := data["LowDataMode"]; !ok {
+		lowDataOnce = true
+	}
+	var shellWg sync.WaitGroup
+	if lowDataOnce {
+		ctx := r.Context()
+		shellWg.Add(1)
+		go func(ctx context.Context) {
+			defer shellWg.Done()
+			lowData = s.isLowDataMode(ctx)
+		}(ctx)
+	}
 	if !boostedMain {
 		s.populateShellTemplateData(r, data)
 		s.hydrateUserPreferences(r, data)
@@ -1254,8 +1268,9 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	if _, ok := data["AssetVersion"]; !ok {
 		data["AssetVersion"] = s.assetVersion
 	}
-	if _, ok := data["LowDataMode"]; !ok {
-		data["LowDataMode"] = s.isLowDataMode(r.Context())
+	if lowDataOnce {
+		shellWg.Wait()
+		data["LowDataMode"] = lowData
 	}
 	if page == "settings" {
 		if _, ok := data["SlskdThrottleDismissed"]; !ok {
