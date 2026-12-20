@@ -636,8 +636,6 @@ func clampLibraryPageLimit(raw, def int) (int, int) {
 }
 
 func (b *StoreBackend) populateLibraryAlbumsSQL(ctx, qCtx context.Context, q LibraryQuery, view *LibraryView) error {
-	identity := matcher.NewArtistIdentityIndex(nil)
-	b.loadDBArtistsAndRGs(qCtx, identity, false)
 	limit, _ := clampLibraryPageLimit(q.Limit, 48)
 	page := max(1, q.Page)
 	if q.Tab == "overview" {
@@ -667,6 +665,14 @@ func (b *StoreBackend) populateLibraryAlbumsSQL(ctx, qCtx context.Context, q Lib
 			return err
 		}
 	}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if strings.TrimSpace(r.AlbumArtist) != "" {
+			names = append(names, r.AlbumArtist)
+		}
+	}
+	identity := matcher.NewArtistIdentityIndex(nil)
+	b.loadArtistIdentityForNames(qCtx, identity, names)
 	albums := make([]LibraryAlbumRow, 0, len(rows))
 	for _, r := range rows {
 		albums = append(albums, mapAlbumPageRow(ctx, r, identity))
@@ -715,8 +721,6 @@ func mapAlbumPageRow(ctx context.Context, r store.AlbumPageRow, identity *matche
 }
 
 func (b *StoreBackend) populateLibraryArtistsSQL(ctx, qCtx context.Context, q LibraryQuery, view *LibraryView) error {
-	identity := matcher.NewArtistIdentityIndex(nil)
-	b.loadDBArtistsAndRGs(qCtx, identity, false)
 	limit, _ := clampLibraryPageLimit(q.Limit, 48)
 	page := max(1, q.Page)
 	aq := store.ArtistPageQuery{
@@ -742,6 +746,14 @@ func (b *StoreBackend) populateLibraryArtistsSQL(ctx, qCtx context.Context, q Li
 			return err
 		}
 	}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if strings.TrimSpace(r.Name) != "" {
+			names = append(names, r.Name)
+		}
+	}
+	identity := matcher.NewArtistIdentityIndex(nil)
+	b.loadArtistIdentityForNames(qCtx, identity, names)
 	artists := make([]LibraryArtistRow, 0, len(rows))
 	for _, r := range rows {
 		name := norm.NFC.String(r.Name)

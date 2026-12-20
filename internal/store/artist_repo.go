@@ -63,6 +63,7 @@ type CalendarRow struct {
 // ArtistRepo encapsulates artists, release_groups, and releases SQL operations.
 type ArtistRepo interface {
 	ListArtists(ctx context.Context, query string) ([]ArtistRow, error)
+	ListArtistsByNames(ctx context.Context, names []string) ([]ArtistRow, error)
 	ListMonitoredArtists(ctx context.Context) ([]ArtistRow, error)
 	GetArtist(ctx context.Context, mbid string) (ArtistRow, bool, error)
 	UpsertArtist(ctx context.Context, mbid, name string, monitored bool) error
@@ -143,6 +144,34 @@ func (r *pgArtistRepo) ListArtists(ctx context.Context, query string) ([]ArtistR
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list artists: %w", err)
+	}
+	defer rows.Close()
+	return scanArtistRows(rows)
+}
+
+func (r *pgArtistRepo) ListArtistsByNames(ctx context.Context, names []string) ([]ArtistRow, error) {
+	if r.db == nil || len(names) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(names))
+	lowerNames := make([]string, 0, len(names))
+	for _, n := range names {
+		ln := strings.ToLower(strings.TrimSpace(n))
+		if ln != "" && !seen[ln] {
+			seen[ln] = true
+			lowerNames = append(lowerNames, ln)
+		}
+	}
+	if len(lowerNames) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid::text, name, monitored, last_checked_at
+		FROM artists
+		WHERE LOWER(name) = ANY($1)
+		ORDER BY LOWER(name) ASC`, pq.Array(lowerNames))
+	if err != nil {
+		return nil, fmt.Errorf("list artists by names: %w", err)
 	}
 	defer rows.Close()
 	return scanArtistRows(rows)

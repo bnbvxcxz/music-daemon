@@ -8,6 +8,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -22,6 +23,22 @@ func (b *StoreBackend) loadDBArtistsAndRGs(ctx context.Context, idx *matcher.Art
 	if aerr != nil {
 		return releaseRGMap
 	}
+	b.registerArtistsIntoIdentity(ctx, idx, artists)
+	return releaseRGMap
+}
+
+func (b *StoreBackend) loadArtistIdentityForNames(ctx context.Context, idx *matcher.ArtistIdentityIndex, names []string) {
+	if !b.st.HasDB() || len(names) == 0 {
+		return
+	}
+	artists, err := b.st.Artists().ListArtistsByNames(ctx, names)
+	if err != nil {
+		return
+	}
+	b.registerArtistsIntoIdentity(ctx, idx, artists)
+}
+
+func (b *StoreBackend) registerArtistsIntoIdentity(ctx context.Context, idx *matcher.ArtistIdentityIndex, artists []store.ArtistRow) {
 	for _, a := range artists {
 		var aliases []string
 		b.mu.RLock()
@@ -39,7 +56,6 @@ func (b *StoreBackend) loadDBArtistsAndRGs(ctx context.Context, idx *matcher.Art
 		}
 		idx.Register(a.Name, a.MBID, aliases...)
 	}
-	return releaseRGMap
 }
 
 // ComputeLibraryAlbumKey computes the grouping key for a track in library album views.
