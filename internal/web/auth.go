@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,10 +75,10 @@ func (a *AuthManager) Record() AuthRecord {
 // CompleteSetup implements CompleteSetup.
 func (a *AuthManager) CompleteSetup(username, password string) (AuthRecord, error) {
 	u := strings.TrimSpace(username)
-	if u == "" || len(password) < 4 {
-		return AuthRecord{}, fmt.Errorf("username required and password must be at least 4 characters")
+	if u == "" || len(password) < 8 {
+		return AuthRecord{}, fmt.Errorf("username required and password must be at least 8 characters")
 	}
-	hash, err := app.HashPasswordPBKDF2(password)
+	hash, err := app.HashPasswordScrypt(password)
 	if err != nil {
 		return AuthRecord{}, err
 	}
@@ -97,12 +98,25 @@ func (a *AuthManager) CompleteSetup(username, password string) (AuthRecord, erro
 	return rec, nil
 }
 
-// AllowLoginAttempt implements AllowLoginAttempt.
-func (a *AuthManager) AllowLoginAttempt(remoteAddr string, now time.Time) bool {
-	ip := remoteAddr
-	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+func loginRateLimitKey(remoteAddr string) string {
+	ip := strings.TrimSpace(remoteAddr)
+	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
 	}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 56).Masked().String()
+	}
+	return addr.String()
+}
+
+// AllowLoginAttempt implements AllowLoginAttempt.
+func (a *AuthManager) AllowLoginAttempt(remoteAddr string, now time.Time) bool {
+	ip := loginRateLimitKey(remoteAddr)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	cutoff := now.Add(-time.Minute)
@@ -135,7 +149,19 @@ func (a *AuthManager) VerifyCredentials(username, password string) bool {
 	if !rec.SetupDone || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(username)), []byte(rec.Username)) != 1 {
 		return false
 	}
-	return app.VerifyPasswordPBKDF2(password, rec.PasswordHash)
+	if !app.VerifyUserPasswordHash(rec.PasswordHash, password) {
+		return false
+	}
+	if !strings.HasPrefix(rec.PasswordHash, "scrypt$") {
+		if upgraded, err := app.HashPasswordScrypt(password); err == nil {
+			a.mu.Lock()
+			if a.record.Username == rec.Username && a.record.PasswordHash == rec.PasswordHash {
+				a.record.PasswordHash = upgraded
+			}
+			a.mu.Unlock()
+		}
+	}
+	return true
 }
 
 // IssueSessionCookie implements IssueSessionCookie.

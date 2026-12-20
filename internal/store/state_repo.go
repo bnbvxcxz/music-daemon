@@ -29,6 +29,7 @@ const (
 	StateKeyArtistRules      = "artist_rules"
 	StateKeySlskdHealth      = "slskd_health"
 	StateKeyCadenceState     = "cadence_state"
+	StateKeyHealthCounts     = "health_counts_cache"
 )
 
 // StateRepo manages key-value JSON configuration and cache entries in daemon_state,

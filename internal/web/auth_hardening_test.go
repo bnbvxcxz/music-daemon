@@ -4,12 +4,14 @@ package web
 import (
 	"archive/tar"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
@@ -409,17 +411,69 @@ func TestSecurityAuthSSRFAndPathGuardFixes(t *testing.T) {
 	}
 }
 
-func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
+func TestAuthPasswordMinLengthSessionCSRFAndTrustedProxy(t *testing.T) {
 	auth := NewAuthManager(true)
-	if _, err := auth.CompleteSetup("admin", "abc"); err == nil {
-		t.Fatal("expected 3-char password to be rejected")
+	if _, err := auth.CompleteSetup("admin", "short77"); err == nil {
+		t.Fatal("expected <8-char password to be rejected")
 	}
-	rec, err := auth.CompleteSetup("admin", "pass")
+	rec, err := auth.CompleteSetup("admin", "pass1234")
 	if err != nil {
-		t.Fatalf("CompleteSetup with 4-char password failed: %v", err)
+		t.Fatalf("CompleteSetup with 8-char password failed: %v", err)
 	}
-	if !auth.VerifyCredentials("admin", "pass") {
-		t.Fatal("VerifyCredentials failed for 4-char password")
+	if !strings.HasPrefix(rec.PasswordHash, "scrypt$") {
+		t.Fatalf("expected scrypt$ hash prefix, got %q", rec.PasswordHash)
+	}
+	if !auth.VerifyCredentials("admin", "pass1234") {
+		t.Fatal("VerifyCredentials failed for 8-char password")
+	}
+	// IPv6 addresses in the same /56 share a login rate-limit bucket.
+	if got := loginRateLimitKey("2001:db8:1234:5600::1"); got != "2001:db8:1234:5600::/56" {
+		t.Fatalf("loginRateLimitKey IPv6 = %q", got)
+	}
+	if got := loginRateLimitKey("2001:db8:1234:56ff::dead:beef"); got != "2001:db8:1234:5600::/56" {
+		t.Fatalf("loginRateLimitKey IPv6 subnet = %q", got)
+	}
+	now := time.Now()
+	for i := 0; i < 10; i++ {
+		if !auth.AllowLoginAttempt(fmt.Sprintf("2001:db8:1234:5600::%x", i+1), now) {
+			t.Fatalf("expected attempt %d in /56 to be allowed", i+1)
+		}
+	}
+	if auth.AllowLoginAttempt("2001:db8:1234:56ff::99", now) {
+		t.Fatal("expected 11th attempt in same IPv6 /56 to be rate-limited")
+	}
+	if !auth.AllowLoginAttempt("2001:db8:1234:5700::1", now) {
+		t.Fatal("expected different IPv6 /56 to be allowed")
+	}
+
+	// Legacy PBKDF2 hash transparently rehashes to scrypt on VerifyCredentials.
+	legacyHash, err := app.HashPasswordPBKDF2("legacy1234")
+	if err != nil {
+		t.Fatalf("HashPasswordPBKDF2: %v", err)
+	}
+	legacyAuth := NewAuthManager(true)
+	legacyAuth.Load(AuthRecord{
+		Username:     "bob",
+		PasswordHash: legacyHash,
+		SecretHex:    rec.SecretHex,
+		SetupDone:    true,
+	})
+	if !legacyAuth.VerifyCredentials("bob", "legacy1234") {
+		t.Fatal("expected legacy PBKDF2 password to verify")
+	}
+	if !strings.HasPrefix(legacyAuth.Record().PasswordHash, "scrypt$") {
+		t.Fatalf("expected transparent rehash to scrypt$, got %q", legacyAuth.Record().PasswordHash)
+	}
+
+	// Single-artist album helper hides redundant track-row artist links only on single-artist releases.
+	if !isSingleArtistAlbum("Midori", []TrackRow{{ArtistCredit: "Midori"}, {ArtistCredit: "Midori"}}) {
+		t.Fatal("expected single-artist album to return true")
+	}
+	if isSingleArtistAlbum("Various Artists", []TrackRow{{ArtistCredit: "Artist A"}}) {
+		t.Fatal("expected Various Artists album to return false")
+	}
+	if isSingleArtistAlbum("Midori", []TrackRow{{ArtistCredit: "Midori"}, {ArtistCredit: "Guest"}}) {
+		t.Fatal("expected multi-artist tracklist to return false")
 	}
 	_ = rec
 
@@ -440,8 +494,8 @@ func TestAuthFourCharPasswordSessionCSRFAndTrustedProxy(t *testing.T) {
 	srv.SetTrustedProxyCIDRs([]string{"10.0.0.0/8"})
 	h := srv.Handler()
 
-	// 1. Login via /login with 4-char password issues session cookie.
-	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader("username=admin&password=pass"))
+	// 1. Login via /login with 8-char password issues session cookie.
+	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader("username=admin&password=pass1234"))
 	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	loginRec := httptest.NewRecorder()
 	h.ServeHTTP(loginRec, loginReq)

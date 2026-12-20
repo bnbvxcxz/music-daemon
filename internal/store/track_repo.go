@@ -287,6 +287,7 @@ type TrackRepo interface {
 	UpdateTrackPartialTags(ctx context.Context, trackID int64, title, artist, recordingMBID string, trackNum, discNum int) error
 	MatchTrackMBIDs(ctx context.Context, trackID int64, recordingMBID, releaseMBID string) error
 	UpdateTrackReleaseMBIDByPath(ctx context.Context, path, releaseMBID string) error
+	UpdateTrackReleaseAndGroupMBIDByPath(ctx context.Context, path, releaseMBID, releaseGroupMBID string) error
 	HasTrackByRecordingOrName(ctx context.Context, recMBID, artist, title string) (bool, error)
 	ClearReleaseMBID(ctx context.Context, releaseMBID string) error
 	SetTrackCutoffLock(ctx context.Context, id int64, locked bool) error
@@ -341,6 +342,8 @@ type TrackRepo interface {
 	UpdateTrackAlbumTitleByPath(ctx context.Context, path, albumTitle string) error
 	UpdateTrackDiscNumberByPath(ctx context.Context, path string, discNumber int) error
 	UpsertTrackAlbumArtist(ctx context.Context, path, albumArtist string) error
+	UpsertTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error
+	GetArtistMBIDForTrackPaths(ctx context.Context, paths []string) (string, error)
 	UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error
 	UpsertTrackMetaAudio(ctx context.Context, path string, bps, depth, sr int) error
 	UpsertTrackReleaseTrackMBID(ctx context.Context, path, releaseTrackMBID string) error

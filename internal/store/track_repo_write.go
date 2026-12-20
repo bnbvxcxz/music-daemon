@@ -125,12 +125,23 @@ func (r *pgTrackRepo) MatchTrackMBIDs(ctx context.Context, trackID int64, record
 }
 
 func (r *pgTrackRepo) UpdateTrackReleaseMBIDByPath(ctx context.Context, path, releaseMBID string) error {
+	return r.UpdateTrackReleaseAndGroupMBIDByPath(ctx, path, releaseMBID, "")
+}
+
+func (r *pgTrackRepo) UpdateTrackReleaseAndGroupMBIDByPath(ctx context.Context, path, releaseMBID, releaseGroupMBID string) error {
 	if r.db == nil {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET release_mbid = $1, updated_at = NOW() WHERE path = $2`, releaseMBID, path)
+	relArg := nullableUUIDVal(releaseMBID)
+	rgArg := nullableUUIDVal(releaseGroupMBID)
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE library_tracks
+		SET release_mbid = COALESCE($1::uuid, release_mbid),
+		    release_group_mbid = COALESCE($2::uuid, release_group_mbid),
+		    updated_at = NOW()
+		WHERE path = $3`, relArg, rgArg, path)
 	if err != nil {
-		return fmt.Errorf("UpdateTrackReleaseMBIDByPath: %w", err)
+		return fmt.Errorf("UpdateTrackReleaseAndGroupMBIDByPath: %w", err)
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)
@@ -445,6 +456,47 @@ func (r *pgTrackRepo) UpsertTrackAlbumArtist(ctx context.Context, path, albumArt
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)
+}
+
+func (r *pgTrackRepo) UpsertTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error {
+	if r.db == nil {
+		return nil
+	}
+	aMBID := domain.NormalizeMBID(artistMBID)
+	aaMBID := domain.NormalizeMBID(albumArtistMBID)
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO library_track_meta (path, artist_mbid, album_artist_mbid, updated_at)
+		VALUES ($1, $2, $3, NOW())
+		ON CONFLICT (path) DO UPDATE SET
+			artist_mbid       = CASE WHEN EXCLUDED.artist_mbid <> '' THEN EXCLUDED.artist_mbid ELSE library_track_meta.artist_mbid END,
+			album_artist_mbid = CASE WHEN EXCLUDED.album_artist_mbid <> '' THEN EXCLUDED.album_artist_mbid ELSE library_track_meta.album_artist_mbid END,
+			updated_at        = NOW()`,
+		path, aMBID, aaMBID)
+	if err != nil {
+		return fmt.Errorf("UpsertTrackArtistMBIDs: %w", err)
+	}
+	r.bumpSeq()
+	return nil
+}
+
+func (r *pgTrackRepo) GetArtistMBIDForTrackPaths(ctx context.Context, paths []string) (string, error) {
+	if r.db == nil || len(paths) == 0 {
+		return "", nil
+	}
+	var mbid string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(NULLIF(album_artist_mbid, ''), artist_mbid)
+		FROM library_track_meta
+		WHERE path = ANY($1)
+		  AND (album_artist_mbid <> '' OR artist_mbid <> '')
+		LIMIT 1`, pq.Array(paths)).Scan(&mbid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("GetArtistMBIDForTrackPaths: %w", err)
+	}
+	return domain.NormalizeMBID(mbid), nil
 }
 
 func (r *pgTrackRepo) UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error {

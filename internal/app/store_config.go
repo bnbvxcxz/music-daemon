@@ -12,6 +12,21 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
+// SetSecretKey configures the 32-byte AES-256-GCM key used to encrypt/decrypt stored secrets.
+func (b *StoreBackend) SetSecretKey(key []byte) {
+	b.mu.Lock()
+	b.secretKey = append([]byte(nil), key...)
+	b.invalidateSettingsCache()
+	b.mu.Unlock()
+}
+
+func (b *StoreBackend) secretKeyBytes() []byte {
+	b.mu.RLock()
+	key := b.secretKey
+	b.mu.RUnlock()
+	return key
+}
+
 // SetDownloaderConfig implements SetDownloaderConfig.
 func (b *StoreBackend) SetDownloaderConfig(cfg DownloaderConfig) {
 	b.mu.Lock()
@@ -68,6 +83,20 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 			b.settingsMu.Unlock()
 		}
 		return norm
+	}
+	if key := b.secretKeyBytes(); len(key) == 32 {
+		if dec, err := store.DecryptSecret(key, saved.SlskdAPIKey); err == nil {
+			saved.SlskdAPIKey = dec
+		}
+		if dec, err := store.DecryptSecret(key, saved.AcoustIDAPIKey); err == nil {
+			saved.AcoustIDAPIKey = dec
+		}
+		if dec, err := store.DecryptSecret(key, saved.YtdlpCookies); err == nil {
+			saved.YtdlpCookies = dec
+		}
+		if dec, err := store.DecryptSecret(key, saved.SubsonicPass); err == nil {
+			saved.SubsonicPass = dec
+		}
 	}
 	if saved.SlskdURL != "" {
 		cfg.SlskdURL = saved.SlskdURL
@@ -129,7 +158,22 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 	cb := b.onDownloaderChange
 	b.mu.Unlock()
 	b.invalidateSettingsCache()
-	if err := b.setStateJSON(ctx, "downloader_config", cfg); err != nil {
+	toSave := cfg
+	if key := b.secretKeyBytes(); len(key) == 32 {
+		if enc, err := store.EncryptSecret(key, toSave.SlskdAPIKey); err == nil {
+			toSave.SlskdAPIKey = enc
+		}
+		if enc, err := store.EncryptSecret(key, toSave.AcoustIDAPIKey); err == nil {
+			toSave.AcoustIDAPIKey = enc
+		}
+		if enc, err := store.EncryptSecret(key, toSave.YtdlpCookies); err == nil {
+			toSave.YtdlpCookies = enc
+		}
+		if enc, err := store.EncryptSecret(key, toSave.SubsonicPass); err == nil {
+			toSave.SubsonicPass = enc
+		}
+	}
+	if err := b.setStateJSON(ctx, "downloader_config", toSave); err != nil {
 		return err
 	}
 	if cb != nil {

@@ -47,11 +47,11 @@ func TestUserPreferencesSyncAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	srvAuth.auth = NewAuthManager(true)
-	if _, err := srvAuth.auth.CompleteSetup("alice", "secret"); err != nil {
+	if _, err := srvAuth.auth.CompleteSetup("alice", "secret123"); err != nil {
 		t.Fatalf("CompleteSetup: %v", err)
 	}
 	// Login as alice to get session cookie.
-	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader("username=alice&password=secret"))
+	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader("username=alice&password=secret123"))
 	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	loginRec := httptest.NewRecorder()
 	srvAuth.Handler().ServeHTTP(loginRec, loginReq)
