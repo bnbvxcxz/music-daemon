@@ -1178,7 +1178,7 @@ func (r *pgTrackRepo) CountTracksWithZeroDuration(ctx context.Context) (int, err
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM library_tracks lt
-		WHERE COALESCE(lt.duration_ms, 0) <= 0`).Scan(&cnt)
+		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0`).Scan(&cnt)
 	if err != nil {
 		return 0, fmt.Errorf("count tracks with zero duration: %w", err)
 	}
@@ -1193,7 +1193,7 @@ func (r *pgTrackRepo) ListTracksWithZeroDurationPage(ctx context.Context, limit,
 		offset = 0
 	}
 	return r.queryTracks(ctx, "ListTracksWithZeroDurationPage", `
-		WHERE COALESCE(lt.duration_ms, 0) <= 0
+		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0
 		ORDER BY lt.id ASC
 		LIMIT $1 OFFSET $2`, limit, offset)
 }
@@ -1214,7 +1214,7 @@ func (r *pgTrackRepo) CountTracksMissingReleaseMBID(ctx context.Context) (int, e
 		SELECT COUNT(*)
 		FROM library_tracks lt
 		WHERE lt.release_mbid IS NULL
-		  AND COALESCE(lt.ignore_mb_matching, FALSE) = FALSE`).Scan(&cnt)
+		  AND lt.ignore_mb_matching = FALSE`).Scan(&cnt)
 	if err != nil {
 		return 0, fmt.Errorf("count tracks missing release mbid: %w", err)
 	}
@@ -1230,7 +1230,7 @@ func (r *pgTrackRepo) ListTracksMissingReleaseMBIDPage(ctx context.Context, limi
 	}
 	return r.queryTracks(ctx, "ListTracksMissingReleaseMBIDPage", `
 		WHERE lt.release_mbid IS NULL
-		  AND COALESCE(lt.ignore_mb_matching, FALSE) = FALSE
+		  AND lt.ignore_mb_matching = FALSE
 		ORDER BY lt.id ASC
 		LIMIT $1 OFFSET $2`, limit, offset)
 }

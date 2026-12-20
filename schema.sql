@@ -539,3 +539,6 @@ ON CONFLICT (name) DO UPDATE SET
     track_count = EXCLUDED.track_count;
 ALTER TABLE users
     ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS idx_library_tracks_zero_duration
+    ON library_tracks (id)
+    WHERE duration_ms IS NULL OR duration_ms <= 0;
