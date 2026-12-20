@@ -65,6 +65,7 @@ type Server struct {
 	slowMu              sync.Mutex
 	slowReqs            []slowRequestRecord
 	inFlight            atomic.Int64
+	activeStreams       atomic.Int64
 	rateMu              sync.Mutex
 	rateBuckets         map[string]*rateBucket
 }

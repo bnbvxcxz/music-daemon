@@ -11,6 +11,7 @@ try {
 let currentTrackGainDB = null;
 let activeDeck = 0;
 let preloadedIndex = -1;
+let playerSeekOffsetSec = 0;
 
 function savePlayerVol() {
   try { localStorage.setItem(PLAYER_VOL_KEY, JSON.stringify(playerVol)); } catch (_) {}
@@ -346,6 +347,7 @@ function renderPlayerTrack(autoplay, startTime, usePreloaded) {
     activeDeck = 1 - activeDeck;
   }
   preloadedIndex = -1;
+  playerSeekOffsetSec = 0;
   const el = activeAudioEl();
   const st = standbyAudioEl();
   if (st) { st.pause(); }
@@ -387,11 +389,33 @@ function toggleAudioPlay() {
   savePlayerState();
 }
 
+function seekAudioToTime(targetSec) {
+  const el = activeAudioEl();
+  const item = playerState.queue[playerState.index];
+  if (!el || !item) return;
+  const dur = (isFinite(el.duration) && el.duration > 0) ? el.duration : (Number(item.durationSec) || 0);
+  const clamped = Math.max(0, dur > 0 ? Math.min(dur, targetSec) : targetSec);
+  const isSeekable = el.seekable && el.seekable.length > 0 && isFinite(el.duration) && el.seekable.end(el.seekable.length - 1) > 0;
+  if (isSeekable) {
+    el.currentTime = clamped;
+    savePlayerState();
+    return;
+  }
+  if (!item.url) return;
+  const wasPaused = el.paused;
+  playerSeekOffsetSec = clamped;
+  el.src = item.url + (item.url.includes("?") ? "&" : "?") + "ss=" + clamped.toFixed(2);
+  if (!wasPaused) el.play().catch(() => {});
+  savePlayerState();
+}
+
 function seekAudioTo(pct) {
   const el = activeAudioEl();
-  if (!el || !isFinite(el.duration) || el.duration <= 0) return;
-  el.currentTime = (Number(pct) / 100) * el.duration;
-  savePlayerState();
+  const item = playerState.queue[playerState.index];
+  if (!el) return;
+  const dur = (isFinite(el.duration) && el.duration > 0) ? el.duration : (item && Number(item.durationSec)) || 0;
+  if (dur <= 0) return;
+  seekAudioToTime((Number(pct) / 100) * dur);
 }
 
 function resetStandbyDeck() {
@@ -602,6 +626,21 @@ document.addEventListener("DOMContentLoaded", () => {
       const b = document.getElementById("player-play-btn");
       if (b) b.textContent = "⏳";
     });
+    el.addEventListener("loadstart", () => {
+      if (activeDeck !== deckIdx) return;
+      const b = document.getElementById("player-play-btn");
+      if (b && !el.paused) b.textContent = "⏳";
+    });
+    el.addEventListener("waiting", () => {
+      if (activeDeck !== deckIdx) return;
+      const b = document.getElementById("player-play-btn");
+      if (b) b.textContent = "⏳";
+    });
+    el.addEventListener("playing", () => {
+      if (activeDeck !== deckIdx) return;
+      const b = document.getElementById("player-play-btn");
+      if (b) b.textContent = "⏸";
+    });
     el.addEventListener("stalled", () => {
       if (activeDeck !== deckIdx) return;
       const b = document.getElementById("player-play-btn");
@@ -620,14 +659,17 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     el.addEventListener("timeupdate", () => {
       if (activeDeck !== deckIdx) return;
+      const item = playerState.queue[playerState.index];
+      const curTime = playerSeekOffsetSec + (el.currentTime || 0);
+      const dur = (isFinite(el.duration) && el.duration > 0) ? el.duration : (item && Number(item.durationSec)) || 0;
       const curEl = document.getElementById("player-cur-time");
       const durEl = document.getElementById("player-dur-time");
       const seekEl = document.getElementById("player-seek");
-      if (curEl) curEl.textContent = fmtSec(el.currentTime);
-      if (durEl && isFinite(el.duration)) durEl.textContent = fmtSec(el.duration);
-      if (seekEl && isFinite(el.duration) && el.duration > 0) {
-        seekEl.value = String((el.currentTime / el.duration) * 100);
-        if (el.currentTime / el.duration >= 0.75 || el.duration - el.currentTime <= 15) preloadNextTrack();
+      if (curEl) curEl.textContent = fmtSec(curTime);
+      if (durEl && dur > 0) durEl.textContent = fmtSec(dur);
+      if (seekEl && dur > 0) {
+        seekEl.value = String(Math.min(100, (curTime / dur) * 100));
+        if (curTime / dur >= 0.75 || dur - curTime <= 15) preloadNextTrack();
         const now = Date.now();
         if (now - lastMediaPosSync >= 1000) {
           lastMediaPosSync = now;
@@ -677,6 +719,32 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!row.querySelector(".track-select") && !row.querySelector("button[title='Play preview']")) return;
     const { items, startIdx } = collectScreenQueueForRow(row);
     if (items.length) playAudioQueue(items, startIdx);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!document.body.classList.contains("has-audio-preview")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector(".modal-backdrop.open")) return;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      toggleAudioPlay();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      const el = activeAudioEl();
+      if (el) seekAudioToTime(playerSeekOffsetSec + (el.currentTime || 0) - 5);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      const el = activeAudioEl();
+      if (el) seekAudioToTime(playerSeekOffsetSec + (el.currentTime || 0) + 5);
+    } else if (e.key === "n" || e.key === "N") {
+      e.preventDefault();
+      playNextTrack();
+    } else if (e.key === "p" || e.key === "P") {
+      e.preventDefault();
+      playPrevTrack();
+    }
   });
 
   setInterval(() => {

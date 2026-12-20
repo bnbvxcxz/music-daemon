@@ -3,6 +3,7 @@ package web
 import (
 	"archive/zip"
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,9 +20,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -307,7 +310,17 @@ func serveDiskThumbOrBuild(w http.ResponseWriter, r *http.Request, thumbsDir str
 	return true
 }
 
+var lastThumbPruneUnix atomic.Int64
+
 func pruneThumbDir(dir string, maxBytes int64, maxAge time.Duration) {
+	now := time.Now().Unix()
+	prev := lastThumbPruneUnix.Load()
+	if prev != 0 && now-prev < 1800 {
+		return
+	}
+	if !lastThumbPruneUnix.CompareAndSwap(prev, now) {
+		return
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -343,13 +356,9 @@ func pruneThumbDir(dir string, maxBytes int64, maxAge time.Duration) {
 	if total <= maxBytes {
 		return
 	}
-	for i := 0; i < len(kept)-1; i++ {
-		for j := i + 1; j < len(kept); j++ {
-			if kept[j].mod.Before(kept[i].mod) {
-				kept[i], kept[j] = kept[j], kept[i]
-			}
-		}
-	}
+	sort.Slice(kept, func(i, j int) bool {
+		return kept[i].mod.Before(kept[j].mod)
+	})
 	for _, it := range kept {
 		if total <= maxBytes {
 			break
@@ -415,13 +424,14 @@ func serveRawCoverBytesWithCT(w http.ResponseWriter, r *http.Request, raw []byte
 }
 
 type thumbCacheEntry struct {
+	key  string
 	data []byte
-	at   time.Time
 }
 
 var (
 	coverThumbMu    sync.Mutex
-	coverThumbMap   = make(map[string]thumbCacheEntry)
+	coverThumbMap   = make(map[string]*list.Element)
+	coverThumbLRU   = list.New()
 	coverThumbBytes int
 	coverResizeSem  = make(chan struct{}, 4)
 	transcodeSem    = make(chan struct{}, max(1, min(4, runtime.NumCPU())))
@@ -429,9 +439,11 @@ var (
 
 func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 	coverThumbMu.Lock()
-	if ent, ok := coverThumbMap[key]; ok {
+	if el, ok := coverThumbMap[key]; ok {
+		coverThumbLRU.MoveToFront(el)
+		data := el.Value.(*thumbCacheEntry).data
 		coverThumbMu.Unlock()
-		return ent.data
+		return data
 	}
 	coverThumbMu.Unlock()
 
@@ -466,22 +478,26 @@ func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 
 	coverThumbMu.Lock()
 	const maxCacheBytes = 16 << 20
-	for coverThumbBytes+len(thumb) > maxCacheBytes && len(coverThumbMap) > 0 {
-		var oldestK string
-		var oldestT time.Time
-		for k, v := range coverThumbMap {
-			if oldestK == "" || v.at.Before(oldestT) {
-				oldestK, oldestT = k, v.at
-			}
-		}
-		if oldestK == "" {
+	if existing, ok := coverThumbMap[key]; ok {
+		coverThumbLRU.MoveToFront(existing)
+		old := existing.Value.(*thumbCacheEntry)
+		coverThumbBytes += len(thumb) - len(old.data)
+		old.data = thumb
+	} else {
+		el := coverThumbLRU.PushFront(&thumbCacheEntry{key: key, data: thumb})
+		coverThumbMap[key] = el
+		coverThumbBytes += len(thumb)
+	}
+	for coverThumbBytes > maxCacheBytes && coverThumbLRU.Len() > 0 {
+		back := coverThumbLRU.Back()
+		if back == nil {
 			break
 		}
-		coverThumbBytes -= len(coverThumbMap[oldestK].data)
-		delete(coverThumbMap, oldestK)
+		ent := back.Value.(*thumbCacheEntry)
+		coverThumbBytes -= len(ent.data)
+		delete(coverThumbMap, ent.key)
+		coverThumbLRU.Remove(back)
 	}
-	coverThumbMap[key] = thumbCacheEntry{data: thumb, at: time.Now()}
-	coverThumbBytes += len(thumb)
 	coverThumbMu.Unlock()
 	return thumb
 }
@@ -731,8 +747,14 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 	}
 	localPath, dc, title, err := s.backend.TrackStreamPath(r.Context(), id)
 	if localPath != "" {
-		s.backend.SetNowPlaying(true)
-		defer s.backend.SetNowPlaying(false)
+		if s.activeStreams.Add(1) == 1 {
+			s.backend.SetNowPlaying(true)
+		}
+		defer func() {
+			if s.activeStreams.Add(-1) == 0 {
+				s.backend.SetNowPlaying(false)
+			}
+		}()
 		serveAudioFile(w, r, localPath)
 		return
 	}
@@ -952,10 +974,16 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 	case <-r.Context().Done():
 		return
 	}
-	cmd := exec.CommandContext(r.Context(), ffmpegBin,
-		"-v", "error", "-threads", "2", "-i", path, "-vn",
+	ffArgs := []string{"-v", "error", "-threads", "2"}
+	if rawSS := strings.TrimSpace(r.URL.Query().Get("ss")); rawSS != "" {
+		if ssSec, sErr := strconv.ParseFloat(rawSS, 64); sErr == nil && ssSec > 0 && ssSec < 86400 {
+			ffArgs = append(ffArgs, "-ss", strconv.FormatFloat(ssSec, 'f', 3, 64))
+		}
+	}
+	ffArgs = append(ffArgs, "-i", path, "-vn",
 		"-c:a", "libopus", "-b:a", "192k", "-flush_packets", "1", "-f", "ogg", "pipe:1",
 	)
+	cmd := exec.CommandContext(r.Context(), ffmpegBin, ffArgs...)
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -981,6 +1009,7 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	w.Header().Set("Content-Type", "audio/ogg")
 	w.Header().Set("Accept-Ranges", "none")
+	w.Header().Set("X-Transcoded", "1")
 	w.Header().Set("Cache-Control", "no-store")
 	if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 		reap()
