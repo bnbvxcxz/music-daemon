@@ -704,7 +704,6 @@ func (b *StoreBackend) HasCachedRemoteCoverForIDs(ctx context.Context, relMBID, 
 
 func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int, page, limit int) ([]LibraryAlbumRow, int) {
 	hasCover := b.checkCoverSidecarsBatch(ctx, dirs)
-	embedChecks := 0
 	var allMissing []LibraryAlbumRow
 	for _, dir := range dirs {
 		if hasCover[dir] {
@@ -721,8 +720,7 @@ func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []stri
 		}
 		hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
 		hasEmbedded := false
-		if embedChecks < 50 && tr.Path != "" {
-			embedChecks++
+		if tr.Path != "" {
 			if data, _ := b.extractEmbeddedCoverCached(ctx, tr.Path); len(data) > 0 {
 				hasEmbedded = true
 			}
