@@ -2377,14 +2377,17 @@ func (r *pgTrackRepo) refreshSummariesIfStandalone(ctx context.Context) error {
 		return nil
 	}
 	if r.summarySched != nil && r.rawDB != nil {
-		bgRepo := &pgTrackRepo{db: r.rawDB, rawDB: r.rawDB, librarySeq: r.librarySeq}
-		baseCtx := context.WithoutCancel(ctx)
-		r.summarySched.schedule(func() {
-			bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
-			defer cancel()
-			_ = bgRepo.RefreshLibrarySummaries(bgCtx)
-		})
-		return nil
+		var totalTracks int
+		if err := r.rawDB.QueryRowContext(ctx, `SELECT COALESCE((SELECT total_tracks FROM library_stats_rollup WHERE id = 1), 0)`).Scan(&totalTracks); err == nil && totalTracks >= 5000 {
+			bgRepo := &pgTrackRepo{db: r.rawDB, rawDB: r.rawDB, librarySeq: r.librarySeq}
+			baseCtx := context.WithoutCancel(ctx)
+			r.summarySched.schedule(func() {
+				bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+				defer cancel()
+				_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+			})
+			return nil
+		}
 	}
 	return r.RefreshLibrarySummaries(ctx)
 }
