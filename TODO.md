@@ -92,6 +92,28 @@ Implementation items are ordered from lowest to highest difficulty and arranged 
 * Remove the `embedChecks < 50` cap in `collectMissingCovers` so albums #51+ with embedded art aren't falsely marked `Missing Both`, and clearly separate **Missing Local Cover** from **Missing Remote Cover**.
 * Link the `/maintenance/health?tab=overview` KPI cards directly to their tabs (`jobs`, `corrupt`, `missing_tags`, `missing_covers`, `missing_mbids`).
 
+### Additional DB & UI/UX Improvements
+
+#### Database & Query Performance
+
+* **Add `LOWER(name)` B-tree index on `artists`** (`schema.sql`, `internal/store/migrations/`): `artists` only has `idx_artists_name_trgm` (`gin (name gin_trgm_ops)`); add `CREATE INDEX IF NOT EXISTS idx_artists_lower_name ON artists (LOWER(name))` so `ListArtistsByNames` (`WHERE LOWER(name) = ANY($1)`) and `ListArtists` (`ORDER BY LOWER(name) ASC`) use a direct B-tree index scan.
+* **Include tiebreaker `id` in `library_tracks` sort indexes** (`schema.sql`, `internal/store/migrations/`): Extend `(LOWER(track_title), id)`, `(LOWER(artist_credit), id)`, and `(LOWER(album_title), id)` indexes so `trackPageOrderBy` and `trackKeysetInfo` avoid extra `Sort` nodes on deep `/library?tab=tracks` pages.
+* **Remove `COALESCE(...)` wrappers on `NOT NULL` boolean columns** (`internal/store/track_repo.go`): Rewrite `smartViewWhereClause` and `ListTracksCandidateCutoffPage` to use `lt.ignore_cutoff = FALSE` / `lt.ignore_mb_matching = FALSE` (with a partial index `WHERE ignore_cutoff = FALSE`) instead of `COALESCE(...)`.
+* **Consolidate `ListTracksCandidateCutoffPage` search into `search_norm`** (`internal/store/track_repo.go`): Replace the 4-branch `OR LOWER(...)` predicate with `lt.search_norm LIKE $1 ESCAPE '\'` backed by `idx_library_tracks_search_norm_trgm`.
+* **Update `has_cover` on small incremental scans** (`internal/worker/pipeline_library.go`): Run `updateScannedAlbumCoverPresence` after `PersistTrackMeta` regardless of batch size (not only when `len(res.Tracks) > 500`) so `has_cover` stays current on small scans.
+* **Extend keyset pagination to filtered `/library`, `/logs?tab=audit`, and `ListGenresPage`** (`internal/store/track_repo.go`, `internal/store/audit_repo.go`): Replace `OFFSET` + `COUNT(*)` / `COUNT(*) OVER()` on filtered `ListAlbumsPageWithCursor`, `ListArtistsPageWithCursor`, `ListGenresPage`, and `ListAuditPage` (`WHERE id < $cursor`).
+* **Combine `jobs` count queries in diagnostics** (`internal/store/job_repo.go`): Merge `CountActive`, `CountFailed`, and `CountStale` into a single `COUNT(*) FILTER (...)` query when building footer and health diagnostics.
+* **Index `mb_entity_cache (last_accessed_at DESC)`** (`internal/store/cache_repo.go`, `internal/store/migrations/`): Support `PruneOldEntries` (`ORDER BY last_accessed_at DESC OFFSET $1`) without a full-table sort.
+
+#### UI & UX Polish
+
+* **Keyset `← Prev` navigation in `/library`** (`internal/web/templates/library.html`): Preserve backward cursor navigation (via `prev_cursor` stack or browser history) so `← Prev` doesn't fall back to `OFFSET` on deep pages.
+* **Migrate remaining inline `onclick` and `onsubmit="return confirm(...)"` handlers** (`internal/web/templates/logs.html`, `release_detail.html`, `duplicates.html`, `health.html`, `artist_detail.html`, `queue.html`): Replace inline `onclick` calls (`toggleLogsPause`, `toggleReleasePseudoTitles`, `openReplaceAlbumModal`, `openInspectInline`) with `data-*` delegated listeners, and convert inline `onsubmit="return confirm(...)"` to `data-confirm="..."` handled by `core.js`.
+* **Standardize `/health` links to `/maintenance/health`** (`internal/web/templates/layout.html`, `internal/web/templates/home.html`): Point the footer `slskd: not sharing` badge and Home banner button directly to `/maintenance/health`.
+* **Preserve card geometry in Low-Data Mode** (`internal/web/static/app.css`): Use a lightweight styled placeholder box (`visibility: hidden` or `.cover-placeholder`) instead of `display: none !important` on `img.thumb` / `.cover-art-img` so album grids stay aligned without fetching image bytes.
+* **Clarify Color Mode vs. fixed Theme Presets** (`internal/web/templates/settings_appearance.html`): Show an explicit note or active-mode indicator when a fixed-mode preset (e.g., `Nord (Dark)`, `Catppuccin Latte`) is selected so switching Color Mode back to `Default` is expected.
+* **Active filter summary chip on `/library`** (`internal/web/templates/library.html`): Display an active-filter pill with a one-click `× Clear` link whenever `q`, `genre`, `starred`, or `starred_cutoff` is narrowing the view.
+
 ## v0.2.0
 
 ### Release Groups, Editions & Smart Auto-Matching
