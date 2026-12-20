@@ -1129,8 +1129,21 @@ document.addEventListener("DOMContentLoaded", () => {
     if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      return;
     }
+  }, true);
+
+  document.body.addEventListener("htmx:confirm", (ev) => {
+    const elt = ev.detail && ev.detail.elt;
+    if (!elt || !elt.dataset || !elt.dataset.confirm) return;
+    ev.preventDefault();
+    if (window.confirm(elt.dataset.confirm)) {
+      ev.detail.issueRequest(true);
+    }
+  });
+
+  document.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (!form || form.tagName !== "FORM") return;
     if ((form.method || "get").toLowerCase() === "get") return;
     if (form.hasAttribute("hx-post") || form.hasAttribute("hx-boost")) return;
     if (form.dataset.mdSubmitting === "1") {

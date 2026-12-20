@@ -311,7 +311,7 @@ body.has-audio-preview .upload-float-pill { bottom: 6.2rem; }
   .sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 55; width: 256px; max-width: 84vw; box-shadow: var(--shadow); padding: 3.75rem 0.7rem 5rem; transform: translateX(0); opacity: 1; }
   body.sidebar-collapsed .sidebar { width: 256px; transform: translateX(-105%); opacity: 0; padding: 3.75rem 0.7rem 5rem; pointer-events: none; visibility: hidden; }
   body:not(.sidebar-collapsed) .sidebar-backdrop { display: block; }
-  .main-content { padding: 0.9rem 0.9rem 6.5rem; }
+  .main-content { padding: 0.9rem 0.9rem 6.5rem; max-width: 100%; overflow-x: clip; }
   body.has-audio-preview .main-content { padding-bottom: 9.75rem; }
   .table-wrap {
     background:
@@ -340,7 +340,9 @@ body.has-audio-preview .upload-float-pill { bottom: 6.2rem; }
   .page-header-card { padding: 0.75rem; }
   .col-actions { width: auto; min-width: 6.5rem; }
   .col-artist { min-width: 6.5rem; max-width: 10rem; }
-  .card { flex-direction: column; align-items: stretch; }
+  .card { flex-direction: column; align-items: stretch; min-width: 0; max-width: 100%; }
+  .card > *, .table-wrap { min-width: 0; max-width: 100%; }
+  input, select { max-width: 100%; min-width: 0; }
   .modal-box { width: 100% !important; padding: 0.9rem; }
   .form-grid { grid-template-columns: 1fr; }
   .player-volume { width: 48px; }

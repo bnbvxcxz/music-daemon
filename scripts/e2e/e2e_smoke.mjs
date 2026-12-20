@@ -16,6 +16,7 @@ async function runForBrowser(browserName) {
   const page = await context.newPage();
 
   const failures = [];
+  let expectBadDirPost = false;
   const monitoredTypes = new Set(["document", "script", "stylesheet", "xhr", "fetch"]);
 
   page.on("pageerror", (err) => {
@@ -23,11 +24,13 @@ async function runForBrowser(browserName) {
   });
   page.on("console", (msg) => {
     if (msg.type() === "error") {
+      if (expectBadDirPost && (msg.text().includes("/settings/directories") || msg.text().includes("status of 400"))) return;
       failures.push(`[${browserName}] console.error: ${msg.text()}`);
     }
   });
   page.on("response", (res) => {
     const req = res.request();
+    if (expectBadDirPost && res.status() === 400 && req.method() === "POST" && req.url().includes("/settings/directories")) return;
     if (res.status() >= 400) {
       failures.push(`[${browserName}] HTTP ${res.status()} on ${req.method()} ${res.url()} (${req.resourceType()})`);
     }
@@ -341,7 +344,27 @@ async function runForBrowser(browserName) {
       failures.push(`[${browserName}] expected persistent #player-play-btn, got ${hasPlayer}`);
     }
 
-    // Color-scheme reporting check for system / light / dark
+    // Color-scheme reporting + fixed-mode preset reset flow on /settings?tab=appearance
+    await page.goto(`${BASE_URL}/settings?tab=appearance`, { waitUntil: "networkidle" });
+    const nordBtn = page.locator('.theme-preset-btn[data-preset="nord"]');
+    if ((await nordBtn.count()) === 1) {
+      await nordBtn.click();
+      await page.waitForTimeout(100);
+      const noteTxt = (await page.locator("#theme-preset-mode-note").textContent() || "").trim();
+      const themeAttr = await page.evaluate(() => document.documentElement.dataset.theme || "");
+      if (!noteTxt.includes("Fixed Dark preset active") || themeAttr !== "nord") {
+        failures.push(`[${browserName}] fixed preset nord note/theme mismatch: note=${JSON.stringify(noteTxt)} theme=${themeAttr}`);
+      }
+      await page.locator('.theme-mode-btn[data-mode="light"]').click();
+      await page.waitForTimeout(100);
+      const clearedNote = (await page.locator("#theme-preset-mode-note").textContent() || "").trim();
+      const resetTheme = await page.evaluate(() => document.documentElement.dataset.theme || "");
+      if (clearedNote !== "" || resetTheme !== "default-light") {
+        failures.push(`[${browserName}] switching color mode after preset did not reset: note=${JSON.stringify(clearedNote)} theme=${resetTheme}`);
+      }
+      await page.locator('.theme-mode-btn[data-mode="system"]').click();
+    }
+
     const colorSchemeCheck = await page.evaluate(() => {
       if (typeof window.setThemeMode !== "function") return { ok: false, reason: "missing setThemeMode" };
       const results = {};
@@ -364,6 +387,126 @@ async function runForBrowser(browserName) {
       failures.push(`[${browserName}] color-scheme reporting mismatch: ${JSON.stringify(colorSchemeCheck)}`);
     }
 
+    // Invalid root rejection guardrail on /settings?tab=roots
+    await page.goto(`${BASE_URL}/settings?tab=roots`, { waitUntil: "networkidle" });
+    const mrInput = page.locator('input[name="music_root"]').first();
+    if ((await mrInput.count()) === 1) {
+      const origRoot = await mrInput.inputValue();
+      await mrInput.fill("/nonexistent/e2e/invalid-root-path");
+      expectBadDirPost = true;
+      const [dirResp] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/settings/directories"), { timeout: 10000 }),
+        page.locator('form[action="/settings/directories"] button[type="submit"]').click(),
+      ]);
+      await page.waitForTimeout(200);
+      expectBadDirPost = false;
+      if (dirResp.status() !== 400) {
+        failures.push(`[${browserName}] expected HTTP 400 for non-existent music_root, got ${dirResp.status()}`);
+      }
+      const errCount = await page.locator(".flash-toast-err, .badge-err").count();
+      if (errCount === 0) {
+        failures.push(`[${browserName}] expected error toast/badge for non-existent music_root`);
+      }
+      await page.goto(`${BASE_URL}/settings?tab=roots`, { waitUntil: "networkidle" });
+      const afterRoot = await page.locator('input[name="music_root"]').first().inputValue();
+      if (origRoot && afterRoot !== origRoot) {
+        failures.push(`[${browserName}] invalid music_root overwrote saved root (${afterRoot} != ${origRoot})`);
+      }
+    }
+
+    // Low-Data Mode round-trip across reload (lives on /settings?tab=downloaders)
+    await page.goto(`${BASE_URL}/settings?tab=downloaders`, { waitUntil: "networkidle" });
+    const lowDataCb = page.locator('input[name="low_data_mode"]').first();
+    if ((await lowDataCb.count()) === 1) {
+      const wasChecked = await lowDataCb.isChecked();
+      if (!wasChecked) {
+        await lowDataCb.check();
+        await Promise.all([
+          page.waitForLoadState("networkidle").catch(() => {}),
+          page.locator('form[action="/settings/covers"] button[type="submit"]').click(),
+        ]);
+        await page.goto(`${BASE_URL}/library?tab=albums`, { waitUntil: "networkidle" });
+        const lowAttr = await page.evaluate(() => document.body.dataset.lowData || "");
+        if (lowAttr !== "1") {
+          failures.push(`[${browserName}] expected body[data-low-data="1"] after enabling Low-Data Mode`);
+        }
+        await page.goto(`${BASE_URL}/settings?tab=downloaders`, { waitUntil: "networkidle" });
+        await page.locator('input[name="low_data_mode"]').first().uncheck();
+        await Promise.all([
+          page.waitForLoadState("networkidle").catch(() => {}),
+          page.locator('form[action="/settings/covers"] button[type="submit"]').click(),
+        ]);
+      }
+    }
+
+    // Health sub-tabs, Library tabs + Grid/List toggle, Stats smart view
+    for (const hTab of ["jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids"]) {
+      await page.goto(`${BASE_URL}/maintenance/health?tab=${hTab}`, { waitUntil: "networkidle" });
+      await assertLayoutClean(`health tab=${hTab}`);
+    }
+    for (const lTab of ["albums", "artists", "genres", "folders"]) {
+      await page.goto(`${BASE_URL}/library?tab=${lTab}`, { waitUntil: "networkidle" });
+      await assertLayoutClean(`library tab=${lTab}`);
+    }
+    await page.goto(`${BASE_URL}/library?tab=albums&view=list`, { waitUntil: "networkidle" });
+    await assertLayoutClean("library albums list view");
+    await page.goto(`${BASE_URL}/stats?smart=lossless`, { waitUntil: "networkidle" });
+    await assertLayoutClean("stats smart=lossless");
+
+    // Modal OverlayManager Esc & backdrop close on artist page
+    await page.goto(`${BASE_URL}/artists/local?name=E2EArtist`, { waitUntil: "networkidle" });
+    const mergeModalBtn = page.locator('[data-ui-action="artist-merge"]').first();
+    if ((await mergeModalBtn.count()) === 1) {
+      await mergeModalBtn.click();
+      await page.waitForTimeout(100);
+      const isOpen = await page.locator("#artist-merge-modal.open").count();
+      if (isOpen !== 1) {
+        failures.push(`[${browserName}] expected #artist-merge-modal to open`);
+      } else {
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(100);
+        if ((await page.locator("#artist-merge-modal.open").count()) !== 0) {
+          failures.push(`[${browserName}] Esc did not close #artist-merge-modal`);
+        }
+      }
+    }
+
+    // Aborted in-flight poll on rapid navigation (must not overwrite new page)
+    await page.goto(`${BASE_URL}/artists/local?name=E2EArtist&show_mb=1`, { waitUntil: "domcontentloaded" });
+    await clickSidebarAndCheck("/stats");
+    if (!page.url().includes("/stats")) {
+      failures.push(`[${browserName}] rapid navigation away from polling page failed (url=${page.url()})`);
+    }
+
+    // Topbar global search scope toggle + submit
+    const topSearchInp = page.locator('#global-search-form input[name="q"]');
+    if ((await topSearchInp.count()) === 1) {
+      await topSearchInp.fill("e2e-topbar");
+      await Promise.all([
+        page.waitForURL((u) => u.pathname === "/search", { timeout: 10000 }),
+        topSearchInp.press("Enter"),
+      ]);
+      await assertLayoutClean("topbar search submit");
+    }
+
+    // data-confirm cancel behavior on /queue Clear
+    await page.goto(`${BASE_URL}/queue`, { waitUntil: "networkidle" });
+    const clearQueueForm = page.locator('form[action="/queue/clear"][data-confirm]');
+    if ((await clearQueueForm.count()) === 1) {
+      let clearPostFired = false;
+      const onClearReq = (req) => {
+        if (req.method() === "POST" && req.url().includes("/queue/clear")) clearPostFired = true;
+      };
+      page.on("request", onClearReq);
+      page.once("dialog", (d) => d.dismiss());
+      await clearQueueForm.locator('button[type="submit"]').click();
+      await page.waitForTimeout(200);
+      page.off("request", onClearReq);
+      if (clearPostFired) {
+        failures.push(`[${browserName}] dismissing data-confirm still submitted /queue/clear`);
+      }
+    }
+
     // Spam-click / double-submit guard check on footer Scan Library button (if enabled)
     const footerScanBtn = page.locator('#status-footer button[hx-post="/library/scan?inline=1"]');
     if ((await footerScanBtn.count()) === 1 && !(await footerScanBtn.isDisabled())) {
@@ -380,9 +523,9 @@ async function runForBrowser(browserName) {
       }
     }
 
-    // Mobile viewport horizontal-overflow check
+    // Mobile viewport horizontal-overflow + sidebar drawer open/close check
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const mobilePath of ["/library", "/settings"]) {
+    for (const mobilePath of ["/library", "/settings", "/logs?tab=audit"]) {
       await page.goto(`${BASE_URL}${mobilePath}`, { waitUntil: "networkidle" });
       await assertLayoutClean(`mobile ${mobilePath}`);
       const overflow = await page.evaluate(() => ({
@@ -392,6 +535,17 @@ async function runForBrowser(browserName) {
       if (overflow.scroll > overflow.client) {
         failures.push(`[${browserName}] mobile ${mobilePath} horizontal overflow: scrollWidth=${overflow.scroll} > clientWidth=${overflow.client}`);
       }
+    }
+    const mobileMenuBtn = page.locator("#sidebar-toggle, .sidebar-toggle, button[aria-label*='menu' i], button[aria-label*='sidebar' i]").first();
+    if ((await mobileMenuBtn.count()) === 1) {
+      await mobileMenuBtn.click();
+      await page.waitForTimeout(150);
+      const collapsedAfterOpen = await page.evaluate(() => document.body.classList.contains("sidebar-collapsed"));
+      if (collapsedAfterOpen) {
+        failures.push(`[${browserName}] mobile sidebar toggle did not open drawer`);
+      }
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(150);
     }
 
     if (failures.length > 0) {
