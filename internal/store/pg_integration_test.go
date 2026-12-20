@@ -841,10 +841,35 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		}
 		return nil
 	})
+	var albGenreNextCur string
+	checkTimed("ListAlbumsPage(genre=Ambient)", 2*aggBudget, func() error {
+		rows, _, nextCur, err := st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{Genre: "Ambient", Sort: "title", Dir: "asc", Limit: 10})
+		if err != nil || len(rows) == 0 || nextCur == "" {
+			return fmt.Errorf("rows=%d nextCur=%q: %w", len(rows), nextCur, err)
+		}
+		albGenreNextCur = nextCur
+		return nil
+	})
+	checkTimed("ListAlbumsPage(genre=Ambient+cursor)", 2*aggBudget, func() error {
+		page2, _, _, err := st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{Genre: "Ambient", Sort: "title", Dir: "asc", Limit: 10, Cursor: albGenreNextCur})
+		if err != nil || len(page2) == 0 {
+			return fmt.Errorf("page2 rows=%d: %w", len(page2), err)
+		}
+		return nil
+	})
+	var gNextCur string
 	checkTimed("ListGenresPage", aggBudget, func() error {
-		rows, _, err := st.Tracks().ListGenresPage(ctx, GenrePageQuery{Limit: 50, Offset: 0})
-		if err != nil || len(rows) == 0 {
-			return fmt.Errorf("rows=%d: %w", len(rows), err)
+		rows, _, nextCur, err := st.Tracks().ListGenresPageWithCursor(ctx, GenrePageQuery{Limit: 2})
+		if err != nil || len(rows) == 0 || nextCur == "" {
+			return fmt.Errorf("rows=%d nextCur=%q: %w", len(rows), nextCur, err)
+		}
+		gNextCur = nextCur
+		return nil
+	})
+	checkTimed("ListGenresPage(cursor)", aggBudget, func() error {
+		page2, _, _, err := st.Tracks().ListGenresPageWithCursor(ctx, GenrePageQuery{Limit: 2, Cursor: gNextCur})
+		if err != nil || len(page2) == 0 {
+			return fmt.Errorf("page2 rows=%d: %w", len(page2), err)
 		}
 		return nil
 	})

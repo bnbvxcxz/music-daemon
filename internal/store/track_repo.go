@@ -232,6 +232,8 @@ type GenrePageQuery struct {
 	StarredCutoff bool
 	Limit         int
 	Offset        int
+	Cursor        string
+	KnownTotal    int
 }
 
 // GenrePageRow holds an aggregated genre row returned by SQL.
@@ -359,6 +361,7 @@ type TrackRepo interface {
 	ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, error)
 	ListArtistsPageWithCursor(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, string, error)
 	ListGenresPage(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, error)
+	ListGenresPageWithCursor(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, string, error)
 	GetLibraryStatsSummary(ctx context.Context) (LibraryStatsSummary, error)
 	RefreshLibrarySummaries(ctx context.Context) error
 	AnalyzeLibraryTables(ctx context.Context) error
@@ -1773,17 +1776,48 @@ func (r *pgTrackRepo) ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQ
 		END`
 	}
 	needsMeta := q.GroupByRG || strings.Contains(whereSQL, "m.") || q.Sort == "ctime" || q.Sort == "alb_artist" || q.Sort == "year"
+	querySQL, queryArgs := buildFilteredAlbumsQuery(q, d, whereSQL, groupExpr, args, needsMeta, limit, offset)
+	rows, err := r.db.QueryContext(ctx, querySQL, queryArgs...)
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("ListAlbumsPage: %w", err)
+	}
+	defer rows.Close()
+	out, total, err := scanAlbumPageRows(rows, "ListAlbumsPage", true)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if q.KnownTotal > 0 && strings.TrimSpace(q.Cursor) != "" {
+		total = q.KnownTotal
+	}
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		nextCursor = nextAlbumSummaryCursor(q.Sort, out[len(out)-1])
+	}
+	return out, total, nextCursor, nil
+}
 
-	var querySQL string
+func buildFilteredAlbumsQuery(q AlbumPageQuery, d, whereSQL, groupExpr string, args []any, needsMeta bool, limit, offset int) (string, []any) {
 	if !needsMeta {
-		var orderBy string
+		titleExpr := `LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album'))`
+		artistExpr := `LOWER(COALESCE(NULLIF(MAX(lt.artist_credit), ''), 'Unknown Artist'))`
+		createdExpr := `MAX(lt.created_at)`
+		orderBy := fmt.Sprintf("ORDER BY %s %s, %s ASC", titleExpr, d, artistExpr)
 		if q.Sort == "last_added" {
-			orderBy = fmt.Sprintf("ORDER BY MAX(lt.created_at) %s, LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) ASC", d)
-		} else {
-			orderBy = fmt.Sprintf("ORDER BY LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) %s, LOWER(COALESCE(NULLIF(MAX(lt.artist_credit), ''), 'Unknown Artist')) ASC", d)
+			orderBy = fmt.Sprintf("ORDER BY %s %s, %s ASC", createdExpr, d, titleExpr)
 		}
-		args = append(args, limit, offset)
-		querySQL = fmt.Sprintf(`
+		havingSQL := ""
+		var limitSQL string
+		if ksSQL, ksArgs, ok := albumFilteredKeyset(q.Sort, d, q.Cursor, len(args)+1, titleExpr, artistExpr, createdExpr, createdExpr, "0"); ok {
+			havingSQL = "HAVING " + ksSQL
+			args = append(args, ksArgs...)
+			args = append(args, limit+1)
+			limitSQL = fmt.Sprintf("LIMIT $%d", len(args))
+		} else {
+			args = append(args, limit+1, offset)
+			limitSQL = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+		}
+		return fmt.Sprintf(`
 			WITH paged AS (
 				SELECT MIN(lt.id) AS first_track_id,
 				       MIN(lt.path) AS first_track_path,
@@ -1799,7 +1833,8 @@ func (r *pgTrackRepo) ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQ
 				%s
 				GROUP BY %s
 				%s
-				LIMIT $%d OFFSET $%d
+				%s
+				%s
 			)
 			SELECT p.first_track_id, p.first_track_path, p.release_mbid,
 			       COALESCE(m.release_group_mbid, '') AS release_group_mbid,
@@ -1814,53 +1849,62 @@ func (r *pgTrackRepo) ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQ
 			       p.total_count
 			FROM paged p
 			LEFT JOIN library_track_meta m ON m.path = p.first_track_path`,
-			whereSQL, groupExpr, orderBy, len(args)-1, len(args))
+			whereSQL, groupExpr, havingSQL, orderBy, limitSQL), args
+	}
+
+	titleExpr := `LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album'))`
+	artistExpr := `LOWER(COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), MAX(lt.artist_credit), 'Unknown Artist'))`
+	createdExpr := `MAX(lt.created_at)`
+	ctimeExpr := `MAX(COALESCE(m.ctime, lt.created_at))`
+	yearExpr := `COALESCE(MAX(m.year), 0)`
+	var orderBy string
+	switch q.Sort {
+	case "ctime":
+		orderBy = fmt.Sprintf("ORDER BY %s %s, %s ASC", ctimeExpr, d, titleExpr)
+	case "last_added":
+		orderBy = fmt.Sprintf("ORDER BY %s %s, %s ASC", createdExpr, d, titleExpr)
+	case "alb_artist":
+		orderBy = fmt.Sprintf("ORDER BY %s %s, %s ASC", artistExpr, d, titleExpr)
+	case "year":
+		orderBy = fmt.Sprintf("ORDER BY %s %s, %s ASC", yearExpr, d, titleExpr)
+	default:
+		orderBy = fmt.Sprintf("ORDER BY %s %s, %s ASC", titleExpr, d, artistExpr)
+	}
+	havingSQL := ""
+	var limitSQL string
+	if ksSQL, ksArgs, ok := albumFilteredKeyset(q.Sort, d, q.Cursor, len(args)+1, titleExpr, artistExpr, createdExpr, ctimeExpr, yearExpr); ok {
+		havingSQL = "HAVING " + ksSQL
+		args = append(args, ksArgs...)
+		args = append(args, limit+1)
+		limitSQL = fmt.Sprintf("LIMIT $%d", len(args))
 	} else {
-		var orderBy string
-		switch q.Sort {
-		case "ctime":
-			orderBy = fmt.Sprintf("ORDER BY MAX(COALESCE(m.ctime, lt.created_at)) %s, LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) ASC", d)
-		case "last_added":
-			orderBy = fmt.Sprintf("ORDER BY MAX(lt.created_at) %s, LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) ASC", d)
-		case "alb_artist":
-			orderBy = fmt.Sprintf("ORDER BY LOWER(COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), MAX(lt.artist_credit), 'Unknown Artist')) %s, LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) ASC", d)
-		case "year":
-			orderBy = fmt.Sprintf("ORDER BY COALESCE(MAX(m.year), 0) %s, LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) ASC", d)
-		default:
-			orderBy = fmt.Sprintf("ORDER BY LOWER(COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album')) %s, LOWER(COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), MAX(lt.artist_credit), 'Unknown Artist')) ASC", d)
-		}
-		args = append(args, limit, offset)
-		querySQL = fmt.Sprintf(`
-			SELECT MIN(lt.id) AS first_track_id,
-			       MIN(lt.path) AS first_track_path,
-			       COALESCE(MAX(lt.release_mbid::text), '') AS release_mbid,
-			       COALESCE(MAX(m.release_group_mbid::text), '') AS release_group_mbid,
-			       COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), NULLIF(MAX(lt.artist_credit), ''), 'Unknown Artist') AS album_artist,
-			       COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album') AS title,
-			       COALESCE(MAX(m.year), 0) AS year,
-			       COUNT(*) AS track_count,
-			       GREATEST(1, COUNT(DISTINCT NULLIF(lt.disc_number, 0))) AS disc_count,
-			       BOOL_AND(lt.read_only) AS read_only,
-			       COALESCE(MAX(m.bitrate_kbps), 0) AS bitrate_kbps,
-			       COALESCE(MAX(m.bit_depth), 0) AS bit_depth,
-			       COALESCE(MAX(m.sample_rate), 0) AS sample_rate,
-			       MAX(lt.created_at) AS created_at,
-			       MAX(COALESCE(m.ctime, lt.created_at)) AS ctime,
-			       COUNT(*) OVER() AS total_count
-			%s
-			%s
-			GROUP BY %s
-			%s
-			LIMIT $%d OFFSET $%d`,
-			trackFromJoin, whereSQL, groupExpr, orderBy, len(args)-1, len(args))
+		args = append(args, limit+1, offset)
+		limitSQL = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	}
-	rows, err := r.db.QueryContext(ctx, querySQL, args...)
-	if err != nil {
-		return nil, 0, "", fmt.Errorf("ListAlbumsPage: %w", err)
-	}
-	defer rows.Close()
-	out, total, err := scanAlbumPageRows(rows, "ListAlbumsPage", true)
-	return out, total, "", err
+	return fmt.Sprintf(`
+		SELECT MIN(lt.id) AS first_track_id,
+		       MIN(lt.path) AS first_track_path,
+		       COALESCE(MAX(lt.release_mbid::text), '') AS release_mbid,
+		       COALESCE(MAX(m.release_group_mbid::text), '') AS release_group_mbid,
+		       COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), NULLIF(MAX(lt.artist_credit), ''), 'Unknown Artist') AS album_artist,
+		       COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album') AS title,
+		       COALESCE(MAX(m.year), 0) AS year,
+		       COUNT(*) AS track_count,
+		       GREATEST(1, COUNT(DISTINCT NULLIF(lt.disc_number, 0))) AS disc_count,
+		       BOOL_AND(lt.read_only) AS read_only,
+		       COALESCE(MAX(m.bitrate_kbps), 0) AS bitrate_kbps,
+		       COALESCE(MAX(m.bit_depth), 0) AS bit_depth,
+		       COALESCE(MAX(m.sample_rate), 0) AS sample_rate,
+		       MAX(lt.created_at) AS created_at,
+		       MAX(COALESCE(m.ctime, lt.created_at)) AS ctime,
+		       COUNT(*) OVER() AS total_count
+		%s
+		%s
+		GROUP BY %s
+		%s
+		%s
+		%s`,
+		trackFromJoin, whereSQL, groupExpr, havingSQL, orderBy, limitSQL), args
 }
 
 const recentAlbumsQuerySQL = `
@@ -1942,6 +1986,45 @@ func scanAlbumPageRows(rows *sql.Rows, op string, withTotal bool) ([]AlbumPageRo
 		return nil, 0, fmt.Errorf("%s rows: %w", op, err)
 	}
 	return out, total, nil
+}
+
+func albumFilteredKeyset(sortCol, dir, cursor string, argOffset int, titleExpr, artistExpr, createdExpr, ctimeExpr, yearExpr string) (condSQL string, args []any, ok bool) {
+	parts, decOK := decodeKeysetCursor(cursor, 2)
+	if !decOK {
+		return "", nil, false
+	}
+	op := ">"
+	if dir == "DESC" {
+		op = "<"
+	}
+	p1 := fmt.Sprintf("$%d", argOffset)
+	p2 := fmt.Sprintf("$%d", argOffset+1)
+	switch sortCol {
+	case "alb_artist":
+		return fmt.Sprintf("(%s %s %s OR (%s = %s AND %s > %s))", artistExpr, op, p1, artistExpr, p1, titleExpr, p2), []any{parts[0], parts[1]}, true
+	case "ctime":
+		t, err := time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(%s %s %s OR (%s = %s AND %s > %s))", ctimeExpr, op, p1, ctimeExpr, p1, titleExpr, p2), []any{t, parts[1]}, true
+	case "last_added":
+		t, err := time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(%s %s %s OR (%s = %s AND %s > %s))", createdExpr, op, p1, createdExpr, p1, titleExpr, p2), []any{t, parts[1]}, true
+	case "year":
+		yr, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return "", nil, false
+		}
+		return fmt.Sprintf("(%s %s %s OR (%s = %s AND %s > %s))", yearExpr, op, p1, yearExpr, p1, titleExpr, p2), []any{yr, parts[1]}, true
+	case "", "title":
+		return fmt.Sprintf("(%s %s %s OR (%s = %s AND %s > %s))", titleExpr, op, p1, titleExpr, p1, artistExpr, p2), []any{parts[0], parts[1]}, true
+	default:
+		return "", nil, false
+	}
 }
 
 func albumSummaryKeyset(sortCol, dir, cursor string, argOffset int) (condSQL string, args []any, ok bool) {
@@ -2284,8 +2367,74 @@ func (r *pgTrackRepo) listArtistsFromSummaryWithCursor(ctx context.Context, q Ar
 }
 
 func (r *pgTrackRepo) ListGenresPage(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, error) {
+	rows, total, _, err := r.ListGenresPageWithCursor(ctx, q)
+	return rows, total, err
+}
+
+func genreKeysetParts(cursor string) (int, string, bool) {
+	parts, ok := decodeKeysetCursor(cursor, 2)
+	if !ok {
+		return 0, "", false
+	}
+	cnt, err := strconv.Atoi(parts[0])
+	if err != nil || cnt < 0 {
+		return 0, "", false
+	}
+	return cnt, parts[1], true
+}
+
+func (r *pgTrackRepo) listGenresFromSummaryWithCursor(ctx context.Context, q GenrePageQuery, limit, offset int) ([]GenrePageRow, int, string, error) {
+	total := q.KnownTotal
+	if total <= 0 {
+		if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_genre_summaries`).Scan(&total); err != nil {
+			return nil, 0, "", fmt.Errorf("ListGenresPage summary count: %w", err)
+		}
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if cnt, name, ok := genreKeysetParts(q.Cursor); ok {
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT name, album_count, track_count
+			FROM library_genre_summaries
+			WHERE (track_count < $1 OR (track_count = $1 AND LOWER(name) > $2))
+			ORDER BY track_count DESC, LOWER(name) ASC
+			LIMIT $3`, cnt, name, limit+1)
+	} else {
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT name, album_count, track_count
+			FROM library_genre_summaries
+			ORDER BY track_count DESC, LOWER(name) ASC
+			LIMIT $1 OFFSET $2`, limit+1, offset)
+	}
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("ListGenresPage summary: %w", err)
+	}
+	defer rows.Close()
+	var out []GenrePageRow
+	for rows.Next() {
+		var row GenrePageRow
+		if err := rows.Scan(&row.Name, &row.AlbumCount, &row.TrackCount); err != nil {
+			return nil, 0, "", fmt.Errorf("ListGenresPage summary scan: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, "", fmt.Errorf("ListGenresPage summary rows: %w", err)
+	}
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		nextCursor = encodeKeysetCursor(strconv.Itoa(last.TrackCount), strings.ToLower(last.Name))
+	}
+	return out, total, nextCursor, nil
+}
+
+func (r *pgTrackRepo) ListGenresPageWithCursor(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, string, error) {
 	if r.db == nil {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -2293,31 +2442,7 @@ func (r *pgTrackRepo) ListGenresPage(ctx context.Context, q GenrePageQuery) ([]G
 	}
 	offset := max(0, q.Offset)
 	if strings.TrimSpace(q.Query) == "" && !q.Starred && !q.StarredCutoff {
-		var total int
-		if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_genre_summaries`).Scan(&total); err != nil {
-			return nil, 0, fmt.Errorf("ListGenresPage summary count: %w", err)
-		}
-		rows, err := r.db.QueryContext(ctx, `
-			SELECT name, album_count, track_count
-			FROM library_genre_summaries
-			ORDER BY track_count DESC, LOWER(name) ASC
-			LIMIT $1 OFFSET $2`, limit, offset)
-		if err != nil {
-			return nil, 0, fmt.Errorf("ListGenresPage summary: %w", err)
-		}
-		defer rows.Close()
-		var out []GenrePageRow
-		for rows.Next() {
-			var row GenrePageRow
-			if err := rows.Scan(&row.Name, &row.AlbumCount, &row.TrackCount); err != nil {
-				return nil, 0, fmt.Errorf("ListGenresPage summary scan: %w", err)
-			}
-			out = append(out, row)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, 0, fmt.Errorf("ListGenresPage summary rows: %w", err)
-		}
-		return out, total, nil
+		return r.listGenresFromSummaryWithCursor(ctx, q, limit, offset)
 	}
 	whereSQL, args := buildTrackPageWhere(TrackPageQuery{
 		Query:         q.Query,
@@ -2329,7 +2454,19 @@ func (r *pgTrackRepo) ListGenresPage(ctx context.Context, q GenrePageQuery) ([]G
 	} else {
 		whereSQL += " AND m.genres <> '' AND TRIM(g) <> ''"
 	}
-	args = append(args, limit, offset)
+	havingSQL := ""
+	var limitSQL string
+	if cnt, name, ok := genreKeysetParts(q.Cursor); ok {
+		p1 := len(args) + 1
+		p2 := len(args) + 2
+		p3 := len(args) + 3
+		havingSQL = fmt.Sprintf("HAVING (COUNT(*) < $%d OR (COUNT(*) = $%d AND LOWER(TRIM(g)) > $%d))", p1, p1, p2)
+		args = append(args, cnt, name, limit+1)
+		limitSQL = fmt.Sprintf("LIMIT $%d", p3)
+	} else {
+		args = append(args, limit+1, offset)
+		limitSQL = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	}
 	querySQL := fmt.Sprintf(`
 		SELECT TRIM(g) AS name,
 		       COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title)) AS album_count,
@@ -2340,12 +2477,13 @@ func (r *pgTrackRepo) ListGenresPage(ctx context.Context, q GenrePageQuery) ([]G
 		CROSS JOIN LATERAL string_to_table(replace(m.genres, ';', ','), ',') AS g
 		%s
 		GROUP BY TRIM(g)
+		%s
 		ORDER BY track_count DESC, LOWER(TRIM(g)) ASC
-		LIMIT $%d OFFSET $%d`,
-		whereSQL, len(args)-1, len(args))
+		%s`,
+		whereSQL, havingSQL, limitSQL)
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ListGenresPage: %w", err)
+		return nil, 0, "", fmt.Errorf("ListGenresPage: %w", err)
 	}
 	defer rows.Close()
 	var out []GenrePageRow
@@ -2353,14 +2491,23 @@ func (r *pgTrackRepo) ListGenresPage(ctx context.Context, q GenrePageQuery) ([]G
 	for rows.Next() {
 		var row GenrePageRow
 		if err := rows.Scan(&row.Name, &row.AlbumCount, &row.TrackCount, &total); err != nil {
-			return nil, 0, fmt.Errorf("ListGenresPage scan: %w", err)
+			return nil, 0, "", fmt.Errorf("ListGenresPage scan: %w", err)
 		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("ListGenresPage rows: %w", err)
+		return nil, 0, "", fmt.Errorf("ListGenresPage rows: %w", err)
 	}
-	return out, total, nil
+	if q.KnownTotal > 0 && strings.TrimSpace(q.Cursor) != "" {
+		total = q.KnownTotal
+	}
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		nextCursor = encodeKeysetCursor(strconv.Itoa(last.TrackCount), strings.ToLower(last.Name))
+	}
+	return out, total, nextCursor, nil
 }
 
 func (r *pgTrackRepo) RefreshLibrarySummaries(ctx context.Context) error {

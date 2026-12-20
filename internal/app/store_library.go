@@ -799,8 +799,9 @@ func (b *StoreBackend) populateLibraryGenresSQL(qCtx context.Context, q LibraryQ
 		StarredCutoff: q.StarredCutoff,
 		Limit:         limit,
 		Offset:        (page - 1) * limit,
+		Cursor:        q.Cursor,
 	}
-	rows, total, err := b.st.Tracks().ListGenresPage(qCtx, gq)
+	rows, total, nextCursor, err := b.st.Tracks().ListGenresPageWithCursor(qCtx, gq)
 	if err != nil {
 		return err
 	}
@@ -808,7 +809,8 @@ func (b *StoreBackend) populateLibraryGenresSQL(qCtx context.Context, q LibraryQ
 	if page > totalPages {
 		page = totalPages
 		gq.Offset = (page - 1) * limit
-		if rows, total, err = b.st.Tracks().ListGenresPage(qCtx, gq); err != nil {
+		gq.Cursor = ""
+		if rows, total, nextCursor, err = b.st.Tracks().ListGenresPageWithCursor(qCtx, gq); err != nil {
 			return err
 		}
 	}
@@ -821,7 +823,7 @@ func (b *StoreBackend) populateLibraryGenresSQL(qCtx context.Context, q LibraryQ
 		})
 	}
 	view.Genres = genres
-	view.Pagination = buildPageMeta(page, limit, total, totalPages)
+	view.Pagination = withNextCursor(buildPageMeta(page, limit, total, totalPages), nextCursor)
 	return nil
 }
 
