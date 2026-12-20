@@ -548,3 +548,70 @@ func TestScanProgressiveEmitsBoundedBatchesAndPersists(t *testing.T) {
 		t.Fatalf("persisted rows = %d, want 5", len(state.rows))
 	}
 }
+
+func TestScannerFolderMtimeSkipCache(t *testing.T) {
+	root := t.TempDir()
+	albDir := filepath.Join(root, "Artist", "Album")
+	if err := os.MkdirAll(albDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f1 := filepath.Join(albDir, "01.flac")
+	if err := os.WriteFile(f1, []byte("flac-1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := &countingTagReader{}
+	scn := New(RootConfig{WritableRoots: []string{root}}, reader).WithBatchPause(0)
+
+	// 1. Initial scan: nothing cached yet.
+	res1, err := scn.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("initial Scan: %v", err)
+	}
+	if len(res1.Tracks) != 1 || res1.SkippedDirs != 0 {
+		t.Fatalf("initial Scan tracks=%d skipped_dirs=%d, want 1, 0", len(res1.Tracks), res1.SkippedDirs)
+	}
+
+	// Build snapshots from first scan.
+	snaps := make(map[string]store.TrackFileSnapshot, len(res1.Tracks))
+	for _, tr := range res1.Tracks {
+		snaps[tr.Path] = store.TrackFileSnapshot{
+			Path:      tr.Path,
+			SizeBytes: tr.SizeBytes,
+			MtimeNs:   tr.MtimeNs,
+		}
+	}
+	scn.WithExistingTracks(snaps)
+
+	// 2. Second scan: unchanged leaf album directory is skipped.
+	res2, err := scn.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("second Scan: %v", err)
+	}
+	if len(res2.Tracks) != 1 || res2.SkippedDirs < 1 {
+		t.Fatalf("second Scan tracks=%d skipped_dirs=%d, want 1, >=1", len(res2.Tracks), res2.SkippedDirs)
+	}
+
+	// 3. Adding a new file updates folder mtime, invalidating the skip for that folder.
+	f2 := filepath.Join(albDir, "02.flac")
+	if err := os.WriteFile(f2, []byte("flac-2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res3, err := scn.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("third Scan: %v", err)
+	}
+	if len(res3.Tracks) != 2 {
+		t.Fatalf("third Scan tracks=%d, want 2", len(res3.Tracks))
+	}
+
+	// 4. WithExistingTracks(nil) clears dirCache (full rescan).
+	scn.WithExistingTracks(nil)
+	res4, err := scn.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("fourth Scan: %v", err)
+	}
+	if len(res4.Tracks) != 2 || res4.SkippedDirs != 0 {
+		t.Fatalf("fourth Scan tracks=%d skipped_dirs=%d, want 2, 0", len(res4.Tracks), res4.SkippedDirs)
+	}
+}

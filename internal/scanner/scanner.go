@@ -126,6 +126,7 @@ type ScanResult struct {
 	Duplicates             []DuplicateGroup
 	CrossReleaseDuplicates []DuplicateGroup
 	SkippedNonAudio        int
+	SkippedDirs            int
 	Errors                 []ScanError
 }
 
@@ -145,8 +146,21 @@ type Scanner struct {
 	profile      judge.QualityProfile
 	artistLookup matcher.ArtistLookup
 	existing     map[string]store.TrackFileSnapshot
+	dirCache     map[string]dirCacheEntry
 	concurrency  int
 	batchPause   time.Duration
+}
+
+type dirCacheEntry struct {
+	mtimeNs    int64
+	hasSubdirs bool
+}
+
+type dirWalkState struct {
+	dirSnaps      map[string][]store.TrackFileSnapshot
+	prevDirCache  map[string]dirCacheEntry
+	nextDirCache  map[string]dirCacheEntry
+	dirHasSubdirs map[string]bool
 }
 
 type scanCandidate struct {
@@ -165,6 +179,7 @@ func (s *Scanner) SetRoots(roots RootConfig) {
 	s.mu.Lock()
 	s.roots = roots
 	s.guard = tagger.NewPathGuard(roots.WritableRoots, roots.ReadOnlyRoots)
+	s.dirCache = nil
 	s.mu.Unlock()
 }
 
@@ -212,8 +227,21 @@ func (s *Scanner) WithArtistLookup(lookup matcher.ArtistLookup) *Scanner {
 func (s *Scanner) WithExistingTracks(snapshots map[string]store.TrackFileSnapshot) *Scanner {
 	s.mu.Lock()
 	s.existing = snapshots
+	if len(snapshots) == 0 {
+		s.dirCache = nil
+	}
 	s.mu.Unlock()
 	return s
+}
+
+// InvalidateDirCache clears cached folder-mtime entries so the next scan walks all directories.
+func (s *Scanner) InvalidateDirCache() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.dirCache = nil
+	s.mu.Unlock()
 }
 
 // WithConcurrency overrides the worker concurrency for metadata inspection (default 2, max 16).
@@ -264,25 +292,46 @@ func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch fu
 	profile := s.profile
 	artistLookup := s.artistLookup
 	existing := s.existing
+	prevDirCache := make(map[string]dirCacheEntry, len(s.dirCache))
+	for k, v := range s.dirCache {
+		prevDirCache[k] = v
+	}
 	batchPause := s.batchPause
 	s.mu.RUnlock()
 	if batchPause == 0 {
 		batchPause = defaultInterBatchPause
 	}
 
+	ws := &dirWalkState{
+		dirSnaps:      groupSnapshotsByDir(existing),
+		prevDirCache:  prevDirCache,
+		nextDirCache:  make(map[string]dirCacheEntry, len(prevDirCache)),
+		dirHasSubdirs: make(map[string]bool),
+	}
+
 	var res ScanResult
 	seenPaths := make(map[string]bool)
 	var candidates []scanCandidate
 	for _, root := range roots.WritableRoots {
-		if err := s.scanRoot(ctx, root, false, guard, seenPaths, &candidates, &res); err != nil {
+		if err := s.scanRoot(ctx, root, false, guard, seenPaths, ws, &candidates, &res); err != nil {
 			return res, err
 		}
 	}
 	for _, root := range roots.ReadOnlyRoots {
-		if err := s.scanRoot(ctx, root, true, guard, seenPaths, &candidates, &res); err != nil {
+		if err := s.scanRoot(ctx, root, true, guard, seenPaths, ws, &candidates, &res); err != nil {
 			return res, err
 		}
 	}
+
+	for dir, has := range ws.dirHasSubdirs {
+		if entry, ok := ws.nextDirCache[dir]; ok {
+			entry.hasSubdirs = has
+			ws.nextDirCache[dir] = entry
+		}
+	}
+	s.mu.Lock()
+	s.dirCache = ws.nextDirCache
+	s.mu.Unlock()
 
 	if batchSize <= 0 {
 		batchSize = defaultAutoBatchSize
@@ -293,7 +342,7 @@ func (s *Scanner) ScanProgressive(ctx context.Context, batchSize int, onBatch fu
 
 	res.Duplicates = findDuplicates(res.Tracks, profile)
 	res.CrossReleaseDuplicates = findCrossReleaseDuplicates(res.Tracks, profile)
-	domain.Debugf("scanner: walk complete rw_roots=%d ro_roots=%d candidates=%d tracks=%d errs=%d dupes=%d cross_dupes=%d", len(roots.WritableRoots), len(roots.ReadOnlyRoots), len(candidates), len(res.Tracks), len(res.Errors), len(res.Duplicates), len(res.CrossReleaseDuplicates))
+	domain.Debugf("scanner: walk complete rw_roots=%d ro_roots=%d candidates=%d skipped_dirs=%d tracks=%d errs=%d dupes=%d cross_dupes=%d", len(roots.WritableRoots), len(roots.ReadOnlyRoots), len(candidates), res.SkippedDirs, len(res.Tracks), len(res.Errors), len(res.Duplicates), len(res.CrossReleaseDuplicates))
 	return res, nil
 }
 
@@ -338,7 +387,7 @@ func (s *Scanner) scanCandidateBatches(
 	return nil
 }
 
-func (s *Scanner) scanRoot(ctx context.Context, root string, defaultReadOnly bool, guard *tagger.PathGuard, seenPaths map[string]bool, candidates *[]scanCandidate, res *ScanResult) error {
+func (s *Scanner) scanRoot(ctx context.Context, root string, defaultReadOnly bool, guard *tagger.PathGuard, seenPaths map[string]bool, ws *dirWalkState, candidates *[]scanCandidate, res *ScanResult) error {
 	trimmed := strings.TrimSpace(root)
 	if trimmed == "" {
 		return nil
@@ -359,7 +408,7 @@ func (s *Scanner) scanRoot(ctx context.Context, root string, defaultReadOnly boo
 	}
 
 	if err := filepath.WalkDir(walkRoot, func(entryPath string, d fs.DirEntry, walkErr error) error {
-		return s.visitScanEntry(ctx, walkRoot, entryPath, d, walkErr, defaultReadOnly, guard, seenPaths, candidates, res)
+		return s.visitScanEntry(ctx, walkRoot, entryPath, d, walkErr, defaultReadOnly, guard, seenPaths, ws, candidates, res)
 	}); err != nil {
 		return fmt.Errorf("walk %s: %w", trimmed, err)
 	}
@@ -375,6 +424,7 @@ func (s *Scanner) visitScanEntry(
 	defaultReadOnly bool,
 	guard *tagger.PathGuard,
 	seenPaths map[string]bool,
+	ws *dirWalkState,
 	candidates *[]scanCandidate,
 	res *ScanResult,
 ) error {
@@ -385,15 +435,91 @@ func (s *Scanner) visitScanEntry(
 	case walkErr != nil:
 		res.Errors = append(res.Errors, ScanError{Path: entryPath, Err: walkErr})
 	case d.IsDir():
-		if entryPath != root && isExcludedDir(d.Name()) {
-			return filepath.SkipDir
-		}
+		return visitScanDir(root, entryPath, d, defaultReadOnly, guard, seenPaths, ws, candidates, res)
 	case isRegularAudioTarget(entryPath, d):
 		s.recordScannedAudio(entryPath, root, d, defaultReadOnly, guard, seenPaths, candidates)
 	case isRegularEntry(entryPath, d):
 		res.SkippedNonAudio++
 	}
 	return nil
+}
+
+func visitScanDir(
+	root, entryPath string,
+	d fs.DirEntry,
+	defaultReadOnly bool,
+	guard *tagger.PathGuard,
+	seenPaths map[string]bool,
+	ws *dirWalkState,
+	candidates *[]scanCandidate,
+	res *ScanResult,
+) error {
+	if entryPath != root && isExcludedDir(d.Name()) {
+		return filepath.SkipDir
+	}
+	if ws == nil || entryPath == root {
+		return nil
+	}
+	absDir, err := filepath.Abs(entryPath)
+	if err != nil {
+		absDir = filepath.Clean(entryPath)
+	}
+	ws.dirHasSubdirs[filepath.Dir(absDir)] = true
+	if info, iErr := d.Info(); iErr == nil {
+		dirMtime := info.ModTime().UnixNano()
+		if prev, ok := ws.prevDirCache[absDir]; ok && !prev.hasSubdirs && prev.mtimeNs == dirMtime {
+			if snaps := ws.dirSnaps[absDir]; len(snaps) > 0 {
+				appendCachedDirCandidates(snaps, root, defaultReadOnly, guard, seenPaths, candidates)
+				ws.nextDirCache[absDir] = prev
+				res.SkippedDirs++
+				return filepath.SkipDir
+			}
+		}
+		ws.nextDirCache[absDir] = dirCacheEntry{mtimeNs: dirMtime}
+	}
+	return nil
+}
+
+func groupSnapshotsByDir(existing map[string]store.TrackFileSnapshot) map[string][]store.TrackFileSnapshot {
+	if len(existing) == 0 {
+		return nil
+	}
+	out := make(map[string][]store.TrackFileSnapshot)
+	for path, snap := range existing {
+		dir := filepath.Dir(filepath.Clean(path))
+		out[dir] = append(out[dir], snap)
+	}
+	return out
+}
+
+func appendCachedDirCandidates(
+	snaps []store.TrackFileSnapshot,
+	root string,
+	defaultReadOnly bool,
+	guard *tagger.PathGuard,
+	seenPaths map[string]bool,
+	candidates *[]scanCandidate,
+) {
+	for _, snap := range snaps {
+		absPath := filepath.Clean(snap.Path)
+		if seenPaths[absPath] {
+			continue
+		}
+		seenPaths[absPath] = true
+		readOnly := defaultReadOnly
+		if !readOnly && guard != nil {
+			if ro, err := guard.IsReadOnlyPath(absPath); err == nil && ro {
+				readOnly = true
+			}
+		}
+		*candidates = append(*candidates, scanCandidate{
+			absPath:   absPath,
+			root:      root,
+			readOnly:  readOnly,
+			sizeBytes: snap.SizeBytes,
+			mtimeNs:   snap.MtimeNs,
+		})
+	}
 }
 
 func (s *Scanner) recordScannedAudio(
