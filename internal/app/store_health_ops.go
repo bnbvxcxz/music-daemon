@@ -452,7 +452,7 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 	}
 }
 
-func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, page, limit, offset int, out *LibraryHealthView) error {
+func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _, limit, offset int, out *LibraryHealthView) error {
 	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
 	defer cancel()
 	b.mu.RLock()
@@ -468,6 +468,9 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, p
 		return err
 	}
 	if out.MissingMBIDsTotal, err = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx); err != nil {
+		return err
+	}
+	if out.MissingCoversTotal, err = b.st.Tracks().CountAlbumsMissingCover(qCtx); err != nil {
 		return err
 	}
 
@@ -491,26 +494,41 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, p
 		}
 		out.MissingMBIDs = mapStoreTracksToWeb(ctx, rows, prof)
 	case "missing_covers":
-		repRows, repCounts, err := b.st.Tracks().ListAlbumDirReps(qCtx)
+		albRows, err := b.st.Tracks().ListAlbumsMissingCoverPage(qCtx, limit, offset)
 		if err != nil {
 			return err
 		}
-		dirRep := make(map[string]LibraryTrackRow)
-		dirCounts := make(map[string]int)
-		var dirs []string
-		for i, tr := range mapStoreTracksToWeb(ctx, repRows, prof) {
-			dir := filepath.Dir(tr.Path)
-			cnt := 1
-			if i < len(repCounts) {
-				cnt = repCounts[i]
+		out.MissingCovers = make([]LibraryAlbumRow, 0, len(albRows))
+		for _, r := range albRows {
+			relMBID := domain.NormalizeMBID(r.ReleaseMBID)
+			rgMBID := domain.NormalizeMBID(r.ReleaseGroupMBID)
+			coverURL := fmt.Sprintf("/covers/track/%d", r.FirstTrackID)
+			if domain.IsValidMBID(relMBID) {
+				coverURL = "/covers/" + relMBID
+			} else if domain.IsValidMBID(rgMBID) {
+				coverURL = "/covers/" + rgMBID
 			}
-			dirCounts[dir] += cnt
-			if _, exists := dirRep[dir]; !exists {
-				dirRep[dir] = tr
-				dirs = append(dirs, dir)
+			hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
+			hasEmbedded := false
+			if r.FirstTrackPath != "" {
+				if data, _ := b.extractEmbeddedCoverCached(ctx, r.FirstTrackPath); len(data) > 0 {
+					hasEmbedded = true
+				}
 			}
+			out.MissingCovers = append(out.MissingCovers, LibraryAlbumRow{
+				ReleaseMBID:      r.ReleaseMBID,
+				ReleaseGroupMBID: r.ReleaseGroupMBID,
+				FirstTrackID:     r.FirstTrackID,
+				DetailURL:        canonicalAlbumURL(rgMBID, relMBID, r.FirstTrackID),
+				CoverURL:         coverURL,
+				AlbumArtist:      r.AlbumArtist,
+				Title:            r.Title,
+				TrackCount:       r.TrackCount,
+				ReadOnly:         r.ReadOnly,
+				HasCachedCover:   hasCached,
+				HasEmbeddedCover: hasEmbedded,
+			})
 		}
-		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversPage(ctx, dirs, dirRep, dirCounts, page, limit)
 	}
 	return nil
 }

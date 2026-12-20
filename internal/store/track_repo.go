@@ -316,6 +316,9 @@ type TrackRepo interface {
 	CountTracksMissingReleaseMBID(ctx context.Context) (int, error)
 	ListTracksMissingReleaseMBIDPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
 	ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error)
+	CountAlbumsMissingCover(ctx context.Context) (int, error)
+	ListAlbumsMissingCoverPage(ctx context.Context, limit, offset int) ([]AlbumPageRow, error)
+	SetAlbumCoverPresenceByDirs(ctx context.Context, dirsWithCover []string) error
 	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
 	ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
 
@@ -822,25 +825,20 @@ func (r *pgTrackRepo) GetStatsSummary(ctx context.Context) (StatsSummaryRow, err
 	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_artist_summaries`).Scan(&artCnt)
 	if albCnt > 0 && artCnt > 0 {
 		err := r.db.QueryRowContext(ctx, `
-			SELECT
-				COUNT(*) AS total_tracks,
-				COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0) AS total_bytes,
-				COALESCE(SUM(COALESCE(lt.duration_ms, 0)), 0) AS total_duration_ms,
-				COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac')) AS lossless_tracks,
-				COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) NOT IN ('', 'flac', 'wav', 'alac')) AS lossy_tracks,
-				COUNT(*) FILTER (WHERE lt.lyric_status = 'synced') AS synced_lyrics,
-				COUNT(*) FILTER (WHERE lt.lyric_status = 'plain') AS plain_lyrics,
-				COUNT(*) FILTER (WHERE lt.starred = TRUE) AS starred_tracks
-			FROM library_tracks lt
-			LEFT JOIN library_track_meta m ON m.path = lt.path`).
+			SELECT total_tracks, total_bytes, total_duration_ms,
+			       lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks
+			FROM library_stats_rollup
+			WHERE id = 1`).
 			Scan(&out.TotalTracks, &out.TotalBytes, &out.TotalDuration,
 				&out.LosslessTracks, &out.LossyTracks, &out.SyncedLyrics, &out.PlainLyrics, &out.StarredTracks)
-		if err != nil {
-			return out, fmt.Errorf("get stats summary: %w", err)
+		if err == nil {
+			out.TotalAlbums = int(albCnt)
+			out.TotalArtists = int(artCnt)
+			return out, nil
 		}
-		out.TotalAlbums = int(albCnt)
-		out.TotalArtists = int(artCnt)
-		return out, nil
+		if !errors.Is(err, sql.ErrNoRows) {
+			return out, fmt.Errorf("get stats summary rollup: %w", err)
+		}
 	}
 	err := r.db.QueryRowContext(ctx, `
 		WITH base AS (
@@ -912,9 +910,8 @@ func (r *pgTrackRepo) ListFormatCounts(ctx context.Context) (map[string]int, err
 		return out, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT LOWER(COALESCE(NULLIF(m.format, ''), 'unknown')), COUNT(*)
-		FROM library_tracks lt
-		LEFT JOIN library_track_meta m ON m.path = lt.path
+		SELECT COALESCE(NULLIF(format, ''), 'unknown'), SUM(track_count)::int
+		FROM library_quality_summaries
 		GROUP BY 1`)
 	if err != nil {
 		return out, fmt.Errorf("ListFormatCounts: %w", err)
@@ -947,16 +944,11 @@ func (r *pgTrackRepo) listQualityCounts(ctx context.Context, onlyUpgradeable boo
 	}
 	where := ""
 	if onlyUpgradeable {
-		where = "WHERE NOT COALESCE(lt.ignore_cutoff, FALSE)"
+		where = "WHERE NOT ignore_cutoff"
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT LOWER(COALESCE(NULLIF(m.format, ''), '')),
-		       COALESCE(m.bitrate_kbps, 0),
-		       COALESCE(m.bit_depth, 0),
-		       COALESCE(m.sample_rate, 0),
-		       COUNT(*)
-		FROM library_tracks lt
-		LEFT JOIN library_track_meta m ON m.path = lt.path
+		SELECT format, bitrate_kbps, bit_depth, sample_rate, SUM(track_count)::int
+		FROM library_quality_summaries
 		`+where+`
 		GROUP BY 1, 2, 3, 4`)
 	if err != nil {
@@ -1234,6 +1226,69 @@ func (r *pgTrackRepo) ListTracksMissingReleaseMBIDPage(ctx context.Context, limi
 		  AND lt.ignore_mb_matching = FALSE
 		ORDER BY lt.id ASC
 		LIMIT $1 OFFSET $2`, limit, offset)
+}
+
+func (r *pgTrackRepo) CountAlbumsMissingCover(ctx context.Context) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	var cnt int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_album_summaries WHERE has_cover = FALSE`).Scan(&cnt)
+	if err != nil {
+		return 0, fmt.Errorf("count albums missing cover: %w", err)
+	}
+	return cnt, nil
+}
+
+func (r *pgTrackRepo) ListAlbumsMissingCoverPage(ctx context.Context, limit, offset int) ([]AlbumPageRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	limit = clampPageLimit(limit, 50, 500)
+	offset = max(0, offset)
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT first_track_id, first_track_path, release_mbid, release_group_mbid,
+		       album_artist, title, year, track_count, disc_count, read_only,
+		       bitrate_kbps, bit_depth, sample_rate, created_at, ctime
+		FROM library_album_summaries
+		WHERE has_cover = FALSE
+		ORDER BY LOWER(album_artist) ASC, LOWER(title) ASC
+		LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("ListAlbumsMissingCoverPage: %w", err)
+	}
+	defer rows.Close()
+	out, _, err := scanAlbumPageRows(rows, "ListAlbumsMissingCoverPage", false)
+	return out, err
+}
+
+func (r *pgTrackRepo) SetAlbumCoverPresenceByDirs(ctx context.Context, dirsWithCover []string) error {
+	if r.db == nil {
+		return nil
+	}
+	if len(dirsWithCover) == 0 {
+		return nil
+	}
+	clean := make([]string, 0, len(dirsWithCover))
+	for _, d := range dirsWithCover {
+		trimmed := strings.TrimRight(strings.TrimSpace(d), "/")
+		if trimmed != "" {
+			clean = append(clean, trimmed)
+		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE library_album_summaries
+		SET has_cover = TRUE
+		WHERE has_cover = FALSE
+		  AND CASE WHEN strpos(first_track_path, '/') > 0 THEN left(first_track_path, length(first_track_path) - strpos(reverse(first_track_path), '/')) ELSE '' END = ANY($1)`,
+		pq.Array(clean))
+	if err != nil {
+		return fmt.Errorf("SetAlbumCoverPresenceByDirs: %w", err)
+	}
+	return nil
 }
 
 func (r *pgTrackRepo) ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error) {
@@ -1993,8 +2048,28 @@ func (r *pgTrackRepo) refreshSummariesIfStandalone(ctx context.Context) error {
 	return r.RefreshLibrarySummaries(ctx)
 }
 
+func loadCoveredAlbumKeys(ctx context.Context, tx dbConn) []string {
+	kRows, kErr := tx.QueryContext(ctx, `SELECT album_key FROM library_album_summaries WHERE has_cover = TRUE`)
+	if kErr != nil {
+		return nil
+	}
+	defer kRows.Close()
+	var coveredKeys []string
+	for kRows.Next() {
+		var k string
+		if kRows.Scan(&k) == nil && k != "" {
+			coveredKeys = append(coveredKeys, k)
+		}
+	}
+	if err := kRows.Err(); err != nil {
+		return nil
+	}
+	return coveredKeys
+}
+
 func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
-	if _, err := tx.ExecContext(ctx, `TRUNCATE library_album_summaries, library_artist_summaries, library_genre_summaries`); err != nil {
+	coveredKeys := loadCoveredAlbumKeys(ctx, tx)
+	if _, err := tx.ExecContext(ctx, `TRUNCATE library_album_summaries, library_artist_summaries, library_genre_summaries, library_quality_summaries, library_stats_rollup`); err != nil {
 		return fmt.Errorf("truncate library summaries: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -2028,6 +2103,11 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 			GROUP BY 1`); err != nil {
 		return fmt.Errorf("refresh library_album_summaries: %w", err)
 	}
+	if len(coveredKeys) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE library_album_summaries SET has_cover = TRUE WHERE album_key = ANY($1)`, pq.Array(coveredKeys)); err != nil {
+			return fmt.Errorf("restore album cover presence: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 			INSERT INTO library_artist_summaries (artist_key, name, album_count, track_count, created_at, ctime)
 			SELECT
@@ -2055,6 +2135,40 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 			GROUP BY 1`); err != nil {
 		return fmt.Errorf("refresh library_genre_summaries: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `
+			INSERT INTO library_quality_summaries (format, bitrate_kbps, bit_depth, sample_rate, ignore_cutoff, track_count, total_bytes)
+			SELECT
+				LOWER(COALESCE(NULLIF(m.format, ''), '')),
+				COALESCE(m.bitrate_kbps, 0),
+				COALESCE(m.bit_depth, 0),
+				COALESCE(m.sample_rate, 0),
+				COALESCE(lt.ignore_cutoff, FALSE),
+				COUNT(*)::int,
+				COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint
+			FROM library_tracks lt
+			LEFT JOIN library_track_meta m ON m.path = lt.path
+			GROUP BY 1, 2, 3, 4, 5`); err != nil {
+		return fmt.Errorf("refresh library_quality_summaries: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+			INSERT INTO library_stats_rollup (
+				id, total_tracks, total_bytes, total_duration_ms,
+				lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks
+			)
+			SELECT
+				1,
+				COUNT(*)::int,
+				COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint,
+				COALESCE(SUM(COALESCE(lt.duration_ms, 0)), 0)::bigint,
+				COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac'))::int,
+				COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) NOT IN ('', 'flac', 'wav', 'alac'))::int,
+				COUNT(*) FILTER (WHERE lt.lyric_status = 'synced')::int,
+				COUNT(*) FILTER (WHERE lt.lyric_status = 'plain')::int,
+				COUNT(*) FILTER (WHERE lt.starred = TRUE)::int
+			FROM library_tracks lt
+			LEFT JOIN library_track_meta m ON m.path = lt.path`); err != nil {
+		return fmt.Errorf("refresh library_stats_rollup: %w", err)
+	}
 	return nil
 }
 
@@ -2065,7 +2179,7 @@ func (r *pgTrackRepo) AnalyzeLibraryTables(ctx context.Context) error {
 	if err := r.RefreshLibrarySummaries(ctx); err != nil {
 		return err
 	}
-	for _, tbl := range []string{"library_tracks", "library_track_meta", "releases", "library_album_summaries", "library_artist_summaries", "library_genre_summaries"} {
+	for _, tbl := range []string{"library_tracks", "library_track_meta", "releases", "library_album_summaries", "library_artist_summaries", "library_genre_summaries", "library_quality_summaries", "library_stats_rollup"} {
 		if _, err := r.db.ExecContext(ctx, `ANALYZE `+tbl); err != nil {
 			return fmt.Errorf("analyze %s: %w", tbl, err)
 		}

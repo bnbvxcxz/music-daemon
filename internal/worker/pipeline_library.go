@@ -509,6 +509,7 @@ func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanRe
 			log.Printf("WARN analyze library tables: %v", aErr)
 		}
 	}
+	w.updateScannedAlbumCoverPresence(ctx, res.Tracks)
 	if reconciled, rErr := w.st.Wanted().ReconcileWantedWithLibrary(ctx); rErr != nil {
 		log.Printf("WARN reconcile wanted items: %v", rErr)
 	} else if reconciled > 0 {
@@ -712,6 +713,33 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 type DailyBackupConfig struct {
 	Enabled     bool `json:"enabled"`
 	RetainCount int  `json:"retain_count"`
+}
+
+func (w *Worker) updateScannedAlbumCoverPresence(ctx context.Context, tracks []scanner.ScannedTrack) {
+	if !w.st.HasDB() || len(tracks) == 0 {
+		return
+	}
+	seenDirs := make(map[string]bool)
+	var coveredDirs []string
+	sidecars := []string{"cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "album.jpg", "album.png"}
+	for _, tr := range tracks {
+		dir := filepath.Dir(tr.Path)
+		if dir == "" || dir == "." || seenDirs[dir] {
+			continue
+		}
+		seenDirs[dir] = true
+		for _, name := range sidecars {
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() && info.Size() > 0 {
+				coveredDirs = append(coveredDirs, dir)
+				break
+			}
+		}
+	}
+	if len(coveredDirs) > 0 {
+		if err := w.st.Tracks().SetAlbumCoverPresenceByDirs(ctx, coveredDirs); err != nil {
+			log.Printf("WARN update album cover presence: %v", err)
+		}
+	}
 }
 
 // RunDailyMaintenanceAndBackup runs once every 24h to ANALYZE library tables
