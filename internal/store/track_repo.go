@@ -317,6 +317,7 @@ type TrackRepo interface {
 	ListTracksMissingReleaseMBIDPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
 	ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error)
 	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
+	ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
 
 	GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (gainDB, peak string, ok bool)
 	PutLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64, gainDB, peak string) error
@@ -1278,6 +1279,10 @@ func (r *pgTrackRepo) ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, 
 }
 
 func (r *pgTrackRepo) ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error) {
+	return r.ListTracksCandidateCutoffPage(ctx, normQuery, excludeStandardLossless, 0, 0)
+}
+
+func (r *pgTrackRepo) ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error) {
 	var conds []string
 	var args []any
 	conds = append(conds, "NOT COALESCE(lt.ignore_cutoff, FALSE)")
@@ -1290,7 +1295,14 @@ func (r *pgTrackRepo) ListTracksCandidateCutoff(ctx context.Context, normQuery s
 		conds = append(conds, fmt.Sprintf(`(lt.search_norm LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.track_title, '')) LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.artist_credit, '')) LIKE $%d ESCAPE '\' OR LOWER(COALESCE(lt.album_title, '')) LIKE $%d ESCAPE '\')`, len(args), len(args), len(args), len(args)))
 	}
 	tail := "WHERE " + strings.Join(conds, " AND ") + " ORDER BY lt.id ASC"
-	return r.queryTracks(ctx, "ListTracksCandidateCutoff", tail, args...)
+	if limit > 0 {
+		if offset < 0 {
+			offset = 0
+		}
+		args = append(args, limit, offset)
+		tail += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	}
+	return r.queryTracks(ctx, "ListTracksCandidateCutoffPage", tail, args...)
 }
 
 func (r *pgTrackRepo) GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (string, string, bool) {

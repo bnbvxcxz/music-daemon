@@ -103,37 +103,23 @@ func (b *StoreBackend) countActivityMissingItems(ctx context.Context, fl string)
 	if !b.st.HasDB() {
 		return 0
 	}
-	if fl != "" {
-		return len(b.loadActivityMissingItems(ctx, fl))
+	cnt, err := b.st.Artists().CountActivityMissingItems(ctx, fl)
+	if err != nil {
+		return 0
 	}
-	seen := make(map[string]bool)
-	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwned(ctx); err == nil {
-		for _, rg := range rgs {
-			seen[rg.MBID] = true
-		}
-	}
-	if partials, err := b.st.Artists().ListMonitoredReleaseGroupsWithCounts(ctx); err == nil {
-		for _, rg := range partials {
-			if rg.ExpectedTracks > 0 && rg.OwnedTracks > 0 && rg.OwnedTracks < rg.ExpectedTracks {
-				seen[rg.ReleaseGroupMBID] = true
-			}
-		}
-	}
-	return len(seen)
+	return cnt
 }
 
 func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) []MissingItemRow {
 	if !b.st.HasDB() {
 		return nil
 	}
+	const activityMissingPageLimit = 200
 	var missing []MissingItemRow
 	seenRG := make(map[string]bool)
-	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwned(ctx); err == nil {
+	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwnedPage(ctx, fl, activityMissingPageLimit, 0); err == nil {
 		for _, rg := range rgs {
 			seenRG[rg.MBID] = true
-			if fl != "" && !strings.Contains(strings.ToLower(rg.ArtistName), fl) && !strings.Contains(strings.ToLower(rg.Title), fl) {
-				continue
-			}
 			missing = append(missing, MissingItemRow{
 				ReleaseGroupMBID: rg.MBID,
 				ArtistMBID:       rg.ArtistMBID,
@@ -145,18 +131,15 @@ func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) 
 			})
 		}
 	}
-	partials, err := b.st.Artists().ListMonitoredReleaseGroupsWithCounts(ctx)
+	partials, err := b.st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, fl, activityMissingPageLimit, 0)
 	if err != nil {
 		return missing
 	}
 	for _, rg := range partials {
-		if rg.ExpectedTracks <= 0 || rg.OwnedTracks <= 0 || rg.OwnedTracks >= rg.ExpectedTracks || seenRG[rg.ReleaseGroupMBID] {
+		if seenRG[rg.ReleaseGroupMBID] {
 			continue
 		}
 		seenRG[rg.ReleaseGroupMBID] = true
-		if fl != "" && !strings.Contains(strings.ToLower(rg.ArtistName), fl) && !strings.Contains(strings.ToLower(rg.Title), fl) {
-			continue
-		}
 		missing = append(missing, MissingItemRow{
 			ReleaseGroupMBID: rg.ReleaseGroupMBID,
 			ReleaseMBID:      rg.ReleaseMBID,
@@ -278,7 +261,7 @@ func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) [
 		excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
 		qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(qCtx, fl, excludeLossless); err == nil {
+		if dbRows, err := b.st.Tracks().ListTracksCandidateCutoffPage(qCtx, fl, excludeLossless, 200, 0); err == nil {
 			tracks = mapStoreTracksToWeb(ctx, dbRows, prof)
 		}
 	}

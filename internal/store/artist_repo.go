@@ -84,7 +84,10 @@ type ArtistRepo interface {
 	SetReleaseGroupsMonitoredBulk(ctx context.Context, rgMBIDs []string, monitored bool) error
 	ListCalendarReleaseGroups(ctx context.Context, primaryType string) ([]CalendarRow, error)
 	ListMonitoredReleaseGroupsMissingOwned(ctx context.Context) ([]ReleaseGroupRow, error)
+	ListMonitoredReleaseGroupsMissingOwnedPage(ctx context.Context, filter string, limit, offset int) ([]ReleaseGroupRow, error)
 	ListMonitoredReleaseGroupsWithCounts(ctx context.Context) ([]ReleaseGroupWithCounts, error)
+	ListMonitoredReleaseGroupsPartialPage(ctx context.Context, filter string, limit, offset int) ([]ReleaseGroupWithCounts, error)
+	CountActivityMissingItems(ctx context.Context, filter string) (int, error)
 
 	EnsureRelease(ctx context.Context, releaseMBID, rgMBID, title, artistCredit string) error
 	UpsertRelease(ctx context.Context, rel domain.Release, rgMBID string) error
@@ -648,8 +651,31 @@ func (r *pgArtistRepo) ListCalendarReleaseGroups(ctx context.Context, primaryTyp
 }
 
 func (r *pgArtistRepo) ListMonitoredReleaseGroupsMissingOwned(ctx context.Context) ([]ReleaseGroupRow, error) {
+	return r.ListMonitoredReleaseGroupsMissingOwnedPage(ctx, "", 0, 0)
+}
+
+func activityRGFilterClause(filter string, argIdx int) (string, []any) {
+	f := strings.TrimSpace(strings.ToLower(filter))
+	if f == "" {
+		return "", nil
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	pat := "%" + esc.Replace(f) + "%"
+	return fmt.Sprintf(" AND (LOWER(COALESCE(a.name, '')) LIKE $%d ESCAPE '\\' OR LOWER(rg.title) LIKE $%d ESCAPE '\\')", argIdx, argIdx), []any{pat}
+}
+
+func (r *pgArtistRepo) ListMonitoredReleaseGroupsMissingOwnedPage(ctx context.Context, filter string, limit, offset int) ([]ReleaseGroupRow, error) {
 	if r.db == nil {
 		return nil, nil
+	}
+	filterSQL, args := activityRGFilterClause(filter, 1)
+	limitSQL := ""
+	if limit > 0 {
+		if offset < 0 {
+			offset = 0
+		}
+		args = append(args, limit, offset)
+		limitSQL = fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title, COALESCE(rg.primary_type, ''),
@@ -661,8 +687,8 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsMissingOwned(ctx context.Contex
 		      SELECT 1 FROM releases rel
 		      JOIN library_tracks lt ON lt.release_mbid = rel.mbid
 		      WHERE rel.release_group_mbid = rg.mbid
-		  )
-		ORDER BY rg.first_release_date DESC NULLS LAST, rg.title ASC`)
+		  )`+filterSQL+`
+		ORDER BY rg.first_release_date DESC NULLS LAST, rg.title ASC`+limitSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list missing monitored release groups: %w", err)
 	}
@@ -681,6 +707,78 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsMissingOwned(ctx context.Contex
 		return nil, fmt.Errorf("iterate missing release groups: %w", err)
 	}
 	return out, nil
+}
+
+func (r *pgArtistRepo) ListMonitoredReleaseGroupsPartialPage(ctx context.Context, filter string, limit, offset int) ([]ReleaseGroupWithCounts, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	filterSQL, args := activityRGFilterClause(filter, 1)
+	limitSQL := ""
+	if limit > 0 {
+		if offset < 0 {
+			offset = 0
+		}
+		args = append(args, limit, offset)
+		limitSQL = fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title,
+		       COALESCE(rg.primary_type, ''), COALESCE(rg.first_release_date, ''),
+		       COALESCE(rel.mbid::text, ''), COALESCE(rel.track_count, 0),
+		       COUNT(lt.id) AS owned_count
+		FROM release_groups rg
+		LEFT JOIN artists a ON a.mbid = rg.artist_mbid
+		LEFT JOIN releases rel ON rel.release_group_mbid = rg.mbid
+		LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+		WHERE rg.monitored = TRUE`+filterSQL+`
+		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.first_release_date, rel.mbid, rel.track_count
+		HAVING COALESCE(rel.track_count, 0) > 0 AND COUNT(lt.id) > 0 AND COUNT(lt.id) < COALESCE(rel.track_count, 0)
+		ORDER BY rg.title ASC`+limitSQL, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list partial monitored release groups: %w", err)
+	}
+	defer rows.Close()
+	return scanReleaseGroupWithCounts(rows)
+}
+
+func (r *pgArtistRepo) CountActivityMissingItems(ctx context.Context, filter string) (int, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	filterSQL, args := activityRGFilterClause(filter, 1)
+	var cnt int
+	err := r.db.QueryRowContext(ctx, `
+		WITH missing_rgs AS (
+			SELECT rg.mbid
+			FROM release_groups rg
+			LEFT JOIN artists a ON a.mbid = rg.artist_mbid
+			WHERE rg.monitored = TRUE
+			  AND NOT EXISTS (
+			      SELECT 1 FROM releases rel
+			      JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+			      WHERE rel.release_group_mbid = rg.mbid
+			  )`+filterSQL+`
+		),
+		partial_rgs AS (
+			SELECT rg.mbid
+			FROM release_groups rg
+			LEFT JOIN artists a ON a.mbid = rg.artist_mbid
+			LEFT JOIN releases rel ON rel.release_group_mbid = rg.mbid
+			LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+			WHERE rg.monitored = TRUE`+filterSQL+`
+			GROUP BY rg.mbid, rel.mbid, rel.track_count
+			HAVING COALESCE(rel.track_count, 0) > 0 AND COUNT(lt.id) > 0 AND COUNT(lt.id) < COALESCE(rel.track_count, 0)
+		)
+		SELECT COUNT(*) FROM (
+			SELECT mbid FROM missing_rgs
+			UNION
+			SELECT mbid FROM partial_rgs
+		) u`, args...).Scan(&cnt)
+	if err != nil {
+		return 0, fmt.Errorf("count activity missing items: %w", err)
+	}
+	return cnt, nil
 }
 
 func (r *pgArtistRepo) ListMonitoredReleaseGroupsWithCounts(ctx context.Context) ([]ReleaseGroupWithCounts, error) {
@@ -703,6 +801,10 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsWithCounts(ctx context.Context)
 		return nil, fmt.Errorf("list monitored release groups with counts: %w", err)
 	}
 	defer rows.Close()
+	return scanReleaseGroupWithCounts(rows)
+}
+
+func scanReleaseGroupWithCounts(rows *sql.Rows) ([]ReleaseGroupWithCounts, error) {
 	var out []ReleaseGroupWithCounts
 	for rows.Next() {
 		var item ReleaseGroupWithCounts
