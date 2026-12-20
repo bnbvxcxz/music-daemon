@@ -129,13 +129,13 @@
   {{end}}
   {{if .Detail.ShowRemoteMB}}
     {{if eq .Detail.Status "loading"}}
-    <div id="artist-remote-discography" class="card" hx-get="/artists/local?name={{urlquery .Detail.Artist.Name}}&show_mb=1" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#artist-remote-discography" hx-target="this" hx-swap="outerHTML">
+    <div id="artist-remote-discography" class="card" hx-get="/artists/local?name={{urlquery .Detail.Artist.Name}}&show_mb=1" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#artist-remote-discography" hx-target="this" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap">
       <span class="badge badge-warn"><span class="md-spinner"></span>Matching artist &amp; loading remote MusicBrainz discography...</span>
     </div>
     {{else if .Detail.Error}}
-    <div class="card"><span class="badge badge-err">{{.Detail.Error}}</span></div>
+    <div id="artist-remote-discography" class="card"><span class="badge badge-err">{{.Detail.Error}}</span></div>
     {{else}}
-    <div class="card"><span class="muted">No exact MusicBrainz artist match found automatically. <a href="/search?scope=remote&q={{urlquery .Detail.Artist.Name}}">Search MusicBrainz manually →</a></span></div>
+    <div id="artist-remote-discography" class="card"><span class="muted">No exact MusicBrainz artist match found automatically. <a href="/search?scope=remote&q={{urlquery .Detail.Artist.Name}}">Search MusicBrainz manually →</a></span></div>
     {{end}}
   {{end}}
 {{else}}

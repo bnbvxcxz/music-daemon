@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 )
 
@@ -68,7 +69,7 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		v, err, _ := b.labelSF.Do(mbid, func() (any, error) {
-			ctx, cancel := context.WithTimeout(bgCtx, remoteFetchTimeout)
+			ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 			defer cancel()
 			return fetcher.GetLabelProfile(ctx, mbid)
 		})

@@ -279,12 +279,16 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 		defer cancel()
 		if _, hasKind, isBare := parseSearchMBIDQuery(q); hasKind || isBare {
 			if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
+				b.mu.Lock()
+				b.clearLoadingNow("search:" + key)
+				b.mu.Unlock()
 				if view.Status == "ready" && view.Error == "" {
 					_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
 				}
 				return
 			}
 			b.mu.Lock()
+			b.clearLoadingNow("search:" + key)
 			b.searchState[key] = SearchView{
 				Query:  q,
 				Status: "not_found",
