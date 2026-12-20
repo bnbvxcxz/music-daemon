@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-header page-header-card">
   <div class="page-header-text">
-    <h2>Launchpad</h2>
+    <h2>Home</h2>
     <p class="page-subtitle">
       Worker: {{if .Home.Footer.QueuePaused}}<span class="badge badge-err">Paused</span>{{else}}<span class="badge badge-ok">Active</span>{{end}}
       · Pending Queue: <strong>{{.Home.Footer.PendingJobs}}</strong>
@@ -48,7 +48,7 @@
 </div>
 {{end}}
 
-<div class="card" style="flex-direction:column;align-items:stretch;">
+<div class="card" style="flex-direction:column;align-items:stretch;flex-wrap:nowrap;">
   <div class="actions" style="justify-content:space-between;">
     <strong>Recently Added</strong>
     <a href="/library?tab=albums&amp;sort=last_added&amp;dir=desc">View All Albums →</a>

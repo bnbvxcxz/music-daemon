@@ -875,7 +875,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncSideNavActive();
     const h2 = document.querySelector("#main-content h2");
     if (h2 && h2.textContent.trim()) {
-      const baseTitle = h2.textContent.trim() + " — Music Daemon";
+      const baseTitle = "music-daemon — " + h2.textContent.trim();
       window.__mdBaseTitle = baseTitle;
       document.title = (window.__mdPlayingPrefix || "") + baseTitle;
     }
