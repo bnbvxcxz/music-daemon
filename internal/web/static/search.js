@@ -3,12 +3,18 @@ let mdMBChain = Promise.resolve();
 const mdSearchControllers = new WeakMap();
 const mdSearchTimers = new WeakMap();
 
+function mdStripPlaceholder(v) {
+  const s = String(v || "").trim();
+  if (/^unknown\s+(artist|album)$/i.test(s)) return "";
+  return s;
+}
+
 function mdQuoteLucene(v) {
-  return String(v || "").trim().replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, "\\$&").replace(/\s+/g, " ").trim();
+  return mdStripPlaceholder(v).replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, "\\$&").replace(/\s+/g, " ").trim();
 }
 
 function mdBuildMBQuery(kind, opts) {
-  const q = (opts.query || "").trim();
+  const q = mdStripPlaceholder(opts.query);
   const artist = mdQuoteLucene(opts.artist);
   if (kind === "recording") {
     const title = mdQuoteLucene(opts.title || q);
@@ -67,7 +73,7 @@ window.mdSearchMusicBrainz = function(opts) {
 
   const kind = opts.kind === "recording" ? "recording" : "release";
   const lucene = mdBuildMBQuery(kind, opts);
-  const plainQuery = [(opts.title || opts.album || opts.query || "").trim(), (opts.artist || "").trim()].filter(Boolean).join(" ").trim();
+  const plainQuery = [mdStripPlaceholder(opts.title || opts.album || opts.query), mdStripPlaceholder(opts.artist)].filter(Boolean).join(" ").trim();
   if (!lucene && !plainQuery) {
     if (!isStale()) box.innerHTML = '<span class="muted">Enter artist or title to search MusicBrainz.</span>';
     return Promise.resolve([]);
@@ -227,11 +233,33 @@ window.mdSearchMusicBrainz = function(opts) {
       });
   };
 
+  const abortableSleep = (ms) => {
+    if (ms <= 0 || isStale()) return Promise.resolve();
+    return new Promise((res) => {
+      const onAbort = () => {
+        clearTimeout(t);
+        res();
+      };
+      const t = setTimeout(() => {
+        if (ctrl && ctrl.signal) ctrl.signal.removeEventListener("abort", onAbort);
+        res();
+      }, ms);
+      if (ctrl && ctrl.signal) {
+        if (ctrl.signal.aborted) {
+          clearTimeout(t);
+          res();
+          return;
+        }
+        ctrl.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
+  };
+
   const fetchWithRetry = async (qStr) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (isStale()) return [];
       const waitMs = Math.max(0, 1150 - (Date.now() - mdMBLastFetchAt));
-      if (waitMs > 0) await new Promise(res => setTimeout(res, waitMs));
+      if (waitMs > 0) await abortableSleep(waitMs);
       if (isStale()) return [];
       mdMBLastFetchAt = Date.now();
       const url = "https://musicbrainz.org/ws/2/" + kind + "?query=" + encodeURIComponent(qStr) + "&limit=10&fmt=json";
@@ -244,7 +272,7 @@ window.mdSearchMusicBrainz = function(opts) {
         if (isStale() || (netErr && netErr.name === "AbortError")) return [];
         if (attempt < 2) {
           box.innerHTML = '<span class="muted"><span class="md-spinner"></span>MusicBrainz connection hiccup — retrying (' + (attempt + 2) + '/3)...</span>';
-          await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
+          await abortableSleep(1500 * (attempt + 1));
           continue;
         }
         throw netErr;
@@ -256,7 +284,7 @@ window.mdSearchMusicBrainz = function(opts) {
         if (!isStale()) {
           box.innerHTML = '<span class="muted"><span class="md-spinner"></span>MusicBrainz busy (HTTP ' + r.status + ') — retrying in ' + (delay / 1000).toFixed(1) + 's...</span>';
         }
-        await new Promise(res => setTimeout(res, delay));
+        await abortableSleep(delay);
         continue;
       }
       if (!r.ok) throw new Error("HTTP " + r.status);

@@ -29,8 +29,34 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
+const settingsCacheTTL = 30 * time.Second
+
+func (b *StoreBackend) refreshLiveSettingsFields(sv *SettingsView) {
+	if b.scheduler != nil {
+		sv.SleepConfig = b.scheduler.Config()
+		sv.ScheduleMode = string(b.scheduler.Mode(time.Now()))
+	}
+	if b.health != nil && sv.Downloaders.IsSourceEnabled("slskd") {
+		sl := b.health.Slskd()
+		sv.SlskdConfigured = sl.Configured
+		sv.SlskdReachable = sl.Reachable
+		sv.SlskdNotSharing = sl.NotSharing
+		sv.SlskdSharedFiles = sl.SharedFiles
+		sv.SlskdShareAutoRescan = sl.ShareAutoRescan
+	}
+}
+
 // GetSettings implements GetSettings.
 func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
+	b.settingsMu.Lock()
+	if b.settingsValid && time.Since(b.settingsCachedAt) < settingsCacheTTL {
+		sv := b.settingsCached
+		b.settingsMu.Unlock()
+		b.refreshLiveSettingsFields(&sv)
+		return sv, nil
+	}
+	b.settingsMu.Unlock()
+
 	var rules tagger.PathRulesConfig
 	if found, err := b.getStateJSON(ctx, "path_rules", &rules); err == nil && found {
 		b.mu.Lock()
@@ -115,7 +141,7 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	if dailyBackup.RetainCount <= 0 {
 		dailyBackup.RetainCount = 7
 	}
-	return SettingsView{
+	sv := SettingsView{
 		CoverArt:             coverCfg,
 		LyricsConfig:         lyricsCfg,
 		PathRules:            rules,
@@ -143,7 +169,13 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		DailyBackup:          dailyBackup,
 		ImportLists:          b.loadImportListsSilent(ctx),
 		Users:                func() []UserRow { u, _ := b.ListUsers(ctx); return u }(),
-	}, nil
+	}
+	b.settingsMu.Lock()
+	b.settingsCached = sv
+	b.settingsCachedAt = time.Now()
+	b.settingsValid = true
+	b.settingsMu.Unlock()
+	return sv, nil
 }
 
 // SavePathRules implements SavePathRules.
@@ -155,6 +187,7 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 	b.pathRules = rules
 	b.defaultRule = defaultRule
 	b.mu.Unlock()
+	b.invalidateSettingsCache()
 	if err := b.setStateJSON(ctx, "path_rules", rules); err != nil {
 		return err
 	}
@@ -250,6 +283,7 @@ func (b *StoreBackend) SaveDailyBackupConfig(ctx context.Context, cfg worker.Dai
 	if cfg.RetainCount <= 0 {
 		cfg.RetainCount = 7
 	}
+	b.invalidateSettingsCache()
 	return b.setStateJSON(ctx, "daily_backup_config", cfg)
 }
 
@@ -627,6 +661,7 @@ func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker
 	_ = b.setStateJSON(ctx, "sleep_config", sleepCfg)
 	_ = b.setStateJSON(ctx, "hygiene_config", hygieneCfg)
 	_ = b.setStateJSON(ctx, "release_prefs", prefs)
+	b.invalidateSettingsCache()
 	_, _ = b.audit.Record(ctx, "settings_update", "extended", "updated sleep/hygiene/release preferences", "", nil)
 	return nil
 }
@@ -679,6 +714,7 @@ func (b *StoreBackend) SaveUpgradePolicy(ctx context.Context, policy UpgradePoli
 	if policy.CooldownHours <= 0 {
 		policy.CooldownHours = 72
 	}
+	b.invalidateSettingsCache()
 	return b.setStateJSON(ctx, "upgrade_policy", policy)
 }
 
@@ -929,6 +965,14 @@ func (b *StoreBackend) hasExistingRecordingMeetingCutoff(ctx context.Context, re
 
 // GetCoverArtConfig implements GetCoverArtConfig.
 func (b *StoreBackend) GetCoverArtConfig(ctx context.Context) coverart.Config {
+	b.settingsMu.Lock()
+	if b.coverArtValid {
+		cfg := b.coverArtCached
+		b.settingsMu.Unlock()
+		return cfg
+	}
+	b.settingsMu.Unlock()
+
 	b.mu.RLock()
 	base := b.coverArtCfg
 	b.mu.RUnlock()
@@ -943,12 +987,17 @@ func (b *StoreBackend) GetCoverArtConfig(ctx context.Context) coverart.Config {
 			cfg.DeezerARL = base.DeezerARL
 		}
 	}
+	b.settingsMu.Lock()
+	b.coverArtCached = cfg
+	b.coverArtValid = true
+	b.settingsMu.Unlock()
 	return cfg
 }
 
 // SaveCoverArtConfig implements SaveCoverArtConfig.
 func (b *StoreBackend) SaveCoverArtConfig(ctx context.Context, cfg coverart.Config) error {
 	cfg = coverart.NormalizeConfig(cfg)
+	b.invalidateSettingsCache()
 	return b.setStateJSON(ctx, "coverart_config", cfg)
 }
 
@@ -965,6 +1014,7 @@ func (b *StoreBackend) GetLyricsConfig(ctx context.Context) lyrics.Config {
 // SaveLyricsConfig implements SaveLyricsConfig.
 func (b *StoreBackend) SaveLyricsConfig(ctx context.Context, cfg lyrics.Config) error {
 	cfg = lyrics.NormalizeConfig(cfg)
+	b.invalidateSettingsCache()
 	return b.setStateJSON(ctx, store.StateKeyLyricsConfig, cfg)
 }
 
@@ -1293,6 +1343,7 @@ func (b *StoreBackend) AddImportList(ctx context.Context, name, kind, source str
 	default:
 		return fmt.Errorf("unsupported import list kind %q", kind)
 	}
+	b.invalidateSettingsCache()
 	return b.st.State().AddImportList(ctx, name, kind, source)
 }
 
@@ -1301,6 +1352,7 @@ func (b *StoreBackend) DeleteImportList(ctx context.Context, id int64) error {
 	if b.st == nil || !b.st.HasDB() {
 		return fmt.Errorf("store unavailable")
 	}
+	b.invalidateSettingsCache()
 	return b.st.State().DeleteImportList(ctx, id)
 }
 

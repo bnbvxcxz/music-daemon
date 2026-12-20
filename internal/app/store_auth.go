@@ -136,6 +136,7 @@ func (b *StoreBackend) CreateUser(ctx context.Context, username, password, role 
 	if err != nil {
 		return err
 	}
+	b.invalidateSettingsCache()
 	return b.st.Users().Create(ctx, username, hash, role)
 }
 
@@ -144,6 +145,7 @@ func (b *StoreBackend) DeleteUser(ctx context.Context, id int64) error {
 	if !b.st.HasDB() {
 		return fmt.Errorf("store unavailable")
 	}
+	b.invalidateSettingsCache()
 	return b.st.Users().Delete(ctx, id)
 }
 

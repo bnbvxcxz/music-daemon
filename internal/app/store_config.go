@@ -23,6 +23,7 @@ func (b *StoreBackend) SetDownloaderConfig(cfg DownloaderConfig) {
 func (b *StoreBackend) SetDirectoryConfig(cfg DirectoryConfig) {
 	b.mu.Lock()
 	b.directoryCfg = cfg
+	b.invalidateSettingsCache()
 	b.mu.Unlock()
 }
 
@@ -100,6 +101,7 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 	b.downloaderCfg = cfg
 	cb := b.onDownloaderChange
 	b.mu.Unlock()
+	b.invalidateSettingsCache()
 	if err := b.setStateJSON(ctx, "downloader_config", cfg); err != nil {
 		return err
 	}
@@ -163,6 +165,7 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 	}
 	b.mu.Lock()
 	b.directoryCfg = cfg
+	b.invalidateSettingsCache()
 	if b.guard != nil {
 		b.guard.SetRoots(writable, cfg.ReadOnlyRoots)
 	}

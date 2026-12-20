@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // EntityCacheEntry stores a persisted MusicBrainz payload and hit/freshness metadata.
@@ -24,6 +26,7 @@ type EntityCacheEntry struct {
 // EntityCacheRepo manages typed mb_entity_cache entries (artist | release_group | release).
 type EntityCacheRepo interface {
 	Get(ctx context.Context, kind, mbid string, maxAge time.Duration) (EntityCacheEntry, bool, error)
+	GetBatch(ctx context.Context, kind string, mbids []string, maxAge time.Duration) (map[string]EntityCacheEntry, error)
 	Put(ctx context.Context, kind, mbid, payloadJSON string) error
 	Prune(ctx context.Context, cutoffs map[string]time.Duration, lowFreqAge time.Duration) (int64, error)
 }
@@ -59,6 +62,54 @@ func (r *pgEntityCacheRepo) Get(ctx context.Context, kind, mbid string, maxAge t
 		out.Stale = true
 	}
 	return out, true, nil
+}
+
+func (r *pgEntityCacheRepo) GetBatch(ctx context.Context, kind string, mbids []string, maxAge time.Duration) (map[string]EntityCacheEntry, error) {
+	out := make(map[string]EntityCacheEntry)
+	if r == nil || r.db == nil || len(mbids) == 0 {
+		return out, nil
+	}
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "" {
+		return out, nil
+	}
+	clean := make([]string, 0, len(mbids))
+	seen := make(map[string]bool, len(mbids))
+	for _, id := range mbids {
+		norm := strings.ToLower(strings.TrimSpace(id))
+		if norm != "" && !seen[norm] {
+			seen[norm] = true
+			clean = append(clean, norm)
+		}
+	}
+	if len(clean) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid, payload_json, cached_at, last_accessed_at, hit_count
+		FROM mb_entity_cache
+		WHERE kind = $1 AND mbid = ANY($2)`,
+		k, pq.Array(clean),
+	)
+	if err != nil {
+		return out, fmt.Errorf("mb_entity_cache get batch %s: %w", k, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ent EntityCacheEntry
+		ent.Kind = k
+		if err := rows.Scan(&ent.MBID, &ent.PayloadJSON, &ent.CachedAt, &ent.LastAccessedAt, &ent.HitCount); err != nil {
+			return out, fmt.Errorf("mb_entity_cache scan batch %s: %w", k, err)
+		}
+		if maxAge > 0 && time.Since(ent.CachedAt) > maxAge {
+			ent.Stale = true
+		}
+		out[ent.MBID] = ent
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("mb_entity_cache iter batch %s: %w", k, err)
+	}
+	return out, nil
 }
 
 func (r *pgEntityCacheRepo) Put(ctx context.Context, kind, mbid, payloadJSON string) error {

@@ -124,6 +124,13 @@ type StoreBackend struct {
 	statsCachedAt   time.Time
 	statsCachedSeq  uint64
 
+	settingsMu       sync.Mutex
+	settingsCached   SettingsView
+	settingsCachedAt time.Time
+	settingsValid    bool
+	coverArtCached   coverart.Config
+	coverArtValid    bool
+
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
@@ -303,6 +310,14 @@ func (b *StoreBackend) SetCoverArtConfig(cfg coverart.Config) {
 	b.mu.Lock()
 	b.coverArtCfg = coverart.NormalizeConfig(cfg)
 	b.mu.Unlock()
+	b.invalidateSettingsCache()
+}
+
+func (b *StoreBackend) invalidateSettingsCache() {
+	b.settingsMu.Lock()
+	b.settingsValid = false
+	b.coverArtValid = false
+	b.settingsMu.Unlock()
 }
 
 // SetTagBackend implements SetTagBackend.
@@ -851,6 +866,7 @@ func (b *StoreBackend) LoadAuth(ctx context.Context) (AuthRecord, error) {
 
 // SaveAuth implements SaveAuth.
 func (b *StoreBackend) SaveAuth(ctx context.Context, rec AuthRecord) error {
+	b.invalidateSettingsCache()
 	return b.setStateJSON(ctx, "auth_config", rec)
 }
 

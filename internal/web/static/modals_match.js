@@ -1,11 +1,29 @@
 let activeReplaceAlbumCtx = { mbid: "", trackId: "" };
 let replaceAlbumSearchSeq = 0;
 
+async function mdExtractFetchError(r) {
+  const fallback = "HTTP " + r.status;
+  try {
+    const txt = (await r.text()).trim();
+    if (!txt) return fallback;
+    try {
+      const parsed = JSON.parse(txt);
+      if (parsed && (parsed.error || parsed.message)) return String(parsed.error || parsed.message);
+    } catch (_) {}
+    return txt.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
 function loadMergePreview(ids, compareMbid) {
   const prevBox = document.getElementById("merge-preview-box");
   prevBox.innerHTML = '<span class="muted">Loading merge preview...</span>';
   fetch("/library/merge/preview?album_ids=" + encodeURIComponent(ids.join(",")) + "&compare_mbid=" + encodeURIComponent(compareMbid || ""))
-    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(async r => {
+      if (!r.ok) throw new Error(await mdExtractFetchError(r));
+      return r.json();
+    })
     .then(p => {
       let html = '<div class="table-wrap" style="margin-bottom:0.55rem;"><table><thead><tr><th>Album</th><th>Folder</th><th>Format</th><th>Artist</th><th>Year</th><th>Tracks</th><th>Discs</th><th>RO</th><th style="width:2.5rem;"></th></tr></thead><tbody>';
       for (const a of (p.albums || [])) {
@@ -38,7 +56,10 @@ function loadMergePreview(ids, compareMbid) {
         if (p.suggested_mbid) document.getElementById("merge-target-mbid").value = p.suggested_mbid;
       }
     })
-    .catch(() => { prevBox.innerHTML = '<span class="badge badge-err">Could not load merge preview.</span>'; });
+    .catch((err) => {
+      const msg = (err && err.message) ? err.message : "Could not load merge preview.";
+      prevBox.innerHTML = '<span class="badge badge-err">' + escHtml(msg) + '</span>';
+    });
 }
 
 function removeFromMerge(firstTrackId) {
@@ -120,9 +141,10 @@ function openMatchArtistModal(artistName, albumsStr) {
   const modal = document.getElementById("match-artist-modal");
   if (!modal) return;
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+  const cleanName = /^unknown artist$/i.test((artistName || "").trim()) ? "" : artistName;
   setVal("match-artist-current", artistName);
-  setVal("match-artist-query", artistName);
-  setVal("match-artist-canonical", artistName);
+  setVal("match-artist-query", cleanName);
+  setVal("match-artist-canonical", cleanName);
   setVal("match-artist-mbid", "");
   setVal("match-artist-redirect", window.location.pathname + window.location.search);
   const res = document.getElementById("match-artist-mb-results");
@@ -131,7 +153,7 @@ function openMatchArtistModal(artistName, albumsStr) {
   modal.dataset.albums = albums;
   if (window.OverlayManager) window.OverlayManager.openModal(modal);
   else modal.classList.add("open");
-  if ((artistName || "").trim()) {
+  if ((cleanName || "").trim()) {
     searchArtistForModal("match-artist-query", "match-artist-mb-results", "match-artist-mbid", "match-artist-canonical", { albums, autoFill: true });
   }
 }
@@ -211,7 +233,10 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
     mdArtistSearchControllers.delete(resEl);
   }
   const q = (qEl.value || "").trim();
-  if (!q) return;
+  if (!q || /^unknown artist$/i.test(q)) {
+    resEl.innerHTML = "<span class='muted'>Enter an artist name to search MusicBrainz.</span>";
+    return;
+  }
   const seq = (parseInt(resEl.dataset.mdArtistSeq || "0", 10) || 0) + 1;
   resEl.dataset.mdArtistSeq = String(seq);
   const modal = resEl.closest(".modal-backdrop");
@@ -227,7 +252,10 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
     if (albums) url += "&albums=" + encodeURIComponent(albums);
     const fetchOpts = ctrl ? { signal: ctrl.signal } : {};
     fetch(url, fetchOpts)
-      .then(r => r.json())
+      .then(async r => {
+        if (!r.ok) throw new Error(await mdExtractFetchError(r));
+        return r.json();
+      })
       .then(data => {
         if (resEl.dataset.mdArtistSeq !== String(seq)) return;
         const items = (data && data.artists) || [];
@@ -275,7 +303,8 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
       })
       .catch((err) => {
         if ((err && err.name === "AbortError") || resEl.dataset.mdArtistSeq !== String(seq)) return;
-        resEl.innerHTML = "<span class='badge badge-err'>MusicBrainz search failed.</span>";
+        const msg = (err && err.message) ? err.message : "MusicBrainz search failed.";
+        resEl.innerHTML = "<span class='badge badge-err'>" + escHtml(msg) + "</span>";
       });
   }, debounceMs);
   mdArtistSearchTimers.set(resEl, timer);
@@ -328,7 +357,9 @@ function openReplaceAlbumModal(mbid, tid, title, artist) {
   const h = document.getElementById("replace-album-heading");
   if (h) h.textContent = "Replace / Upgrade Album: " + (title || mbid || tid);
   const qInp = document.getElementById("replace-album-query");
-  if (qInp) qInp.value = [artist || "", title || ""].filter(Boolean).join(" ").trim();
+  const cleanArtist = /^unknown artist$/i.test((artist || "").trim()) ? "" : artist;
+  const cleanTitle = /^unknown album$/i.test((title || "").trim()) ? "" : title;
+  if (qInp) qInp.value = [cleanArtist || "", cleanTitle || ""].filter(Boolean).join(" ").trim();
   const list = document.getElementById("replace-album-candidates-list");
   if (list) list.innerHTML = "";
   const base = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid)) : ("/albums/local/" + encodeURIComponent(tid));
@@ -350,9 +381,16 @@ function runReplaceAlbumSearch() {
   const redir = window.location.pathname + window.location.search;
   list.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching Soulseek album candidates...</span>';
   fetch(base + "/replace/candidates?q=" + encodeURIComponent(q) + "&redirect=" + encodeURIComponent(redir))
-    .then(r => r.text())
+    .then(async r => {
+      if (!r.ok) throw new Error(await mdExtractFetchError(r));
+      return r.text();
+    })
     .then(html => { if (seq === replaceAlbumSearchSeq) list.innerHTML = html; })
-    .catch(() => { if (seq === replaceAlbumSearchSeq) list.innerHTML = '<span class="badge badge-err">Album candidate search failed.</span>'; });
+    .catch((err) => {
+      if (seq !== replaceAlbumSearchSeq) return;
+      const msg = (err && err.message) ? err.message : "Album candidate search failed.";
+      list.innerHTML = '<span class="badge badge-err">' + escHtml(msg) + '</span>';
+    });
 }
 
 window.loadMergePreview = loadMergePreview;

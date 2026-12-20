@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -301,41 +302,83 @@ func (b *StoreBackend) GetLocalArtistDetail(ctx context.Context, name string, tr
 	return view, nil
 }
 
+func (b *StoreBackend) lookupCachedOrRemoteRelease(ctx context.Context, relMBID string, relEntities map[string]store.EntityCacheEntry, allowRemote bool) domain.Release {
+	b.relSyncMu.Lock()
+	cMem, okMem := b.relCache[relMBID]
+	b.relSyncMu.Unlock()
+	if okMem {
+		return cMem.Release
+	}
+	var cached cachedReleaseMeta
+	if ok, _ := b.getCachedStateJSON(ctx, "mb_release_cache:"+relMBID, releaseCacheTTL, &cached); ok {
+		return cached.Release
+	}
+	if ent, ok := relEntities[relMBID]; ok && json.Unmarshal([]byte(ent.PayloadJSON), &cached) == nil {
+		return cached.Release
+	}
+	if allowRemote && b.catalog != nil {
+		rel, _ := b.catalog.GetRelease(ctx, relMBID)
+		return rel
+	}
+	return domain.Release{}
+}
+
+func (b *StoreBackend) lookupCachedOrRemoteRGReleases(ctx context.Context, rgMBID string, rgEntities map[string]store.EntityCacheEntry, allowRemote bool) []domain.Release {
+	var eds []domain.Release
+	if ent, ok := rgEntities[rgMBID]; ok && json.Unmarshal([]byte(ent.PayloadJSON), &eds) == nil {
+		return eds
+	}
+	if allowRemote && b.catalog != nil {
+		eds, _ = b.catalog.GetReleaseGroupReleases(ctx, rgMBID)
+	}
+	return eds
+}
+
 func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, name string, tracks []LibraryTrackRow, allowRemote bool) string {
+	candidates := []string{name}
+	var matching []LibraryTrackRow
+	var relIDs, rgIDs []string
 	seenRel := make(map[string]bool)
 	seenRG := make(map[string]bool)
-	candidates := []string{name}
 	for _, tr := range tracks {
 		if !artistMatchesTrack(ctx, tr, candidates) {
 			continue
 		}
+		matching = append(matching, tr)
 		if relMBID := domain.NormalizeMBID(tr.ReleaseMBID); domain.IsValidMBID(relMBID) && !seenRel[relMBID] {
 			seenRel[relMBID] = true
-			var cached cachedReleaseMeta
-			var rel domain.Release
-			b.relSyncMu.Lock()
-			cMem, okMem := b.relCache[relMBID]
-			b.relSyncMu.Unlock()
-			if okMem {
-				rel = cMem.Release
-			} else if ok, _ := b.getCachedStateJSON(ctx, "mb_release_cache:"+relMBID, releaseCacheTTL, &cached); ok {
-				rel = cached.Release
-			} else if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release", relMBID, releaseEntityCacheTTL, &cached); found {
-				rel = cached.Release
-			} else if allowRemote && b.catalog != nil {
-				rel, _ = b.catalog.GetRelease(ctx, relMBID)
-			}
+			relIDs = append(relIDs, relMBID)
+		}
+		if rgMBID := domain.NormalizeMBID(tr.ReleaseGroupMBID); domain.IsValidMBID(rgMBID) && !seenRG[rgMBID] {
+			seenRG[rgMBID] = true
+			rgIDs = append(rgIDs, rgMBID)
+		}
+	}
+	if len(matching) == 0 {
+		return ""
+	}
+	var relEntities, rgEntities map[string]store.EntityCacheEntry
+	if b.st != nil && b.st.HasDB() {
+		if len(relIDs) > 0 {
+			relEntities, _ = b.st.EntityCache().GetBatch(ctx, "release", relIDs, releaseEntityCacheTTL)
+		}
+		if len(rgIDs) > 0 {
+			rgEntities, _ = b.st.EntityCache().GetBatch(ctx, "release_group", rgIDs, rgEntityCacheTTL)
+		}
+	}
+	checkedRel := make(map[string]bool, len(relIDs))
+	checkedRG := make(map[string]bool, len(rgIDs))
+	for _, tr := range matching {
+		if relMBID := domain.NormalizeMBID(tr.ReleaseMBID); domain.IsValidMBID(relMBID) && !checkedRel[relMBID] {
+			checkedRel[relMBID] = true
+			rel := b.lookupCachedOrRemoteRelease(ctx, relMBID, relEntities, allowRemote)
 			if aid := matchArtistMBIDOnRelease(rel, name); domain.IsValidMBID(aid) {
 				return aid
 			}
 		}
-		if rgMBID := domain.NormalizeMBID(tr.ReleaseGroupMBID); domain.IsValidMBID(rgMBID) && !seenRG[rgMBID] {
-			seenRG[rgMBID] = true
-			var eds []domain.Release
-			if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release_group", rgMBID, rgEntityCacheTTL, &eds); !found && allowRemote && b.catalog != nil {
-				eds, _ = b.catalog.GetReleaseGroupReleases(ctx, rgMBID)
-			}
-			for _, ed := range eds {
+		if rgMBID := domain.NormalizeMBID(tr.ReleaseGroupMBID); domain.IsValidMBID(rgMBID) && !checkedRG[rgMBID] {
+			checkedRG[rgMBID] = true
+			for _, ed := range b.lookupCachedOrRemoteRGReleases(ctx, rgMBID, rgEntities, allowRemote) {
 				if aid := matchArtistMBIDOnRelease(ed, name); domain.IsValidMBID(aid) {
 					return aid
 				}
@@ -614,18 +657,18 @@ func (b *StoreBackend) populateArtistLocalAlbumsOnly(ctx context.Context, view *
 	view.LocalAlbums = albums
 }
 
-func (b *StoreBackend) loadDBReleaseRGMap(ctx context.Context) map[string]string {
+func (b *StoreBackend) loadDBReleaseRGMapForIDs(ctx context.Context, relIDs []string) map[string]string {
 	out := make(map[string]string)
-	if b.st == nil || !b.st.HasDB() {
+	if b.st == nil || !b.st.HasDB() || len(relIDs) == 0 {
 		return out
 	}
-	dbMap, err := b.st.Artists().ListReleaseToRGMap(ctx)
+	rows, err := b.st.Artists().ListReleasesByMBIDs(ctx, relIDs)
 	if err != nil {
 		return out
 	}
-	for relID, rgID := range dbMap {
-		r := domain.NormalizeMBID(relID)
-		rg := domain.NormalizeMBID(rgID)
+	for _, row := range rows {
+		r := domain.NormalizeMBID(row.MBID)
+		rg := domain.NormalizeMBID(row.ReleaseGroupMBID)
 		if domain.IsValidMBID(r) && domain.IsValidMBID(rg) && rg != r {
 			out[r] = rg
 		}
@@ -653,7 +696,7 @@ func buildProfileRGsByTitle(view *ArtistDetailView) map[string][]domain.ReleaseG
 	return rgsByTitle
 }
 
-func (b *StoreBackend) lookupReleaseRGInCaches(ctx context.Context, relID, albumTitle string, rgsByTitle map[string][]domain.ReleaseGroup) string {
+func (b *StoreBackend) lookupReleaseRGInCaches(ctx context.Context, relID, albumTitle string, rgsByTitle map[string][]domain.ReleaseGroup, relEntities, rgEntities map[string]store.EntityCacheEntry) string {
 	b.mu.RLock()
 	cachedMem, okMem := b.relCache[relID]
 	b.mu.RUnlock()
@@ -670,14 +713,14 @@ func (b *StoreBackend) lookupReleaseRGInCaches(ctx context.Context, relID, album
 		if rg := domain.NormalizeMBID(cached.Release.ReleaseGroupMBID); domain.IsValidMBID(rg) && rg != relID {
 			return rg
 		}
-	} else if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release", relID, releaseEntityCacheTTL, &cached); found {
+	} else if ent, ok := relEntities[relID]; ok && json.Unmarshal([]byte(ent.PayloadJSON), &cached) == nil {
 		if rg := domain.NormalizeMBID(cached.Release.ReleaseGroupMBID); domain.IsValidMBID(rg) && rg != relID {
 			return rg
 		}
 	}
 	for _, candidateRG := range rgsByTitle[matcher.NormalizeText(albumTitle)] {
 		var eds []domain.Release
-		if found, _ := store.GetEntityCacheJSON(ctx, b.st, "release_group", candidateRG.MBID, rgEntityCacheTTL, &eds); found {
+		if ent, ok := rgEntities[domain.NormalizeMBID(candidateRG.MBID)]; ok && json.Unmarshal([]byte(ent.PayloadJSON), &eds) == nil {
 			for _, ed := range eds {
 				if domain.NormalizeMBID(ed.MBID) == relID {
 					return domain.NormalizeMBID(candidateRG.MBID)
@@ -688,10 +731,46 @@ func (b *StoreBackend) lookupReleaseRGInCaches(ctx context.Context, relID, album
 	return ""
 }
 
+func (b *StoreBackend) batchLoadAlbumEntityCaches(ctx context.Context, albums []LibraryAlbumRow, resolvedRGMap map[string]string, rgsByTitle map[string][]domain.ReleaseGroup) (relEntities, rgEntities map[string]store.EntityCacheEntry) {
+	if b.st == nil || !b.st.HasDB() {
+		return nil, nil
+	}
+	var unresolvedRelIDs, candidateRGIDs []string
+	seenRG := make(map[string]bool)
+	for i := range albums {
+		relID := domain.NormalizeMBID(albums[i].ReleaseMBID)
+		if relID == "" || resolvedRGMap[relID] != "" {
+			continue
+		}
+		unresolvedRelIDs = append(unresolvedRelIDs, relID)
+		for _, rg := range rgsByTitle[matcher.NormalizeText(albums[i].Title)] {
+			rgID := domain.NormalizeMBID(rg.MBID)
+			if rgID != "" && !seenRG[rgID] {
+				seenRG[rgID] = true
+				candidateRGIDs = append(candidateRGIDs, rgID)
+			}
+		}
+	}
+	if len(unresolvedRelIDs) > 0 {
+		relEntities, _ = b.st.EntityCache().GetBatch(ctx, "release", unresolvedRelIDs, releaseEntityCacheTTL)
+	}
+	if len(candidateRGIDs) > 0 {
+		rgEntities, _ = b.st.EntityCache().GetBatch(ctx, "release_group", candidateRGIDs, rgEntityCacheTTL)
+	}
+	return relEntities, rgEntities
+}
+
 func (b *StoreBackend) resolveArtistReleaseGroupMap(ctx context.Context, view *ArtistDetailView, albums []LibraryAlbumRow) (map[string]string, map[string]string) {
-	resolvedRGMap := b.loadDBReleaseRGMap(ctx)
+	relIDs := make([]string, 0, len(albums))
+	for i := range albums {
+		if relID := domain.NormalizeMBID(albums[i].ReleaseMBID); relID != "" {
+			relIDs = append(relIDs, relID)
+		}
+	}
+	resolvedRGMap := b.loadDBReleaseRGMapForIDs(ctx, relIDs)
 	trackRGMap := make(map[string]string)
 	rgsByTitle := buildProfileRGsByTitle(view)
+	relEntities, rgEntities := b.batchLoadAlbumEntityCaches(ctx, albums, resolvedRGMap, rgsByTitle)
 
 	bgSyncQueued := 0
 	for i := range albums {
@@ -707,7 +786,7 @@ func (b *StoreBackend) resolveArtistReleaseGroupMap(ctx context.Context, view *A
 			trackRGMap[relID] = rgID
 		}
 		if resolvedRGMap[relID] == "" {
-			if rg := b.lookupReleaseRGInCaches(ctx, relID, alb.Title, rgsByTitle); rg != "" {
+			if rg := b.lookupReleaseRGInCaches(ctx, relID, alb.Title, rgsByTitle, relEntities, rgEntities); rg != "" {
 				resolvedRGMap[relID] = rg
 			}
 		}

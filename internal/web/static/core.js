@@ -952,7 +952,42 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const activePollXHRs = new Set();
+  const pollTrackers = new Map();
   const isPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every "));
+  const pollKeyFor = (elt) => (elt && (elt.id || (elt.getAttribute && elt.getAttribute("hx-get")))) || "";
+  const stopPollingWithNotice = (elt, reason) => {
+    if (!elt) return;
+    const pollUrl = elt.getAttribute("hx-get") || "";
+    const swapMode = elt.getAttribute("hx-swap") || "outerHTML";
+    const selectAttr = elt.getAttribute("hx-select") || "";
+    const targetAttr = elt.getAttribute("hx-target") || "";
+    elt.removeAttribute("hx-trigger");
+    if (window.htmx && window.htmx.process) window.htmx.process(elt);
+    pollTrackers.delete(pollKeyFor(elt));
+    const existing = elt.querySelector(".md-poll-recovery");
+    if (existing) existing.remove();
+    const notice = document.createElement("div");
+    notice.className = "card md-poll-recovery";
+    notice.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;border-color:var(--warn);margin-bottom:0.75rem;";
+    const msg = document.createElement("span");
+    msg.className = "badge badge-warn";
+    msg.textContent = reason;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Retry";
+    btn.addEventListener("click", () => {
+      notice.remove();
+      if (pollUrl && window.htmx && window.htmx.ajax) {
+        const opts = { target: targetAttr || elt, swap: swapMode };
+        if (selectAttr) opts.select = selectAttr;
+        window.htmx.ajax("GET", pollUrl, opts);
+      } else {
+        window.location.reload();
+      }
+    });
+    notice.append(msg, btn);
+    elt.prepend(notice);
+  };
 
   document.body.addEventListener("htmx:beforeRequest", (ev) => {
     const elt = ev.detail && ev.detail.elt;
@@ -963,10 +998,26 @@ document.addEventListener("DOMContentLoaded", () => {
         try { pXhr.abort(); } catch (_) {}
       }
       activePollXHRs.clear();
+      pollTrackers.clear();
     }
-    if (isPollElt(elt) && xhr) {
-      xhr._mdPollPath = window.location.pathname;
-      activePollXHRs.add(xhr);
+    if (isPollElt(elt)) {
+      const key = pollKeyFor(elt);
+      const now = Date.now();
+      let st = pollTrackers.get(key);
+      if (!st) {
+        st = { startedAt: now, count: 0 };
+        pollTrackers.set(key, st);
+      }
+      st.count += 1;
+      if (st.count > 30 || (now - st.startedAt) > 30000) {
+        ev.preventDefault();
+        stopPollingWithNotice(elt, "Still waiting on remote response — polling paused after 30s.");
+        return;
+      }
+      if (xhr) {
+        xhr._mdPollPath = window.location.pathname;
+        activePollXHRs.add(xhr);
+      }
     }
     const verb = ((ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.verb) || "get").toLowerCase();
     if (!elt || verb === "get") return;
@@ -1066,7 +1117,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 15000);
   });
 
-  document.body.addEventListener("htmx:afterSwap", (ev) => onMainContentReady(false, ev.detail && ev.detail.target));
+  document.body.addEventListener("htmx:afterSwap", (ev) => {
+    const target = ev.detail && ev.detail.target;
+    if (target && !isPollElt(target)) {
+      pollTrackers.delete(pollKeyFor(target));
+    }
+    onMainContentReady(false, target);
+  });
   document.body.addEventListener("htmx:pushedIntoHistory", syncSideNavActive);
   window.addEventListener("popstate", syncSideNavActive);
   document.body.addEventListener("htmx:afterSettle", () => {
@@ -1088,14 +1145,26 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   document.body.addEventListener("htmx:responseError", (ev) => {
+    const elt = ev && ev.detail && ev.detail.elt;
     const status = ev && ev.detail && ev.detail.xhr ? ev.detail.xhr.status : 0;
+    if (isPollElt(elt)) {
+      stopPollingWithNotice(elt, "Live update failed (HTTP " + (status || "error") + ").");
+      return;
+    }
     if (status === 404) {
       showFlashToast("Item no longer exists — refresh to update view.", true);
       return;
     }
     showFlashToast("Request failed — please try again.", true);
   });
-  document.body.addEventListener("htmx:sendError", () => showFlashToast("Network error — request could not be sent.", true));
+  document.body.addEventListener("htmx:sendError", (ev) => {
+    const elt = ev && ev.detail && ev.detail.elt;
+    if (isPollElt(elt)) {
+      stopPollingWithNotice(elt, "Network error during live update.");
+      return;
+    }
+    showFlashToast("Network error — request could not be sent.", true);
+  });
 
   syncLibraryPrefs();
   syncSlskdThrottleReminder();
