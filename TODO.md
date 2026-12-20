@@ -104,6 +104,9 @@ Implementation items are ordered from lowest to highest difficulty and arranged 
 * **Extend keyset pagination to filtered `/library`, `/logs?tab=audit`, and `ListGenresPage`** (`internal/store/track_repo.go`, `internal/store/audit_repo.go`): Replace `OFFSET` + `COUNT(*)` / `COUNT(*) OVER()` on filtered `ListAlbumsPageWithCursor`, `ListArtistsPageWithCursor`, `ListGenresPage`, and `ListAuditPage` (`WHERE id < $cursor`).
 * **Combine `jobs` count queries in diagnostics** (`internal/store/job_repo.go`): Merge `CountActive`, `CountFailed`, and `CountStale` into a single `COUNT(*) FILTER (...)` query when building footer and health diagnostics.
 * **Index `mb_entity_cache (last_accessed_at DESC)`** (`internal/store/cache_repo.go`, `internal/store/migrations/`): Support `PruneOldEntries` (`ORDER BY last_accessed_at DESC OFFSET $1`) without a full-table sort.
+* **Avoid full 5-table `RefreshLibrarySummaries` on single-track mutations** (`internal/store/track_repo_write.go`): `refreshSummariesIfStandalone` currently truncates and recomputes all 5 summary tables on every single-track edit (`ToggleTrackStarred`, `UpdateTrackMetadata`, `UpdateTrackBatchEdit`, `ClearTrackReleaseMBID`, etc.). Use targeted incremental updates (e.g., `starred_tracks ± 1` on `library_stats_rollup`) or a debounced background refresh instead of blocking single-track requests on a full-library rollup.
+* **Cache `GetSettings` / `CoverArtConfig` in `StoreBackend`** (`internal/app/store_settings.go`, `internal/web/server.go`, `internal/web/stream_handlers.go`): `renderPage` (`isLowDataMode`) and `handleServeCover` (`thumbsDir` + `isLowDataMode`) call `GetSettings(ctx)` on every HTML render and cover request. Cache the parsed settings snapshot in memory and invalidate on `Save*` mutations to avoid repeated `daemon_state` DB reads.
+* **Batch `ListEditionsByReleaseGroup` in `catalog_artists.go`** (`internal/app/catalog_artists.go:332,675`): Replace per-release-group loops calling `ListEditionsByReleaseGroup` / `GetRelease` with a single batched SQL lookup.
 
 #### UI & UX Polish
 
@@ -113,6 +116,7 @@ Implementation items are ordered from lowest to highest difficulty and arranged 
 * **Preserve card geometry in Low-Data Mode** (`internal/web/static/app.css`): Use a lightweight styled placeholder box (`visibility: hidden` or `.cover-placeholder`) instead of `display: none !important` on `img.thumb` / `.cover-art-img` so album grids stay aligned without fetching image bytes.
 * **Clarify Color Mode vs. fixed Theme Presets** (`internal/web/templates/settings_appearance.html`): Show an explicit note or active-mode indicator when a fixed-mode preset (e.g., `Nord (Dark)`, `Catppuccin Latte`) is selected so switching Color Mode back to `Default` is expected.
 * **Active filter summary chip on `/library`** (`internal/web/templates/library.html`): Display an active-filter pill with a one-click `× Clear` link whenever `q`, `genre`, `starred`, or `starred_cutoff` is narrowing the view.
+* **Audio player keyboard shortcuts & buffering state** (`internal/web/static/player.js`): Add `Space` (play/pause when not typing in an input), `←`/`→` (seek ±5s), and `N`/`P` (next/previous track) shortcuts, plus a visible buffering/transcode-starting indicator when loading a track.
 
 ## v0.2.0
 
