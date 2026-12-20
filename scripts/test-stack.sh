@@ -8,6 +8,7 @@ RUN_UNIT=true
 RUN_LINT=true
 RUN_PG=false
 RUN_E2E=false
+RUN_FUZZ=false
 RUN_SOAK=false
 PKGS=()
 PG_CONTAINER=""
@@ -18,8 +19,9 @@ usage() {
 Usage: $0 [options]
   --pg             Run PostgreSQL integration tests
   --e2e            Run Playwright E2E smoke tests
+  --fuzz           Run 5s fuzz smoke checks (matcher, worker, tagger)
   --soak           Run TestOvernightSoakStability (SOAK_DURATION=30s)
-  --all            Run full suite (unit, lint, compose, pg, e2e)
+  --all            Run full suite (unit, lint, drift, compose, fuzz, pg, e2e)
   --no-lint        Skip golangci-lint
   --no-unit        Skip go build, go vet, and unit go test
   --pg-only        Run only PostgreSQL integration tests (implies --pg --no-lint --no-unit)
@@ -33,8 +35,9 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --pg) RUN_PG=true; shift ;;
     --e2e) RUN_E2E=true; shift ;;
+    --fuzz) RUN_FUZZ=true; shift ;;
     --soak) RUN_SOAK=true; shift ;;
-    --all) RUN_PG=true; RUN_E2E=true; shift ;;
+    --all) RUN_PG=true; RUN_E2E=true; RUN_FUZZ=true; shift ;;
     --no-lint) RUN_LINT=false; shift ;;
     --no-unit) RUN_UNIT=false; shift ;;
     --pg-only) RUN_PG=true; RUN_LINT=false; RUN_UNIT=false; shift ;;
@@ -190,6 +193,37 @@ if [[ "${RUN_E2E}" == "true" ]]; then
   fi
   echo "==> Running Playwright E2E smoke suite (BROWSER=${BROWSER:-firefox})"
   BASE_URL="${BASE_URL}" BROWSER="${BROWSER:-firefox}" node "${ROOT_DIR}/scripts/e2e/e2e_smoke.mjs"
+
+  if [[ -n "${PG_CONTAINER:-}" ]]; then
+    kill "${DAEMON_PID}" >/dev/null 2>&1 || true
+    wait "${DAEMON_PID}" >/dev/null 2>&1 || true
+    DAEMON_PID=""
+    docker exec "${PG_CONTAINER}" psql -U music -d music_test -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null
+    echo "==> Starting auth-enabled music-daemon for E2E auth smoke tests"
+    DATABASE_URL="${PG_TEST_DSN}" \
+    HTTP_ADDR="127.0.0.1:18081" \
+    MUSIC_ROOT="${WORK_TMP}/music" \
+    STAGING_ROOT="${WORK_TMP}/staging" \
+    AUTH_DISABLED="false" \
+    "${WORK_TMP}/music-daemon" >"${WORK_TMP}/daemon-auth.log" 2>&1 &
+    DAEMON_PID=$!
+    AUTH_URL="http://127.0.0.1:18081"
+    for _ in $(seq 1 30); do
+      if curl -sf "${AUTH_URL}/healthz" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    echo "==> Running Playwright E2E auth suite (BROWSER=${BROWSER:-firefox})"
+    BASE_URL="${AUTH_URL}" BROWSER="${BROWSER:-firefox}" node "${ROOT_DIR}/scripts/e2e/e2e_auth_smoke.mjs"
+  fi
+fi
+
+if [[ "${RUN_FUZZ}" == "true" ]]; then
+  echo "==> Running fuzz smoke checks (5s each)"
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzSplitAndCrossScript -fuzztime=5s ./internal/matcher
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzParseCueSheet -fuzztime=5s ./internal/worker
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzPathGuardAndSanitize -fuzztime=5s ./internal/tagger
 fi
 
 if [[ "${RUN_SOAK}" == "true" ]]; then

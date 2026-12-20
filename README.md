@@ -63,12 +63,16 @@ The `pgdata` volume must stay backwards-compatible across releases. Startup migr
 ./scripts/check.sh && ./scripts/drift_check.sh
 ```
 
-For full Postgres integration tests and Playwright browser smoke tests:
+For full Postgres integration tests, cross-browser Playwright smoke tests, and soak checks:
 
 ```bash
 ./scripts/test-stack.sh --pg
 ./scripts/test-stack.sh --e2e
+BROWSER=all ./scripts/test-stack.sh --all
+./scripts/test-stack.sh --soak
 ```
+
+Player keyboard shortcuts (when the audio bar is active and not typing in an input): `Space` (play/pause), `←` / `→` (seek ±5s), `N` / `P` (next/previous track).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for package layout and [STYLEGUIDE.md](STYLEGUIDE.md) for UI/code conventions.
 
