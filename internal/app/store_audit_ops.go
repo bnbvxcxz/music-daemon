@@ -188,6 +188,16 @@ func (b *StoreBackend) ListAuditFiltered(ctx context.Context, actionFilter, acto
 	return entries, actors, nil
 }
 
+// ListAuditPage returns keyset-paginated audit entries, distinct actors, total count, and next cursor ID.
+func (b *StoreBackend) ListAuditPage(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error) {
+	entries, total, nextCursor, err := b.audit.ListPageWithCursor(ctx, actionFilter, actorFilter, limit, cursorID)
+	if err != nil {
+		return nil, nil, 0, 0, err
+	}
+	actors, _ := b.audit.ListActors(ctx)
+	return entries, actors, total, nextCursor, nil
+}
+
 // RevertAuditByActor safely reverts all unreverted reversible actions for actor.
 func (b *StoreBackend) RevertAuditByActor(ctx context.Context, actor string) (worker.ActorRevertSummary, error) {
 	summary, err := b.audit.RevertByActor(ctx, actor, b.guard, b.tagBackend)

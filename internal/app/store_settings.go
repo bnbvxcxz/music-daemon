@@ -445,9 +445,25 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 		limit = 50
 	}
 	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
-	total, err := b.st.Tracks().CountSmartViewTracks(qCtx, smartView, excludeLossless)
-	if err != nil {
-		return view, 0, err
+	smartKey := fmt.Sprintf("%s:%t", smartView, excludeLossless)
+	b.homeCacheMu.Lock()
+	total, hasTotal := b.smartCountsCached[smartKey]
+	if b.statsCachedSeq != seq {
+		hasTotal = false
+	}
+	b.homeCacheMu.Unlock()
+	if !hasTotal {
+		var err error
+		total, err = b.st.Tracks().CountSmartViewTracks(qCtx, smartView, excludeLossless)
+		if err != nil {
+			return view, 0, err
+		}
+		b.homeCacheMu.Lock()
+		if b.smartCountsCached == nil || b.statsCachedSeq != seq {
+			b.smartCountsCached = make(map[string]int)
+		}
+		b.smartCountsCached[smartKey] = total
+		b.homeCacheMu.Unlock()
 	}
 	offset := (page - 1) * limit
 	dbRows, err := b.st.Tracks().ListSmartViewTracks(qCtx, smartView, excludeLossless, limit, offset)

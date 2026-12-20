@@ -1077,9 +1077,13 @@ func (r *pgArtistRepo) CountCatalogEntities(ctx context.Context) (int, int, int,
 		return 0, 0, 0, nil
 	}
 	var a, rg, rel int
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM artists`).Scan(&a)
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM release_groups`).Scan(&rg)
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM releases`).Scan(&rel)
+	err := r.db.QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(*) FROM artists),
+		       (SELECT COUNT(*) FROM release_groups),
+		       (SELECT COUNT(*) FROM releases)`).Scan(&a, &rg, &rel)
+	if err != nil {
+		return a, rg, rel, fmt.Errorf("CountCatalogEntities: %w", err)
+	}
 	return a, rg, rel, nil
 }
 

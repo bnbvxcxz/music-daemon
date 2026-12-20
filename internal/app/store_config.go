@@ -42,12 +42,28 @@ func (b *StoreBackend) SetOnDirectoryChange(fn func(DirectoryConfig)) {
 }
 
 func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfig {
+	if b.st != nil && b.st.HasDB() {
+		b.settingsMu.Lock()
+		if b.dlCfgValid {
+			cached := b.dlCfgCached
+			b.settingsMu.Unlock()
+			return cached
+		}
+		b.settingsMu.Unlock()
+	}
 	b.mu.RLock()
 	cfg := b.downloaderCfg
 	b.mu.RUnlock()
 	var saved DownloaderConfig
 	if ok, _ := b.getStateJSON(ctx, "downloader_config", &saved); !ok {
-		return NormalizeDownloaderConfig(cfg)
+		norm := NormalizeDownloaderConfig(cfg)
+		if b.st != nil && b.st.HasDB() {
+			b.settingsMu.Lock()
+			b.dlCfgCached = norm
+			b.dlCfgValid = true
+			b.settingsMu.Unlock()
+		}
+		return norm
 	}
 	if saved.SlskdURL != "" {
 		cfg.SlskdURL = saved.SlskdURL
@@ -88,7 +104,14 @@ func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfi
 	if len(saved.Priority) > 0 {
 		cfg.Priority = saved.Priority
 	}
-	return NormalizeDownloaderConfig(cfg)
+	norm := NormalizeDownloaderConfig(cfg)
+	if b.st != nil && b.st.HasDB() {
+		b.settingsMu.Lock()
+		b.dlCfgCached = norm
+		b.dlCfgValid = true
+		b.settingsMu.Unlock()
+	}
+	return norm
 }
 
 // SaveDownloaderConfig implements SaveDownloaderConfig.
@@ -112,6 +135,15 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 }
 
 func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig {
+	if b.st != nil && b.st.HasDB() {
+		b.settingsMu.Lock()
+		if b.dirCfgValid {
+			cached := b.dirCfgCached
+			b.settingsMu.Unlock()
+			return cached
+		}
+		b.settingsMu.Unlock()
+	}
 	b.mu.RLock()
 	cfg := b.directoryCfg
 	b.mu.RUnlock()
@@ -138,6 +170,12 @@ func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig 
 		if len(cfg.ReadOnlyRoots) == 0 && len(rRoots) > 0 {
 			cfg.ReadOnlyRoots = append([]string(nil), rRoots...)
 		}
+	}
+	if b.st != nil && b.st.HasDB() {
+		b.settingsMu.Lock()
+		b.dirCfgCached = cfg
+		b.dirCfgValid = true
+		b.settingsMu.Unlock()
 	}
 	return cfg
 }

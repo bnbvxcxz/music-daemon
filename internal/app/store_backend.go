@@ -124,6 +124,10 @@ type StoreBackend struct {
 	statsCached        StatsView
 	statsCachedAt      time.Time
 	statsCachedSeq     uint64
+	smartCountsCached  map[string]int
+	healthCountsCached healthTabCounts
+	healthCountsAt     time.Time
+	healthCountsSeq    uint64
 
 	settingsMu       sync.Mutex
 	settingsCached   SettingsView
@@ -131,6 +135,10 @@ type StoreBackend struct {
 	settingsValid    bool
 	coverArtCached   coverart.Config
 	coverArtValid    bool
+	dlCfgCached      DownloaderConfig
+	dlCfgValid       bool
+	dirCfgCached     DirectoryConfig
+	dirCfgValid      bool
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -140,6 +148,13 @@ type StoreBackend struct {
 type sidecarCacheEntry struct {
 	hasCover  bool
 	checkedAt time.Time
+}
+
+type healthTabCounts struct {
+	corrupt       int
+	missingTags   int
+	missingMBIDs  int
+	missingCovers int
 }
 
 type cachedMatchSearch struct {
@@ -318,6 +333,8 @@ func (b *StoreBackend) invalidateSettingsCache() {
 	b.settingsMu.Lock()
 	b.settingsValid = false
 	b.coverArtValid = false
+	b.dlCfgValid = false
+	b.dirCfgValid = false
 	b.settingsMu.Unlock()
 }
 
@@ -606,13 +623,14 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
 		paused, _ = b.IsQueuePaused(qCtx)
 		if b.st.HasDB() {
-			pending, failed, _ = b.st.Wanted().CountWantedHealth(qCtx)
+			pending, failed, qCount, _ = b.st.Wanted().CountWantedHealth(qCtx)
 			_, failedJobs, staleJobs, _ := b.st.Jobs().CountJobHealth(qCtx)
 			healthCnt = failedJobs + staleJobs
+		} else {
+			qCount = b.countQuarantineFiles(ctx)
 		}
 		slEnabled = b.loadDownloaderConfig(qCtx).IsSourceEnabled("slskd")
 		qCancel()
-		qCount = b.countQuarantineFiles(ctx)
 	}
 	reviewCnt := failed + qCount
 	b.scanMu.Lock()

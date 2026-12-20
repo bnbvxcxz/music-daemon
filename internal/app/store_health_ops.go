@@ -460,18 +460,41 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 	b.mu.RUnlock()
 	prof := QualityProfileForRule(defRule)
 
-	var err error
-	if out.CorruptTotal, err = b.st.Tracks().CountTracksWithZeroDuration(qCtx); err != nil {
-		return err
-	}
-	if out.MissingTagsTotal, err = b.st.Tracks().CountTracksWithMissingTags(qCtx); err != nil {
-		return err
-	}
-	if out.MissingMBIDsTotal, err = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx); err != nil {
-		return err
-	}
-	if out.MissingCoversTotal, err = b.st.Tracks().CountAlbumsMissingCover(qCtx); err != nil {
-		return err
+	const healthCountsTTL = 30 * time.Second
+	seq := b.currentLibrarySeq()
+	b.homeCacheMu.Lock()
+	countsWarm := !b.healthCountsAt.IsZero() && b.healthCountsSeq == seq && time.Since(b.healthCountsAt) < healthCountsTTL
+	hc := b.healthCountsCached
+	b.homeCacheMu.Unlock()
+
+	if countsWarm {
+		out.CorruptTotal = hc.corrupt
+		out.MissingTagsTotal = hc.missingTags
+		out.MissingMBIDsTotal = hc.missingMBIDs
+		out.MissingCoversTotal = hc.missingCovers
+	} else {
+		var err error
+		if hc.corrupt, err = b.st.Tracks().CountTracksWithZeroDuration(qCtx); err != nil {
+			return err
+		}
+		if hc.missingTags, err = b.st.Tracks().CountTracksWithMissingTags(qCtx); err != nil {
+			return err
+		}
+		if hc.missingMBIDs, err = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx); err != nil {
+			return err
+		}
+		if hc.missingCovers, err = b.st.Tracks().CountAlbumsMissingCover(qCtx); err != nil {
+			return err
+		}
+		b.homeCacheMu.Lock()
+		b.healthCountsCached = hc
+		b.healthCountsAt = time.Now()
+		b.healthCountsSeq = seq
+		b.homeCacheMu.Unlock()
+		out.CorruptTotal = hc.corrupt
+		out.MissingTagsTotal = hc.missingTags
+		out.MissingMBIDsTotal = hc.missingMBIDs
+		out.MissingCoversTotal = hc.missingCovers
 	}
 
 	switch tab {

@@ -85,7 +85,7 @@ type WantedRepo interface {
 	CountActiveWanted(ctx context.Context) (int, error)
 	CountStagedWanted(ctx context.Context) (int, error)
 	CountWantedFailed(ctx context.Context) (int, error)
-	CountWantedHealth(ctx context.Context) (active, failed int, err error)
+	CountWantedHealth(ctx context.Context) (active, failed, staged int, err error)
 	ListActiveOrFailedWanted(ctx context.Context, limit int) ([]WantedRow, error)
 	ListActivePeersByStatuses(ctx context.Context, statuses []string) ([]string, error)
 	FindActiveWantedForRelease(ctx context.Context, mbid, artistName, title string) (int64, bool, error)
@@ -480,18 +480,19 @@ func (r *pgWantedRepo) CountActiveWanted(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-func (r *pgWantedRepo) CountWantedHealth(ctx context.Context) (active, failed int, err error) {
+func (r *pgWantedRepo) CountWantedHealth(ctx context.Context) (active, failed, staged int, err error) {
 	if r.db == nil {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	err = r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FILTER (WHERE status IN ('pending','searching','downloading')),
-		       COUNT(*) FILTER (WHERE status = 'failed')
-		FROM wanted_items`).Scan(&active, &failed)
+		       COUNT(*) FILTER (WHERE status = 'failed'),
+		       COUNT(*) FILTER (WHERE status = 'staged')
+		FROM wanted_items`).Scan(&active, &failed, &staged)
 	if err != nil {
-		return 0, 0, fmt.Errorf("CountWantedHealth: %w", err)
+		return 0, 0, 0, fmt.Errorf("CountWantedHealth: %w", err)
 	}
-	return active, failed, nil
+	return active, failed, staged, nil
 }
 
 func (r *pgWantedRepo) ListActivePeersByStatuses(ctx context.Context, statuses []string) ([]string, error) {

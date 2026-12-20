@@ -563,18 +563,47 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadAuditPageData(r *http.Request) (AuditView, PageMeta, error) {
 	actionFilter := strings.TrimSpace(r.URL.Query().Get("action"))
 	actorFilter := strings.TrimSpace(r.URL.Query().Get("actor"))
-	entries, actors, err := s.backend.ListAuditFiltered(r.Context(), actionFilter, actorFilter)
+	page, limit := parsePageParams(r, 50)
+	var cursorID int64
+	if rawC := strings.TrimSpace(r.URL.Query().Get("cursor")); rawC != "" {
+		if parsed, cErr := strconv.ParseInt(rawC, 10, 64); cErr == nil && parsed > 0 {
+			cursorID = parsed
+		}
+	}
+	entries, actors, total, nextCursor, err := s.backend.ListAuditPage(r.Context(), actionFilter, actorFilter, limit, cursorID)
 	if err != nil {
 		return AuditView{}, PageMeta{}, err
 	}
-	if len(entries) == 0 && actorFilter == "" {
-		entries, err = s.backend.ListAudit(r.Context(), actionFilter)
-		if err != nil {
-			return AuditView{}, PageMeta{}, err
+	if total == 0 && len(entries) == 0 && actorFilter == "" && cursorID == 0 {
+		if fallback, fErr := s.backend.ListAudit(r.Context(), actionFilter); fErr == nil && len(fallback) > 0 {
+			entries, pg := PaginateSlice(fallback, page, limit, 50)
+			return AuditView{
+				Entries:      entries,
+				Actors:       actors,
+				ActionFilter: actionFilter,
+				ActorFilter:  actorFilter,
+				Message:      r.URL.Query().Get("msg"),
+				Error:        r.URL.Query().Get("err"),
+			}, pg, nil
 		}
 	}
-	page, limit := parsePageParams(r, 50)
-	entries, pg := PaginateSlice(entries, page, limit, 50)
+	totalPages := max(1, (total+limit-1)/limit)
+	if page > totalPages {
+		page = totalPages
+	}
+	pg := PageMeta{
+		Page:       page,
+		Limit:      limit,
+		Total:      total,
+		TotalPages: totalPages,
+		HasPrev:    page > 1,
+		HasNext:    nextCursor > 0 || page < totalPages,
+		PrevPage:   max(1, page-1),
+		NextPage:   min(totalPages, page+1),
+	}
+	if nextCursor > 0 {
+		pg.NextCursor = strconv.FormatInt(nextCursor, 10)
+	}
 	return AuditView{
 		Entries:      entries,
 		Actors:       actors,

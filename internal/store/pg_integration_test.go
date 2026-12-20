@@ -887,7 +887,7 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		return nil
 	})
 	checkTimed("Wanted.CountWantedHealth", indexedBudget, func() error {
-		_, _, err := st.Wanted().CountWantedHealth(ctx)
+		_, _, _, err := st.Wanted().CountWantedHealth(ctx)
 		return err
 	})
 	checkTimed("Jobs.CountJobHealth", indexedBudget, func() error {

@@ -88,7 +88,7 @@
     <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} entries)</span>
     <div class="actions">
       {{if .Pagination.HasPrev}}<a href="/logs?tab=audit&action={{urlquery .Audit.ActionFilter}}&actor={{urlquery .Audit.ActorFilter}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-      {{if .Pagination.HasNext}}<a href="/logs?tab=audit&action={{urlquery .Audit.ActionFilter}}&actor={{urlquery .Audit.ActorFilter}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+      {{if .Pagination.HasNext}}<a href="/logs?tab=audit&action={{urlquery .Audit.ActionFilter}}&actor={{urlquery .Audit.ActorFilter}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}{{if .Pagination.NextCursor}}&cursor={{urlquery .Pagination.NextCursor}}{{end}}"><button type="button">Next →</button></a>{{end}}
     </div>
   </div>
   {{end}}

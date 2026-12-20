@@ -2095,28 +2095,57 @@ func (r *pgTrackRepo) ListArtistsPageWithCursor(ctx context.Context, q ArtistPag
 		artistExpr = `COALESCE(NULLIF(lt.artist_credit, ''), NULLIF(m.album_artist, ''), 'Unknown Artist')`
 	}
 	var orderBy string
+	var outerOrderBy string
 	switch q.Sort {
 	case "ctime":
 		orderBy = fmt.Sprintf("ORDER BY MAX(COALESCE(m.ctime, lt.created_at)) %s, LOWER(MIN(%s)) ASC", d, artistExpr)
+		outerOrderBy = fmt.Sprintf("ORDER BY ctime %s, LOWER(name) ASC", d)
 	case "last_added":
 		orderBy = fmt.Sprintf("ORDER BY MAX(lt.created_at) %s, LOWER(MIN(%s)) ASC", d, artistExpr)
+		outerOrderBy = fmt.Sprintf("ORDER BY created_at %s, LOWER(name) ASC", d)
 	default:
 		orderBy = fmt.Sprintf("ORDER BY LOWER(MIN(%s)) %s", artistExpr, d)
+		outerOrderBy = fmt.Sprintf("ORDER BY LOWER(name) %s", d)
 	}
-	args = append(args, limit, offset)
-	querySQL := fmt.Sprintf(`
-		SELECT MIN(%s) AS name,
-		       COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title)) AS album_count,
-		       COUNT(*) AS track_count,
-		       MAX(lt.created_at) AS created_at,
-		       MAX(COALESCE(m.ctime, lt.created_at)) AS ctime,
-		       COUNT(*) OVER() AS total_count
-		%s
-		%s
-		GROUP BY LOWER(%s)
-		%s
-		LIMIT $%d OFFSET $%d`,
-		artistExpr, trackFromJoin, whereSQL, artistExpr, orderBy, len(args)-1, len(args))
+	var querySQL string
+	if ksSQL, ksArgs, ok := artistSummaryKeyset(q.Sort, d, q.Cursor, len(args)+1); ok {
+		args = append(args, ksArgs...)
+		args = append(args, limit+1)
+		querySQL = fmt.Sprintf(`
+			WITH grouped AS (
+				SELECT MIN(%s) AS name,
+				       COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title)) AS album_count,
+				       COUNT(*) AS track_count,
+				       MAX(lt.created_at) AS created_at,
+				       MAX(COALESCE(m.ctime, lt.created_at)) AS ctime
+				%s
+				%s
+				GROUP BY LOWER(%s)
+			), counted AS (
+				SELECT COUNT(*) AS total_count FROM grouped
+			)
+			SELECT g.name, g.album_count, g.track_count, g.created_at, g.ctime, c.total_count
+			FROM grouped g, counted c
+			WHERE %s
+			%s
+			LIMIT $%d`,
+			artistExpr, trackFromJoin, whereSQL, artistExpr, ksSQL, outerOrderBy, len(args))
+	} else {
+		args = append(args, limit+1, offset)
+		querySQL = fmt.Sprintf(`
+			SELECT MIN(%s) AS name,
+			       COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title)) AS album_count,
+			       COUNT(*) AS track_count,
+			       MAX(lt.created_at) AS created_at,
+			       MAX(COALESCE(m.ctime, lt.created_at)) AS ctime,
+			       COUNT(*) OVER() AS total_count
+			%s
+			%s
+			GROUP BY LOWER(%s)
+			%s
+			LIMIT $%d OFFSET $%d`,
+			artistExpr, trackFromJoin, whereSQL, artistExpr, orderBy, len(args)-1, len(args))
+	}
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("ListArtistsPage: %w", err)
@@ -2134,7 +2163,12 @@ func (r *pgTrackRepo) ListArtistsPageWithCursor(ctx context.Context, q ArtistPag
 	if err := rows.Err(); err != nil {
 		return nil, 0, "", fmt.Errorf("ListArtistsPage rows: %w", err)
 	}
-	return out, total, "", nil
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		nextCursor = nextArtistSummaryCursor(q.Sort, out[len(out)-1])
+	}
+	return out, total, nextCursor, nil
 }
 
 func artistSummaryKeyset(sortCol, dir, cursor string, argOffset int) (condSQL string, args []any, ok bool) {

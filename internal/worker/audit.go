@@ -149,6 +149,51 @@ func (a *AuditStore) ListFiltered(ctx context.Context, actionFilter, actorFilter
 	return auditEntriesFromRecords(recs), nil
 }
 
+// ListPageWithCursor returns a keyset-paginated slice of audit entries and total count.
+func (a *AuditStore) ListPageWithCursor(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]AuditEntry, int, int64, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	act := strings.TrimSpace(actionFilter)
+	actor := strings.TrimSpace(actorFilter)
+	if !a.st.HasDB() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		var filtered []AuditEntry
+		for _, e := range a.mem {
+			if act != "" && e.Action != act {
+				continue
+			}
+			if actor != "" && e.Actor != actor {
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		total := len(filtered)
+		var out []AuditEntry
+		for _, e := range filtered {
+			if cursorID > 0 && e.ID >= cursorID {
+				continue
+			}
+			out = append(out, e)
+			if len(out) > limit {
+				break
+			}
+		}
+		var nextCursor int64
+		if len(out) > limit {
+			out = out[:limit]
+			nextCursor = out[len(out)-1].ID
+		}
+		return out, total, nextCursor, nil
+	}
+	recs, total, nextCursor, err := a.st.Audit().ListPageWithCursor(ctx, act, actor, limit, cursorID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return auditEntriesFromRecords(recs), total, nextCursor, nil
+}
+
 // ListActors returns distinct non-empty actor names recorded in audit history.
 func (a *AuditStore) ListActors(ctx context.Context) ([]string, error) {
 	if !a.st.HasDB() {

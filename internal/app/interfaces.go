@@ -210,6 +210,7 @@ type MaintenanceService interface {
 	PushPlaylistToNavidrome(ctx context.Context, name string, trackIDs, albumFirstTrackIDs []int64) (int, error)
 	SyncSubsonicStarred(ctx context.Context) (int, error)
 	ListAuditFiltered(ctx context.Context, actionFilter, actorFilter string) ([]worker.AuditEntry, []string, error)
+	ListAuditPage(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error)
 	RevertAuditByActor(ctx context.Context, actor string) (worker.ActorRevertSummary, error)
 }
 

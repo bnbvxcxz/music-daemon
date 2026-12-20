@@ -1333,6 +1333,10 @@ func (nopExtendedServices) ListAuditFiltered(context.Context, string, string) ([
 	return nil, nil, nil
 }
 
+func (nopExtendedServices) ListAuditPage(context.Context, string, string, int, int64) ([]worker.AuditEntry, []string, int, int64, error) {
+	return nil, nil, 0, 0, nil
+}
+
 func (nopExtendedServices) RevertAuditByActor(context.Context, string) (worker.ActorRevertSummary, error) {
 	return worker.ActorRevertSummary{}, nil
 }
