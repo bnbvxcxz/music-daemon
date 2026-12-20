@@ -8,21 +8,21 @@
         <label class="muted">Writable Music Library Root</label>
         <div class="actions" style="flex-wrap:nowrap;">
           <input id="dir-music-root" type="text" name="music_root" value="{{.Settings.Directories.MusicRoot}}" placeholder="/music" required style="flex:1;">
-          <button type="button" onclick="openDirBrowser('dir-music-root', false)">Browse...</button>
+          <button type="button" data-ui-action="dir-browser" data-input-id="dir-music-root" data-append-comma="0">Browse...</button>
         </div>
       </div>
       <div>
         <label class="muted">Download &amp; Upload Staging Root</label>
         <div class="actions" style="flex-wrap:nowrap;">
           <input id="dir-staging-root" type="text" name="staging_root" value="{{.Settings.Directories.StagingRoot}}" placeholder="/staging" required style="flex:1;">
-          <button type="button" onclick="openDirBrowser('dir-staging-root', false)">Browse...</button>
+          <button type="button" data-ui-action="dir-browser" data-input-id="dir-staging-root" data-append-comma="0">Browse...</button>
         </div>
       </div>
       <div>
         <label class="muted">Non-Writable / Read-Only Roots (comma-separated)</label>
         <div class="actions" style="flex-wrap:nowrap;">
           <input id="dir-ro-roots" type="text" name="read_only_roots" value="{{join .Settings.Directories.ReadOnlyRoots ", "}}" placeholder="/music-ro, /archive" style="flex:1;">
-          <button type="button" onclick="openDirBrowser('dir-ro-roots', true)">Browse...</button>
+          <button type="button" data-ui-action="dir-browser" data-input-id="dir-ro-roots" data-append-comma="1">Browse...</button>
         </div>
       </div>
     </div>
@@ -136,7 +136,7 @@
       </div>
       <div>
         <label class="muted">Ordered Tiers</label>
-        <div class="actions"><input id="tier-order-input" type="text" name="tier_order" value="{{.Settings.DefaultRule.TierOrder}}" placeholder="flac-standard,opus,mp3-320" style="flex:1;"><button type="button" onclick="openTierEditorModal()">Edit Tiers...</button></div>
+        <div class="actions"><input id="tier-order-input" type="text" name="tier_order" value="{{.Settings.DefaultRule.TierOrder}}" placeholder="flac-standard,opus,mp3-320" style="flex:1;"><button type="button" data-ui-action="open-tier-editor">Edit Tiers...</button></div>
       </div>
       <div>
         <label class="muted">Default Primary Types</label>

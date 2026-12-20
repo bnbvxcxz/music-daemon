@@ -1290,7 +1290,83 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "logs-copy" && typeof window.copyVisibleLogs === "function") window.copyVisibleLogs(actBtn);
     else if (act === "logs-download" && typeof window.downloadVisibleLogs === "function") window.downloadVisibleLogs();
     else if (act === "logs-save-prefs" && typeof window.saveLogsPrefsCookie === "function") window.saveLogsPrefsCookie();
+    else if (act === "toggle-sidebar" && typeof window.toggleSidebar === "function") window.toggleSidebar();
+    else if (act === "toggle-search-scope" && typeof window.toggleSearchScope === "function") window.toggleSearchScope();
+    else if (act === "player-cover-lightbox" && typeof window.openCoverLightbox === "function") {
+      const title = document.getElementById("player-album-link")?.textContent || document.getElementById("player-title-link")?.textContent || "Artwork";
+      window.openCoverLightbox(actBtn.src, title);
+    } else if (act === "player-rg" && typeof window.togglePlayerReplayGain === "function") window.togglePlayerReplayGain();
+    else if (act === "player-prev" && typeof window.prevAudioTrack === "function") window.prevAudioTrack();
+    else if (act === "player-play" && typeof window.toggleAudioPlay === "function") window.toggleAudioPlay();
+    else if (act === "player-next" && typeof window.nextAudioTrack === "function") window.nextAudioTrack();
+    else if (act === "player-mute" && typeof window.togglePlayerMute === "function") window.togglePlayerMute();
+    else if (act === "player-shuffle" && typeof window.toggleShuffle === "function") window.toggleShuffle();
+    else if (act === "player-repeat" && typeof window.cycleRepeat === "function") window.cycleRepeat();
+    else if (act === "player-queue-pop" && typeof window.togglePlayerQueuePop === "function") window.togglePlayerQueuePop();
+    else if (act === "player-close" && typeof window.closeAudioPreview === "function") window.closeAudioPreview();
+    else if (act === "close-cover-modal" && typeof window.closeCoverModal === "function") window.closeCoverModal();
+    else if (act === "trigger-click" && actBtn.dataset.targetId) document.getElementById(actBtn.dataset.targetId)?.click();
+    else if (act === "load-remote-covers" && typeof window.loadRemoteCoverProposals === "function") window.loadRemoteCoverProposals();
+    else if (act === "close-cover-lightbox" && typeof window.closeCoverLightbox === "function") window.closeCoverLightbox();
+    else if (act === "clear-album-sel" && typeof window.clearAlbumSelection === "function") window.clearAlbumSelection();
+    else if (act === "select-all-albums" && typeof window.selectAllAlbums === "function") window.selectAllAlbums();
+    else if (act === "open-merge-modal" && typeof window.openMergeModal === "function") window.openMergeModal();
+    else if (act === "album-batch" && typeof window.submitAlbumBatch === "function") window.submitAlbumBatch(actBtn.dataset.batchAction || "", actBtn.dataset.confirmBatch === "1");
+    else if (act === "export-album-m3u" && typeof window.exportAlbumBatchM3U === "function") window.exportAlbumBatchM3U();
+    else if (act === "push-navidrome" && typeof window.pushBatchToNavidrome === "function") window.pushBatchToNavidrome(actBtn.dataset.kind || "");
+    else if (act === "clear-track-sel" && typeof window.clearTrackSelection === "function") window.clearTrackSelection();
+    else if (act === "play-selected-tracks" && typeof window.playSelectedTracks === "function") window.playSelectedTracks();
+    else if (act === "open-batch-track-modal" && typeof window.openBatchTrackModal === "function") window.openBatchTrackModal();
+    else if (act === "open-split-modal" && typeof window.openSplitModal === "function") window.openSplitModal();
+    else if (act === "track-batch" && typeof window.submitTrackBatch === "function") window.submitTrackBatch(actBtn.dataset.batchAction || "", actBtn.dataset.confirmBatch === "1");
+    else if (act === "export-track-m3u" && typeof window.exportTrackBatchM3U === "function") window.exportTrackBatchM3U();
+    else if (act === "refresh-merge-preview" && typeof window.refreshMergePreview === "function") window.refreshMergePreview();
+    else if (act === "search-edit-track-mb" && typeof window.searchEditTrackMB === "function") window.searchEditTrackMB();
+    else if (act === "fingerprint-edit-track" && typeof window.fingerprintEditTrack === "function") window.fingerprintEditTrack();
+    else if (act === "save-track-lyrics" && typeof window.saveTrackLyricsOnly === "function") window.saveTrackLyricsOnly();
+    else if (act === "run-replace-album-search" && typeof window.runReplaceAlbumSearch === "function") window.runReplaceAlbumSearch();
+    else if (act === "close-top-modal" && typeof window.closeTopModal === "function") window.closeTopModal();
+    else if (act === "search-artist-modal" && typeof window.searchArtistForModal === "function") {
+      window.searchArtistForModal(actBtn.dataset.queryId, actBtn.dataset.resultsId, actBtn.dataset.mbidId, actBtn.dataset.canonicalId || undefined);
+    } else if (act === "play-row" && typeof window.playFromRowButton === "function") window.playFromRowButton(actBtn);
+    else if (act === "merge-selected-artists" && typeof window.openSelectedArtistsMergeModal === "function") window.openSelectedArtistsMergeModal();
+    else if (act === "copy-mbid" && typeof window.copyMBID === "function") window.copyMBID(actBtn.dataset.mbid || "", actBtn);
+    else if (act === "dir-browser" && typeof window.openDirBrowser === "function") window.openDirBrowser(actBtn.dataset.inputId || "", actBtn.dataset.appendComma === "1");
+    else if (act === "open-tier-editor" && typeof window.openTierEditorModal === "function") window.openTierEditorModal();
+    else if (act === "open-alias-editor" && typeof window.openAliasEditorModal === "function") window.openAliasEditorModal();
+    else if (act === "fs-up" && typeof window.loadFSBrowse === "function") window.loadFSBrowse(actBtn.dataset.parent || "/");
+    else if (act === "fs-select-current" && typeof window.selectFSBrowseCurrent === "function") window.selectFSBrowseCurrent();
+    else if (act === "apply-tier-editor" && typeof window.applyTierEditorModal === "function") window.applyTierEditorModal();
+    else if (act === "add-alias-row" && typeof window.addAliasRow === "function") window.addAliasRow("", "");
+    else if (act === "apply-alias-editor" && typeof window.applyAliasEditorModal === "function") window.applyAliasEditorModal();
+    else if (act === "move-tier-row" && typeof window.moveTierRow === "function") window.moveTierRow(actBtn, Number(actBtn.dataset.dir || "0"));
+    else if (act === "start-wizard-import-all" && typeof window.startWizardImportAll === "function") window.startWizardImportAll();
+    else if (act === "wiz-merge" && typeof window.mergeUploadAlbumCard === "function") window.mergeUploadAlbumCard(actBtn.closest(".wiz-album-card"));
+    else if (act === "wiz-import" && typeof window.startSingleAlbumImport === "function") window.startSingleAlbumImport(actBtn.closest(".wiz-album-card"));
+    else if (act === "wiz-dismiss" && typeof window.dismissUploadAlbumCard === "function") window.dismissUploadAlbumCard(actBtn.closest(".wiz-album-card"));
+    else if (act === "wiz-search-mb" && typeof window.searchGroupMB === "function") window.searchGroupMB(actBtn.closest(".wiz-album-card"));
+    else if (act === "wiz-clear-mbid") {
+      const c = actBtn.closest(".wiz-album-card");
+      if (c) {
+        const i = c.querySelector(".wiz-mbid");
+        if (i) i.value = "";
+        c.dataset.mbidEdited = "1";
+        const r = c.querySelector(".wiz-mb-results");
+        if (r) r.innerHTML = "";
+      }
+    }
   }, true);
+
+  document.addEventListener("submit", (ev) => {
+    const harmonyForm = ev.target && ev.target.closest ? ev.target.closest("form.js-harmony-form") : null;
+    if (!harmonyForm) return;
+    ev.preventDefault();
+    const inp = harmonyForm.querySelector("[name=harmony_url]");
+    const u = inp ? inp.value.trim() : "";
+    if (typeof window.isValidHarmonyURL === "function" && window.isValidHarmonyURL(u)) {
+      window.open("https://harmony.pulsewidth.org.uk/release?url=" + encodeURIComponent(u) + "&category=preferred", "_blank", "noopener");
+    }
+  });
 
   syncLibraryPrefs();
   syncSlskdThrottleReminder();

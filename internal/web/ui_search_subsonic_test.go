@@ -275,7 +275,7 @@ func TestReleaseDetailSeedingAndHarmonyLinks(t *testing.T) {
 		`name="artist_credit.names.0.name"`,
 		`name="mediums.0.track.0.name"`,
 		`https://musicbrainz.org/search?query=release`,
-		`https://harmony.pulsewidth.org.uk/release?url=`,
+		`class="js-harmony-form"`,
 	} {
 		if !strings.Contains(b2, want) {
 			t.Fatalf("expected %q in local album page", want)

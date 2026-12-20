@@ -23,19 +23,19 @@
   <label for="music_root">Writable Music Library Root</label>
   <div style="display:flex;gap:0.4rem;align-items:center;">
     <input id="music_root" type="text" name="music_root" value="{{if .Directories.MusicRoot}}{{.Directories.MusicRoot}}{{else}}/music{{end}}" required style="flex:1;">
-    <button type="button" onclick="openDirBrowser('music_root', false)">Browse...</button>
+    <button type="button" data-dir-browse="music_root" data-append-comma="0">Browse...</button>
   </div>
 
   <label for="staging_root">Download Staging Root</label>
   <div style="display:flex;gap:0.4rem;align-items:center;">
     <input id="staging_root" type="text" name="staging_root" value="{{if .Directories.StagingRoot}}{{.Directories.StagingRoot}}{{else}}/staging{{end}}" required style="flex:1;">
-    <button type="button" onclick="openDirBrowser('staging_root', false)">Browse...</button>
+    <button type="button" data-dir-browse="staging_root" data-append-comma="0">Browse...</button>
   </div>
 
   <label for="read_only_roots">Read-Only Library Roots (comma-separated, optional)</label>
   <div style="display:flex;gap:0.4rem;align-items:center;">
     <input id="read_only_roots" type="text" name="read_only_roots" value="{{join .Directories.ReadOnlyRoots ", "}}" placeholder="/music-ro" style="flex:1;">
-    <button type="button" onclick="openDirBrowser('read_only_roots', true)">Browse...</button>
+    <button type="button" data-dir-browse="read_only_roots" data-append-comma="1">Browse...</button>
   </div>
 
   <label for="setup-path-preset">Path Naming Preset</label>
@@ -122,20 +122,20 @@
   }
 </script>
 
-<div id="fs-browse-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="fs-browse-modal" class="modal-backdrop">
   <div class="modal-box" style="width:min(640px, 100%);">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
       <strong>Browse Directories</strong>
-      <button type="button" onclick="document.getElementById('fs-browse-modal').classList.remove('open')">✕</button>
+      <button type="button" data-modal-close="fs-browse-modal">✕</button>
     </div>
     <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
     <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
       <div class="actions">
-        <button type="button" id="fs-up-btn" onclick="loadFSBrowse(this.dataset.parent || '/')">↑ Up</button>
+        <button type="button" id="fs-up-btn" data-fs-up="1">↑ Up</button>
         <code id="fs-current-path">/</code>
         <span id="fs-current-badge" class="badge"></span>
       </div>
-      <button type="button" onclick="selectFSBrowseCurrent()">Select This Folder</button>
+      <button type="button" data-fs-select-current="1">Select This Folder</button>
     </div>
     <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:#111318;"></div>
   </div>
@@ -233,6 +233,31 @@
     }
     document.getElementById("fs-browse-modal").classList.remove("open");
   }
+  document.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.id === "fs-browse-modal") {
+      ev.target.classList.remove("open");
+      return;
+    }
+    const closeBtn = ev.target.closest("[data-modal-close]");
+    if (closeBtn) {
+      const m = document.getElementById(closeBtn.dataset.modalClose);
+      if (m) m.classList.remove("open");
+      return;
+    }
+    const browseBtn = ev.target.closest("[data-dir-browse]");
+    if (browseBtn) {
+      openDirBrowser(browseBtn.dataset.dirBrowse, browseBtn.dataset.appendComma === "1");
+      return;
+    }
+    if (ev.target.closest("[data-fs-up]")) {
+      const upBtn = document.getElementById("fs-up-btn");
+      loadFSBrowse((upBtn && upBtn.dataset.parent) || "/");
+      return;
+    }
+    if (ev.target.closest("[data-fs-select-current]")) {
+      selectFSBrowseCurrent();
+    }
+  });
 </script>
 
 {{end}}

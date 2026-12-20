@@ -1808,8 +1808,8 @@ func TestCoverRewriteLightboxLinksPlayerAndNavigation(t *testing.T) {
 	h.ServeHTTP(recRel, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+relMBID, nil))
 	relBody := recRel.Body.String()
 	for _, want := range []string{
-		"openCoverLightbox",
-		"openMatchAlbumModal",
+		`data-ui-action="player-cover-lightbox"`,
+		`data-ui-action="match-album-modal"`,
 		`id="match-album-q"`,
 		"mdSearchMusicBrainz",
 	} {
@@ -1825,8 +1825,8 @@ func TestCoverRewriteLightboxLinksPlayerAndNavigation(t *testing.T) {
 		`outerHTML show:window:top`,
 		`id="player-cover-img"`,
 		`id="player-volume"`,
-		`togglePlayerMute()`,
-		`togglePlayerReplayGain()`,
+		`data-ui-action="player-mute"`,
+		`data-ui-action="player-rg"`,
 		`id="player-artist-link"`,
 		`id="player-album-link"`,
 	} {
@@ -2113,8 +2113,8 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 	}
 	pageHTML := recPage.Body.String()
 	for _, want := range []string{
-		"fingerprintEditTrack()",
-		"fingerprintMatchAlbum()",
+		`data-ui-action="fingerprint-edit-track"`,
+		`data-ui-action="fingerprint-match-album"`,
 		"<span>Music</span>",
 		"/static/app.css",
 		"/static/core.js",

@@ -11,7 +11,7 @@
   </td>
   <td>
     {{if .ActiveMBID}}
-      <div><code>{{.ActiveMBID}}</code> <button type="button" data-mbid="{{.ActiveMBID}}" onclick="copyMBID(this.dataset.mbid, this)">Copy MBID</button></div>
+      <div><code>{{.ActiveMBID}}</code> <button type="button" data-ui-action="copy-mbid" data-mbid="{{.ActiveMBID}}">Copy MBID</button></div>
       <div class="muted">
         {{if eq .Kind "release"}}
           <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a><span class="caa-cover-link"> ·

@@ -31,7 +31,7 @@
       <div><label class="muted">Preferred Countries</label><input type="text" name="preferred_countries" value="{{join .Settings.ReleasePrefs.PreferredCountries ", "}}" placeholder="JP, US, GB"></div>
       <div><label class="muted">Preferred Media</label><input type="text" name="preferred_media" value="{{join .Settings.ReleasePrefs.PreferredMedia ", "}}" placeholder="Digital Media, CD"></div>
       <div><label class="muted">Genre Max</label><input type="number" name="max_genres" value="{{.Settings.HygieneConfig.MaxGenres}}"></div>
-      <div><label class="muted">Genre Aliases (k=v, ...)</label><div class="actions"><input id="genre-aliases-input" type="text" name="genre_aliases" value="{{formatGenreAliases .Settings.HygieneConfig.GenreAliases}}" placeholder="hip hop=Hip-Hop, dnb=Drum and Bass" style="flex:1;"><button type="button" onclick="openAliasEditorModal()">Edit Aliases...</button></div></div>
+      <div><label class="muted">Genre Aliases (k=v, ...)</label><div class="actions"><input id="genre-aliases-input" type="text" name="genre_aliases" value="{{formatGenreAliases .Settings.HygieneConfig.GenreAliases}}" placeholder="hip hop=Hip-Hop, dnb=Drum and Bass" style="flex:1;"><button type="button" data-ui-action="open-alias-editor">Edit Aliases...</button></div></div>
       <div>
         <label class="muted">Lyrics Mode</label>
         <select name="lyrics_mode">

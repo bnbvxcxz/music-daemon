@@ -69,7 +69,7 @@
           <button type="submit" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab</button>
         </form>
         {{else}}
-        <button type="button" onclick="playFromRowButton(this)" title="Play preview">▶</button>
+        <button type="button" data-ui-action="play-row" title="Play preview">▶</button>
         <button type="button" class="track-more" aria-label="Track options" title="More">⋯</button>
         {{end}}
       </div>

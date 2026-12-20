@@ -31,20 +31,20 @@
 {{else if eq .SettingsTab "backup"}}
 {{template "settings_backup" .}}
 {{end}}
-<div id="fs-browse-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="fs-browse-modal" class="modal-backdrop">
   <div class="modal-box" style="width:min(640px, 100%);">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
       <strong>Browse Directories</strong>
-      <button type="button" onclick="document.getElementById('fs-browse-modal').classList.remove('open')">✕</button>
+      <button type="button" data-modal-close="fs-browse-modal">✕</button>
     </div>
     <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
     <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
       <div class="actions">
-        <button type="button" id="fs-up-btn" onclick="loadFSBrowse(this.dataset.parent || '/')">↑ Up</button>
+        <button type="button" id="fs-up-btn" data-ui-action="fs-up">↑ Up</button>
         <code id="fs-current-path">/</code>
         <span id="fs-current-badge" class="badge"></span>
       </div>
-      <button type="button" onclick="selectFSBrowseCurrent()">Select This Folder</button>
+      <button type="button" data-ui-action="fs-select-current">Select This Folder</button>
     </div>
     <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:#111318;"></div>
   </div>
@@ -146,31 +146,31 @@
 </script>
 
 
-<div id="tier-editor-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="tier-editor-modal" class="modal-backdrop">
   <div class="modal-box">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Quality Tier Order Editor</strong>
-      <button type="button" onclick="document.getElementById('tier-editor-modal').classList.remove('open')">✕</button>
+      <button type="button" data-modal-close="tier-editor-modal">✕</button>
     </div>
     <div id="tier-editor-list" style="display:flex;flex-direction:column;gap:0.4rem;margin-bottom:0.75rem;"></div>
     <div class="actions" style="justify-content:flex-end;">
-      <button type="button" onclick="document.getElementById('tier-editor-modal').classList.remove('open')">Cancel</button>
-      <button type="button" onclick="applyTierEditorModal()">Apply Tier Order</button>
+      <button type="button" data-modal-close="tier-editor-modal">Cancel</button>
+      <button type="button" data-ui-action="apply-tier-editor">Apply Tier Order</button>
     </div>
   </div>
 </div>
 
-<div id="alias-editor-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="alias-editor-modal" class="modal-backdrop">
   <div class="modal-box">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Genre Aliases Editor</strong>
-      <button type="button" onclick="document.getElementById('alias-editor-modal').classList.remove('open')">✕</button>
+      <button type="button" data-modal-close="alias-editor-modal">✕</button>
     </div>
     <div id="alias-editor-rows" style="display:flex;flex-direction:column;gap:0.4rem;max-height:50vh;overflow:auto;margin-bottom:0.65rem;"></div>
-    <button type="button" onclick="addAliasRow('','')">+ Add Alias</button>
+    <button type="button" data-ui-action="add-alias-row">+ Add Alias</button>
     <div class="actions" style="justify-content:flex-end;margin-top:0.75rem;">
-      <button type="button" onclick="document.getElementById('alias-editor-modal').classList.remove('open')">Cancel</button>
-      <button type="button" onclick="applyAliasEditorModal()">Apply Aliases</button>
+      <button type="button" data-modal-close="alias-editor-modal">Cancel</button>
+      <button type="button" data-ui-action="apply-alias-editor">Apply Aliases</button>
     </div>
   </div>
 </div>
@@ -189,8 +189,8 @@ function openTierEditorModal() {
     row.className = "actions picker-row";
     row.style.cssText = "padding:0.25rem 0.35rem;border-radius:var(--radius-sm);";
     row.innerHTML = `<label style="flex:1;"><input type="checkbox" value="${tier}" ${active.has(tier) ? "checked" : ""}> <code>${tier}</code></label>
-      <button type="button" onclick="moveTierRow(this,-1)">↑</button>
-      <button type="button" onclick="moveTierRow(this,1)">↓</button>`;
+      <button type="button" data-ui-action="move-tier-row" data-dir="-1">↑</button>
+      <button type="button" data-ui-action="move-tier-row" data-dir="1">↓</button>`;
     list.appendChild(row);
   });
   document.getElementById("tier-editor-modal").classList.add("open");

@@ -92,7 +92,7 @@ func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 		t.Fatalf("GET /library status = %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"/static/player.js", "prevAudioTrack", "nextAudioTrack", "playSelectedTracks", "submitAlbumBatch('organize'", "submitTrackBatch('organize'"} {
+	for _, want := range []string{"/static/player.js", `data-ui-action="player-prev"`, `data-ui-action="player-next"`, `data-ui-action="play-selected-tracks"`, `data-ui-action="album-batch"`, `data-ui-action="track-batch"`, `data-batch-action="organize"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("layout missing %q", want)
 		}

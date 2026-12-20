@@ -64,7 +64,7 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 	for _, want := range []string{
 		"Not Sharing / Leech Warning",
 		"/static/htmx.min.js",
-		"toggleAudioPlay",
+		`data-ui-action="player-play"`,
 		"slskd: not sharing",
 		"Update available: 0.22.3",
 		"slskd update: 0.22.3",

@@ -21,9 +21,9 @@
         <option value="promote" selected>Promote &amp; Organize into Music Library{{if .Settings.Directories.MusicRoot}} ({{.Settings.Directories.MusicRoot}}){{end}}</option>
         <option value="staging">Keep in Staging Folder{{if .Settings.Directories.StagingRoot}} ({{.Settings.Directories.StagingRoot}}){{end}}</option>
       </select>
-      <button type="button" onclick="document.getElementById('import-add-tracks-input').click()">+ Add Missing Tracks</button>
+      <button type="button" data-ui-action="trigger-click" data-target-id="import-add-tracks-input">+ Add Missing Tracks</button>
       <input id="import-add-tracks-input" type="file" multiple accept=".zip,.tar,.gz,.tgz,.flac,.mp3,.opus,.ogg,.m4a,.wav,.jpg,.jpeg,.png,.lrc" style="display:none;">
-      <button type="button" class="btn-primary" onclick="startWizardImportAll()">Import All Albums</button>
+      <button type="button" class="btn-primary" data-ui-action="start-wizard-import-all">Import All Albums</button>
       <form method="post" action="/upload/session/{{.Session.ID}}/delete" class="inline" data-confirm="Discard upload session {{.Session.ID}}?">
         <button type="submit" class="danger btn-danger">Discard Session</button>
       </form>
@@ -104,9 +104,9 @@
             ${folderSummary ? `<div class="track-path" style="margin-top:0.2rem;">${escHtml(folderSummary)}</div>` : ""}
           </div>
           <div class="actions" style="gap:0.4rem;">
-            ${groups.length > 1 ? `<select class="wiz-merge-target" style="max-width:190px;">${groups.map((og, oidx) => oidx === idx ? "" : `<option value="${escHtml(og.key || ("grp-" + oidx))}">Merge into: ${escHtml(og.album_title || ("Album " + (oidx + 1)))}</option>`).join("")}</select><button type="button" onclick="mergeUploadAlbumCard(this.closest('.wiz-album-card'))">Merge</button>` : ""}
-            <button type="button" class="btn-primary" onclick="startSingleAlbumImport(this.closest('.wiz-album-card'))">Import</button>
-            <button type="button" class="danger" onclick="dismissUploadAlbumCard(this.closest('.wiz-album-card'))">Dismiss</button>
+            ${groups.length > 1 ? `<select class="wiz-merge-target" style="max-width:190px;">${groups.map((og, oidx) => oidx === idx ? "" : `<option value="${escHtml(og.key || ("grp-" + oidx))}">Merge into: ${escHtml(og.album_title || ("Album " + (oidx + 1)))}</option>`).join("")}</select><button type="button" data-ui-action="wiz-merge">Merge</button>` : ""}
+            <button type="button" class="btn-primary" data-ui-action="wiz-import">Import</button>
+            <button type="button" class="danger" data-ui-action="wiz-dismiss">Dismiss</button>
           </div>
         </div>
         <div class="form-grid">
@@ -118,8 +118,8 @@
             <label class="muted">Release MBID (optional — leave blank to keep local tags)</label>
             <div class="actions" style="flex-wrap:nowrap;">
               <input type="text" class="wiz-mbid" value="${escHtml(grp.release_mbid || '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="flex:1;">
-              <button type="button" onclick="searchGroupMB(this.closest('.wiz-album-card'))">Search MB</button>
-              <button type="button" onclick="const c=this.closest('.wiz-album-card');const i=c.querySelector('.wiz-mbid');if(i)i.value='';c.dataset.mbidEdited='1';const r=c.querySelector('.wiz-mb-results');if(r)r.innerHTML='';">Clear MBID / Keep Local Tags</button>
+              <button type="button" data-ui-action="wiz-search-mb">Search MB</button>
+              <button type="button" data-ui-action="wiz-clear-mbid">Clear MBID / Keep Local Tags</button>
             </div>
             <div class="wiz-mb-results" style="margin-top:0.35rem;font-size:0.82rem;"></div>
           </div>

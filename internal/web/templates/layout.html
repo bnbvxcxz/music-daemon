@@ -45,13 +45,13 @@
   <script>(function(){try{var s=localStorage.getItem("md_sidebar_collapsed");if(s==="1"||(s===null&&window.innerWidth<=1024))document.body.classList.add("sidebar-collapsed");}catch(_){}})();</script>
   <header class="topbar" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
     <div class="topbar-left">
-      <button type="button" class="hamburger" onclick="toggleSidebar()" aria-label="Toggle navigation" title="Toggle sidebar">☰</button>
+      <button type="button" class="hamburger" data-ui-action="toggle-sidebar" aria-label="Toggle navigation" title="Toggle sidebar">☰</button>
       <h1><a href="/" class="brand-link">music-daemon</a></h1>
     </div>
     <div class="actions">
       <form id="global-search-form" method="get" action="/search" class="inline">
         <input id="global-search-scope" type="hidden" name="scope" value="{{if .TopbarSearchScope}}{{.TopbarSearchScope}}{{else if eq .SearchScope "remote"}}remote{{else}}local{{end}}">
-        <button type="button" id="global-search-mode" onclick="toggleSearchScope()" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">Local</button>
+        <button type="button" id="global-search-mode" data-ui-action="toggle-search-scope" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">Local</button>
         <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="Search library or MBID... (/)" size="24">
         <button type="submit">Search</button>
       </form>
@@ -64,7 +64,7 @@
     </div>
   </header>
 
-  <div class="sidebar-backdrop" onclick="toggleSidebar()"></div>
+  <div class="sidebar-backdrop" data-ui-action="toggle-sidebar"></div>
   <div class="app-shell" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
     <aside class="sidebar">
       {{range .NavSections}}
@@ -87,11 +87,11 @@
   <div class="bottom-dock">
     <div id="audio-preview-bar" class="audio-preview-bar">
       <div class="audio-preview-meta" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
-        <img id="player-cover-img" class="player-cover-img" src="" alt="" title="Click to view full-size cover art" onclick="openCoverLightbox(this.src, document.getElementById('player-album-link')?.textContent || document.getElementById('player-title-link')?.textContent || 'Artwork')">
+        <img id="player-cover-img" class="player-cover-img" src="" alt="" title="Click to view full-size cover art" data-ui-action="player-cover-lightbox">
         <div class="player-meta-text">
           <div class="player-title-row">
             <a id="player-title-link" class="player-title-link" href="#">Preview</a>
-            <button type="button" id="player-rg-btn" class="badge" style="display:none;min-height:0;padding:0.05rem 0.35rem;font-size:0.65rem;" onclick="togglePlayerReplayGain()" title="Toggle ReplayGain loudness normalization"></button>
+            <button type="button" id="player-rg-btn" class="badge" style="display:none;min-height:0;padding:0.05rem 0.35rem;font-size:0.65rem;" data-ui-action="player-rg" title="Toggle ReplayGain loudness normalization"></button>
           </div>
           <div class="player-meta-sub">
             <a id="player-artist-link" class="md-artist-link" data-artist="" href="#" title="Click: filter local library · Alt+Click: view remote artist info"></a>
@@ -103,9 +103,9 @@
       </div>
       <div class="player-transport">
         <div class="player-transport-btns">
-          <button type="button" onclick="prevAudioTrack()" title="Previous" style="min-height:0;padding:0.15rem 0.45rem;">⏮</button>
-          <button type="button" id="player-play-btn" onclick="toggleAudioPlay()" title="Play/Pause" style="min-height:0;padding:0.2rem 0.55rem;">▶</button>
-          <button type="button" onclick="nextAudioTrack()" title="Next" style="min-height:0;padding:0.15rem 0.45rem;">⏭</button>
+          <button type="button" data-ui-action="player-prev" title="Previous" style="min-height:0;padding:0.15rem 0.45rem;">⏮</button>
+          <button type="button" id="player-play-btn" data-ui-action="player-play" title="Play/Pause" style="min-height:0;padding:0.2rem 0.55rem;">▶</button>
+          <button type="button" data-ui-action="player-next" title="Next" style="min-height:0;padding:0.15rem 0.45rem;">⏭</button>
         </div>
         <div class="player-transport-bar">
           <span id="player-cur-time" class="player-time">0:00</span>
@@ -117,23 +117,23 @@
       <audio id="audio-preview-b" preload="auto" style="display:none;"></audio>
       <div class="player-controls">
         <div class="player-vol-wrap">
-          <button type="button" id="player-mute-btn" onclick="togglePlayerMute()" title="Mute/Unmute" style="min-height:0;padding:0.15rem 0.4rem;">🔊</button>
+          <button type="button" id="player-mute-btn" data-ui-action="player-mute" title="Mute/Unmute" style="min-height:0;padding:0.15rem 0.4rem;">🔊</button>
           <input id="player-volume" class="player-volume" type="range" min="0" max="100" value="85" oninput="setPlayerVolume(this.value)" title="Volume">
         </div>
-        <button type="button" id="player-shuffle-btn" onclick="toggleShuffle()" title="Shuffle" style="min-height:0;padding:0.15rem 0.45rem;">🔀</button>
-        <button type="button" id="player-repeat-btn" onclick="cycleRepeat()" title="Repeat: Off" style="min-height:0;padding:0.15rem 0.45rem;">🔁</button>
-        <button type="button" onclick="togglePlayerQueuePop()" title="Up Next Queue" style="min-height:0;padding:0.15rem 0.45rem;">☰</button>
-        <button type="button" onclick="closeAudioPreview()" title="Close" style="min-height:0;padding:0.15rem 0.45rem;">✕</button>
+        <button type="button" id="player-shuffle-btn" data-ui-action="player-shuffle" title="Shuffle" style="min-height:0;padding:0.15rem 0.45rem;">🔀</button>
+        <button type="button" id="player-repeat-btn" data-ui-action="player-repeat" title="Repeat: Off" style="min-height:0;padding:0.15rem 0.45rem;">🔁</button>
+        <button type="button" data-ui-action="player-queue-pop" title="Up Next Queue" style="min-height:0;padding:0.15rem 0.45rem;">☰</button>
+        <button type="button" data-ui-action="player-close" title="Close" style="min-height:0;padding:0.15rem 0.45rem;">✕</button>
       </div>
       <div id="player-queue-pop" class="player-queue-pop"></div>
     </div>
     {{template "status_footer" .}}
   </div>
-  <div id="cover-picker-modal" class="modal-backdrop" onclick="if(event.target===this)closeCoverModal()">
+  <div id="cover-picker-modal" class="modal-backdrop">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between; margin-bottom:0.75rem;">
         <strong id="cover-modal-title">Change Artwork</strong>
-        <button type="button" onclick="closeCoverModal()">✕</button>
+        <button type="button" data-ui-action="close-cover-modal">✕</button>
       </div>
       <form id="cover-modal-form" method="post" enctype="multipart/form-data" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
         <input type="hidden" id="cover-modal-redirect" name="redirect" value="">
@@ -146,7 +146,7 @@
           </div>
           <div>
             <div class="muted" style="margin-bottom:0.3rem;">Upload Image</div>
-            <div id="cover-dropzone" class="dropzone cover-drop-240" onclick="document.getElementById('cover-file-input').click()">
+            <div id="cover-dropzone" class="dropzone cover-drop-240" data-ui-action="trigger-click" data-target-id="cover-file-input">
               <div><strong>Drop an image here</strong></div>
               <div class="muted" id="cover-file-label">or click to choose a file</div>
             </div>
@@ -164,14 +164,14 @@
         <div id="cover-proposals-wrap" style="margin-bottom:0.75rem;">
           <div class="actions" style="justify-content:space-between;align-items:center;">
             <span class="muted">Remote Cover Providers (CAA, iTunes, Deezer, Fanart)</span>
-            <button type="button" id="cover-search-remote-btn" onclick="loadRemoteCoverProposals()">Search Remote Covers</button>
+            <button type="button" id="cover-search-remote-btn" data-ui-action="load-remote-covers">Search Remote Covers</button>
           </div>
           <div id="cover-proposals-grid" class="cover-grid"><span class="muted">Click "Search Remote Covers" to query remote providers.</span></div>
         </div>
         <div class="actions" style="justify-content:space-between;">
           <label><input type="checkbox" name="embed" value="1" checked> Embed into writable tracks</label>
           <div class="actions">
-            <button type="button" onclick="closeCoverModal()">Cancel</button>
+            <button type="button" data-ui-action="close-cover-modal">Cancel</button>
             <button type="submit">Save Artwork</button>
           </div>
         </div>
@@ -179,14 +179,14 @@
     </div>
   </div>
 
-  <div id="cover-lightbox-modal" class="modal-backdrop" onclick="if(event.target===this)closeCoverLightbox()">
+  <div id="cover-lightbox-modal" class="modal-backdrop">
     <div class="modal-box" style="width:min(90vw,780px);text-align:center;">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
         <div class="actions">
           <strong id="cover-lightbox-title">Cover Art</strong>
           <span id="cover-lightbox-meta" class="badge"></span>
         </div>
-        <button type="button" onclick="closeCoverLightbox()">✕</button>
+        <button type="button" data-ui-action="close-cover-lightbox">✕</button>
       </div>
       <img id="cover-lightbox-img" src="" alt="" style="max-width:100%;max-height:76vh;object-fit:contain;border-radius:var(--radius);border:1px solid var(--border);background:#111318;">
     </div>
@@ -194,43 +194,43 @@
 
   <div id="album-bulk-bar" class="floating-bulk-bar">
     <div class="actions">
-      <button type="button" onclick="clearAlbumSelection()" title="Clear selection">✕</button>
+      <button type="button" data-ui-action="clear-album-sel" title="Clear selection">✕</button>
       <strong id="album-selected-count">0 selected</strong>
-      <button type="button" onclick="selectAllAlbums()">Select All</button>
+      <button type="button" data-ui-action="select-all-albums">Select All</button>
     </div>
     <div class="actions">
-      <button type="button" onclick="openMergeModal()">Merge Selected</button>
-      <button type="button" onclick="submitAlbumBatch('sync', false)">Sync MB</button>
-      <button type="button" onclick="submitAlbumBatch('lyrics', false)">Backfill Lyrics</button>
-      <button type="button" onclick="submitAlbumBatch('organize', false)">Auto-Organize</button>
-      <button type="button" onclick="exportAlbumBatchM3U()">Export M3U</button>
-      <button type="button" onclick="pushBatchToNavidrome('album')">Push to Navidrome</button>
-      <button type="button" class="danger" onclick="submitAlbumBatch('delete', true)">Delete Files</button>
+      <button type="button" data-ui-action="open-merge-modal">Merge Selected</button>
+      <button type="button" data-ui-action="album-batch" data-batch-action="sync" data-confirm-batch="0">Sync MB</button>
+      <button type="button" data-ui-action="album-batch" data-batch-action="lyrics" data-confirm-batch="0">Backfill Lyrics</button>
+      <button type="button" data-ui-action="album-batch" data-batch-action="organize" data-confirm-batch="0">Auto-Organize</button>
+      <button type="button" data-ui-action="export-album-m3u">Export M3U</button>
+      <button type="button" data-ui-action="push-navidrome" data-kind="album">Push to Navidrome</button>
+      <button type="button" class="danger" data-ui-action="album-batch" data-batch-action="delete" data-confirm-batch="1">Delete Files</button>
     </div>
   </div>
 
   <div id="track-bulk-bar" class="floating-bulk-bar">
     <div class="actions">
-      <button type="button" onclick="clearTrackSelection()" title="Clear selection">✕</button>
+      <button type="button" data-ui-action="clear-track-sel" title="Clear selection">✕</button>
       <strong id="track-selected-count">0 tracks selected</strong>
     </div>
     <div class="actions">
-      <button type="button" onclick="playSelectedTracks()">▶ Play</button>
-      <button type="button" onclick="openBatchTrackModal()">Edit Metadata</button>
-      <button type="button" onclick="openSplitModal()">Split to Album</button>
-      <button type="button" onclick="submitTrackBatch('organize', false)">Auto-Organize</button>
-      <button type="button" onclick="submitTrackBatch('lyrics', false)">Backfill Lyrics</button>
-      <button type="button" onclick="exportTrackBatchM3U()">Export M3U</button>
-      <button type="button" onclick="pushBatchToNavidrome('track')">Push to Navidrome</button>
-      <button type="button" class="danger" onclick="submitTrackBatch('delete', true)">Delete Selected</button>
+      <button type="button" data-ui-action="play-selected-tracks">▶ Play</button>
+      <button type="button" data-ui-action="open-batch-track-modal">Edit Metadata</button>
+      <button type="button" data-ui-action="open-split-modal">Split to Album</button>
+      <button type="button" data-ui-action="track-batch" data-batch-action="organize" data-confirm-batch="0">Auto-Organize</button>
+      <button type="button" data-ui-action="track-batch" data-batch-action="lyrics" data-confirm-batch="0">Backfill Lyrics</button>
+      <button type="button" data-ui-action="export-track-m3u">Export M3U</button>
+      <button type="button" data-ui-action="push-navidrome" data-kind="track">Push to Navidrome</button>
+      <button type="button" class="danger" data-ui-action="track-batch" data-batch-action="delete" data-confirm-batch="1">Delete Selected</button>
     </div>
   </div>
 
-  <div id="merge-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="merge-modal" class="modal-backdrop">
     <div class="modal-box" style="width:min(780px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Merge Selected Albums</strong>
-        <button type="button" onclick="document.getElementById('merge-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="merge-modal">✕</button>
       </div>
       <div id="merge-preview-box" style="margin-bottom:0.85rem;"><span class="muted">Loading merge preview...</span></div>
       <form id="merge-modal-form" method="post" action="/library/merge" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
@@ -243,14 +243,14 @@
             <label class="muted">Target Release MBID (optional)</label>
             <div class="actions" style="flex-wrap:nowrap;">
               <input type="text" id="merge-target-mbid" name="target_release_mbid" style="flex:1;">
-              <button type="button" onclick="refreshMergePreview()">Compare MB</button>
+              <button type="button" data-ui-action="refresh-merge-preview">Compare MB</button>
             </div>
           </div>
         </div>
         <div class="actions" style="justify-content:space-between;">
           <label><input type="checkbox" name="auto_discs" value="1"> Auto-renumber discs sequentially (1, 2, ...)</label>
           <div class="actions">
-            <button type="button" onclick="document.getElementById('merge-modal').classList.remove('open')">Cancel</button>
+            <button type="button" data-modal-close="merge-modal">Cancel</button>
             <button type="submit">Merge Albums</button>
           </div>
         </div>
@@ -258,11 +258,11 @@
     </div>
   </div>
 
-  <div id="split-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="split-modal" class="modal-backdrop">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Split Selected Tracks to New Album</strong>
-        <button type="button" onclick="document.getElementById('split-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="split-modal">✕</button>
       </div>
       <form id="split-modal-form" method="post" action="/library/tracks/split" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
         <div id="split-modal-ids"></div>
@@ -271,28 +271,28 @@
           <div><label class="muted">New Album Artist (optional)</label><input type="text" name="new_artist" placeholder="Keep existing"></div>
         </div>
         <div class="actions" style="justify-content:flex-end;">
-          <button type="button" onclick="document.getElementById('split-modal').classList.remove('open')">Cancel</button>
+          <button type="button" data-modal-close="split-modal">Cancel</button>
           <button type="submit">Split Tracks</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="inspect-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="inspect-modal" class="modal-backdrop">
     <div class="modal-box" style="width:min(680px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="inspect-modal-title">Inspect File</strong>
-        <button type="button" onclick="document.getElementById('inspect-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="inspect-modal">✕</button>
       </div>
       <div id="inspect-modal-body" class="muted">Loading file details...</div>
     </div>
   </div>
 
-  <div id="edit-track-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="edit-track-modal" class="modal-backdrop">
     <div class="modal-box" style="width:min(680px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-track-modal-title">Edit Track Tags / Match</strong>
-        <button type="button" onclick="document.getElementById('edit-track-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="edit-track-modal">✕</button>
       </div>
       <form id="edit-track-form" method="post" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
         <input type="hidden" id="et-redirect" name="redirect" value="">
@@ -306,8 +306,8 @@
             <label class="muted">Recording MBID</label>
             <div class="actions" style="flex-wrap:wrap;gap:0.4rem;">
               <input type="text" id="et-rec-mbid" name="recording_mbid" style="flex:1 1 180px;min-width:0;">
-              <button type="button" onclick="searchEditTrackMB()">Find MBID</button>
-              <button type="button" id="et-acoustid-btn" onclick="fingerprintEditTrack()" title="Identify track audio via AcoustID fingerprint">AcoustID</button>
+              <button type="button" data-ui-action="search-edit-track-mb">Find MBID</button>
+              <button type="button" id="et-acoustid-btn" data-ui-action="fingerprint-edit-track" title="Identify track audio via AcoustID fingerprint">AcoustID</button>
             </div>
           </div>
           <div>
@@ -329,9 +329,9 @@
           <textarea id="et-lyrics" name="lyrics" rows="5" placeholder="[00:12.34] Synced or plain lyrics..." style="width:100%;margin-top:0.25rem;font-family:var(--mono, monospace);font-size:0.82rem;"></textarea>
         </div>
         <div class="actions" style="justify-content:space-between;">
-          <button type="button" onclick="saveTrackLyricsOnly()">Save Lyrics Only</button>
+          <button type="button" data-ui-action="save-track-lyrics">Save Lyrics Only</button>
           <div class="actions">
-            <button type="button" onclick="document.getElementById('edit-track-modal').classList.remove('open')">Cancel</button>
+            <button type="button" data-modal-close="edit-track-modal">Cancel</button>
             <button type="submit">Save Track Tags</button>
           </div>
         </div>
@@ -339,11 +339,11 @@
     </div>
   </div>
 
-  <div id="batch-track-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="batch-track-modal" class="modal-backdrop">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Batch Edit Selected Tracks</strong>
-        <button type="button" onclick="document.getElementById('batch-track-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="batch-track-modal">✕</button>
       </div>
       <form id="batch-track-form" method="post" action="/library/tracks/batch" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
         <div id="batch-track-ids"></div>
@@ -359,28 +359,28 @@
           <div><label class="muted">Release MBID</label><input type="text" name="release_mbid" placeholder="Leave blank to keep"></div>
         </div>
         <div class="actions" style="justify-content:flex-end;">
-          <button type="button" onclick="document.getElementById('batch-track-modal').classList.remove('open')">Cancel</button>
+          <button type="button" data-modal-close="batch-track-modal">Cancel</button>
           <button type="submit">Apply to Selected</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="transcode-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="transcode-modal" class="modal-backdrop">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="transcode-modal-title">Transcode / Spectrogram Check</strong>
-        <button type="button" onclick="document.getElementById('transcode-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="transcode-modal">✕</button>
       </div>
       <div id="transcode-modal-body" class="muted">Analyzing...</div>
     </div>
   </div>
 
-  <div id="replace-track-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="replace-track-modal" class="modal-backdrop">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="replace-track-heading">Replace Track File</strong>
-        <button type="button" onclick="document.getElementById('replace-track-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="replace-track-modal">✕</button>
       </div>
       <div style="margin-bottom:0.85rem;">
         <button type="button" id="replace-search-btn" hx-get="" hx-target="#replace-candidates-list" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Search Soulseek / yt-dlp Candidates</button>
@@ -407,16 +407,16 @@
     </div>
   </div>
 
-  <div id="replace-album-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div id="replace-album-modal" class="modal-backdrop">
     <div class="modal-box" style="width:min(700px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="replace-album-heading">Replace / Upgrade Album</strong>
-        <button type="button" onclick="document.getElementById('replace-album-modal').classList.remove('open')">✕</button>
+        <button type="button" data-modal-close="replace-album-modal">✕</button>
       </div>
       <div style="margin-bottom:0.85rem;">
         <div class="actions" style="margin-bottom:0.5rem;">
           <input type="text" id="replace-album-query" placeholder="Artist Album (optional custom search)" style="flex:1 1 220px;min-width:0;">
-          <button type="button" id="replace-album-search-btn" onclick="runReplaceAlbumSearch()">Search Soulseek Candidates</button>
+          <button type="button" id="replace-album-search-btn" data-ui-action="run-replace-album-search">Search Soulseek Candidates</button>
         </div>
         <div id="replace-album-candidates-list" style="margin-top:0.5rem;"></div>
       </div>
@@ -425,7 +425,7 @@
         <input type="hidden" id="replace-album-redirect" name="redirect" value="">
         <div class="muted" style="margin-bottom:0.5rem;">Or queue an automatic best-quality Soulseek search to upgrade / replace all tracks:</div>
         <div class="actions" style="justify-content:flex-end;">
-          <button type="button" onclick="document.getElementById('replace-album-modal').classList.remove('open')">Cancel</button>
+          <button type="button" data-modal-close="replace-album-modal">Cancel</button>
           <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Auto-Queue Album Upgrade / Replace</button>
         </div>
       </form>
@@ -436,7 +436,7 @@
     <div class="modal-box" style="width:min(620px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-album-heading">Edit Album Tags</strong>
-        <button type="button" onclick="closeTopModal()">✕</button>
+        <button type="button" data-ui-action="close-top-modal">✕</button>
       </div>
       <form id="edit-album-form" method="post" action="">
         <input type="hidden" id="edit-album-redirect" name="redirect" value="">
@@ -452,7 +452,7 @@
           <div><label class="muted">Total Discs</label><input type="number" id="edit-album-discs" name="total_discs"></div>
         </div>
         <div class="actions" style="justify-content:flex-end;">
-          <button type="button" onclick="closeTopModal()">Cancel</button>
+          <button type="button" data-ui-action="close-top-modal">Cancel</button>
           <button type="submit">Save Album Tags</button>
         </div>
       </form>
@@ -463,7 +463,7 @@
     <div class="modal-box" style="width:min(600px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Merge Artists</strong>
-        <button type="button" onclick="closeTopModal()">✕</button>
+        <button type="button" data-ui-action="close-top-modal">✕</button>
       </div>
       <form id="artist-merge-form" method="post" action="/artists/merge">
         <div id="artist-merge-mbid-warning" class="badge badge-warn" style="display:none;margin-bottom:0.65rem;white-space:normal;"></div>
@@ -473,11 +473,11 @@
           <div><label class="muted">Target MusicBrainz Artist ID (optional)</label><input type="text" id="artist-merge-target-mbid" name="target_mbid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
         </div>
         <div class="actions" style="margin-bottom:0.65rem;">
-          <button type="button" onclick="searchArtistForModal('artist-merge-target-name','artist-merge-mb-results','artist-merge-target-mbid')">Search MB</button>
+          <button type="button" data-ui-action="search-artist-modal" data-query-id="artist-merge-target-name" data-results-id="artist-merge-mb-results" data-mbid-id="artist-merge-target-mbid">Search MB</button>
         </div>
         <div id="artist-merge-mb-results" style="margin-bottom:0.75rem;"></div>
         <div class="actions" style="justify-content:flex-end;">
-          <button type="button" onclick="closeTopModal()">Cancel</button>
+          <button type="button" data-ui-action="close-top-modal">Cancel</button>
           <button type="submit" class="btn-primary">Merge Artists</button>
         </div>
       </form>
@@ -488,14 +488,14 @@
     <div class="modal-box" style="width:min(600px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Match Local Artist to MusicBrainz</strong>
-        <button type="button" onclick="closeTopModal()">✕</button>
+        <button type="button" data-ui-action="close-top-modal">✕</button>
       </div>
       <form id="match-artist-form" method="post" action="/artists/local/match">
         <input type="hidden" id="match-artist-current" name="current_name" value="">
         <input type="hidden" id="match-artist-redirect" name="redirect" value="">
         <div class="actions" style="margin-bottom:0.65rem;gap:0.4rem;">
           <input type="text" id="match-artist-query" placeholder="Artist name" style="flex:1 1 200px;min-width:0;">
-          <button type="button" onclick="searchArtistForModal('match-artist-query','match-artist-mb-results','match-artist-mbid','match-artist-canonical')">Search MB</button>
+          <button type="button" data-ui-action="search-artist-modal" data-query-id="match-artist-query" data-results-id="match-artist-mb-results" data-mbid-id="match-artist-mbid" data-canonical-id="match-artist-canonical">Search MB</button>
         </div>
         <div id="match-artist-mb-results" style="margin-bottom:0.75rem;"></div>
         <div class="form-grid" style="margin-bottom:0.75rem;">
@@ -503,7 +503,7 @@
           <div><label class="muted">Artist MBID</label><input type="text" id="match-artist-mbid" name="artist_mbid" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
         </div>
         <div class="actions" style="justify-content:flex-end;">
-          <button type="button" onclick="closeTopModal()">Cancel</button>
+          <button type="button" data-ui-action="close-top-modal">Cancel</button>
           <button type="submit" class="btn-primary">Apply Artist Match</button>
         </div>
       </form>

@@ -175,7 +175,7 @@
           <button type="submit">Seed to MusicBrainz ↗</button>
         </form>
         <a href="https://musicbrainz.org/search?query=release%3A%22{{urlquery .Detail.Release.Title}}%22+AND+artist%3A%22{{urlquery .Detail.Release.ArtistCredit}}%22&type=release&method=advanced" target="_blank" rel="noopener"><button type="button">Lookup on MusicBrainz ↗</button></a>
-        <form style="margin:0;padding:0.25rem;" onsubmit="event.preventDefault(); var inp=this.querySelector('[name=harmony_url]'); var u=inp.value.trim(); if(isValidHarmonyURL(u)) window.open('https://harmony.pulsewidth.org.uk/release?url='+encodeURIComponent(u)+'&category=preferred','_blank','noopener');">
+        <form class="js-harmony-form" style="margin:0;padding:0.25rem;">
           <input type="url" name="harmony_url" placeholder="Paste Bandcamp/Spotify URL..." style="width:100%;margin-bottom:0.25rem;" oninput="toggleHarmonyBtn(this)" title="Harmony requires a streaming or storefront URL (Bandcamp, Spotify, Apple Music, Tidal, Deezer, Qobuz, Beatport)">
           <button type="submit" disabled title="Paste a Bandcamp, Spotify, Apple Music, Tidal, Deezer, Qobuz, or Beatport URL first">Lookup in Harmony ↗</button>
         </form>
