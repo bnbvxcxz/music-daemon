@@ -187,6 +187,7 @@ type CatalogService interface {
 type AcquisitionService interface {
 	DeleteWanted(ctx context.Context, id int64) error
 	ClearWanted(ctx context.Context, scope string) (int, error)
+	GrabAllMissing(ctx context.Context) (int, error)
 	RetryFailedWanted(ctx context.Context) (int, error)
 	ForceImportQuarantine(ctx context.Context, path, releaseMBID string) error
 	ListImportLists(ctx context.Context) ([]ImportListRow, error)

@@ -185,6 +185,8 @@ type (
 )
 
 var (
+	// ErrAlreadyInLibrary aliases app.ErrAlreadyInLibrary.
+	ErrAlreadyInLibrary = app.ErrAlreadyInLibrary
 	// DefaultDownloaderConfig aliases app.DefaultDownloaderConfig.
 	DefaultDownloaderConfig = app.DefaultDownloaderConfig
 	// DefaultMonitoringRule aliases app.DefaultMonitoringRule.

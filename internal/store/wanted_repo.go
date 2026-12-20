@@ -74,6 +74,7 @@ type WantedRepo interface {
 	GetWanted(ctx context.Context, id int64) (WantedRow, bool, error)
 	HasActiveWantedForRelease(ctx context.Context, releaseMBID string) (bool, error)
 	HasActiveWantedForRecording(ctx context.Context, recordingMBID, artist, title string) (bool, error)
+	HasImportedWanted(ctx context.Context, mbid string) (bool, error)
 	InsertWanted(ctx context.Context, item WantedInsert) (int64, error)
 	UpdateWantedStatus(ctx context.Context, id int64, status, lastErr string) error
 	UpdateWantedSearch(ctx context.Context, id int64, searchID, username string) error
@@ -300,6 +301,24 @@ func (r *pgWantedRepo) HasActiveWantedForRecording(ctx context.Context, recordin
 		)`, strings.TrimSpace(artist), strings.TrimSpace(title)).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("HasActiveWantedForRecording: %w", err)
+	}
+	return exists, nil
+}
+
+func (r *pgWantedRepo) HasImportedWanted(ctx context.Context, mbid string) (bool, error) {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return false, nil
+	}
+	norm := domain.NormalizeMBID(mbid)
+	var exists bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM wanted_items
+			WHERE status = 'imported'
+			  AND (release_mbid = $1::uuid OR release_group_mbid = $1::uuid OR recording_mbid = $1::uuid)
+		)`, norm).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("has imported wanted: %w", err)
 	}
 	return exists, nil
 }

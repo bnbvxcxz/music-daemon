@@ -199,11 +199,71 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// ErrAlreadyInLibrary is returned when attempting to queue a MusicBrainz entity
+// that is already imported or owned in the local library.
+var ErrAlreadyInLibrary = errors.New("item is already imported or in library")
+
+func (b *StoreBackend) isAlreadyOwnedOrImported(ctx context.Context, kind domain.WantedKind, mbid string) bool {
+	if !b.st.HasDB() || !domain.IsValidMBID(mbid) {
+		return false
+	}
+	if imported, err := b.st.Wanted().HasImportedWanted(ctx, mbid); err == nil && imported {
+		return true
+	}
+	if owned, err := b.st.Tracks().HasTrackByMBID(ctx, string(kind), mbid); err == nil && owned {
+		return true
+	}
+	return false
+}
+
+func (b *StoreBackend) resolveWantedMetadata(ctx context.Context, kind domain.WantedKind, mbid, artistName, title string) (string, string) {
+	artistName = strings.TrimSpace(artistName)
+	title = strings.TrimSpace(title)
+	if (artistName == "" || title == "") && b.catalog != nil && domain.IsValidMBID(mbid) {
+		switch kind {
+		case domain.WantedKindRelease:
+			if rel, err := b.catalog.GetRelease(ctx, mbid); err == nil {
+				artistName = domain.FirstNonEmpty(artistName, rel.ArtistCredit)
+				title = domain.FirstNonEmpty(title, rel.Title)
+			}
+		case domain.WantedKindReleaseGroup:
+			if rel, err := b.catalog.ResolveBestRelease(ctx, mbid); err == nil {
+				artistName = domain.FirstNonEmpty(artistName, rel.ArtistCredit)
+				title = domain.FirstNonEmpty(title, rel.Title)
+			}
+		case domain.WantedKindRecording:
+			if recFetcher, ok := b.catalog.(interface {
+				GetRecording(context.Context, string) (domain.TrackManifest, error)
+			}); ok {
+				if rec, err := recFetcher.GetRecording(ctx, mbid); err == nil {
+					artistName = domain.FirstNonEmpty(artistName, rec.ArtistCredit)
+					title = domain.FirstNonEmpty(title, rec.Title)
+				}
+			}
+		}
+	}
+	if artistName == "" {
+		artistName = "Unknown Artist"
+	}
+	if title == "" {
+		short := mbid
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		title = "MBID " + short
+	}
+	return artistName, title
+}
+
 // AddWanted implements AddWanted.
 func (b *StoreBackend) AddWanted(ctx context.Context, kind domain.WantedKind, mbid, artistName, title string) (int64, error) {
 	if !b.st.HasDB() {
 		return 0, fmt.Errorf("store is nil")
 	}
+	if b.isAlreadyOwnedOrImported(ctx, kind, mbid) {
+		return 0, ErrAlreadyInLibrary
+	}
+	artistName, title = b.resolveWantedMetadata(ctx, kind, mbid, artistName, title)
 	actor := domain.ActorFromContext(ctx)
 	if kind == domain.WantedKindRelease || kind == domain.WantedKindReleaseGroup {
 		return b.addWantedRelease(ctx, kind, mbid, artistName, title, actor)
@@ -263,6 +323,29 @@ func (b *StoreBackend) AddReleaseWanted(ctx context.Context, mbid, artistName, t
 		_ = b.st.Artists().MonitorReleaseGroupByMBIDOrRelease(ctx, mbid)
 	}
 	return b.AddWanted(ctx, domain.WantedKindRelease, mbid, artistName, title)
+}
+
+// GrabAllMissing queues all missing monitored release groups and missing tracks for partial releases.
+func (b *StoreBackend) GrabAllMissing(ctx context.Context) (int, error) {
+	if !b.st.HasDB() {
+		return 0, nil
+	}
+	items := b.loadActivityMissingItems(ctx, "")
+	queued := 0
+	for _, item := range items {
+		if item.Partial && item.ReleaseMBID != "" {
+			if n, err := b.GrabMissingReleaseTracks(ctx, item.ReleaseMBID); err == nil && n > 0 {
+				queued++
+			}
+			continue
+		}
+		if item.ReleaseGroupMBID != "" {
+			if _, err := b.AddWanted(ctx, domain.WantedKindReleaseGroup, item.ReleaseGroupMBID, item.ArtistName, item.Title); err == nil {
+				queued++
+			}
+		}
+	}
+	return queued, nil
 }
 
 // OverrideReleaseMBID implements OverrideReleaseMBID.

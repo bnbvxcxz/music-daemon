@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -90,20 +91,38 @@ func (s *Server) handleDeleteWanted(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleClearWanted(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	_, err := s.backend.ClearWanted(r.Context(), r.FormValue("scope"))
+	n, err := s.backend.ClearWanted(r.Context(), r.FormValue("scope"))
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "")
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), fmt.Sprintf("Cleared %d item(s)", n))
 }
 
 func (s *Server) handleRetryFailedWanted(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.backend.RetryFailedWanted(r.Context()); err != nil {
+	n, err := s.backend.RetryFailedWanted(r.Context())
+	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "")
+	msg := "No failed items to retry"
+	if n > 0 {
+		msg = fmt.Sprintf("Retrying %d failed item(s)", n)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), msg)
+}
+
+func (s *Server) handleGrabAllMissing(w http.ResponseWriter, r *http.Request) {
+	n, err := s.backend.GrabAllMissing(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := "No missing items to queue"
+	if n > 0 {
+		msg = fmt.Sprintf("Queued %d missing release(s)", n)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity?tab=missing"), msg)
 }
 
 func (s *Server) handleAddWanted(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +141,6 @@ func (s *Server) handleAddWanted(w http.ResponseWriter, r *http.Request) {
 	}
 	artist := strings.TrimSpace(r.FormValue("artist_name"))
 	title := strings.TrimSpace(r.FormValue("title"))
-	if artist == "" || title == "" {
-		http.Error(w, "artist_name and title are required", http.StatusBadRequest)
-		return
-	}
 	mode := strings.TrimSpace(r.FormValue("mode")) // grab_now | monitor_missing | ""
 	var err error
 	switch {
@@ -141,6 +156,14 @@ func (s *Server) handleAddWanted(w http.ResponseWriter, r *http.Request) {
 		_, err = s.backend.AddWanted(r.Context(), kind, mbid, artist, title)
 	}
 	if err != nil {
+		if errors.Is(err, ErrAlreadyInLibrary) {
+			if wantsJSON(r) {
+				writeJSONError(w, http.StatusConflict, err.Error())
+				return
+			}
+			redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Already in library or imported")
+			return
+		}
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}

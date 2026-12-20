@@ -29,10 +29,19 @@
     <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24" hx-get="/activity" hx-trigger="input changed delay:250ms, search" hx-target="#activity-results" hx-select="#activity-results" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
     <button type="submit">Filter</button>
   </form>
+  {{if or (eq .Activity.Tab "queue") (eq .Activity.Tab "history")}}
   <div class="actions">
-    <form method="post" action="/queue/retry-failed" class="inline"><button type="submit">Retry Failed</button></form>
-    <form method="post" action="/queue/clear" class="inline" onsubmit="return confirm('Clear all imported and failed items from the wanted list?');"><button type="submit">Clear Completed</button></form>
+    <form method="post" action="/queue/retry-failed" class="inline">
+      <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
+      <button type="submit">Retry Failed</button>
+    </form>
+    <form method="post" action="/queue/clear" class="inline" onsubmit="return confirm('Clear all imported and failed items from the wanted list?');">
+      <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
+      <input type="hidden" name="scope" value="{{.Activity.Tab}}">
+      <button type="submit">Clear Completed</button>
+    </form>
   </div>
+  {{end}}
 </div>
 
 <div id="activity-results">
@@ -42,11 +51,12 @@
   <form method="post" action="/wanted" class="inline" style="margin-top:0.65rem;">
     <select name="kind">
       <option value="release">Release</option>
+      <option value="release_group">Release Group</option>
       <option value="recording">Recording (Loosie)</option>
     </select>
     <input type="text" name="mbid" placeholder="MusicBrainz UUID" required size="36">
-    <input type="text" name="artist_name" placeholder="Artist" required>
-    <input type="text" name="title" placeholder="Title" required>
+    <input type="text" name="artist_name" placeholder="Artist (optional — auto-resolved)">
+    <input type="text" name="title" placeholder="Title (optional — auto-resolved)">
     <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Queue</button>
   </form>
 </details>
@@ -67,6 +77,15 @@
 </table></div>
 
 {{else if eq .Activity.Tab "missing"}}
+<div class="card">
+  <div class="muted">Monitored release groups not yet complete in your library.</div>
+  <div class="actions">
+    <form method="post" action="/activity/missing/grab-all" class="inline">
+      <input type="hidden" name="redirect" value="/activity?tab=queue">
+      <button type="submit" class="btn-primary" {{if or $.RootsReadOnlyMode (eq (len .Activity.Missing) 0)}}disabled{{end}}>Grab All Missing</button>
+    </form>
+  </div>
+</div>
 <div class="table-wrap"><table>
   <thead>
     <tr><th>Artist</th><th>Release Group</th><th>Type / Year</th><th>Reason</th><th class="col-actions">Actions</th></tr>

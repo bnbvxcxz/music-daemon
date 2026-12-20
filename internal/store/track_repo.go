@@ -265,6 +265,7 @@ type TrackRepo interface {
 	ListTracksByFolderPrefix(ctx context.Context, prefix string) ([]LibraryTrackRow, error)
 	ListTracksByReleaseMBID(ctx context.Context, releaseMBID string) ([]LibraryTrackRow, error)
 	ListTracksByReleaseMBIDs(ctx context.Context, releaseMBIDs []string) ([]LibraryTrackRow, error)
+	HasTrackByMBID(ctx context.Context, kind, mbid string) (bool, error)
 	ListTracksByIDs(ctx context.Context, ids []int64) ([]LibraryTrackRow, error)
 	ListTracksByPaths(ctx context.Context, paths []string) ([]LibraryTrackRow, error)
 	ListTrackQualityByRecording(ctx context.Context, recordingMBID string) ([]TrackQualityRow, error)
@@ -615,6 +616,32 @@ func (r *pgTrackRepo) ListTracksByReleaseMBIDs(ctx context.Context, releaseMBIDs
 	return r.queryTracks(ctx, "list tracks by recording", `
 		WHERE lt.release_mbid = ANY($1::uuid[])
 		ORDER BY lt.disc_number ASC, lt.track_number ASC, lt.id ASC`, pq.Array(clean))
+}
+
+func (r *pgTrackRepo) HasTrackByMBID(ctx context.Context, kind, mbid string) (bool, error) {
+	if r.db == nil || !domain.IsValidMBID(mbid) {
+		return false, nil
+	}
+	norm := domain.NormalizeMBID(mbid)
+	var q string
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "recording":
+		q = `SELECT EXISTS(SELECT 1 FROM library_tracks WHERE recording_mbid = $1::uuid)`
+	case "release_group":
+		q = `SELECT EXISTS(
+			SELECT 1 FROM library_tracks lt
+			LEFT JOIN releases rel ON rel.mbid = lt.release_mbid
+			LEFT JOIN library_track_meta m ON m.path = lt.path
+			WHERE rel.release_group_mbid = $1::uuid OR m.release_group_mbid = $1
+		)`
+	default:
+		q = `SELECT EXISTS(SELECT 1 FROM library_tracks WHERE release_mbid = $1::uuid)`
+	}
+	var exists bool
+	if err := r.db.QueryRowContext(ctx, q, norm).Scan(&exists); err != nil {
+		return false, fmt.Errorf("has track by mbid: %w", err)
+	}
+	return exists, nil
 }
 
 func (r *pgTrackRepo) ListTracksByIDs(ctx context.Context, ids []int64) ([]LibraryTrackRow, error) {
