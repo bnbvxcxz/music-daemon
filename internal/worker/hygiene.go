@@ -31,7 +31,8 @@ type HygieneConfig struct {
 	FetchCoverArt         bool              `json:"fetch_cover_art"`
 	EmbedCoverArt         bool              `json:"embed_cover_art"`
 	CleanupSlskdDownloads bool              `json:"cleanup_slskd_downloads"`
-	LyricsMode            string            `json:"lyrics_mode"` // embed | sidecar | both
+	OnDiskTranscode       string            `json:"on_disk_transcode,omitempty"` // "" | flac-standard | opus | mp3
+	LyricsMode            string            `json:"lyrics_mode"`                 // embed | sidecar | both
 }
 
 // DefaultHygieneConfig performs DefaultHygieneConfig.

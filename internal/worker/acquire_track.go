@@ -199,6 +199,21 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 	if err := w.validateAndTagStaged(ctx, localSrc, rel, track, quarantineDir); err != nil {
 		return "", false, err
 	}
+	hyg := w.loadHygieneConfig(ctx)
+	if mode := NormalizeOnDiskTranscodeMode(hyg.OnDiskTranscode); mode != TranscodeModeOff {
+		inTagsPre, _ := w.tagger.ReadTags(ctx, localSrc)
+		ffmpegBin := "ffmpeg"
+		if w.tagger != nil {
+			if ffBackend, ok := w.tagger.Backend().(*FFmpegTagBackend); ok && strings.TrimSpace(ffBackend.FFmpegBin) != "" {
+				ffmpegBin = ffBackend.FFmpegBin
+			}
+		}
+		transcodedPath, tErr := TranscodeStagedAudio(ctx, ffmpegBin, localSrc, mode, inTagsPre, w.guard)
+		if tErr != nil {
+			return "", false, tErr
+		}
+		localSrc = transcodedPath
+	}
 	dstPath := w.computePromotedTrackPath(ctx, localSrc, musicRoot, rel, track, albumDirOverride, multiDisc, usedDst)
 
 	unlockAlbum := w.lockAlbumDir(filepath.Dir(dstPath))
@@ -248,7 +263,6 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 	if stagingRoot != "" {
 		_ = tagger.CleanupEmptyDirs(filepath.Dir(localSrc), stagingRoot, w.guard)
 	}
-	hyg := w.loadHygieneConfig(ctx)
 	if hygOpts.Tracks == nil && w.st.HasDB() {
 		hygOpts.Tracks = w.st.Tracks()
 	}

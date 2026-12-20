@@ -680,6 +680,7 @@ func (s *Server) handleSaveExtendedSettings(w http.ResponseWriter, r *http.Reque
 		FetchCoverArt:         r.FormValue("fetch_cover_art") == "1" || r.FormValue("fetch_cover_art") == "on",
 		EmbedCoverArt:         r.FormValue("embed_cover_art") == "1" || r.FormValue("embed_cover_art") == "on",
 		CleanupSlskdDownloads: r.FormValue("cleanup_slskd_downloads") == "1" || r.FormValue("cleanup_slskd_downloads") == "on",
+		OnDiskTranscode:       worker.NormalizeOnDiskTranscodeMode(r.FormValue("on_disk_transcode")),
 		LyricsMode:            strings.TrimSpace(r.FormValue("lyrics_mode")),
 	}
 	var countries, media []string

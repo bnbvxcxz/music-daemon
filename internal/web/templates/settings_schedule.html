@@ -50,6 +50,15 @@
           <div style="margin-top:0.4rem;padding-left:0.5rem;border-left:2px solid var(--border);">
             <label><input type="checkbox" name="strip_junk_tags" value="1" {{if .Settings.HygieneConfig.StripJunkTags}}checked{{end}}> Strip Junk Tags</label><br>
             <label><input type="checkbox" name="cleanup_slskd_downloads" value="1" {{if .Settings.HygieneConfig.CleanupSlskdDownloads}}checked{{end}}> Remove completed slskd transfers/files after import</label><br>
+            <div style="margin:0.45rem 0;">
+              <label class="muted">Post-Quarantine On-Disk Transcoding</label>
+              <select name="on_disk_transcode">
+                <option value="" {{if eq .Settings.HygieneConfig.OnDiskTranscode ""}}selected{{end}}>Off (Keep Original)</option>
+                <option value="flac-standard" {{if eq .Settings.HygieneConfig.OnDiskTranscode "flac-standard"}}selected{{end}}>Downsample Hi-Res FLAC → 16-bit / 44.1kHz FLAC</option>
+                <option value="opus" {{if eq .Settings.HygieneConfig.OnDiskTranscode "opus"}}selected{{end}}>Transcode FLAC → Opus (192kbps)</option>
+                <option value="mp3" {{if eq .Settings.HygieneConfig.OnDiskTranscode "mp3"}}selected{{end}}>Transcode FLAC → MP3 (320kbps)</option>
+              </select>
+            </div>
             <label><input type="checkbox" name="prefer_pseudo_release" value="1" {{if .Settings.ReleasePrefs.PreferPseudoRelease}}checked{{end}}> Prefer Pseudo-Release (Transliterated)</label><br>
             <label><input type="checkbox" name="per_release_dedupe" value="1" {{if .Settings.ReleasePrefs.PerReleaseDedupe}}checked{{end}}> Per-Release Deduplication (don't skip releases sharing tracks)</label><br>
             <label><input type="checkbox" name="cross_release_copy" value="1" {{if .Settings.ReleasePrefs.CrossReleaseCopy}}checked{{end}}> Cross-Release File Reuse (copy &amp; re-tag owned tracks before downloading)</label>
