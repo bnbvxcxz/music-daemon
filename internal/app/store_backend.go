@@ -473,6 +473,12 @@ func (b *StoreBackend) isStillLoading(key string) bool {
 	return time.Since(t) < 15*time.Second
 }
 
+func (b *StoreBackend) clearLoadingNow(key string) {
+	if b.loadingAt != nil {
+		delete(b.loadingAt, key)
+	}
+}
+
 func (b *StoreBackend) enqueueWantedJob(ctx context.Context, kind string, wantedID int64, mbid, artist, title string, preferYtdlp bool) error {
 	if b.queue == nil {
 		return nil

@@ -56,6 +56,12 @@ func (b *StoreBackend) GetArtistDetail(ctx context.Context, mbid string) (Artist
 		return b.enrichArtistDetailFromDB(ctx, cached), nil
 	}
 	if st, ok := b.artistState[mbid]; ok {
+		if st.Status == "loading" && !b.isStillLoading("artist:"+mbid) {
+			st.Status = "error"
+			if st.Error == "" {
+				st.Error = "MusicBrainz artist fetch timed out; refresh to retry"
+			}
+		}
 		b.mu.RUnlock()
 		return b.enrichArtistDetailFromDB(ctx, st), nil
 	}
@@ -935,9 +941,6 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
 		prof, err := fetcher.GetArtistProfile(ctx, mbid)
-
-		b.mu.Lock()
-		defer b.mu.Unlock()
 		if err != nil {
 			stale := prev
 			if stale.Profile.Name == "" && len(stale.Profile.Albums) == 0 && b.st != nil && b.st.HasDB() {
@@ -946,6 +949,8 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 					stale = cached
 				}
 			}
+			b.mu.Lock()
+			b.clearLoadingNow("artist:" + mbid)
 			if stale.Profile.Name != "" || len(stale.Profile.Albums) > 0 {
 				b.artistState[mbid] = ArtistDetailView{
 					Artist:    ArtistRow{MBID: mbid, Name: domain.FirstNonEmpty(stale.Artist.Name, stale.Profile.Name)},
@@ -954,11 +959,13 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 					Error:     "Showing cached profile (MusicBrainz unavailable: " + err.Error() + ")",
 					UpdatedAt: stale.UpdatedAt,
 				}
+				b.mu.Unlock()
 				return
 			}
 			b.artistState[mbid] = ArtistDetailView{
 				Artist: ArtistRow{MBID: mbid, Name: prev.Artist.Name}, Profile: prev.Profile, Status: "error", Error: err.Error(), UpdatedAt: prev.UpdatedAt,
 			}
+			b.mu.Unlock()
 			return
 		}
 		view := ArtistDetailView{
@@ -967,9 +974,13 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 			Status:    "ready",
 			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
+		b.mu.Lock()
+		b.clearLoadingNow("artist:" + mbid)
 		b.artistCache.Set(mbid, view)
 		b.artistState[mbid] = view
 		pruneStateMap(b.artistState, remoteCacheCapacity, mbid)
+		b.mu.Unlock()
+
 		_ = b.setStateJSON(bgCtx, "mb_artist_cache:"+mbid, view)
 		_ = store.PutEntityCacheJSON(bgCtx, b.st, "artist", mbid, view)
 		b.maybePruneEntityCache(bgCtx)

@@ -74,7 +74,9 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 		})
 		if err != nil {
 			b.mu.Lock()
+			b.clearLoadingNow("label:" + mbid)
 			b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "error", Error: err.Error(), Releases: prev.Releases}
+			pruneStateMap(b.labelState, remoteCacheCapacity, mbid)
 			b.mu.Unlock()
 			return
 		}
@@ -84,29 +86,40 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 		_ = b.setStateJSON(ctx, "mb_label:"+mbid, prof)
 		view := b.buildLabelView(ctx, prof, "ready", "")
 		b.mu.Lock()
+		b.clearLoadingNow("label:" + mbid)
 		b.labelState[mbid] = view
+		pruneStateMap(b.labelState, remoteCacheCapacity, mbid)
 		b.mu.Unlock()
 	})
 	return nil
 }
 
-func (b *StoreBackend) loadLabelReleaseStatusSets(ctx context.Context) (owned, wanted map[string]bool) {
+func (b *StoreBackend) loadLabelReleaseStatusSets(ctx context.Context, releases []domain.Release) (owned, wanted map[string]bool) {
 	owned = make(map[string]bool)
 	wanted = make(map[string]bool)
-	if !b.st.HasDB() {
+	if !b.st.HasDB() || len(releases) == 0 {
 		return owned, wanted
 	}
-	if mbids, err := b.st.Tracks().ListAllOwnedReleaseMBIDs(ctx); err == nil {
-		for _, rm := range mbids {
-			if rm != "" {
-				owned[domain.NormalizeMBID(rm)] = true
+	mbids := make([]string, 0, len(releases))
+	for _, r := range releases {
+		if norm := domain.NormalizeMBID(r.MBID); domain.IsValidMBID(norm) {
+			mbids = append(mbids, norm)
+		}
+	}
+	if len(mbids) == 0 {
+		return owned, wanted
+	}
+	if tracks, err := b.st.Tracks().ListTracksByReleaseMBIDs(ctx, mbids); err == nil {
+		for _, tr := range tracks {
+			if tr.ReleaseMBID != "" {
+				owned[domain.NormalizeMBID(tr.ReleaseMBID)] = true
 			}
 		}
 	}
-	if mbids, err := b.st.Wanted().ListDistinctActiveWantedReleaseMBIDs(ctx); err == nil {
-		for _, rm := range mbids {
-			if rm != "" {
-				wanted[domain.NormalizeMBID(rm)] = true
+	if items, err := b.st.Wanted().ListWantedByReleaseMBIDs(ctx, mbids); err == nil {
+		for _, w := range items {
+			if w.ReleaseMBID != "" && w.Status != string(domain.WantedStatusImported) {
+				wanted[domain.NormalizeMBID(w.ReleaseMBID)] = true
 			}
 		}
 	}
@@ -114,7 +127,7 @@ func (b *StoreBackend) loadLabelReleaseStatusSets(ctx context.Context) (owned, w
 }
 
 func (b *StoreBackend) buildLabelView(ctx context.Context, prof mb.LabelProfile, status, errMsg string) LabelView {
-	owned, wanted := b.loadLabelReleaseStatusSets(ctx)
+	owned, wanted := b.loadLabelReleaseStatusSets(ctx, prof.Releases)
 
 	var rels []LabelReleaseRow
 	for _, r := range prof.Releases {

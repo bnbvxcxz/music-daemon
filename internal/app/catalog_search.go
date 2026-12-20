@@ -293,12 +293,13 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 		res, err := fetcher.SearchCatalog(ctx, q)
 
 		b.mu.Lock()
-		defer b.mu.Unlock()
+		b.clearLoadingNow("search:" + key)
 		if err != nil {
 			log.Printf("WARN mb search %q failed: %v", q, err)
 			b.searchState[key] = SearchView{
 				Query: q, Status: "error", UpdatedAt: prev.UpdatedAt, Error: err.Error(), Result: prev.Result,
 			}
+			b.mu.Unlock()
 			return
 		}
 		view := SearchView{
@@ -310,6 +311,7 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 		b.searchCache.Set(key, view)
 		b.searchState[key] = view
 		pruneStateMap(b.searchState, remoteCacheCapacity, key)
+		b.mu.Unlock()
 		_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
 	})
 	return nil
