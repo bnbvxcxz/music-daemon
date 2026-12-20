@@ -562,6 +562,16 @@ function updateColorScheme(mode) {
   if (meta) meta.setAttribute("content", scheme);
 }
 
+const MD_THEME_PRESET_MODES = {
+  "nord": "dark",
+  "catppuccin-mocha": "dark",
+  "catppuccin-latte": "light",
+  "solarized-dark": "dark",
+  "solarized-light": "light",
+  "high-contrast-dark": "dark",
+  "high-contrast-light": "light"
+};
+
 function applyThemeState() {
   const root = document.documentElement;
   let mode = "system";
@@ -575,12 +585,12 @@ function applyThemeState() {
     ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
     : mode;
   root.dataset.themeMode = mode;
-  updateColorScheme(mode);
   clearCustomThemeVars();
   if (preset === "custom") {
     try {
       const valid = validateThemeVars(JSON.parse(localStorage.getItem("md_theme_custom") || "{}"));
       if (valid) {
+        updateColorScheme(mode);
         for (const [k, v] of Object.entries(valid)) root.style.setProperty(k, v);
         root.dataset.theme = "custom";
         syncThemeButtons(mode, "custom");
@@ -589,7 +599,14 @@ function applyThemeState() {
     } catch (_) {}
     preset = "default";
   }
-  if (preset !== "custom") preset = "default";
+  if (MD_THEME_PRESET_MODES[preset]) {
+    updateColorScheme(MD_THEME_PRESET_MODES[preset]);
+    root.dataset.theme = preset;
+    syncThemeButtons(mode, preset);
+    return;
+  }
+  preset = "default";
+  updateColorScheme(mode);
   root.dataset.theme = resolved === "light" ? "default-light" : "default-dark";
   syncThemeButtons(mode, preset);
 }
@@ -620,7 +637,7 @@ function setThemeMode(mode) {
 }
 
 function setThemePreset(preset) {
-  const clean = preset === "custom" ? "custom" : "default";
+  const clean = (preset === "custom" || MD_THEME_PRESET_MODES[preset]) ? preset : "default";
   try {
     localStorage.setItem("md_theme_preset", clean);
   } catch (_) {}

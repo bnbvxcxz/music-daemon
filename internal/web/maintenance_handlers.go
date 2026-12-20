@@ -167,6 +167,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		"Settings":       view,
 		"PrimaryTypes":   domain.PrimaryReleaseTypes,
 		"SecondaryTypes": domain.SecondaryReleaseTypes,
+		"ThemePresets":   BuiltinThemePresets(),
 	})
 }
 
@@ -316,6 +317,7 @@ func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 		"Settings":       view,
 		"PrimaryTypes":   domain.PrimaryReleaseTypes,
 		"SecondaryTypes": domain.SecondaryReleaseTypes,
+		"ThemePresets":   BuiltinThemePresets(),
 	})
 }
 
@@ -1109,6 +1111,7 @@ func (s *Server) handleSaveCoverSettings(w http.ResponseWriter, r *http.Request)
 	if mr, err := strconv.Atoi(strings.TrimSpace(r.FormValue("min_resolution"))); err == nil && mr > 0 {
 		cfg.MinResolution = mr
 	}
+	cfg.LowDataMode = r.FormValue("low_data_mode") == "1" || r.FormValue("low_data_mode") == "on"
 	if err := s.backend.SaveCoverArtConfig(r.Context(), cfg); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return

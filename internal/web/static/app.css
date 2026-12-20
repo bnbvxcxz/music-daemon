@@ -35,6 +35,100 @@
   --accent-contrast: #ffffff;
   --shadow: 0 10px 28px rgba(15,23,42,0.12);
 }
+:root[data-theme="nord"] {
+  --bg: #2e3440;
+  --fg: #eceff4;
+  --muted: #d8dee9;
+  --card: #3b4252;
+  --sidebar: #272c36;
+  --border: #4c566a;
+  --accent: #88c0d0;
+  --danger: #bf616a;
+  --ok: #a3be8c;
+  --warn: #ebcb8b;
+  --accent-contrast: #2e3440;
+}
+:root[data-theme="catppuccin-mocha"] {
+  --bg: #1e1e2e;
+  --fg: #cdd6f4;
+  --muted: #a6adc8;
+  --card: #262637;
+  --sidebar: #181825;
+  --border: #45475a;
+  --accent: #cba6f7;
+  --danger: #f38ba8;
+  --ok: #a6e3a1;
+  --warn: #f9e2af;
+  --accent-contrast: #1e1e2e;
+}
+:root[data-theme="catppuccin-latte"] {
+  --bg: #eff1f5;
+  --fg: #4c4f69;
+  --muted: #6c6f85;
+  --card: #ffffff;
+  --sidebar: #e6e9ef;
+  --border: #bcc0cc;
+  --accent: #1e66f5;
+  --danger: #d20f39;
+  --ok: #40a02b;
+  --warn: #df8e1d;
+  --accent-contrast: #ffffff;
+  --shadow: 0 10px 28px rgba(76,79,105,0.12);
+}
+:root[data-theme="solarized-dark"] {
+  --bg: #002b36;
+  --fg: #93a1a1;
+  --muted: #657b83;
+  --card: #073642;
+  --sidebar: #00212b;
+  --border: #1f4d59;
+  --accent: #268bd2;
+  --danger: #dc322f;
+  --ok: #859900;
+  --warn: #b58900;
+  --accent-contrast: #fdf6e3;
+}
+:root[data-theme="solarized-light"] {
+  --bg: #fdf6e3;
+  --fg: #586e75;
+  --muted: #657b83;
+  --card: #ffffff;
+  --sidebar: #eee8d5;
+  --border: #d6ceb8;
+  --accent: #268bd2;
+  --danger: #dc322f;
+  --ok: #859900;
+  --warn: #b58900;
+  --accent-contrast: #ffffff;
+  --shadow: 0 10px 28px rgba(88,110,117,0.12);
+}
+:root[data-theme="high-contrast-dark"] {
+  --bg: #000000;
+  --fg: #ffffff;
+  --muted: #d4d4d8;
+  --card: #0a0a0a;
+  --sidebar: #050505;
+  --border: #ffffff;
+  --accent: #38bdf8;
+  --danger: #ff5c5c;
+  --ok: #4ade80;
+  --warn: #facc15;
+  --accent-contrast: #000000;
+}
+:root[data-theme="high-contrast-light"] {
+  --bg: #ffffff;
+  --fg: #000000;
+  --muted: #27272a;
+  --card: #ffffff;
+  --sidebar: #f4f4f5;
+  --border: #000000;
+  --accent: #0044cc;
+  --danger: #b91c1c;
+  --ok: #15803d;
+  --warn: #a16207;
+  --accent-contrast: #ffffff;
+  --shadow: 0 10px 28px rgba(0,0,0,0.18);
+}
 * { box-sizing: border-box; }
 body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); margin: 0; padding: 0; line-height: 1.45; }
 .topbar { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; background: var(--sidebar); border-bottom: 1px solid var(--border); padding: 0.65rem 1rem; }
@@ -255,3 +349,10 @@ body.has-audio-preview .upload-float-pill { bottom: 6.2rem; }
 .stats-genres-card { grid-column: 1 / -1; }
 .stats-genre-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 @media (max-width: 920px) { .stats-breakdown-grid { grid-template-columns: 1fr; } }
+
+body[data-low-data="1"] img.thumb,
+body[data-low-data="1"] .cover-art-img,
+body[data-low-data="1"] #player-cover,
+body[data-low-data="1"] .caa-cover-link {
+  display: none !important;
+}

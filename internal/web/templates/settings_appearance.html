@@ -14,8 +14,12 @@
   </div>
   <div>
     <label class="muted" style="display:block;margin-bottom:0.35rem;">Built-in Preset</label>
-    <div class="actions" id="theme-preset-group">
+    <div class="actions" id="theme-preset-group" style="flex-wrap:wrap;">
+      {{range .ThemePresets}}
+      <button type="button" class="theme-preset-btn" data-preset="{{.Key}}" data-preset-mode="{{.Mode}}">{{.Label}}</button>
+      {{else}}
       <button type="button" class="theme-preset-btn" data-preset="default">Default</button>
+      {{end}}
     </div>
   </div>
   <div>
