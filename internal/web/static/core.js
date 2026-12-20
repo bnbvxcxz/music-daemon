@@ -900,12 +900,31 @@ document.addEventListener("DOMContentLoaded", () => {
       if (typeof window.clearTrackSelection === "function") window.clearTrackSelection();
       if (typeof window.syncWantedTrackSelection === "function") window.syncWantedTrackSelection();
     }
+    const scope = (targetEl && targetEl.querySelectorAll) ? targetEl : document;
     wireAllBulk();
     syncSidebarState();
     wireThemeControls();
-    wireFlashToasts(document);
-    bindCoverFallbacks(document);
-    // Keyset cursor stack for /library ← Prev navigation, plus delegated data-confirm & modal actions.
+    wireFlashToasts(scope);
+    bindCoverFallbacks(scope);
+    syncLibraryPrefs();
+    syncSlskdThrottleReminder();
+    wirePriorityList("lyr-priority-list", ".lyr-prio-row", "lyrics-priority-input", ".lyr-move-up", ".lyr-move-down");
+    if (typeof highlightPlayingRow === "function") highlightPlayingRow();
+    if (typeof applyAlbumTint === "function") applyAlbumTint();
+    if (typeof refreshUploadStatusPill === "function") refreshUploadStatusPill();
+    if (targetEl && targetEl.id === "main-content") {
+      for (const m of document.querySelectorAll(".modal-backdrop.open")) m.classList.remove("open");
+      if (typeof window.openAlbumTagsIfHash === "function") window.openAlbumTagsIfHash();
+    }
+    if (!fromHistory && targetEl && targetEl.id === "main-content" && !window.location.hash) {
+      window.scrollTo(0, 0);
+    }
+    if (fromHistory && path === "/import" && typeof window.initImportPage === "function") {
+      window.initImportPage();
+    }
+  }
+
+  // Register delegated click handler once (outside onMainContentReady) for /library keyset ← Prev, data-confirm, and modal actions.
   const libStackKey = () => {
     const u = new URL(window.location.href);
     return "md_lib_cursors:" + ["tab", "sort", "dir", "q", "genre", "artist_mode", "group_rg", "starred", "starred_cutoff", "folder"].map((k) => u.searchParams.get(k) || "").join("|");
@@ -989,24 +1008,6 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "logs-download" && typeof window.downloadVisibleLogs === "function") window.downloadVisibleLogs();
     else if (act === "logs-save-prefs" && typeof window.saveLogsPrefsCookie === "function") window.saveLogsPrefsCookie();
   }, true);
-
-  syncLibraryPrefs();
-    syncSlskdThrottleReminder();
-    wirePriorityList("lyr-priority-list", ".lyr-prio-row", "lyrics-priority-input", ".lyr-move-up", ".lyr-move-down");
-    if (typeof highlightPlayingRow === "function") highlightPlayingRow();
-    if (typeof applyAlbumTint === "function") applyAlbumTint();
-    if (typeof refreshUploadStatusPill === "function") refreshUploadStatusPill();
-    if (targetEl && targetEl.id === "main-content") {
-      for (const m of document.querySelectorAll(".modal-backdrop.open")) m.classList.remove("open");
-      if (typeof window.openAlbumTagsIfHash === "function") window.openAlbumTagsIfHash();
-    }
-    if (!fromHistory && targetEl && targetEl.id === "main-content" && !window.location.hash) {
-      window.scrollTo(0, 0);
-    }
-    if (fromHistory && path === "/import" && typeof window.initImportPage === "function") {
-      window.initImportPage();
-    }
-  }
   window.syncBulkBarBodyClass = function syncBulkBarBodyClass() {
     const anyOpen = !!document.querySelector(".floating-bulk-bar.open");
     document.body.classList.toggle("has-bulk-bar", anyOpen);
@@ -1177,8 +1178,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Visibility-gated /ping RTT + Server-Timing measurement for the status footer.
   let lastPingText = "";
-  const measureFooterPing = () => {
+  let lastPingAt = 0;
+  const measureFooterPing = (force) => {
     if (document.visibilityState !== "visible") return;
+    const now = Date.now();
+    if (!force && lastPingAt && (now - lastPingAt) < 10000) return;
+    lastPingAt = now;
     const t0 = performance.now();
     fetch("/ping", { method: "GET", cache: "no-store", credentials: "same-origin" })
       .then((resp) => {
@@ -1192,16 +1197,16 @@ document.addEventListener("DOMContentLoaded", () => {
       })
       .catch(() => {});
   };
-  setInterval(measureFooterPing, 15000);
+  setInterval(() => measureFooterPing(true), 15000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") measureFooterPing();
+    if (document.visibilityState === "visible") measureFooterPing(false);
   });
   document.body.addEventListener("htmx:afterSwap", (ev) => {
     const el = document.getElementById("footer-rtt");
     if (el && lastPingText && !el.textContent) el.textContent = lastPingText;
-    if (ev.detail && ev.detail.target && ev.detail.target.id === "main-content") measureFooterPing();
+    if (ev.detail && ev.detail.target && ev.detail.target.id === "main-content") measureFooterPing(false);
   });
-  measureFooterPing();
+  setTimeout(() => measureFooterPing(false), 1500);
 
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
