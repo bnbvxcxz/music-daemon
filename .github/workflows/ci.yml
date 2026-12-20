@@ -91,7 +91,10 @@ jobs:
           BROWSER: all
         run: |
           PGPASSWORD=music psql -h 127.0.0.1 -U music -d music_test -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-          mkdir -p /tmp/md-e2e-music /tmp/md-e2e-staging
+          mkdir -p "/tmp/md-e2e-music/E2E Artist/E2E Album" /tmp/md-e2e-staging
+          ffmpeg -v error -y -f lavfi -i "color=c=0x2563eb:s=320x320" -frames:v 1 "/tmp/md-e2e-music/E2E Artist/E2E Album/cover.jpg"
+          ffmpeg -v error -y -f lavfi -i "sine=frequency=440:duration=2" -metadata artist="E2E Artist" -metadata album="E2E Album" -metadata title="Track One" -metadata track="1" "/tmp/md-e2e-music/E2E Artist/E2E Album/01 - Track One.mp3"
+          ffmpeg -v error -y -f lavfi -i "sine=frequency=523:duration=2" -metadata artist="E2E Artist" -metadata album="E2E Album" -metadata title="Track Two" -metadata track="2" "/tmp/md-e2e-music/E2E Artist/E2E Album/02 - Track Two.mp3"
           go build -buildvcs=false -o /tmp/music-daemon ./cmd/music-daemon
           MUSIC_ROOT=/tmp/md-e2e-music STAGING_ROOT=/tmp/md-e2e-staging /tmp/music-daemon >/tmp/md-e2e.log 2>&1 &
           DAEMON_PID=$!
@@ -104,6 +107,21 @@ jobs:
           done
           curl -sf http://127.0.0.1:8080/healthz >/dev/null
           node scripts/e2e/e2e_smoke.mjs
+
+          kill "$DAEMON_PID" >/dev/null 2>&1 || true
+          wait "$DAEMON_PID" >/dev/null 2>&1 || true
+          DAEMON_PID=""
+          PGPASSWORD=music psql -h 127.0.0.1 -U music -d music_test -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+          HTTP_ADDR=127.0.0.1:8081 AUTH_DISABLED=false MUSIC_ROOT=/tmp/md-e2e-music STAGING_ROOT=/tmp/md-e2e-staging /tmp/music-daemon >/tmp/md-e2e-auth.log 2>&1 &
+          DAEMON_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8081/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8081/healthz >/dev/null
+          BASE_URL=http://127.0.0.1:8081 node scripts/e2e/e2e_auth_smoke.mjs
 
       - name: Validate docker compose
         run: |

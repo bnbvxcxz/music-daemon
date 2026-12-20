@@ -575,6 +575,29 @@ async function runForBrowser(browserName) {
         }
         await page.keyboard.press("Escape");
       }
+
+      // Navigate to seeded album detail page (/albums/local/...) and open/close Edit Album modal
+      await page.goto(`${BASE_URL}/library?tab=albums`, { waitUntil: "networkidle" });
+      const albLink = page.locator('#library-results a[href^="/albums/local/"]').first();
+      if ((await albLink.count()) === 1) {
+        await Promise.all([
+          page.waitForLoadState("networkidle").catch(() => {}),
+          albLink.click(),
+        ]);
+        await assertLayoutClean("seeded album detail");
+        const editAlbBtn = page.locator('[data-ui-action="edit-album-modal"]').first();
+        if ((await editAlbBtn.count()) === 1) {
+          await editAlbBtn.click();
+          await page.waitForTimeout(100);
+          await page.keyboard.press("Escape");
+        }
+      }
+    }
+
+    // Basic user pages: /import, /duplicates, /review, /artists
+    for (const p of ["/import", "/duplicates", "/review", "/artists"]) {
+      await page.goto(`${BASE_URL}${p}`, { waitUntil: "networkidle" });
+      await assertLayoutClean(`page ${p}`);
     }
 
     // Mobile viewport horizontal-overflow + sidebar drawer open/close check

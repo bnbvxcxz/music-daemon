@@ -14,7 +14,7 @@
 
 | Package | Responsibility |
 | --- | --- |
-| `dev/` | Ephemeral local testing Compose stack (`dev/compose.yml`, named Docker volumes, `AUTH_DISABLED=true`), separate from root `compose.yml` |
+| `compose.yml` | Local Compose stack (named Docker volumes, `AUTH_DISABLED=true` option) |
 | `cmd/music-daemon` | Process entrypoint, env/flag loading, dependency wiring, CLI subcommands |
 | `internal/domain` | Pure domain types, `TypedMBID` validation, search normalization, health registry, actor context (zero `database/sql`, `net/http`, or `os` imports) |
 | `internal/httpclient` | Shared pooled HTTP client, `DefaultUserAgent`, interactive priority context, SSRF `ValidateExternalURL` / `NewSafeClient`, and `ProviderBudget` interface |
