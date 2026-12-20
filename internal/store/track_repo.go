@@ -1415,20 +1415,14 @@ func buildTrackPageWhere(q TrackPageQuery) (string, []any) {
 	var args []any
 	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	if trimmed := strings.TrimSpace(q.Query); trimmed != "" {
-		pat := "%" + esc.Replace(strings.ToLower(trimmed)) + "%"
+		folded := domain.FoldSearchText(trimmed)
+		if folded == "" {
+			folded = strings.ToLower(trimmed)
+		}
+		pat := "%" + esc.Replace(folded) + "%"
 		args = append(args, pat)
 		p := fmt.Sprintf("$%d", len(args))
-		conds = append(conds, fmt.Sprintf(`lt.id IN (
-			SELECT id FROM library_tracks WHERE search_norm LIKE %s ESCAPE '\'
-			UNION
-			SELECT id FROM library_tracks WHERE LOWER(artist_credit) LIKE %s ESCAPE '\'
-			UNION
-			SELECT id FROM library_tracks WHERE LOWER(album_title) LIKE %s ESCAPE '\'
-			UNION
-			SELECT id FROM library_tracks WHERE LOWER(track_title) LIKE %s ESCAPE '\'
-			UNION
-			SELECT lt2.id FROM library_tracks lt2 JOIN library_track_meta m2 ON m2.path = lt2.path WHERE LOWER(m2.album_artist) LIKE %s ESCAPE '\'
-		)`, p, p, p, p, p))
+		conds = append(conds, fmt.Sprintf(`lt.search_norm LIKE %s ESCAPE '\'`, p))
 	}
 	switch q.Root {
 	case "readonly":
