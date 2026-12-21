@@ -2,6 +2,7 @@
 package worker
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"os"
@@ -181,5 +182,92 @@ func TestAlbumPublishLockAndReputation(t *testing.T) {
 	w.RecordPeerOutcome(context.Background(), "peerA", false, true, "bad")
 	if got := w.LoadCooldownPeers(context.Background()); len(got) != 0 {
 		t.Fatalf("expected empty cooldown peers with nil store")
+	}
+}
+
+func TestISRCResolutionAndIdentityGate(t *testing.T) {
+	rel := domain.Release{
+		MBID:         "11111111-1111-4111-8111-111111111111",
+		Title:        "Test LP",
+		ArtistCredit: "Artist A",
+		Tracks: []domain.TrackManifest{
+			{DiscNumber: 1, Position: 1, RecordingMBID: "aaaa1111-1111-4111-8111-111111111111", Title: "Track One", ISRCs: []string{"USRC17607839"}},
+			{DiscNumber: 1, Position: 2, RecordingMBID: "bbbb2222-2222-4222-8222-222222222222", Title: "Track Two", ISRCs: []string{"US-RC1-76-07840"}},
+			{DiscNumber: 1, Position: 3, RecordingMBID: "cccc3333-3333-4333-8333-333333333333", Title: "Dup A", ISRCs: []string{"GBAYE0601498"}},
+			{DiscNumber: 1, Position: 4, RecordingMBID: "dddd4444-4444-4444-8444-444444444444", Title: "Dup B", ISRCs: []string{"GBAYE0601498"}},
+		},
+	}
+
+	// Unique ISRC resolves cleanly (with hyphen normalization).
+	got, ok := ResolveISRCInRelease(rel, "US-RC1-76-07839")
+	if !ok || got.Position != 1 {
+		t.Fatalf("expected track 1 for USRC17607839, got ok=%v track=%+v", ok, got)
+	}
+	// Double-claimed ISRC must be rejected.
+	if _, ok := ResolveISRCInRelease(rel, "GBAYE0601498"); ok {
+		t.Fatalf("expected double-claimed ISRC GBAYE0601498 to not resolve uniquely")
+	}
+	// Off-release ISRC must not resolve.
+	if _, ok := ResolveISRCInRelease(rel, "JPP300000001"); ok {
+		t.Fatalf("expected off-release ISRC to not resolve")
+	}
+
+	// VerifyStagedIdentity uses ISRC when RecordingMBID is absent.
+	if v, _ := VerifyStagedIdentity(rel, rel.Tracks[0], tagger.AudioTags{
+		ISRC: "USRC17607839",
+	}); v != IdentityVerified {
+		t.Fatalf("expected VERIFIED for matching ISRC, got %s", v)
+	}
+	// ISRC belonging to track 2 when targeting track 1 -> CONFLICTED.
+	if v, _ := VerifyStagedIdentity(rel, rel.Tracks[0], tagger.AudioTags{
+		ISRC: "USRC17607840",
+	}); v != IdentityConflicted {
+		t.Fatalf("expected CONFLICTED for ISRC belonging to another track, got %s", v)
+	}
+}
+
+func TestQuarantineHardeningHelpers(t *testing.T) {
+	if got := parseFFmpegProgressUS("frame=0\nout_time_us=N/A\nout_time_us=1250000\nprogress=end\n"); got != 1250000 {
+		t.Fatalf("parseFFmpegProgressUS = %d, want 1250000", got)
+	}
+	if got := parseFFmpegProgressUS("out_time_us=N/A\nprogress=end\n"); got != 0 {
+		t.Fatalf("parseFFmpegProgressUS N/A = %d, want 0", got)
+	}
+
+	astatsOut := `
+[Parsed_astats_3 @ 0x1] Overall
+[Parsed_astats_3 @ 0x1] RMS level dB: -24.10
+[Parsed_astats_7 @ 0x2] Overall
+[Parsed_astats_7 @ 0x2] RMS level dB: -68.00
+[Parsed_astats_10 @ 0x3] Overall
+[Parsed_astats_10 @ 0x3] RMS level dB: -inf
+`
+	low, mid, high, ok := parseSinglePassAstatsRMS(astatsOut)
+	if !ok || low != -24.10 || mid != -68.00 || high != -120 {
+		t.Fatalf("parseSinglePassAstatsRMS = (%v, %v, %v, %v)", low, mid, high, ok)
+	}
+
+	// Verdict cache round-trip + LRU eviction.
+	c := &streamVerdictCache{
+		items: make(map[streamVerdictKey]*list.Element, 4),
+		order: list.New(),
+	}
+	p := StreamProbe{HasAudioStream: true, DurationMS: 12000, Codec: "flac"}
+	c.put("/tmp/a.flac", 100, 200, p, nil)
+	gotP, hit, gotErr := c.get("/tmp/a.flac", 100, 200)
+	if !hit || gotErr != nil || gotP.DurationMS != 12000 {
+		t.Fatalf("verdict cache hit=%v err=%v probe=%+v", hit, gotErr, gotP)
+	}
+	if _, hit, _ := c.get("/tmp/a.flac", 101, 200); hit {
+		t.Fatalf("expected cache miss on changed size")
+	}
+
+	// Missing ffmpeg/ffprobe binaries should be treated as unchecked (nil error), not ErrCorruptAudio.
+	checked, err := runFFmpegDecodeSegment(context.Background(), "/nonexistent-ffmpeg-binary-xyz", "/tmp/nonexistent.flac", "", "")
+	if checked || err != nil {
+		t.Fatalf("expected unchecked (false, nil) for missing ffmpeg, got (%v, %v)", checked, err)
+	}
+	if _, pChecked, pErr := runFFprobeStream(context.Background(), "/nonexistent-ffprobe-binary-xyz", "/tmp/nonexistent.flac", false, 0); pChecked || pErr != nil {
+		t.Fatalf("expected unchecked (false, nil) for missing ffprobe, got (%v, %v)", pChecked, pErr)
 	}
 }

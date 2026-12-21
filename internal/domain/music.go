@@ -135,6 +135,7 @@ type TrackManifest struct {
 	ArtistCredit     string
 	ArtistMBIDs      []string
 	DurationMS       int
+	ISRCs            []string
 }
 
 // Release represents a specific MusicBrainz pressing and its resolved tracklist.

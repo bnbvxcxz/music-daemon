@@ -188,6 +188,7 @@ type Worker struct {
 	health         *domain.ServiceHealthRegistry
 	releaseChecker *slskd.ReleaseChecker
 	acoustid       *AcoustIDClient
+	secretKey      []byte
 	coverHTTP      *http.Client
 	probeMu        sync.Mutex
 	onHygieneWrite func()
@@ -475,6 +476,13 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 func (w *Worker) SetUpgradePassFn(fn func(context.Context) error) {
 	w.mu.Lock()
 	w.upgradePassFn = fn
+	w.mu.Unlock()
+}
+
+// SetSecretKey configures the 32-byte AES-256-GCM key used to decrypt stored secrets.
+func (w *Worker) SetSecretKey(key []byte) {
+	w.mu.Lock()
+	w.secretKey = append([]byte(nil), key...)
 	w.mu.Unlock()
 }
 

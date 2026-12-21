@@ -58,6 +58,9 @@ type SearchResult struct {
 	URL         string   `json:"url"`
 	WebpageURL  string   `json:"webpage_url"`
 	Title       string   `json:"title"`
+	Track       string   `json:"track"`
+	Artist      string   `json:"artist"`
+	Album       string   `json:"album"`
 	Channel     string   `json:"channel"`
 	Uploader    string   `json:"uploader"`
 	Duration    float64  `json:"duration"`
@@ -332,6 +335,9 @@ var ytdlpNegativeTokens = []string{
 }
 
 func hasNegativeEvidence(req matcher.TrackRequest, r SearchResult) bool {
+	if matcher.IsYouTubeNoiseTitle(r.Title, req.Title) {
+		return true
+	}
 	resTitle := strings.ToLower(r.Title)
 	reqContext := strings.ToLower(req.Title + " " + req.AlbumName)
 	for _, tok := range ytdlpNegativeTokens {

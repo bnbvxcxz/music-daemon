@@ -250,6 +250,11 @@ func (s *Service) ProcessTrack(ctx context.Context, track TrackInput) (BackfillR
 		return res, fmt.Errorf("read existing sidecar %s: %w", sidecar, err)
 	}
 
+	// 1b. Fall back to embedded synchronized (SYLT) or unsynchronized lyrics tags before remote providers.
+	if handled, err := s.tryEmbeddedLyrics(ctx, track, sidecar, &res); handled || err != nil {
+		return res, err
+	}
+
 	// 2. Respect prior instrumental or recent not_found checks to avoid infinite backfill loops.
 	if track.LyricStatus == domain.LyricStatusInstrumental {
 		res.Status = domain.LyricStatusInstrumental
@@ -323,6 +328,32 @@ func (s *Service) ProcessTrack(ctx context.Context, track TrackInput) (BackfillR
 	}
 	res.WroteSidecar = wrote
 	return res, nil
+}
+
+func (s *Service) tryEmbeddedLyrics(ctx context.Context, track TrackInput, sidecar string, res *BackfillResult) (bool, error) {
+	embedded := readEmbeddedLyrics(track.Path)
+	if embedded == "" {
+		return false, nil
+	}
+	parsed, ok := ParseLRC(embedded)
+	if !ok {
+		return false, nil
+	}
+	if parsed.Synced {
+		res.Status = domain.LyricStatusSynced
+	} else {
+		res.Status = domain.LyricStatusPlain
+	}
+	if track.ReadOnly {
+		res.SkipReason = "read_only_track"
+		return true, nil
+	}
+	wrote, wErr := tagger.AtomicWriteFileExclusive(ctx, sidecar, []byte(strings.TrimSpace(embedded)+"\n"), 0o644, s.guard)
+	if wErr != nil {
+		return true, fmt.Errorf("write sidecar from embedded lyrics %s: %w", sidecar, wErr)
+	}
+	res.WroteSidecar = wrote
+	return true, nil
 }
 
 // RecordStatus persists lyric_status and lyric_checked_at to library_tracks.

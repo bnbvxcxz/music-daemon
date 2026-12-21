@@ -8,20 +8,25 @@ import (
 // VariantProfile captures non-canonical recording/edition markers found in a
 // title, album name, folder, or listing label.
 type VariantProfile struct {
-	Live         bool
-	Acoustic     bool
-	Instrumental bool
-	Karaoke      bool
-	Demo         bool
-	Cover        bool
-	Remix        bool
-	Edit         bool
-	SpedUp       bool
-	Slowed       bool
-	Nightcore    bool
-	EightD       bool
-	MixVariant   string // e.g. "extended-mix", "radio-mix", "dub-mix", "rough-mix"
-	MixCredit    string // normalized remixer/mix credit, e.g. "avalon"
+	Live          bool
+	Acoustic      bool
+	Instrumental  bool
+	Karaoke       bool
+	Demo          bool
+	Cover         bool
+	Tribute       bool
+	Rerecorded    bool
+	Rehearsal     bool
+	Remix         bool
+	Edit          bool
+	SpedUp        bool
+	Slowed        bool
+	Nightcore     bool
+	EightD        bool
+	ChannelMix    string // "mono" or "stereo" when explicitly marked
+	ContentRating string // "clean" or "explicit" when explicitly marked
+	MixVariant    string // e.g. "extended-mix", "radio-edit", "single-edit", "alternate-mix", "dub-mix", "rough-mix"
+	MixCredit     string // normalized remixer/mix credit, e.g. "avalon"
 }
 
 // ActiveMarkers returns the canonical marker names set in p (excluding MixCredit).
@@ -45,6 +50,15 @@ func (p VariantProfile) ActiveMarkers() []string {
 	if p.Cover {
 		out = append(out, "cover")
 	}
+	if p.Tribute {
+		out = append(out, "tribute")
+	}
+	if p.Rerecorded {
+		out = append(out, "re-recorded")
+	}
+	if p.Rehearsal {
+		out = append(out, "rehearsal")
+	}
 	if p.Remix {
 		out = append(out, "remix")
 	}
@@ -62,6 +76,12 @@ func (p VariantProfile) ActiveMarkers() []string {
 	}
 	if p.EightD {
 		out = append(out, "8d")
+	}
+	if p.ChannelMix != "" {
+		out = append(out, p.ChannelMix)
+	}
+	if p.ContentRating != "" {
+		out = append(out, p.ContentRating)
 	}
 	if p.MixVariant != "" {
 		out = append(out, p.MixVariant)
@@ -90,8 +110,10 @@ var (
 	// explicit qualifier phrases so song titles like "Live Forever" are not misread.
 	qualifierSegmentRe = regexp.MustCompile(`[\[(]([^\])]+)[\])]|\s+[-–—]\s+(.+)$`)
 	livePhraseRe       = regexp.MustCompile(`(?i)\b(?:live\s+(?:at|in|from|on|\d{4}|album|disc|session|version|edition)|bonus\s+live|live\s+bonus)\b`)
-	mixRe              = regexp.MustCompile(`(?i)\b(extended|radio|club|dance|single|dub|rough|acoustic|instrumental)\s+mix\b`)
+	mixRe              = regexp.MustCompile(`(?i)\b(extended|radio|club|dance|single|dub|rough|acoustic|instrumental|alternate|alt)\s+(?:mix|version)\b`)
+	editVariantRe      = regexp.MustCompile(`(?i)\b(radio|single|extended)\s+edit\b`)
 	remixCreditRe      = regexp.MustCompile(`(?i)^\s*(.+?)\s+(?:remix|rework|vip)\s*$`)
+	ytLoopHourRe       = regexp.MustCompile(`(?i)\b(?:\d+\s*hours?|10\s*hr|1\s*hr)\b`)
 )
 
 // WithoutFeaturedArtists removes "(feat. ...)" and "feat. ..." credits from a title or artist.
@@ -172,8 +194,18 @@ func ExtractLabelVariants(label string) VariantProfile {
 	if strings.Contains(norm, " remixes ") || strings.Contains(norm, " remix ") {
 		p.Remix = true
 	}
-	if strings.Contains(norm, " covers album ") {
-		p.Cover = true
+	if strings.Contains(norm, " covers album ") || strings.Contains(norm, " tribute ") {
+		if strings.Contains(norm, " tribute ") {
+			p.Tribute = true
+		} else {
+			p.Cover = true
+		}
+	}
+	if strings.Contains(norm, " re recorded ") || strings.Contains(norm, " rerecorded ") {
+		p.Rerecorded = true
+	}
+	if strings.Contains(norm, " rehearsal ") {
+		p.Rehearsal = true
 	}
 	return p
 }
@@ -202,6 +234,30 @@ func scanVariantSegment(seg string, p *VariantProfile) {
 	if strings.Contains(words, " cover ") || strings.Contains(words, " covers ") {
 		p.Cover = true
 	}
+	if strings.Contains(words, " tribute ") {
+		p.Tribute = true
+	}
+	if strings.Contains(words, " re recorded ") || strings.Contains(words, " rerecorded ") {
+		p.Rerecorded = true
+	}
+	if strings.Contains(words, " rehearsal ") {
+		p.Rehearsal = true
+	}
+	if strings.Contains(words, " mono ") {
+		p.ChannelMix = "mono"
+	} else if strings.Contains(words, " stereo ") {
+		p.ChannelMix = "stereo"
+	}
+	if strings.Contains(words, " clean ") || strings.Contains(words, " censored ") || strings.Contains(words, " edited ") {
+		p.ContentRating = "clean"
+	} else if strings.Contains(words, " explicit ") {
+		p.ContentRating = "explicit"
+	}
+	scanVariantAudioFlags(words, p)
+	scanVariantMixAndCredit(seg, words, p)
+}
+
+func scanVariantAudioFlags(words string, p *VariantProfile) {
 	if strings.Contains(words, " sped up ") {
 		p.SpedUp = true
 	}
@@ -217,9 +273,18 @@ func scanVariantSegment(seg string, p *VariantProfile) {
 	if strings.Contains(words, " edit ") {
 		p.Edit = true
 	}
+}
 
-	if m := mixRe.FindStringSubmatch(seg); m != nil {
-		kind := strings.ToLower(m[1]) + "-mix"
+func scanVariantMixAndCredit(seg, words string, p *VariantProfile) {
+	if m := editVariantRe.FindStringSubmatch(seg); m != nil {
+		p.MixVariant = strings.ToLower(m[1]) + "-edit"
+		p.Edit = true
+	} else if m := mixRe.FindStringSubmatch(seg); m != nil {
+		base := strings.ToLower(m[1])
+		if base == "alt" {
+			base = "alternate"
+		}
+		kind := base + "-mix"
 		p.MixVariant = kind
 		if kind == "acoustic-mix" {
 			p.Acoustic = true
@@ -227,6 +292,8 @@ func scanVariantSegment(seg string, p *VariantProfile) {
 		if kind == "instrumental-mix" {
 			p.Instrumental = true
 		}
+	} else if strings.Contains(words, " extended ") {
+		p.MixVariant = "extended"
 	}
 
 	if strings.Contains(words, " remix ") || strings.Contains(words, " remixes ") {
@@ -262,6 +329,9 @@ func VariantContradictions(requested, offered VariantProfile) []string {
 	check("karaoke", requested.Karaoke, offered.Karaoke)
 	check("demo", requested.Demo, offered.Demo)
 	check("cover", requested.Cover, offered.Cover)
+	check("tribute", requested.Tribute, offered.Tribute)
+	check("re-recorded", requested.Rerecorded, offered.Rerecorded)
+	check("rehearsal", requested.Rehearsal, offered.Rehearsal)
 	check("remix", requested.Remix, offered.Remix)
 	check("edit", requested.Edit, offered.Edit)
 	check("sped-up", requested.SpedUp, offered.SpedUp)
@@ -269,35 +339,108 @@ func VariantContradictions(requested, offered VariantProfile) []string {
 	check("nightcore", requested.Nightcore, offered.Nightcore)
 	check("8d", requested.EightD, offered.EightD)
 
+	if requested.ChannelMix != "" && offered.ChannelMix != "" && requested.ChannelMix != offered.ChannelMix {
+		out = append(out, offered.ChannelMix)
+	}
+	if requested.ContentRating != "" && offered.ContentRating != "" && requested.ContentRating != offered.ContentRating {
+		out = append(out, offered.ContentRating)
+	}
+
 	if offered.MixVariant != "" && offered.MixVariant != requested.MixVariant {
 		out = append(out, offered.MixVariant)
 	} else if requested.MixVariant != "" && offered.MixVariant != "" && requested.MixVariant != offered.MixVariant {
 		out = append(out, offered.MixVariant)
 	}
 
-	if offered.MixCredit != "" && requested.MixCredit != "" && offered.MixCredit != requested.MixCredit {
+	if offered.MixCredit != "" && requested.MixCredit != "" && !mixCreditCompatible(requested.MixCredit, offered.MixCredit) {
 		out = append(out, "mix-credit")
 	}
 	return out
 }
 
+var mixCreditFiller = map[string]bool{
+	"mix": true, "remix": true, "rework": true, "vip": true, "edit": true,
+	"by": true, "and": true, "x": true, "vs": true, "dj": true, "the": true,
+}
+
+func mixCreditTokens(credit string) map[string]bool {
+	out := make(map[string]bool)
+	for _, tok := range strings.Fields(NormalizeText(credit)) {
+		if tok == "" || mixCreditFiller[tok] {
+			continue
+		}
+		out[tok] = true
+	}
+	return out
+}
+
+func mixCreditCompatible(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ta := mixCreditTokens(a)
+	tb := mixCreditTokens(b)
+	if len(ta) == 0 || len(tb) == 0 {
+		return a == b
+	}
+	for tok := range ta {
+		if tb[tok] {
+			return true
+		}
+	}
+	return false
+}
+
+var youtubeNoiseTokens = []string{
+	"reaction", "tutorial", "lesson", "how to play",
+	"full album", "discography", "fan made", "fan-made",
+}
+
+// IsYouTubeNoiseTitle reports whether candidateTitle contains non-song YouTube
+// upload noise (reactions, tutorials, full albums, discographies, fan-made, or hour loops)
+// that is absent from reqTitle.
+func IsYouTubeNoiseTitle(candidateTitle, reqTitle string) bool {
+	candLow := strings.ToLower(candidateTitle)
+	reqLow := strings.ToLower(reqTitle)
+	for _, tok := range youtubeNoiseTokens {
+		if strings.Contains(candLow, tok) && !strings.Contains(reqLow, tok) {
+			return true
+		}
+	}
+	if ytLoopHourRe.MatchString(candLow) && !ytLoopHourRe.MatchString(reqLow) {
+		return true
+	}
+	return false
+}
+
 // MergeVariants returns the union of two VariantProfiles.
 func MergeVariants(a, b VariantProfile) VariantProfile {
 	out := VariantProfile{
-		Live:         a.Live || b.Live,
-		Acoustic:     a.Acoustic || b.Acoustic,
-		Instrumental: a.Instrumental || b.Instrumental,
-		Karaoke:      a.Karaoke || b.Karaoke,
-		Demo:         a.Demo || b.Demo,
-		Cover:        a.Cover || b.Cover,
-		Remix:        a.Remix || b.Remix,
-		Edit:         a.Edit || b.Edit,
-		SpedUp:       a.SpedUp || b.SpedUp,
-		Slowed:       a.Slowed || b.Slowed,
-		Nightcore:    a.Nightcore || b.Nightcore,
-		EightD:       a.EightD || b.EightD,
-		MixVariant:   a.MixVariant,
-		MixCredit:    a.MixCredit,
+		Live:          a.Live || b.Live,
+		Acoustic:      a.Acoustic || b.Acoustic,
+		Instrumental:  a.Instrumental || b.Instrumental,
+		Karaoke:       a.Karaoke || b.Karaoke,
+		Demo:          a.Demo || b.Demo,
+		Cover:         a.Cover || b.Cover,
+		Tribute:       a.Tribute || b.Tribute,
+		Rerecorded:    a.Rerecorded || b.Rerecorded,
+		Rehearsal:     a.Rehearsal || b.Rehearsal,
+		Remix:         a.Remix || b.Remix,
+		Edit:          a.Edit || b.Edit,
+		SpedUp:        a.SpedUp || b.SpedUp,
+		Slowed:        a.Slowed || b.Slowed,
+		Nightcore:     a.Nightcore || b.Nightcore,
+		EightD:        a.EightD || b.EightD,
+		ChannelMix:    a.ChannelMix,
+		ContentRating: a.ContentRating,
+		MixVariant:    a.MixVariant,
+		MixCredit:     a.MixCredit,
+	}
+	if out.ChannelMix == "" {
+		out.ChannelMix = b.ChannelMix
+	}
+	if out.ContentRating == "" {
+		out.ContentRating = b.ContentRating
 	}
 	if out.MixVariant == "" {
 		out.MixVariant = b.MixVariant

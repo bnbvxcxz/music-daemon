@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,8 +59,78 @@ type FFmpegStreamChecker struct {
 	FFmpegBin  string
 }
 
+const streamVerdictCacheMax = 512
+
+type streamVerdictKey struct {
+	path    string
+	size    int64
+	mtimeNs int64
+}
+
+type streamVerdictVal struct {
+	key   streamVerdictKey
+	probe StreamProbe
+	err   error
+}
+
+type streamVerdictCache struct {
+	mu    sync.Mutex
+	items map[streamVerdictKey]*list.Element
+	order *list.List
+}
+
+var globalStreamVerdictCache = &streamVerdictCache{
+	items: make(map[streamVerdictKey]*list.Element, 64),
+	order: list.New(),
+}
+
+func (c *streamVerdictCache) get(path string, size, mtimeNs int64) (StreamProbe, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := streamVerdictKey{path: path, size: size, mtimeNs: mtimeNs}
+	el, ok := c.items[k]
+	if !ok {
+		return StreamProbe{}, false, nil
+	}
+	c.order.MoveToFront(el)
+	val := el.Value.(streamVerdictVal)
+	return val.probe, true, val.err
+}
+
+func (c *streamVerdictCache) put(path string, size, mtimeNs int64, probe StreamProbe, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := streamVerdictKey{path: path, size: size, mtimeNs: mtimeNs}
+	if el, ok := c.items[k]; ok {
+		el.Value = streamVerdictVal{key: k, probe: probe, err: err}
+		c.order.MoveToFront(el)
+		return
+	}
+	el := c.order.PushFront(streamVerdictVal{key: k, probe: probe, err: err})
+	c.items[k] = el
+	for c.order.Len() > streamVerdictCacheMax {
+		back := c.order.Back()
+		if back == nil {
+			break
+		}
+		c.order.Remove(back)
+		delete(c.items, back.Value.(streamVerdictVal).key)
+	}
+}
+
 // VerifyStream implements VerifyStream.
 func (c FFmpegStreamChecker) VerifyStream(ctx context.Context, path string) (StreamProbe, error) {
+	var fileSize, fileMtimeNs int64
+	var hasStat bool
+	if info, statErr := os.Stat(path); statErr == nil {
+		fileSize = info.Size()
+		fileMtimeNs = info.ModTime().UnixNano()
+		hasStat = true
+		if cachedProbe, ok, cachedErr := globalStreamVerdictCache.get(path, fileSize, fileMtimeNs); ok {
+			return cachedProbe, cachedErr
+		}
+	}
+
 	vCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	ctx = vCtx
@@ -65,6 +138,35 @@ func (c FFmpegStreamChecker) VerifyStream(ctx context.Context, path string) (Str
 	if ffprobe == "" {
 		ffprobe = "ffprobe"
 	}
+	probe, checked, err := runFFprobeStream(ctx, ffprobe, path, hasStat, fileSize)
+	if err != nil || !checked {
+		return probe, err
+	}
+
+	ffmpeg := c.FFmpegBin
+	if ffmpeg == "" {
+		ffmpeg = "ffmpeg"
+	}
+	checked, decErr := verifyFFmpegDecode(ctx, ffmpeg, path, probe.DurationMS)
+	if decErr != nil {
+		if hasStat && errors.Is(decErr, ErrCorruptAudio) {
+			globalStreamVerdictCache.put(path, fileSize, fileMtimeNs, probe, decErr)
+		}
+		return probe, decErr
+	}
+	if !checked {
+		return probe, nil
+	}
+	if isLosslessCodecOrExt(probe.Codec, path) && probe.DurationMS >= 10000 {
+		populateLosslessSpectralProbe(ctx, ffmpeg, path, &probe)
+	}
+	if hasStat {
+		globalStreamVerdictCache.put(path, fileSize, fileMtimeNs, probe, nil)
+	}
+	return probe, nil
+}
+
+func runFFprobeStream(ctx context.Context, ffprobe, path string, hasStat bool, fileSize int64) (StreamProbe, bool, error) {
 	cmd := exec.CommandContext(ctx, ffprobe,
 		"-v", "error",
 		"-print_format", "json",
@@ -77,7 +179,10 @@ func (c FFmpegStreamChecker) VerifyStream(ctx context.Context, path string) (Str
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
 	if err := cmd.Run(); err != nil {
-		return StreamProbe{}, fmt.Errorf("%w: ffprobe failed: %w (%s)", ErrCorruptAudio, err, strings.TrimSpace(errBuf.String()))
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) || ctx.Err() != nil {
+			return StreamProbe{}, false, nil //nolint:nilerr // treat missing/timed-out ffprobe as unchecked
+		}
+		return StreamProbe{}, false, fmt.Errorf("%w: ffprobe failed: %w (%s)", ErrCorruptAudio, err, strings.TrimSpace(errBuf.String()))
 	}
 
 	var parsed struct {
@@ -95,7 +200,7 @@ func (c FFmpegStreamChecker) VerifyStream(ctx context.Context, path string) (Str
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
-		return StreamProbe{}, fmt.Errorf("%w: decode ffprobe: %w", ErrCorruptAudio, err)
+		return StreamProbe{}, false, fmt.Errorf("%w: decode ffprobe: %w", ErrCorruptAudio, err)
 	}
 
 	var probe StreamProbe
@@ -117,7 +222,7 @@ func (c FFmpegStreamChecker) VerifyStream(ctx context.Context, path string) (Str
 		}
 	}
 	if !probe.HasAudioStream {
-		return probe, fmt.Errorf("%w: no audio stream found", ErrCorruptAudio)
+		return probe, false, fmt.Errorf("%w: no audio stream found", ErrCorruptAudio)
 	}
 	if probe.DurationMS <= 0 {
 		if d, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil && d > 0 {
@@ -125,41 +230,135 @@ func (c FFmpegStreamChecker) VerifyStream(ctx context.Context, path string) (Str
 		}
 	}
 	if probe.DurationMS <= 0 {
-		return probe, fmt.Errorf("%w: zero duration audio stream", ErrCorruptAudio)
+		return probe, false, fmt.Errorf("%w: zero duration audio stream", ErrCorruptAudio)
 	}
 	if probe.BitrateKbps <= 0 {
 		if br, err := strconv.ParseInt(parsed.Format.BitRate, 10, 64); err == nil && br > 0 {
 			probe.BitrateKbps = int(br / 1000)
 		}
 	}
-	if info, statErr := os.Stat(path); statErr == nil && info.Size() > 0 && probe.DurationMS > 0 {
-		probe.EffectiveBitrateKbps = int((info.Size() * 8) / int64(probe.DurationMS))
+	if hasStat && fileSize > 0 && probe.DurationMS > 0 {
+		probe.EffectiveBitrateKbps = int((fileSize * 8) / int64(probe.DurationMS))
 	}
+	return probe, true, nil
+}
 
-	ffmpeg := c.FFmpegBin
-	if ffmpeg == "" {
-		ffmpeg = "ffmpeg"
+func parseAstatsRMSLine(line string) (float64, bool) {
+	if !strings.Contains(line, "RMS level dB:") {
+		return 0, false
 	}
-	decCmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-i", path, "-f", "null", "-")
-	var decErr bytes.Buffer
-	decCmd.Stderr = &decErr
-	if err := decCmd.Run(); err != nil {
-		return probe, fmt.Errorf("%w: ffmpeg decode failed: %w (%s)", ErrCorruptAudio, err, strings.TrimSpace(decErr.String()))
+	parts := strings.Split(line, "RMS level dB:")
+	if len(parts) <= 1 {
+		return 0, false
 	}
-	if strings.TrimSpace(decErr.String()) != "" {
-		return probe, fmt.Errorf("%w: ffmpeg decode error (%s)", ErrCorruptAudio, strings.TrimSpace(decErr.String()))
+	raw := strings.TrimSpace(parts[1])
+	if raw == "-inf" {
+		return -120, true
 	}
-	if isLosslessCodecOrExt(probe.Codec, path) && probe.DurationMS >= 10000 {
-		populateLosslessSpectralProbe(ctx, ffmpeg, path, &probe)
+	if v, err := strconv.ParseFloat(raw, 64); err == nil {
+		return v, true
 	}
-	return probe, nil
+	return 0, false
+}
+
+func verifyFFmpegDecode(ctx context.Context, ffmpeg, path string, durationMS int) (bool, error) {
+	if durationMS >= 90000 {
+		halfSec := float64(durationMS) / 2000.0
+		t1 := fmt.Sprintf("%.3f", halfSec+2.0)
+		ss2 := fmt.Sprintf("%.3f", max(0.0, halfSec-2.0))
+		type segRes struct {
+			checked bool
+			err     error
+		}
+		ch := make(chan segRes, 2)
+		go func() {
+			ok, err := runFFmpegDecodeSegment(ctx, ffmpeg, path, "", t1)
+			ch <- segRes{checked: ok, err: err}
+		}()
+		go func() {
+			ok, err := runFFmpegDecodeSegment(ctx, ffmpeg, path, ss2, "")
+			ch <- segRes{checked: ok, err: err}
+		}()
+		r1, r2 := <-ch, <-ch
+		if r1.err != nil {
+			return r1.checked, r1.err
+		}
+		if r2.err != nil {
+			return r2.checked, r2.err
+		}
+		return r1.checked && r2.checked, nil
+	}
+	return runFFmpegDecodeSegment(ctx, ffmpeg, path, "", "")
+}
+
+func runFFmpegDecodeSegment(ctx context.Context, ffmpeg, path, ss, dur string) (bool, error) {
+	args := make([]string, 0, 16)
+	args = append(args, "-v", "error", "-err_detect", "crccheck")
+	if ss != "" {
+		args = append(args, "-ss", ss)
+	}
+	args = append(args, "-i", path)
+	if dur != "" {
+		args = append(args, "-t", dur)
+	}
+	args = append(args, "-map", "0:a:0?", "-progress", "pipe:1", "-f", "null", "-")
+
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	stderrStr := strings.TrimSpace(errBuf.String())
+	if err == nil && stderrStr == "" {
+		return true, nil
+	}
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) || ctx.Err() != nil {
+		return false, nil //nolint:nilerr // treat missing/timed-out ffmpeg as unchecked
+	}
+	decodedUS := parseFFmpegProgressUS(outBuf.String())
+	if decodedUS <= 0 {
+		// No audio decoded before failure -> treat I/O/mount/startup failure as unchecked.
+		return false, nil
+	}
+	if err != nil {
+		return true, fmt.Errorf("%w: ffmpeg decode failed at %dus: %w (%s)", ErrCorruptAudio, decodedUS, err, stderrStr)
+	}
+	return true, fmt.Errorf("%w: ffmpeg decode error at %dus (%s)", ErrCorruptAudio, decodedUS, stderrStr)
+}
+
+func parseFFmpegProgressUS(progress string) int64 {
+	var maxUS int64
+	for _, line := range strings.Split(progress, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "out_time_us=") {
+			continue
+		}
+		raw := strings.TrimPrefix(line, "out_time_us=")
+		if raw == "" || raw == "N/A" {
+			continue
+		}
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > maxUS {
+			maxUS = v
+		}
+	}
+	return maxUS
 }
 
 func populateLosslessSpectralProbe(ctx context.Context, ffmpegBin, path string, probe *StreamProbe) {
-	lowDB, ok1 := measureAudioBandRMS(ctx, ffmpegBin, path, "lowpass=f=15000")
-	midDB, ok2 := measureAudioBandRMS(ctx, ffmpegBin, path, "highpass=f=10000,lowpass=f=15000")
-	highDB, ok3 := measureAudioBandRMS(ctx, ffmpegBin, path, "highpass=f=16500")
-	if ok1 && ok2 && ok3 {
+	cmd := exec.CommandContext(ctx, ffmpegBin,
+		"-hide_banner", "-nostats",
+		"-i", path,
+		"-filter_complex", "[0:a:0]asplit=3[b1][b2][b3];[b1]atrim=0:30,lowpass=f=15000,astats=metadata=0:reset=0[o1];[b2]atrim=0:30,highpass=f=10000,lowpass=f=15000,astats=metadata=0:reset=0[o2];[b3]atrim=0:30,highpass=f=16500,astats=metadata=0:reset=0[o3]",
+		"-map", "[o1]", "-f", "null", "-",
+		"-map", "[o2]", "-f", "null", "-",
+		"-map", "[o3]", "-f", "null", "-",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return
+	}
+	lowDB, midDB, highDB, ok := parseSinglePassAstatsRMS(string(out))
+	if ok {
 		probe.SpectralLowDB = lowDB
 		probe.SpectralMidDB = midDB
 		probe.SpectralHighDB = highDB
@@ -167,27 +366,55 @@ func populateLosslessSpectralProbe(ctx context.Context, ffmpegBin, path string, 
 	}
 }
 
-func measureAudioBandRMS(ctx context.Context, ffmpegBin, path, filter string) (float64, bool) {
-	cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-nostats", "-t", "30", "-i", path, "-af", filter+",astats=metadata=0:reset=0", "-f", "null", "-")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return -90, false
+func parseSinglePassAstatsRMS(output string) (lowDB, midDB, highDB float64, ok bool) {
+	type bandStat struct {
+		inOverall bool
+		rms       float64
+		hasRMS    bool
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, "RMS level dB:") {
-			parts := strings.Split(line, "RMS level dB:")
-			if len(parts) > 1 {
-				raw := strings.TrimSpace(parts[1])
-				if raw == "-inf" {
-					return -120, true
-				}
-				if v, pErr := strconv.ParseFloat(raw, 64); pErr == nil {
-					return v, true
-				}
-			}
+	bands := make(map[int]*bandStat)
+	for _, line := range strings.Split(output, "\n") {
+		idx := strings.Index(line, "[Parsed_astats_")
+		if idx < 0 {
+			continue
+		}
+		rest := line[idx+len("[Parsed_astats_"):]
+		sp := strings.IndexByte(rest, ' ')
+		if sp <= 0 {
+			continue
+		}
+		id, err := strconv.Atoi(rest[:sp])
+		if err != nil {
+			continue
+		}
+		st, exists := bands[id]
+		if !exists {
+			st = &bandStat{}
+			bands[id] = st
+		}
+		if strings.Contains(line, "] Overall") {
+			st.inOverall = true
+			continue
+		}
+		if val, pOK := parseAstatsRMSLine(line); pOK && (st.inOverall || !st.hasRMS) {
+			st.rms = val
+			st.hasRMS = true
 		}
 	}
-	return -90, false
+	if len(bands) < 3 {
+		return -90, -90, -90, false
+	}
+	ids := make([]int, 0, len(bands))
+	for id, st := range bands {
+		if st.hasRMS {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) < 3 {
+		return -90, -90, -90, false
+	}
+	sort.Ints(ids)
+	return bands[ids[0]].rms, bands[ids[1]].rms, bands[ids[2]].rms, true
 }
 
 func isSilenceExempt(path, titleHint string) bool {

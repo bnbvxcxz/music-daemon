@@ -509,7 +509,30 @@ func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanRe
 	} else if reconciled > 0 {
 		log.Printf("worker library_scan reconciled %d wanted item(s) to imported", reconciled)
 	}
+	w.precomputeHealthCountsCache(ctx)
 	return nil
+}
+
+func (w *Worker) precomputeHealthCountsCache(ctx context.Context) {
+	if w.st == nil || !w.st.HasDB() {
+		return
+	}
+	tr := w.st.Tracks()
+	corrupt, err0 := tr.CountTracksWithZeroDuration(ctx)
+	missingTags, err1 := tr.CountTracksWithMissingTags(ctx)
+	missingMBIDs, err2 := tr.CountTracksMissingReleaseMBID(ctx)
+	missingCovers, err3 := tr.CountAlbumsMissingCover(ctx)
+	if err0 != nil || err1 != nil || err2 != nil || err3 != nil {
+		return
+	}
+	_ = w.st.State().SetJSON(ctx, store.StateKeyHealthCounts, map[string]any{
+		"seq":            w.st.LibrarySeq(),
+		"corrupt":        corrupt,
+		"missing_tags":   missingTags,
+		"missing_mbids":  missingMBIDs,
+		"missing_covers": missingCovers,
+		"updated_at":     time.Now().UTC().Format(time.RFC3339),
+	})
 }
 
 func (w *Worker) cleanupOrphanedTempRoots(ctx context.Context, maxAge time.Duration) {

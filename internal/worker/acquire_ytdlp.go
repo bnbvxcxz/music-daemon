@@ -96,6 +96,12 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
 		return err
 	}
+	if err := ytdlp.VerifyIdentity(outcome.Result, req); err != nil {
+		_, _ = QuarantineArtifact(outcome.FilePath, quarantineDir)
+		idErr := fmt.Errorf("%w: %w", ErrIdentityConflict, err)
+		w.markWantedFailed(ctx, p.WantedID, peerUsed, idErr)
+		return idErr
+	}
 	if err := w.verifyYtdlpAcoustID(ctx, outcome.FilePath, p, quarantineDir); err != nil {
 		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
 		return err
@@ -114,22 +120,40 @@ func (w *Worker) acoustIDClient(ctx context.Context) *AcoustIDClient {
 	custom := w.acoustid
 	key := strings.TrimSpace(w.cfg.AcoustIDAPIKey)
 	fpcalc := strings.TrimSpace(w.cfg.FpcalcBin)
+	secretKey := w.secretKey
 	w.mu.RUnlock()
 	if custom != nil {
 		return custom
 	}
-	if w.st != nil && w.st.HasDB() {
-		var saved struct {
-			AcoustIDAPIKey string `json:"acoustid_api_key"`
-		}
-		if ok, _ := w.st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &saved); ok && strings.TrimSpace(saved.AcoustIDAPIKey) != "" {
-			key = strings.TrimSpace(saved.AcoustIDAPIKey)
-		}
+	if savedKey := w.loadSavedAcoustIDKey(ctx, secretKey); savedKey != "" {
+		key = savedKey
 	}
 	if key == "" {
 		return nil
 	}
 	return NewAcoustIDClient(key, fpcalc)
+}
+
+func (w *Worker) loadSavedAcoustIDKey(ctx context.Context, secretKey []byte) string {
+	if w.st == nil || !w.st.HasDB() {
+		return ""
+	}
+	var saved struct {
+		AcoustIDAPIKey string `json:"acoustid_api_key"`
+	}
+	if ok, _ := w.st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &saved); !ok {
+		return ""
+	}
+	raw := strings.TrimSpace(saved.AcoustIDAPIKey)
+	if raw == "" {
+		return ""
+	}
+	if len(secretKey) == 32 {
+		if dec, decErr := store.DecryptSecret(secretKey, raw); decErr == nil {
+			return dec
+		}
+	}
+	return raw
 }
 
 func (w *Worker) verifyYtdlpAcoustID(ctx context.Context, path string, p RecordingAcquirePayload, quarantineDir string) error {

@@ -25,6 +25,47 @@ const (
 // ErrIdentityConflict holds the ErrIdentityConflict value.
 var ErrIdentityConflict = errors.New("embedded tag identity gate rejected track")
 
+// NormalizeISRC normalizes an ISRC string for comparison (uppercase, no hyphens or spaces).
+func NormalizeISRC(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, "-", "")
+	s = strings.ReplaceAll(s, " ", "")
+	if len(s) != 12 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return ""
+		}
+	}
+	return s
+}
+
+// ResolveISRCInRelease resolves an embedded ISRC to a unique track in rel.
+// Returns false if the ISRC is invalid, off-release, or repeated/double-claimed across multiple tracks.
+func ResolveISRCInRelease(rel domain.Release, rawISRC string) (domain.TrackManifest, bool) {
+	want := NormalizeISRC(rawISRC)
+	if want == "" {
+		return domain.TrackManifest{}, false
+	}
+	var matched domain.TrackManifest
+	count := 0
+	for _, tr := range rel.Tracks {
+		for _, cand := range tr.ISRCs {
+			if NormalizeISRC(cand) == want {
+				matched = tr
+				count++
+				break
+			}
+		}
+		if count > 1 {
+			return domain.TrackManifest{}, false
+		}
+	}
+	return matched, count == 1
+}
+
 // VerifyStagedIdentity checks embedded audio tags against the target MusicBrainz release/track.
 func VerifyStagedIdentity(rel domain.Release, track domain.TrackManifest, tags tagger.AudioTags) (IdentityVerdict, string) {
 	if trackRT := domain.NormalizeMBID(track.ReleaseTrackMBID); trackRT != "" {
@@ -41,6 +82,9 @@ func VerifyStagedIdentity(rel domain.Release, track domain.TrackManifest, tags t
 				return IdentityConflicted, fmt.Sprintf("embedded release MBID %s conflicts with target %s", tagRelMBID, relMBID)
 			}
 		}
+	}
+	if v, reason, handled := verifyStagedISRC(rel, track, tags); handled {
+		return v, reason
 	}
 	if tags.TrackNumber > 0 && track.Position > 0 && hasCollidingSiblingTitle(rel.Tracks, track) {
 		if matcher.ComparePosition(track.DiscNumber, track.Position, tags.DiscNumber, tags.TrackNumber, 0) == matcher.PosDifferent {
@@ -78,6 +122,23 @@ func VerifyStagedIdentity(rel domain.Release, track domain.TrackManifest, tags t
 	}
 
 	return IdentityVerified, "embedded tags verified"
+}
+
+func verifyStagedISRC(rel domain.Release, track domain.TrackManifest, tags tagger.AudioTags) (IdentityVerdict, string, bool) {
+	normISRC := NormalizeISRC(tags.ISRC)
+	if normISRC == "" || domain.NormalizeMBID(tags.RecordingMBID) != "" {
+		return "", "", false
+	}
+	if resolved, ok := ResolveISRCInRelease(rel, normISRC); ok {
+		if max(resolved.DiscNumber, 1) != max(track.DiscNumber, 1) || resolved.Position != track.Position {
+			return IdentityConflicted, fmt.Sprintf("embedded ISRC %s belongs to track %d.%d, not %d.%d", normISRC, max(resolved.DiscNumber, 1), resolved.Position, max(track.DiscNumber, 1), track.Position), true
+		}
+		return IdentityVerified, "ISRC resolved to target recording on release", true
+	}
+	if len(track.ISRCs) > 0 {
+		return IdentityConflicted, fmt.Sprintf("embedded ISRC %s does not match target track ISRCs", normISRC), true
+	}
+	return "", "", false
 }
 
 func namesCompatible(a, b string) bool {

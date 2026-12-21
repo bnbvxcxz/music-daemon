@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -182,6 +183,36 @@ func FetchImportListEntries(ctx context.Context, list ImportList, hc *http.Clien
 			return nil, err
 		}
 		return parseM3UEntries(string(body)), nil
+	case "deezer":
+		apiURL := resolveDeezerPlaylistURL(src)
+		if apiURL == "" {
+			return nil, fmt.Errorf("invalid deezer playlist source %q", src)
+		}
+		body, err := fetchURLBytes(ctx, hc, apiURL)
+		if err != nil {
+			return nil, err
+		}
+		return parseDeezerPlaylistJSON(body)
+	case "spotify":
+		embedURL := resolveSpotifyPlaylistEmbedURL(src)
+		if embedURL == "" {
+			return nil, fmt.Errorf("invalid spotify playlist source %q", src)
+		}
+		body, err := fetchURLBytes(ctx, hc, embedURL)
+		if err != nil {
+			return nil, err
+		}
+		return parseSpotifyEmbedHTML(body)
+	case "ytmusic", "youtube_music":
+		plURL := resolveYTMusicPlaylistURL(src)
+		if plURL == "" {
+			return nil, fmt.Errorf("invalid youtube music playlist source %q", src)
+		}
+		body, err := fetchURLBytes(ctx, hc, plURL)
+		if err != nil {
+			return nil, err
+		}
+		return parseYTMusicPlaylistHTML(body)
 	default:
 		return nil, fmt.Errorf("unsupported import list kind %q", list.Kind)
 	}
@@ -334,4 +365,155 @@ func splitArtistTitle(raw string) (string, string) {
 		}
 	}
 	return "", raw
+}
+
+var (
+	deezerIDRe    = regexp.MustCompile(`(\d{4,})`)
+	spotifyIDRe   = regexp.MustCompile(`(?:playlist[/:])([A-Za-z0-9]{10,})`)
+	nextDataRe    = regexp.MustCompile(`(?s)<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
+	ytInitialRe   = regexp.MustCompile(`(?s)var ytInitialData\s*=\s*(\{.*?\});`)
+	ytMusicItemRe = regexp.MustCompile(`"title":\s*\{"runs":\s*\[\{"text":\s*"([^"]+)"`)
+)
+
+func resolveDeezerPlaylistURL(src string) string {
+	s := strings.TrimSpace(src)
+	if strings.HasPrefix(s, "https://api.deezer.com/") {
+		return s
+	}
+	if m := deezerIDRe.FindStringSubmatch(s); len(m) == 2 {
+		return "https://api.deezer.com/playlist/" + m[1] + "/tracks?limit=100"
+	}
+	return ""
+}
+
+func parseDeezerPlaylistJSON(data []byte) ([]ImportEntry, error) {
+	var env struct {
+		Data []struct {
+			Title  string `json:"title"`
+			Artist struct {
+				Name string `json:"name"`
+			} `json:"artist"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("parse deezer playlist json: %w", err)
+	}
+	var out []ImportEntry
+	for _, tr := range env.Data {
+		title := strings.TrimSpace(tr.Title)
+		if title == "" {
+			continue
+		}
+		out = append(out, ImportEntry{
+			Artist: strings.TrimSpace(tr.Artist.Name),
+			Title:  title,
+		})
+	}
+	return out, nil
+}
+
+func resolveSpotifyPlaylistEmbedURL(src string) string {
+	s := strings.TrimSpace(src)
+	if strings.HasPrefix(s, "https://open.spotify.com/embed/") {
+		return s
+	}
+	if m := spotifyIDRe.FindStringSubmatch(s); len(m) == 2 {
+		return "https://open.spotify.com/embed/playlist/" + m[1]
+	}
+	return ""
+}
+
+func parseSpotifyEmbedHTML(data []byte) ([]ImportEntry, error) {
+	m := nextDataRe.FindSubmatch(data)
+	if len(m) < 2 {
+		return nil, fmt.Errorf("spotify embed page missing __NEXT_DATA__")
+	}
+	var env struct {
+		Props struct {
+			PageProps struct {
+				State struct {
+					Data struct {
+						Entity struct {
+							TrackList []struct {
+								Title    string `json:"title"`
+								Subtitle string `json:"subtitle"`
+							} `json:"trackList"`
+						} `json:"entity"`
+					} `json:"data"`
+				} `json:"state"`
+			} `json:"pageProps"`
+		} `json:"props"`
+	}
+	if err := json.Unmarshal(m[1], &env); err != nil {
+		return nil, fmt.Errorf("parse spotify embed json: %w", err)
+	}
+	var out []ImportEntry
+	for _, tr := range env.Props.PageProps.State.Data.Entity.TrackList {
+		title := strings.TrimSpace(tr.Title)
+		if title == "" {
+			continue
+		}
+		out = append(out, ImportEntry{
+			Artist: strings.TrimSpace(tr.Subtitle),
+			Title:  title,
+		})
+	}
+	return out, nil
+}
+
+func resolveYTMusicPlaylistURL(src string) string {
+	s := strings.TrimSpace(src)
+	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
+		return s
+	}
+	if s != "" && !strings.ContainsAny(s, " /") {
+		return "https://music.youtube.com/playlist?list=" + url.QueryEscape(s)
+	}
+	return ""
+}
+
+func parseYTMusicPlaylistHTML(data []byte) ([]ImportEntry, error) {
+	raw := string(data)
+	if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		var env struct {
+			Entries []struct {
+				Title  string `json:"title"`
+				Track  string `json:"track"`
+				Artist string `json:"artist"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal(data, &env); err == nil && len(env.Entries) > 0 {
+			var out []ImportEntry
+			for _, e := range env.Entries {
+				title := domain.FirstNonEmpty(e.Track, e.Title)
+				if title == "" {
+					continue
+				}
+				artist := strings.TrimSpace(e.Artist)
+				if artist == "" {
+					artist, title = splitArtistTitle(title)
+				}
+				out = append(out, ImportEntry{Artist: artist, Title: title})
+			}
+			return out, nil
+		}
+	}
+	src := raw
+	if m := ytInitialRe.FindStringSubmatch(raw); len(m) == 2 {
+		src = m[1]
+	}
+	var out []ImportEntry
+	seen := make(map[string]bool)
+	for _, m := range ytMusicItemRe.FindAllStringSubmatch(src, -1) {
+		txt := strings.TrimSpace(m[1])
+		if txt == "" || seen[txt] {
+			continue
+		}
+		seen[txt] = true
+		artist, title := splitArtistTitle(txt)
+		if title != "" {
+			out = append(out, ImportEntry{Artist: artist, Title: title})
+		}
+	}
+	return out, nil
 }

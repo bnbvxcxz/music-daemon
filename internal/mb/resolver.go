@@ -13,7 +13,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
-const releaseIncludes = "release-rels+recordings+artist-credits+labels"
+const releaseIncludes = "release-rels+recordings+artist-credits+labels+isrcs"
 
 var bracketedSpecialArtist = regexp.MustCompile(`^\[.*\]$`)
 
@@ -55,6 +55,7 @@ type mbTrack struct {
 		Title        string           `json:"title"`
 		Length       int              `json:"length"`
 		ArtistCredit []mbArtistCredit `json:"artist-credit"`
+		ISRCs        []string         `json:"isrcs"`
 	} `json:"recording"`
 }
 
@@ -621,9 +622,11 @@ func mapReleaseTrack(discNum, tIdx int, tr mbTrack, relCreditStr string, relArti
 	}
 	title := strings.TrimSpace(tr.Title)
 	var recMBID string
+	var isrcs []string
 	dur := tr.Length
 	if tr.Recording != nil {
 		recMBID = domain.NormalizeMBID(tr.Recording.ID)
+		isrcs = append([]string(nil), tr.Recording.ISRCs...)
 		if title == "" {
 			title = strings.TrimSpace(tr.Recording.Title)
 		}
@@ -648,6 +651,7 @@ func mapReleaseTrack(discNum, tIdx int, tr mbTrack, relCreditStr string, relArti
 		ArtistCredit:     trackCredit,
 		ArtistMBIDs:      trackArtistIDs,
 		DurationMS:       dur,
+		ISRCs:            isrcs,
 	}
 }
 
