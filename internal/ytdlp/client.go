@@ -104,10 +104,11 @@ type Client struct {
 	audioFormat string
 	timeout     time.Duration
 
-	mu           sync.Mutex
-	sem          chan struct{}
-	limitedUntil time.Time
-	limitErr     error
+	mu            sync.Mutex
+	sem           chan struct{}
+	limitedUntil  time.Time
+	limitErr      error
+	prefetchCache *PrefetchCache
 }
 
 // Option represents Option data.
@@ -152,7 +153,8 @@ func NewClient(opts ...Option) *Client {
 	c := &Client{
 		binary:      defaultBinary,
 		audioFormat: "m4a",
-		timeout:     defaultTimeout,
+		timeout:       defaultTimeout,
+		prefetchCache: NewPrefetchCache(defaultPrefetchTTL, defaultPrefetchMaxEntries, defaultPrefetchCooldown, time.Now),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -197,6 +199,11 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]SearchR
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
+	if limit <= defaultSearchLimit && c.prefetchCache != nil {
+		if cached, ok := c.prefetchCache.Get(q); ok {
+			return cached, nil
+		}
+	}
 	args := []string{
 		"--dump-json",
 		"--no-progress",
@@ -231,6 +238,9 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]SearchR
 		return results, fmt.Errorf("scan ytdlp output: %w", err)
 	}
 	domain.Debugf("ytdlp: search query=%q results=%d", q, len(results))
+	if limit <= defaultSearchLimit && c.prefetchCache != nil {
+		c.prefetchCache.Set(q, results)
+	}
 	return results, nil
 }
 
