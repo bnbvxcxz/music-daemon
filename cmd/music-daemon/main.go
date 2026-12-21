@@ -379,7 +379,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 		wrk.SetDirectoryConfig(dc.MusicRoot, dc.StagingRoot, dc.ReadOnlyRoots)
 	})
 	webBackend.SetOnCancelWanted(func(id int64) {
-		wrk.CancelWanted(id)
+		wrk.CancelWanted(ctx, id)
 	})
 	configureWebBackend(webBackend, cfg, readOnlyRoots, mbClient, tagBackend, budget, healthReg)
 

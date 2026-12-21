@@ -200,11 +200,11 @@ type Worker struct {
 }
 
 // CancelWanted cancels an in-flight acquisition job for wantedID and cleans up its remote transfers.
-func (w *Worker) CancelWanted(wantedID int64) bool {
+func (w *Worker) CancelWanted(ctx context.Context, wantedID int64) bool {
 	if w == nil || w.active == nil {
 		return false
 	}
-	return w.active.CancelWanted(wantedID)
+	return w.active.CancelWanted(ctx, wantedID)
 }
 
 // ClearCanceledWanted clears any cancellation tombstone for wantedID when re-queued.

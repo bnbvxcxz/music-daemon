@@ -820,12 +820,12 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 	if c.poller == nil {
 		c.poller = newDownloadPoller()
 	}
-	c.poller.addWaiter(c)
+	c.poller.addWaiter(ctx, c)
 	defer c.poller.removeWaiter()
 
 	var lastSeq uint64
 	for {
-		seq, all, err, ok := c.poller.waitForTick(ctx, lastSeq)
+		seq, all, ok, err := c.poller.waitForTick(ctx, lastSeq)
 		if !ok {
 			return nil, err
 		}
@@ -841,31 +841,10 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			continue
 		}
 
-		matched := make([]Transfer, 0, len(transferIDs))
-		succeeded := 0
-		for _, tr := range all {
-			if !wanted[tr.ID] {
-				continue
-			}
-			if username != "" && !strings.EqualFold(tr.Username, username) {
-				continue
-			}
-			matched = append(matched, tr)
-			if prev, ok := lastBytes[tr.ID]; !ok || tr.BytesTransferred > prev {
-				lastBytes[tr.ID] = tr.BytesTransferred
-				lastProgress = time.Now()
-			}
-			if IsPeerRejection(tr.State, tr.Exception) {
-				return matched, fmt.Errorf("%w: %s (%s)", ErrPeerRejected, tr.Filename, tr.State)
-			}
-			if IsTransferFailed(tr.State) {
-				return matched, fmt.Errorf("%w: %s (%s)", ErrTransferFailed, tr.Filename, tr.State)
-			}
-			if IsTransferSucceeded(tr.State) {
-				succeeded++
-			}
+		matched, succeeded, evalErr := evalTransferSnapshot(username, wanted, all, lastBytes, &lastProgress)
+		if evalErr != nil {
+			return matched, evalErr
 		}
-
 		if succeeded == len(transferIDs) && len(matched) == len(transferIDs) {
 			domain.Debugf("slskd: transfers complete user=%s count=%d", username, len(matched))
 			return matched, nil
@@ -875,6 +854,34 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			return matched, fmt.Errorf("%w after %s for peer %s", ErrTransferStalled, c.stallTimeout, username)
 		}
 	}
+}
+
+func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfer, lastBytes map[string]int64, lastProgress *time.Time) ([]Transfer, int, error) {
+	matched := make([]Transfer, 0, len(wanted))
+	succeeded := 0
+	for _, tr := range all {
+		if !wanted[tr.ID] {
+			continue
+		}
+		if username != "" && !strings.EqualFold(tr.Username, username) {
+			continue
+		}
+		matched = append(matched, tr)
+		if prev, ok := lastBytes[tr.ID]; !ok || tr.BytesTransferred > prev {
+			lastBytes[tr.ID] = tr.BytesTransferred
+			*lastProgress = time.Now()
+		}
+		if IsPeerRejection(tr.State, tr.Exception) {
+			return matched, succeeded, fmt.Errorf("%w: %s (%s)", ErrPeerRejected, tr.Filename, tr.State)
+		}
+		if IsTransferFailed(tr.State) {
+			return matched, succeeded, fmt.Errorf("%w: %s (%s)", ErrTransferFailed, tr.Filename, tr.State)
+		}
+		if IsTransferSucceeded(tr.State) {
+			succeeded++
+		}
+	}
+	return matched, succeeded, nil
 }
 
 // IsTransferSucceeded performs IsTransferSucceeded.

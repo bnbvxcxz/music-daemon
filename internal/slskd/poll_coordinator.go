@@ -25,7 +25,7 @@ func newDownloadPoller() *downloadPoller {
 	}
 }
 
-func (p *downloadPoller) addWaiter(c *Client) {
+func (p *downloadPoller) addWaiter(ctx context.Context, c *Client) {
 	p.mu.Lock()
 	p.activeWaiters++
 	if !p.running {
@@ -36,7 +36,7 @@ func (p *downloadPoller) addWaiter(c *Client) {
 		}
 		stopCh := p.stopCh
 		p.mu.Unlock()
-		go p.loop(c, stopCh)
+		go p.loop(context.WithoutCancel(ctx), c, stopCh)
 		return
 	}
 	p.mu.Unlock()
@@ -54,7 +54,7 @@ func (p *downloadPoller) removeWaiter() {
 	p.mu.Unlock()
 }
 
-func (p *downloadPoller) waitForTick(ctx context.Context, lastSeq uint64) (uint64, []Transfer, error, bool) {
+func (p *downloadPoller) waitForTick(ctx context.Context, lastSeq uint64) (uint64, []Transfer, bool, error) {
 	for {
 		p.mu.Lock()
 		if p.seq > lastSeq {
@@ -62,20 +62,20 @@ func (p *downloadPoller) waitForTick(ctx context.Context, lastSeq uint64) (uint6
 			snapshot := append([]Transfer(nil), p.latest...)
 			err := p.latestErr
 			p.mu.Unlock()
-			return seq, snapshot, err, true
+			return seq, snapshot, true, err
 		}
 		ch := p.notifyCh
 		p.mu.Unlock()
 
 		select {
 		case <-ctx.Done():
-			return lastSeq, nil, ctx.Err(), false
+			return lastSeq, nil, false, ctx.Err()
 		case <-ch:
 		}
 	}
 }
 
-func (p *downloadPoller) loop(c *Client, stopCh chan struct{}) {
+func (p *downloadPoller) loop(baseCtx context.Context, c *Client, stopCh chan struct{}) {
 	poll := c.pollInterval
 	if poll <= 0 {
 		poll = defaultPollInterval
@@ -95,7 +95,7 @@ func (p *downloadPoller) loop(c *Client, stopCh chan struct{}) {
 		}
 		p.mu.Unlock()
 
-		pollCtx, cancel := context.WithTimeout(context.Background(), reqTimeout)
+		pollCtx, cancel := context.WithTimeout(baseCtx, reqTimeout)
 		all, err := c.ListDownloads(pollCtx)
 		cancel()
 

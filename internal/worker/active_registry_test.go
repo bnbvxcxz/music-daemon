@@ -153,7 +153,7 @@ func TestCancelWantedMidTransferCleansUpAndBlocksPromotion(t *testing.T) {
 	// Give TrackTransfers a brief moment to register transfer ID.
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if w.CancelWanted(42) {
+		if w.CancelWanted(context.Background(), 42) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -236,7 +236,7 @@ func TestLateCompletionAfterCancelNeverPromotesToMusicRoot(t *testing.T) {
 	}
 
 	// Cancel first, then let WaitForTransfers return nil (simulating a race where transfer finished just as cancel fired).
-	if !w.CancelWanted(99) {
+	if !w.CancelWanted(context.Background(), 99) {
 		t.Fatal("expected CancelWanted(99) to match active job")
 	}
 	close(fakeSl.releaseWait)

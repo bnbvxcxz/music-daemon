@@ -68,28 +68,32 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 		return nil
 	}
 
-	if !matchedAny && domain.IsValidMBID(rel.ReleaseGroupMBID) {
-		altRel, altPaths, altMatched, altPeer, altErr := w.tryFallbackEditions(ctx, p, rel, officialTitle, slskdCli, profile, &failedPeers, searchCache, hyg)
-		if altMatched {
-			matchedAny = true
-		}
-		if altPeer != "" {
-			lastPeer = altPeer
-		}
-		if altErr != nil {
-			lastErr = altErr
-		}
-		if len(altPaths) > 0 {
-			if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(p.WantedID, 0)) {
-				return context.Canceled
-			}
-			w.persistFallbackRelease(ctx, p.WantedID, altRel)
-			w.postProcessRelease(ctx, altRel, altPaths, hyg)
-			w.finalizeImported(ctx, p.WantedID, "", altPaths)
-			return nil
-		}
+	if matchedAny || !domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		return w.finishReleaseAcquireFailure(ctx, p, rel, matchedAny, lastPeer, lastErr)
 	}
+	altRel, altPaths, altMatched, altPeer, altErr := w.tryFallbackEditions(ctx, p, rel, officialTitle, slskdCli, profile, &failedPeers, searchCache, hyg)
+	if altMatched {
+		matchedAny = true
+	}
+	if altPeer != "" {
+		lastPeer = altPeer
+	}
+	if altErr != nil {
+		lastErr = altErr
+	}
+	if len(altPaths) > 0 {
+		if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(p.WantedID, 0)) {
+			return context.Canceled
+		}
+		w.persistFallbackRelease(ctx, p.WantedID, altRel)
+		w.postProcessRelease(ctx, altRel, altPaths, hyg)
+		w.finalizeImported(ctx, p.WantedID, "", altPaths)
+		return nil
+	}
+	return w.finishReleaseAcquireFailure(ctx, p, rel, matchedAny, lastPeer, lastErr)
+}
 
+func (w *Worker) finishReleaseAcquireFailure(ctx context.Context, p ReleaseAcquirePayload, rel domain.Release, matchedAny bool, lastPeer string, lastErr error) error {
 	if !matchedAny && lastErr == nil {
 		lastErr = fmt.Errorf("no matching release found on slskd for %s - %s", rel.ArtistCredit, rel.Title)
 	} else if lastErr == nil {

@@ -1238,5 +1238,8 @@ func (r *pgWantedRepo) ListSlskdTransferHistory(ctx context.Context, wantedID in
 		}
 		out = append(out, item)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("ListSlskdTransferHistory rows: %w", err)
+	}
+	return out, nil
 }

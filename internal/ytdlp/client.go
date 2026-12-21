@@ -151,8 +151,8 @@ func WithTimeout(d time.Duration) Option {
 // NewClient performs NewClient.
 func NewClient(opts ...Option) *Client {
 	c := &Client{
-		binary:      defaultBinary,
-		audioFormat: "m4a",
+		binary:        defaultBinary,
+		audioFormat:   "m4a",
 		timeout:       defaultTimeout,
 		prefetchCache: NewPrefetchCache(defaultPrefetchTTL, defaultPrefetchMaxEntries, defaultPrefetchCooldown, time.Now),
 	}

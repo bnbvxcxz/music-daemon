@@ -5,12 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func writeFakeYtdlpScript(t *testing.T, dir string, calls *atomic.Int32, logPath string, stderr string, exitCode int) string {
+func writeFakeYtdlpScript(t *testing.T, dir string, logPath string, stderr string, exitCode int) string {
 	t.Helper()
 	script := filepath.Join(dir, "yt-dlp")
 	body := fmt.Sprintf(`#!/usr/bin/env bash
@@ -30,8 +29,7 @@ echo '{"id":"vid123","title":"Artist - Song","channel":"Artist","duration":180}'
 func TestPrefetchLookaheadGatingCooldownAndCacheReuse(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "calls.log")
-	var calls atomic.Int32
-	bin := writeFakeYtdlpScript(t, dir, &calls, logPath, "", 0)
+	bin := writeFakeYtdlpScript(t, dir, logPath, "", 0)
 
 	now := time.Unix(1_700_000_000, 0)
 	cli := NewClient(WithBinary(bin))

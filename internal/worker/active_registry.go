@@ -78,7 +78,7 @@ func (r *ActiveDownloadRegistry) Register(wantedID, jobID int64, cancel context.
 
 // TrackTransfers associates active slskd transfer IDs with a wanted item.
 // If the wanted item was already canceled, the transfers are deleted immediately.
-func (r *ActiveDownloadRegistry) TrackTransfers(wantedID int64, slskdCli SlskdClient, username string, transferIDs []string) {
+func (r *ActiveDownloadRegistry) TrackTransfers(ctx context.Context, wantedID int64, slskdCli SlskdClient, username string, transferIDs []string) {
 	if r == nil || wantedID <= 0 || slskdCli == nil || strings.TrimSpace(username) == "" || len(transferIDs) == 0 {
 		return
 	}
@@ -106,7 +106,7 @@ func (r *ActiveDownloadRegistry) TrackTransfers(wantedID int64, slskdCli SlskdCl
 	r.mu.Unlock()
 
 	if len(toDelete) > 0 {
-		deleteTrackedTransfers(toDelete)
+		deleteTrackedTransfers(ctx, toDelete)
 	}
 }
 
@@ -144,7 +144,7 @@ func (r *ActiveDownloadRegistry) ClearCanceled(wantedID int64) {
 }
 
 // CancelWanted cancels an active wanted item's context and cleans up any tracked slskd transfers.
-func (r *ActiveDownloadRegistry) CancelWanted(wantedID int64) bool {
+func (r *ActiveDownloadRegistry) CancelWanted(ctx context.Context, wantedID int64) bool {
 	if r == nil || wantedID <= 0 {
 		return false
 	}
@@ -162,12 +162,12 @@ func (r *ActiveDownloadRegistry) CancelWanted(wantedID int64) bool {
 	if cancelFn != nil {
 		cancelFn()
 	}
-	deleteTrackedTransfers(transfers)
+	deleteTrackedTransfers(ctx, transfers)
 	return true
 }
 
 // CancelJob cancels an active job by jobID and cleans up any tracked slskd transfers.
-func (r *ActiveDownloadRegistry) CancelJob(jobID int64) bool {
+func (r *ActiveDownloadRegistry) CancelJob(ctx context.Context, jobID int64) bool {
 	if r == nil || jobID <= 0 {
 		return false
 	}
@@ -186,7 +186,7 @@ func (r *ActiveDownloadRegistry) CancelJob(jobID int64) bool {
 	if cancelFn != nil {
 		cancelFn()
 	}
-	deleteTrackedTransfers(transfers)
+	deleteTrackedTransfers(ctx, transfers)
 	return true
 }
 
@@ -206,16 +206,16 @@ func (r *ActiveDownloadRegistry) pruneTombstonesLocked(now time.Time) {
 	}
 }
 
-func deleteTrackedTransfers(transfers []activeTransferRef) {
+func deleteTrackedTransfers(ctx context.Context, transfers []activeTransferRef) {
 	if len(transfers) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	for _, tr := range transfers {
 		if tr.Slskd == nil || tr.Username == "" || tr.TransferID == "" {
 			continue
 		}
-		_ = tr.Slskd.DeleteTransfer(ctx, tr.Username, tr.TransferID, true)
+		_ = tr.Slskd.DeleteTransfer(cleanCtx, tr.Username, tr.TransferID, true)
 	}
 }
