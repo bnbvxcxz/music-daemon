@@ -145,6 +145,23 @@ function refreshUploadStatusPill() {
   } catch (_) {}
 }
 
+if (!window.__mdUploadClickWired) {
+  window.__mdUploadClickWired = true;
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("#footer-upload-pill, #upload-float-popup a[href]");
+    if (!link) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const href = link.getAttribute("href") || "";
+    if (!href || href === "#") return;
+    e.preventDefault();
+    if (typeof window.mdNavigate === "function") {
+      window.mdNavigate(href, false);
+    } else {
+      window.location.href = href;
+    }
+  });
+}
+
 if (!window.__mdUploadUnloadWired) {
   window.__mdUploadUnloadWired = true;
   window.addEventListener("beforeunload", (e) => {

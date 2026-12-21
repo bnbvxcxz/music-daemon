@@ -1262,6 +1262,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const prevLink = ev.target.closest("a[data-lib-prev]");
     if (prevLink) {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      let dest = prevLink.getAttribute("href") || "";
       try {
         const key = libStackKey();
         const stack = JSON.parse(sessionStorage.getItem(key) || "[]");
@@ -1271,9 +1274,10 @@ document.addEventListener("DOMContentLoaded", () => {
           const targetUrl = new URL(prevLink.href, window.location.origin);
           if (prevCursor) targetUrl.searchParams.set("cursor", prevCursor);
           else targetUrl.searchParams.delete("cursor");
-          prevLink.href = targetUrl.pathname + targetUrl.search;
+          dest = targetUrl.pathname + targetUrl.search;
         }
       } catch (_) {}
+      if (dest) window.mdNavigate(dest, false);
       return;
     }
     const openId = ev.target.closest("[data-modal-open]");

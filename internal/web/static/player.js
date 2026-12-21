@@ -683,6 +683,19 @@ document.addEventListener("DOMContentLoaded", () => {
   applyPlayerVolume();
 
   document.addEventListener("click", (e) => {
+    const playerNavLink = e.target.closest("#player-title-link, #player-artist-link, #player-album-link");
+    if (playerNavLink) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      const href = playerNavLink.getAttribute("href") || "";
+      if (!href || href === "#") return;
+      if (typeof window.mdNavigate === "function") {
+        window.mdNavigate(href, false);
+      } else {
+        window.location.href = href;
+      }
+      return;
+    }
     const upBtn = e.target.closest("[data-player-up]");
     if (upBtn) {
       moveQueueItem(Number(upBtn.dataset.playerUp), -1, e);
