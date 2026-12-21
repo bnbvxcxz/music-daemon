@@ -6,6 +6,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -154,12 +155,16 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 type artistMatchCandidate struct {
-	MBID           string `json:"mbid"`
-	Name           string `json:"name"`
-	Disambiguation string `json:"disambiguation,omitempty"`
-	Country        string `json:"country,omitempty"`
-	MatchedAlbums  int    `json:"matched_albums,omitempty"`
-	Score          int    `json:"score"`
+	MBID              string   `json:"mbid"`
+	Name              string   `json:"name"`
+	Type              string   `json:"type,omitempty"`
+	Disambiguation    string   `json:"disambiguation,omitempty"`
+	Country           string   `json:"country,omitempty"`
+	PhotoURL          string   `json:"photo_url,omitempty"`
+	ReleaseGroupCount int      `json:"release_group_count,omitempty"`
+	Aliases           []string `json:"aliases,omitempty"`
+	MatchedAlbums     int      `json:"matched_albums,omitempty"`
+	Score             int      `json:"score"`
 }
 
 func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWriter, q, albumsParam string) {
@@ -266,12 +271,15 @@ func scoreArtistMatchCandidates(q string, res mb.CatalogSearchResult, albumSet m
 		}
 		score += matchedAlbums * 80
 		candidates = append(candidates, artistMatchCandidate{
-			MBID:           a.MBID,
-			Name:           a.Name,
-			Disambiguation: a.Disambiguation,
-			Country:        a.Country,
-			MatchedAlbums:  matchedAlbums,
-			Score:          score,
+			MBID:              a.MBID,
+			Name:              a.Name,
+			Type:              a.Type,
+			Disambiguation:    a.Disambiguation,
+			Country:           a.Country,
+			PhotoURL:          "/covers/artist?mbid=" + url.QueryEscape(a.MBID) + "&name=" + url.QueryEscape(a.Name),
+			ReleaseGroupCount: len(rgByArtist[a.MBID]),
+			MatchedAlbums:     matchedAlbums,
+			Score:             score,
 		})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {

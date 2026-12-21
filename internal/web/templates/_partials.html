@@ -19,7 +19,7 @@
     <strong><a href="{{.Href}}">{{.Title}}</a></strong>
     {{if .PrimaryType}}<span class="badge">{{.PrimaryType}}</span>{{end}}
   </div>
-  <div class="muted">{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "LocalOnly" .LocalOnly)}}{{if .Date}} · {{.Date}}{{end}}</div>
+  <div class="muted">{{if .HideArtistLink}}{{.Artist}}{{else}}{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "LocalOnly" .LocalOnly)}}{{end}}{{if .Date}} · {{.Date}}{{end}}</div>
   <div class="actions" style="justify-content:space-between; align-items:center;">
     <div class="actions">
       {{if .StatusLabel}}<span class="badge {{if or (eq .StatusLabel "Owned") (eq .StatusLabel "In Library")}}badge-ok{{else if or (hasPrefix .StatusLabel "Partial") (eq .StatusLabel "Wanted") (eq .StatusLabel "Downloading")}}badge-warn{{end}}">{{.StatusLabel}}</span>{{end}}
@@ -46,7 +46,7 @@
       {{if .RecordingMBID}} <a href="https://musicbrainz.org/recording/{{.RecordingMBID}}" target="_blank" rel="noopener" title="Open recording on MusicBrainz" style="font-size:0.74rem;margin-left:0.25rem;">MB ↗</a>{{end}}
       {{if .Path}}<div class="track-path">{{.Path}}</div>{{end}}
     </td>
-    <td class="col-artist" title="{{.Artist}}">{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "LocalOnly" .LocalOnly)}}</td>
+    <td class="col-artist" title="{{.Artist}}">{{if .HideArtistLink}}{{.Artist}}{{else}}{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "LocalOnly" .LocalOnly)}}{{end}}</td>
     <td class="muted">{{formatDuration .DurationMS}}</td>
     <td>
       {{if .Owned}}

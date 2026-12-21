@@ -276,3 +276,22 @@ func TestJitterBackoffHonorsRetryAfter(t *testing.T) {
 		t.Fatalf("JitterBackoff = %v, want 5s honoring Retry-After", d)
 	}
 }
+
+func TestNormalizeBaseURL(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"   ", ""},
+		{"http:music.ixxz.moe/", "http://music.ixxz.moe"},
+		{"https:music.ixxz.moe", "https://music.ixxz.moe"},
+		{"music.ixxz.moe:4533/", "http://music.ixxz.moe:4533"},
+		{"https://music.ixxz.moe/sub/", "https://music.ixxz.moe/sub"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeBaseURL(tc.in); got != tc.want {
+			t.Fatalf("NormalizeBaseURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

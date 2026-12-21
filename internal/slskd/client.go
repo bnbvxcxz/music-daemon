@@ -300,7 +300,7 @@ func WithSearchSpacing(d time.Duration) Option {
 // NewClient performs NewClient.
 func NewClient(baseURL string, opts ...Option) *Client {
 	c := &Client{
-		baseURL:       strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		baseURL:       httpclient.NormalizeBaseURL(baseURL),
 		httpClient:    httpclient.NewClient(defaultTimeout),
 		limiter:       rate.NewLimiter(rate.Every(250*time.Millisecond), 2),
 		searchLimiter: rate.NewLimiter(rate.Every(defaultSearchSpacing), 1),

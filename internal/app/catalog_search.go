@@ -9,6 +9,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
@@ -31,8 +32,50 @@ func (b *StoreBackend) GetSearch(ctx context.Context, rawQuery string) (SearchVi
 		view.LocalArtists = libView.Artists
 		view.LocalTracks = libView.Tracks
 	}
+	if len(view.LocalArtists) == 0 && (strings.Contains(q, " ") || matcher.CrossScriptArtistKey(q) != strings.ReplaceAll(domain.FoldSearchText(q), " ", "")) {
+		view.LocalArtists = b.fuzzyMatchLocalArtists(qCtx, q)
+	}
 	view.Query = q
 	return view, nil
+}
+
+func (b *StoreBackend) fuzzyMatchLocalArtists(ctx context.Context, q string) []LibraryArtistRow {
+	if b.st == nil || !b.st.HasDB() {
+		return nil
+	}
+	qKey := matcher.CrossScriptArtistKey(q)
+	qFold := domain.FoldSearchText(q)
+	if qKey == "" && qFold == "" {
+		return nil
+	}
+	rows, _, err := b.st.Tracks().ListArtistsPage(ctx, store.ArtistPageQuery{
+		Sort:  "name",
+		Dir:   "asc",
+		Limit: 500,
+	})
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	var out []LibraryArtistRow
+	for _, r := range rows {
+		nKey := matcher.CrossScriptArtistKey(r.Name)
+		nFold := domain.FoldSearchText(r.Name)
+		matched := matcher.ArtistNamesEquivalent(q, r.Name) ||
+			(qKey != "" && nKey != "" && (strings.Contains(nKey, qKey) || strings.Contains(qKey, nKey) || matcher.KeySimilarity(qKey, nKey) >= 0.72)) ||
+			(qFold != "" && nFold != "" && matcher.KeySimilarity(qFold, nFold) >= 0.75)
+		if !matched {
+			continue
+		}
+		out = append(out, LibraryArtistRow{
+			Name:       r.Name,
+			AlbumCount: r.AlbumCount,
+			TrackCount: r.TrackCount,
+		})
+		if len(out) >= 24 {
+			break
+		}
+	}
+	return out
 }
 
 func parseSearchMBIDQuery(raw string) (domain.TypedMBID, bool, bool) {

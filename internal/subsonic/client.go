@@ -116,7 +116,7 @@ func WithClientName(name string) Option {
 // NewClient performs NewClient.
 func NewClient(baseURL, username, password string, opts ...Option) *Client {
 	c := &Client{
-		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		baseURL:    httpclient.NormalizeBaseURL(baseURL),
 		username:   strings.TrimSpace(username),
 		password:   password,
 		clientName: defaultClientName,

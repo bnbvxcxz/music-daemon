@@ -70,6 +70,7 @@ type appConfig struct {
 	PrometheusMetrics      bool
 	FanartTVAPIKey         string
 	DeezerARL              string
+	SettingsEncryptionKey  string
 	LogLevel               string
 	MonitorInterval        time.Duration
 	ScanConcurrency        int
@@ -109,9 +110,17 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		PrometheusMetrics:      strings.EqualFold(envOr("PROMETHEUS_METRICS", ""), "true"),
 		FanartTVAPIKey:         envOr("FANART_TV_API_KEY", ""),
 		DeezerARL:              envOr("DEEZER_ARL", ""),
+		SettingsEncryptionKey:  envOr("SETTINGS_ENCRYPTION_KEY", ""),
 		LogLevel:               envOr("LOG_LEVEL", "info"),
 		MonitorInterval:        6 * time.Hour,
 		ScanConcurrency:        scanner.DefaultScanConcurrency,
+	}
+	if cfg.SettingsEncryptionKey == "" {
+		if kf := envOr("SETTINGS_ENCRYPTION_KEY_FILE", ""); kf != "" {
+			if raw, err := os.ReadFile(kf); err == nil {
+				cfg.SettingsEncryptionKey = strings.TrimSpace(string(raw))
+			}
+		}
 	}
 	if raw := strings.TrimSpace(getenv("SCAN_CONCURRENCY")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
@@ -356,6 +365,12 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	wrk.SetScheduler(sched)
 	queue.SetOnEnqueue(wrk.Wake)
 	webBackend := app.NewStoreBackend(ctx, st, queue, scn, guard)
+	if cfg.SettingsEncryptionKey != "" {
+		if mk, mkErr := store.ParseMasterKey(cfg.SettingsEncryptionKey); mkErr == nil && len(mk) == 32 {
+			webBackend.SetSecretKey(mk)
+			wrk.SetSecretKey(mk)
+		}
+	}
 	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
@@ -568,6 +583,11 @@ func runSubcommand(ctx context.Context, subcmd string, cfg appConfig, db *sql.DB
 	}, tagBackend).WithConcurrency(cfg.ScanConcurrency)
 	queue := worker.NewPostgresQueue(st)
 	backend := app.NewStoreBackend(ctx, st, queue, scn, guard)
+	if cfg.SettingsEncryptionKey != "" {
+		if mk, mkErr := store.ParseMasterKey(cfg.SettingsEncryptionKey); mkErr == nil && len(mk) == 32 {
+			backend.SetSecretKey(mk)
+		}
+	}
 	backend.SetTagBackend(tagBackend)
 
 	switch subcmd {

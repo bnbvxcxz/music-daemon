@@ -8,6 +8,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/coverart"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
@@ -344,6 +345,11 @@ type ArtistDetailView struct {
 	LiveBootlegs         []DiscographyCard
 	AppearsOn            []DiscographyCard
 	LocalAlbums          []LibraryAlbumRow
+	LocalAlbumsMain      []LibraryAlbumRow
+	LocalEPs             []LibraryAlbumRow
+	LocalSingles         []LibraryAlbumRow
+	LocalCompilations    []LibraryAlbumRow
+	LocalAppearsOn       []LibraryAlbumRow
 	UnmatchedLocalAlbums []LibraryAlbumRow
 	MismatchedAlbums     []ArtistMismatchedAlbum
 	PhotoURL             string
@@ -394,6 +400,7 @@ type ReleaseDetailView struct {
 	CoverURL               string
 	Editions               []domain.Release
 	ReleaseGroupMBID       string
+	PrimaryEditionMBID     string
 	IsReleaseGroupView     bool
 	SelectedEditionLabel   string
 	LocalHasCover          bool
@@ -554,6 +561,9 @@ func NormalizeDownloaderConfig(in DownloaderConfig) DownloaderConfig {
 		}
 	}
 	in.Priority = prio
+	in.SlskdURL = httpclient.NormalizeBaseURL(in.SlskdURL)
+	in.SubsonicURL = httpclient.NormalizeBaseURL(in.SubsonicURL)
+	in.ListenBrainzURL = httpclient.NormalizeBaseURL(in.ListenBrainzURL)
 	return in
 }
 

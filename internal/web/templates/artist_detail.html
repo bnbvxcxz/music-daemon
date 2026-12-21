@@ -52,19 +52,13 @@
         {{if .Detail.Artist.MBID}}
           <a href="https://musicbrainz.org/artist/{{.Detail.Artist.MBID}}" target="_blank" rel="noopener" class="badge">MusicBrainz ↗</a>
           <a href="https://listenbrainz.org/artist/{{.Detail.Artist.MBID}}" target="_blank" rel="noopener" class="badge">ListenBrainz ↗</a>
-        {{else}}
-          <button type="button" class="badge js-match-artist-btn" data-artist="{{$artName}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Search MusicBrainz</button>
         {{end}}
         <span class="muted">· Local Albums: {{len .Detail.LocalAlbums}} · Tracks: {{.Detail.TrackCount}}</span>
       </div>
     </div>
   </div>
   <div class="actions">
-    <form method="post" action="{{if .Detail.Artist.MBID}}/artists/mbz/{{.Detail.Artist.MBID}}/cover{{else}}/artists/local/cover{{end}}" enctype="multipart/form-data" class="inline">
-      <input type="hidden" name="artist_name" value="{{or .Detail.Artist.Name .Detail.Profile.Name}}">
-      <input type="file" name="cover_file" accept="image/*" style="max-width:12rem;" required>
-      <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Save Artist Photo</button>
-    </form>
+    <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.Artist.MBID}}/artists/mbz/{{.Detail.Artist.MBID}}/cover{{else}}/artists/local/cover{{end}}" data-cover="{{.Detail.PhotoURL}}" data-mbid="{{.Detail.Artist.MBID}}" data-title="{{or .Detail.Artist.Name .Detail.Profile.Name}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Change Artwork</button>
     {{if .Detail.Artist.MBID}}
     <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/refresh" class="inline">
       <button type="submit">Refresh Discography</button>
@@ -118,12 +112,18 @@
 {{end}}
 
 {{if .Detail.IsLocalOnly}}
-  {{if .Detail.LocalAlbums}}
+  {{$artName := or .Detail.Artist.Name .Detail.Profile.Name}}
+  {{template "local_album_section" (dict "Title" "Albums" "Items" .Detail.LocalAlbumsMain "ArtistName" $artName)}}
+  {{template "local_album_section" (dict "Title" "EPs" "Items" .Detail.LocalEPs "ArtistName" $artName)}}
+  {{template "local_album_section" (dict "Title" "Singles" "Items" .Detail.LocalSingles "ArtistName" $artName)}}
+  {{template "local_album_section" (dict "Title" "Compilations" "Items" .Detail.LocalCompilations "ArtistName" $artName)}}
+  {{template "local_album_section" (dict "Title" "Appears On" "Items" .Detail.LocalAppearsOn "ArtistName" $artName)}}
+  {{if and (not .Detail.LocalAlbumsMain) (not .Detail.LocalEPs) (not .Detail.LocalSingles) (not .Detail.LocalCompilations) (not .Detail.LocalAppearsOn) .Detail.LocalAlbums}}
   <h3>Local Albums ({{len .Detail.LocalAlbums}})</h3>
   <div class="grid">
     {{range .Detail.LocalAlbums}}
     {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $artName) "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
     {{end}}
   </div>
   {{end}}
@@ -270,7 +270,7 @@
 <div class="grid">
   {{range .Items}}
   {{$href := printf "/release-groups/mbz/%s" .ReleaseGroup.MBID}}{{if .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroup.MBID .ReleaseMBID}}{{end}}
-  {{template "album_card" (dict "Href" $href "LocalDetailURL" .LocalDetailURL "Title" .ReleaseGroup.Title "Artist" .ReleaseGroup.ArtistCredit "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroup.MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "Date" .ReleaseGroup.FirstReleaseDate "PrimaryType" .ReleaseGroup.PrimaryType "StatusLabel" .StatusLabel "TrackCount" .LocalTrackCount "Quality" .Quality "ReadOnly" .ReadOnly)}}
+  {{template "album_card" (dict "Href" $href "LocalDetailURL" .LocalDetailURL "Title" .ReleaseGroup.Title "Artist" .ReleaseGroup.ArtistCredit "HideArtistLink" (eqFold .ReleaseGroup.ArtistCredit $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroup.MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "Date" .ReleaseGroup.FirstReleaseDate "PrimaryType" .ReleaseGroup.PrimaryType "StatusLabel" .StatusLabel "TrackCount" .LocalTrackCount "Quality" .Quality "ReadOnly" .ReadOnly)}}
   {{end}}
 </div>
 {{end}}
@@ -283,11 +283,11 @@
   <div class="card"><span class="badge badge-warn"><span class="md-spinner"></span>Loading MusicBrainz discography &amp; bio...</span></div>
   {{end}}
   {{if .Detail.Error}}<div class="badge-err">{{.Detail.Error}}</div>{{end}}
-  {{template "release_section" (dict "Title" "Albums" "Items" .Detail.Albums "View" .View "ArtistMBID" .Detail.Artist.MBID "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Singles & EPs" "Items" .Detail.SinglesEPs "View" .View "ArtistMBID" .Detail.Artist.MBID "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Compilations" "Items" .Detail.Compilations "View" .View "ArtistMBID" .Detail.Artist.MBID "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Live & Bootlegs" "Items" .Detail.LiveBootlegs "View" .View "ArtistMBID" .Detail.Artist.MBID "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Appears On" "Items" .Detail.AppearsOn "View" .View "ArtistMBID" .Detail.Artist.MBID "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Albums" "Items" .Detail.Albums "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Singles & EPs" "Items" .Detail.SinglesEPs "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Compilations" "Items" .Detail.Compilations "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Live & Bootlegs" "Items" .Detail.LiveBootlegs "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Appears On" "Items" .Detail.AppearsOn "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
   {{if .Detail.UnmatchedLocalAlbums}}
   <h3>Unmatched Local Albums ({{len .Detail.UnmatchedLocalAlbums}})</h3>
   <div class="grid">
@@ -304,4 +304,16 @@
   </div>
   {{end}}
 </div>
+{{end}}
+
+{{define "local_album_section"}}
+{{if .Items}}
+<h3>{{.Title}} ({{len .Items}})</h3>
+<div class="grid">
+  {{range .Items}}
+  {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
+  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $.ArtistName) "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
+  {{end}}
+</div>
+{{end}}
 {{end}}

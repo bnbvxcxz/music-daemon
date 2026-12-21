@@ -416,6 +416,36 @@ func BuildURL(base string, elem ...string) (string, error) {
 	return u, nil
 }
 
+// NormalizeBaseURL trims whitespace/trailing slashes and repairs missing "//" in
+// http:host or https:host (or missing scheme) so http.Client always sees a Host.
+func NormalizeBaseURL(raw string) string {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
+		return s
+	case strings.HasPrefix(lower, "http:"):
+		rest := strings.TrimLeft(s[len("http:"):], "/")
+		if rest == "" {
+			return ""
+		}
+		return "http://" + rest
+	case strings.HasPrefix(lower, "https:"):
+		rest := strings.TrimLeft(s[len("https:"):], "/")
+		if rest == "" {
+			return ""
+		}
+		return "https://" + rest
+	case strings.Contains(s, "://"):
+		return s
+	default:
+		return "http://" + strings.TrimLeft(s, "/")
+	}
+}
+
 // WithQuery appends or replaces query parameters on rawURL cleanly via url.Parse.
 func WithQuery(rawURL string, q url.Values) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))

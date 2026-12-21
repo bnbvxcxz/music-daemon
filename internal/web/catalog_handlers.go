@@ -636,6 +636,10 @@ func (s *Server) handleLocalArtistDetailPage(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/library?tab=artists", http.StatusSeeOther)
 		return
 	}
+	s.renderLocalArtistByName(w, r, name)
+}
+
+func (s *Server) renderLocalArtistByName(w http.ResponseWriter, r *http.Request, name string) {
 	showMB := r.URL.Query().Get("show_mb") == "1" || r.URL.Query().Get("remote") == "1"
 	detail, err := s.backend.GetLocalArtistDetail(r.Context(), name, showMB)
 	if err != nil {
@@ -870,7 +874,25 @@ func (s *Server) handleRefreshRelease(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLegacyArtistRedirect(w http.ResponseWriter, r *http.Request) {
-	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	raw := strings.TrimSpace(r.PathValue("mbid"))
+	if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
+		if resolver, ok := s.backend.(interface {
+			GetLocalArtistNameByTrackID(context.Context, int64) (string, string)
+		}); ok {
+			name, mbid := resolver.GetLocalArtistNameByTrackID(r.Context(), id)
+			if domain.IsValidMBID(mbid) {
+				http.Redirect(w, r, "/artists/mbz/"+mbid, http.StatusSeeOther)
+				return
+			}
+			if name != "" {
+				s.renderLocalArtistByName(w, r, name)
+				return
+			}
+		}
+		http.Redirect(w, r, "/library?tab=artists", http.StatusSeeOther)
+		return
+	}
+	mbid, ok := parseMBIDParam(w, raw)
 	if !ok {
 		return
 	}
@@ -887,6 +909,18 @@ func (s *Server) handleMatchLocalArtist(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	currentName := strings.TrimSpace(r.FormValue("current_name"))
+	if r.FormValue("remove_match") == "1" {
+		if u, ok := s.backend.(interface {
+			UnmatchLocalArtist(context.Context, string) error
+		}); ok {
+			if err := u.UnmatchLocalArtist(r.Context(), currentName); err != nil {
+				redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
+				return
+			}
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), "Removed artist MusicBrainz match")
+		return
+	}
 	mbid := domain.NormalizeMBID(r.FormValue("artist_mbid"))
 	canonicalName := strings.TrimSpace(r.FormValue("canonical_name"))
 	if !domain.IsValidMBID(mbid) {

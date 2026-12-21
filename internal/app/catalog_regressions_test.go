@@ -261,3 +261,69 @@ func TestHomonymArtistsWithDistinctMBIDsStaySeparate(t *testing.T) {
 		t.Fatalf("expected no merge suggestion for homonyms with distinct MBIDs, got %+v", suggestions)
 	}
 }
+
+func TestReleaseGroupPrimaryEditionAndTracklistScoring(t *testing.T) {
+	ed1 := domain.Release{
+		MBID:   "11111111-1111-4111-8111-111111111111",
+		Status: "Official",
+		Tracks: []domain.TrackManifest{
+			{Position: 1, RecordingMBID: "aaaa1111-1111-4111-8111-111111111111", DurationMS: 180000},
+			{Position: 2, RecordingMBID: "bbbb2222-2222-4222-8222-222222222222", DurationMS: 200000},
+		},
+	}
+	ed2 := domain.Release{
+		MBID:   "22222222-2222-4222-8222-222222222222",
+		Status: "Official",
+		Tracks: []domain.TrackManifest{
+			{Position: 1, RecordingMBID: "cccc3333-3333-4333-8333-333333333333", DurationMS: 120000},
+		},
+	}
+	editions := []domain.Release{ed1, ed2}
+	inLib := map[string]bool{ed1.MBID: true}
+
+	// Primary edition takes precedence when no explicit ?release= is given.
+	if got := selectReleaseGroupEdition("", ed2.MBID, editions, inLib); got != ed2.MBID {
+		t.Fatalf("selectReleaseGroupEdition with primary = %q, want %q", got, ed2.MBID)
+	}
+	// Explicit ?release= overrides primary edition.
+	if got := selectReleaseGroupEdition(ed1.MBID, ed2.MBID, editions, inLib); got != ed1.MBID {
+		t.Fatalf("selectReleaseGroupEdition with explicit = %q, want %q", got, ed1.MBID)
+	}
+
+	localTracks := []TrackRow{
+		{RecordingMBID: "aaaa1111-1111-4111-8111-111111111111", DurationMS: 180500},
+		{RecordingMBID: "bbbb2222-2222-4222-8222-222222222222", DurationMS: 199500},
+	}
+	if s1, s2 := ScoreReleaseTracklistMatch(localTracks, ed1), ScoreReleaseTracklistMatch(localTracks, ed2); s1 <= s2 {
+		t.Fatalf("expected ed1 (%d) to outscore ed2 (%d)", s1, s2)
+	}
+}
+
+func TestClassifyLocalArtistDiscographySections(t *testing.T) {
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
+	view := &ArtistDetailView{
+		LocalAlbums: []LibraryAlbumRow{
+			{Title: "Debut LP", AlbumArtist: "Midori", TrackCount: 10},
+			{Title: "First EP", AlbumArtist: "Midori", TrackCount: 4},
+			{Title: "Pilot Single", AlbumArtist: "Midori", TrackCount: 2},
+			{Title: "Greatest Hits", AlbumArtist: "Midori", TrackCount: 16},
+			{Title: "Anime OST", AlbumArtist: "Various Artists", TrackCount: 20},
+		},
+	}
+	sb.classifyLocalArtistDiscography(context.Background(), view, []string{"Midori"})
+	if len(view.LocalAlbumsMain) != 1 || view.LocalAlbumsMain[0].Title != "Debut LP" {
+		t.Fatalf("LocalAlbumsMain = %+v", view.LocalAlbumsMain)
+	}
+	if len(view.LocalEPs) != 1 || view.LocalEPs[0].Title != "First EP" {
+		t.Fatalf("LocalEPs = %+v", view.LocalEPs)
+	}
+	if len(view.LocalSingles) != 1 || view.LocalSingles[0].Title != "Pilot Single" {
+		t.Fatalf("LocalSingles = %+v", view.LocalSingles)
+	}
+	if len(view.LocalCompilations) != 1 || view.LocalCompilations[0].Title != "Greatest Hits" {
+		t.Fatalf("LocalCompilations = %+v", view.LocalCompilations)
+	}
+	if len(view.LocalAppearsOn) != 1 || view.LocalAppearsOn[0].Title != "Anime OST" {
+		t.Fatalf("LocalAppearsOn = %+v", view.LocalAppearsOn)
+	}
+}

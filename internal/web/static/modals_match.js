@@ -279,13 +279,42 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
         }
         items.slice(0, 6).forEach((a) => {
           const row = document.createElement("div");
-          row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.25rem 0;border-bottom:1px solid var(--border);";
-          const info = document.createElement("span");
+          row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.65rem;padding:0.4rem 0;border-bottom:1px solid var(--border);";
+          const left = document.createElement("div");
+          left.style.cssText = "display:flex;align-items:center;gap:0.55rem;min-width:0;flex:1;";
+          if (a.photo_url) {
+            const img = document.createElement("img");
+            img.src = a.photo_url;
+            img.alt = "";
+            img.style.cssText = "width:40px;height:40px;aspect-ratio:1;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--border);";
+            img.onerror = function () { this.style.visibility = "hidden"; };
+            left.appendChild(img);
+          }
+          const textWrap = document.createElement("div");
+          textWrap.style.cssText = "min-width:0;flex:1;";
+          const titleLine = document.createElement("div");
+          const strong = document.createElement("strong");
+          strong.textContent = a.name || "";
+          titleLine.appendChild(strong);
+          if (a.type) {
+            const b = document.createElement("span");
+            b.className = "badge";
+            b.style.marginLeft = "0.35rem";
+            b.textContent = a.type;
+            titleLine.appendChild(b);
+          }
+          const metaLine = document.createElement("div");
+          metaLine.className = "muted";
+          metaLine.style.fontSize = "0.78rem";
           const meta = [];
           if (a.disambiguation) meta.push(a.disambiguation);
-          else if (a.sort_name && a.sort_name !== a.name) meta.push(a.sort_name);
-          if (a.matched_albums) meta.push(a.matched_albums + " album match");
-          info.textContent = a.name + (meta.length ? " (" + meta.join(" · ") + ")" : "");
+          if (a.country) meta.push(a.country);
+          if (a.release_group_count) meta.push(a.release_group_count + " release group(s)");
+          if (a.matched_albums) meta.push(a.matched_albums + " local album match");
+          if (Array.isArray(a.aliases) && a.aliases.length) meta.push("Aliases: " + a.aliases.slice(0, 3).join(", "));
+          metaLine.textContent = meta.join(" · ");
+          textWrap.append(titleLine, metaLine);
+          left.appendChild(textWrap);
           const btn = document.createElement("button");
           btn.type = "button";
           btn.textContent = "Use";
@@ -297,7 +326,7 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
               if (nEl) nEl.value = a.name || "";
             }
           });
-          row.append(info, btn);
+          row.append(left, btn);
           resEl.appendChild(row);
         });
       })

@@ -58,7 +58,8 @@ func (b *StoreBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, select
 
 	editions, stale := b.loadReleaseGroupEditions(ctx, rgMBID)
 	inLib := b.loadOwnedReleaseMBIDSet(ctx)
-	chosenMBID := selectReleaseGroupEdition(selectedReleaseMBID, editions, inLib)
+	primaryMBID := b.GetPrimaryReleaseGroupEdition(ctx, rgMBID)
+	chosenMBID := selectReleaseGroupEdition(selectedReleaseMBID, primaryMBID, editions, inLib)
 
 	if len(editions) == 0 || stale {
 		syncing := b.triggerReleaseGroupSyncAsync(ctx, rgMBID)
@@ -73,6 +74,7 @@ func (b *StoreBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, select
 	}
 	detail.IsReleaseGroupView = true
 	detail.ReleaseGroupMBID = rgMBID
+	detail.PrimaryEditionMBID = primaryMBID
 	if detail.Release.ReleaseGroupMBID == "" {
 		detail.Release.ReleaseGroupMBID = rgMBID
 	}
@@ -138,9 +140,16 @@ func (b *StoreBackend) loadOwnedReleaseMBIDSet(ctx context.Context) map[string]b
 	return inLib
 }
 
-func selectReleaseGroupEdition(selectedReleaseMBID string, editions []domain.Release, inLib map[string]bool) string {
+func selectReleaseGroupEdition(selectedReleaseMBID, primaryReleaseMBID string, editions []domain.Release, inLib map[string]bool) string {
 	if selectedReleaseMBID != "" || len(editions) == 0 {
 		return selectedReleaseMBID
+	}
+	if primaryReleaseMBID != "" {
+		for _, ed := range editions {
+			if domain.NormalizeMBID(ed.MBID) == primaryReleaseMBID {
+				return primaryReleaseMBID
+			}
+		}
 	}
 	var ownedCands []domain.Release
 	for _, ed := range editions {
@@ -790,8 +799,104 @@ func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, trackID int64) (
 	}
 	b.populateLocalAlbumTracks(ctx, dir, seedRow, rows, &detail)
 	b.resolveLocalAlbumRemoteMeta(ctx, &detail, seedRow)
+	b.autoMatchLocalAlbum(ctx, &detail)
 	sortLocalAlbumTracks(detail.Tracks)
 	return detail, nil
+}
+
+// ScoreReleaseTracklistMatch scores how well local tracks match a candidate MusicBrainz Release
+// using Recording MBIDs, track count, and track durations.
+func ScoreReleaseTracklistMatch(tracks []TrackRow, rel domain.Release) int {
+	if len(tracks) == 0 || len(rel.Tracks) == 0 {
+		return 0
+	}
+	score := 40
+	if len(tracks) != len(rel.Tracks) {
+		diff := len(tracks) - len(rel.Tracks)
+		if diff < 0 {
+			diff = -diff
+		}
+		score = -diff * 15
+	}
+	recIndex := make(map[string]domain.TrackManifest, len(rel.Tracks))
+	for _, mt := range rel.Tracks {
+		if r := domain.NormalizeMBID(mt.RecordingMBID); r != "" {
+			recIndex[r] = mt
+		}
+	}
+	for i, lt := range tracks {
+		score += scoreLocalTrackAgainstRelease(i, lt, rel.Tracks, recIndex)
+	}
+	return score
+}
+
+func scoreLocalTrackAgainstRelease(idx int, lt TrackRow, relTracks []domain.TrackManifest, recIndex map[string]domain.TrackManifest) int {
+	if r := domain.NormalizeMBID(lt.RecordingMBID); r != "" {
+		if mt, ok := recIndex[r]; ok {
+			if durationCloseMS(lt.DurationMS, mt.DurationMS) {
+				return 35
+			}
+			return 25
+		}
+	}
+	if idx < len(relTracks) && durationCloseMS(lt.DurationMS, relTracks[idx].DurationMS) {
+		return 8
+	}
+	return 0
+}
+
+func durationCloseMS(a, b int) bool {
+	if a <= 0 || b <= 0 {
+		return false
+	}
+	d := a - b
+	if d < 0 {
+		d = -d
+	}
+	return d <= 3000
+}
+
+func (b *StoreBackend) autoMatchLocalAlbum(ctx context.Context, detail *ReleaseDetailView) {
+	if detail == nil || detail.RemoteReleaseMBID != "" || len(detail.Tracks) == 0 || detail.IgnoreMBMatching {
+		return
+	}
+	if !domain.IsValidMBID(detail.RemoteReleaseGroupMBID) {
+		return
+	}
+	editions, _ := b.loadReleaseGroupEditions(ctx, detail.RemoteReleaseGroupMBID)
+	if len(editions) == 0 && b.catalog != nil {
+		if fetched, err := b.catalog.GetReleaseGroupReleases(ctx, detail.RemoteReleaseGroupMBID); err == nil && len(fetched) > 0 {
+			editions = fetched
+		}
+	}
+	if len(editions) == 0 {
+		return
+	}
+	var best domain.Release
+	bestScore := 0
+	for _, ed := range editions {
+		sc := ScoreReleaseTracklistMatch(detail.Tracks, ed)
+		if sc > bestScore {
+			bestScore = sc
+			best = ed
+		}
+	}
+	if bestScore < 40 || !domain.IsValidMBID(best.MBID) {
+		return
+	}
+	paths := make([]string, 0, len(detail.Tracks))
+	for _, tr := range detail.Tracks {
+		if strings.TrimSpace(tr.Path) != "" {
+			paths = append(paths, tr.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	if err := b.matchAlbumPathsToRelease(ctx, paths, best.MBID); err == nil {
+		detail.RemoteReleaseMBID = domain.NormalizeMBID(best.MBID)
+		detail.RemoteURL = canonicalAlbumURL(detail.RemoteReleaseGroupMBID, detail.RemoteReleaseMBID, 0)
+	}
 }
 
 func ensureTrailingSlash(p string) string {

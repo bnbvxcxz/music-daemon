@@ -216,7 +216,7 @@ func discographyCardStatus(owned, total int, wantedStatus string) string {
 	}
 }
 
-func (b *StoreBackend) resolveLocalArtistIdentity(ctx context.Context, name string, triggerRemote bool) (string, string) {
+func (b *StoreBackend) resolveLocalArtistIdentityWithTracks(ctx context.Context, name string, triggerRemote bool) (string, string, []LibraryTrackRow, map[string]string, bool) {
 	canonName := name
 	var resolvedMBID string
 
@@ -226,13 +226,13 @@ func (b *StoreBackend) resolveLocalArtistIdentity(ctx context.Context, name stri
 		canonName, resolvedMBID = b.resolveArtistFromDB(ctx, canonName)
 	}
 	if resolvedMBID != "" || canonName == "" {
-		return canonName, resolvedMBID
+		return canonName, resolvedMBID, nil, nil, false
 	}
-	candidateTracks, _, _ := b.loadArtistTracksAndRGMap(ctx, uniqueNonEmptyStrings(name, canonName))
+	candidateTracks, releaseRGMap, err := b.loadArtistTracksAndRGMap(ctx, uniqueNonEmptyStrings(name, canonName))
 	if trackMBID := b.resolveArtistMBIDFromLocalTracks(ctx, canonName, candidateTracks, triggerRemote); domain.IsValidMBID(trackMBID) {
-		return canonName, domain.NormalizeMBID(trackMBID)
+		return canonName, domain.NormalizeMBID(trackMBID), candidateTracks, releaseRGMap, err == nil
 	}
-	return canonName, ""
+	return canonName, "", candidateTracks, releaseRGMap, err == nil
 }
 
 func resolveFromIdentityIndex(idx *matcher.ArtistIdentityIndex, name string) (string, string) {
@@ -265,7 +265,7 @@ func (b *StoreBackend) resolveArtistFromDB(ctx context.Context, name string) (st
 // to the remote MBZ artist profile when triggerRemote is true and an MBID is resolved).
 func (b *StoreBackend) GetLocalArtistDetail(ctx context.Context, name string, triggerRemote bool) (ArtistDetailView, error) {
 	name = strings.TrimSpace(name)
-	canonName, resolvedMBID := b.resolveLocalArtistIdentity(ctx, name, triggerRemote)
+	canonName, resolvedMBID, preloadedTracks, preloadedRGMap, hasPreloaded := b.resolveLocalArtistIdentityWithTracks(ctx, name, triggerRemote)
 
 	if triggerRemote && domain.IsValidMBID(resolvedMBID) {
 		if view, err := b.GetArtistDetail(ctx, resolvedMBID); err == nil {
@@ -298,7 +298,7 @@ func (b *StoreBackend) GetLocalArtistDetail(ctx context.Context, name string, tr
 			return matched, nil
 		}
 	}
-	b.populateArtistLocalAlbumsOnly(ctx, &view)
+	b.populateArtistLocalAlbumsWithTracks(ctx, &view, preloadedTracks, preloadedRGMap, hasPreloaded && view.Profile.Name == "" && len(view.Profile.Aliases) == 0 && (name == canonName || name == ""))
 	return view, nil
 }
 
@@ -357,6 +357,9 @@ func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, nam
 	if len(matching) == 0 {
 		return ""
 	}
+	if persisted := b.lookupPersistedArtistMBID(ctx, matching); persisted != "" {
+		return persisted
+	}
 	var relEntities, rgEntities map[string]store.EntityCacheEntry
 	if b.st != nil && b.st.HasDB() {
 		if len(relIDs) > 0 {
@@ -386,6 +389,70 @@ func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, nam
 		}
 	}
 	return ""
+}
+
+func (b *StoreBackend) lookupPersistedArtistMBID(ctx context.Context, matching []LibraryTrackRow) string {
+	if b.st == nil || !b.st.HasDB() {
+		return ""
+	}
+	paths := make([]string, 0, len(matching))
+	for _, tr := range matching {
+		if tr.Path != "" {
+			paths = append(paths, tr.Path)
+		}
+	}
+	if persisted, err := b.st.Tracks().GetArtistMBIDForTrackPaths(ctx, paths); err == nil && domain.IsValidMBID(persisted) {
+		return persisted
+	}
+	return ""
+}
+
+// GetLocalArtistNameByTrackID resolves an artist name (and optional MBID) from a local track ID.
+func (b *StoreBackend) GetLocalArtistNameByTrackID(ctx context.Context, trackID int64) (string, string) {
+	if b.st == nil || !b.st.HasDB() || trackID <= 0 {
+		return "", ""
+	}
+	tr, ok, err := b.st.Tracks().GetTrackByID(ctx, trackID)
+	if err != nil || !ok {
+		return "", ""
+	}
+	name := domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit)
+	if mbid, mErr := b.st.Tracks().GetArtistMBIDForTrackPaths(ctx, []string{tr.Path}); mErr == nil && domain.IsValidMBID(mbid) {
+		return name, mbid
+	}
+	return name, ""
+}
+
+// UnmatchLocalArtist clears persisted MusicBrainz artist MBIDs for tracks matching currentName.
+func (b *StoreBackend) UnmatchLocalArtist(ctx context.Context, currentName string) error {
+	if b.st == nil || !b.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	currentName = strings.TrimSpace(currentName)
+	if currentName == "" {
+		return fmt.Errorf("artist name required")
+	}
+	matchedTracks, _, err := b.loadArtistTracksAndRGMap(ctx, []string{currentName})
+	if err != nil {
+		return err
+	}
+	candidates := []string{currentName}
+	splitCache := make(map[string][]string)
+	if err := b.st.InTx(ctx, "unmatch_local_artist tx", func(txSt *store.Store) error {
+		for _, tr := range matchedTracks {
+			if artistMatchesTrackCached(ctx, tr, candidates, splitCache) {
+				if uErr := txSt.Tracks().UpsertTrackArtistMBIDs(ctx, tr.Path, "", ""); uErr != nil {
+					return uErr
+				}
+			}
+		}
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
+	}); err != nil {
+		return err
+	}
+	_, _ = b.audit.Record(ctx, "unmatch_local_artist", currentName, "cleared local artist MBID match", "", nil)
+	b.InvalidateCatalogCaches()
+	return nil
 }
 
 // MatchLocalArtist links local tracks matching currentName to a MusicBrainz artist MBID.
@@ -434,6 +501,9 @@ func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artist
 		}
 		for _, tr := range matched {
 			if err := txSt.Tracks().UpsertTrackAlbumArtist(ctx, tr.Path, canonicalName); err != nil {
+				return err
+			}
+			if err := txSt.Tracks().UpsertTrackArtistMBIDs(ctx, tr.Path, mbid, mbid); err != nil {
 				return err
 			}
 		}
@@ -632,6 +702,10 @@ func (b *StoreBackend) loadArtistTracksAndRGMap(ctx context.Context, names []str
 }
 
 func (b *StoreBackend) populateArtistLocalAlbumsOnly(ctx context.Context, view *ArtistDetailView) {
+	b.populateArtistLocalAlbumsWithTracks(ctx, view, nil, nil, false)
+}
+
+func (b *StoreBackend) populateArtistLocalAlbumsWithTracks(ctx context.Context, view *ArtistDetailView, tracks []LibraryTrackRow, releaseRGMap map[string]string, preloaded bool) {
 	if view == nil {
 		return
 	}
@@ -642,9 +716,12 @@ func (b *StoreBackend) populateArtistLocalAlbumsOnly(ctx context.Context, view *
 	if len(candidates) == 0 {
 		return
 	}
-	tracks, releaseRGMap, err := b.loadArtistTracksAndRGMap(ctx, candidates)
-	if err != nil {
-		return
+	if !preloaded {
+		var err error
+		tracks, releaseRGMap, err = b.loadArtistTracksAndRGMap(ctx, candidates)
+		if err != nil {
+			return
+		}
 	}
 	agg := NewLibraryAggregator()
 	view.TrackCount = 0
@@ -655,6 +732,95 @@ func (b *StoreBackend) populateArtistLocalAlbumsOnly(ctx context.Context, view *
 	}
 	albums, _, _ := agg.BuildSorted(LibraryQuery{Sort: "year", Dir: "desc"})
 	view.LocalAlbums = albums
+	b.classifyLocalArtistDiscography(ctx, view, candidates)
+}
+
+func (b *StoreBackend) classifyLocalArtistDiscography(ctx context.Context, view *ArtistDetailView, candidates []string) {
+	if view == nil || len(view.LocalAlbums) == 0 {
+		return
+	}
+	rgTypes := make(map[string]store.ReleaseGroupRow)
+	if b.st != nil && b.st.HasDB() {
+		for _, alb := range view.LocalAlbums {
+			rg := domain.NormalizeMBID(alb.ReleaseGroupMBID)
+			if !domain.IsValidMBID(rg) {
+				continue
+			}
+			if _, seen := rgTypes[rg]; seen {
+				continue
+			}
+			if row, ok, err := b.st.Artists().GetReleaseGroup(ctx, rg); err == nil && ok {
+				rgTypes[rg] = row
+			}
+		}
+	}
+	for _, alb := range view.LocalAlbums {
+		if matcher.IsVariousArtists(alb.AlbumArtist) || !artistMatchesCandidates(alb.AlbumArtist, candidates) {
+			view.LocalAppearsOn = append(view.LocalAppearsOn, alb)
+			continue
+		}
+		rg := domain.NormalizeMBID(alb.ReleaseGroupMBID)
+		if row, ok := rgTypes[rg]; ok {
+			switch classifyLocalRGType(row.PrimaryType, row.SecondaryTypes, alb.Title, alb.TrackCount) {
+			case "compilation":
+				view.LocalCompilations = append(view.LocalCompilations, alb)
+			case "ep":
+				view.LocalEPs = append(view.LocalEPs, alb)
+			case "single":
+				view.LocalSingles = append(view.LocalSingles, alb)
+			default:
+				view.LocalAlbumsMain = append(view.LocalAlbumsMain, alb)
+			}
+			continue
+		}
+		switch classifyLocalRGType("", nil, alb.Title, alb.TrackCount) {
+		case "compilation":
+			view.LocalCompilations = append(view.LocalCompilations, alb)
+		case "ep":
+			view.LocalEPs = append(view.LocalEPs, alb)
+		case "single":
+			view.LocalSingles = append(view.LocalSingles, alb)
+		default:
+			view.LocalAlbumsMain = append(view.LocalAlbumsMain, alb)
+		}
+	}
+}
+
+func artistMatchesCandidates(albumArtist string, candidates []string) bool {
+	if strings.TrimSpace(albumArtist) == "" {
+		return true
+	}
+	for _, c := range candidates {
+		if matcher.ArtistNamesEquivalent(albumArtist, c) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyLocalRGType(primary string, secondary []string, title string, trackCount int) string {
+	for _, s := range secondary {
+		if strings.EqualFold(strings.TrimSpace(s), "Compilation") {
+			return "compilation"
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(primary)) {
+	case "ep":
+		return "ep"
+	case "single":
+		return "single"
+	}
+	low := " " + strings.ToLower(strings.TrimSpace(title)) + " "
+	if strings.Contains(low, " greatest hits ") || strings.Contains(low, " best of ") || strings.Contains(low, " anthology ") || strings.Contains(low, " compilation ") {
+		return "compilation"
+	}
+	if strings.Contains(low, " ep ") || strings.HasSuffix(low, " ep ") || strings.Contains(low, "(ep)") || strings.Contains(low, "[ep]") {
+		return "ep"
+	}
+	if strings.Contains(low, " single ") || strings.Contains(low, "(single)") || (trackCount > 0 && trackCount <= 2) {
+		return "single"
+	}
+	return "album"
 }
 
 func (b *StoreBackend) loadDBReleaseRGMapForIDs(ctx context.Context, relIDs []string) map[string]string {

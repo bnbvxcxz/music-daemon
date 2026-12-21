@@ -69,6 +69,7 @@
               <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
                 <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else}}Standard{{end}}</strong>
                 <span>
+                  {{if eq .MBID $.Detail.PrimaryEditionMBID}}<span class="badge">Primary</span>{{end}}
                   {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
                   {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
                 </span>
@@ -216,9 +217,10 @@
     </tr>
   </thead>
   <tbody>
+    {{$singleArtist := isSingleArtistAlbum .Detail.Release.ArtistCredit .Detail.Tracks}}
     {{range .Detail.Tracks}}
     {{if .ShowDiscHeader}}<tr class="disc-header-row"><td colspan="7"><strong>Disc {{.DiscNumber}}</strong></td></tr>{{end}}
-    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" $.Detail.LocalAlbum "AlbumHref" $curURL)}}
+    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" $.Detail.LocalAlbum "AlbumHref" $curURL)}}
     {{else}}
     <tr><td colspan="7" class="muted">No tracks indexed for this release yet.</td></tr>
     {{end}}
