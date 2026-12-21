@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -364,12 +366,35 @@ func (w *Worker) tryRecordingSearchCandidates(
 		}
 		dstPath, _, pErr := w.promoteStagedTrackInternal(ctx, localPath, rel, tr, domain.FirstNonEmpty(p.AlbumName, "Singles"), false, nil, HygieneOptions{SkipReplayGain: true}, p.ForceReplace, nil)
 		if pErr == nil {
+			var cleanedAt *time.Time
 			if w.loadHygieneConfig(ctx).CleanupSlskdDownloads && transferID != "" {
 				cleanupSlskdTransfers(ctx, slskdCli, chosenUser, []string{transferID})
+				now := time.Now().UTC()
+				cleanedAt = &now
 			}
+			w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
+				WantedID:         p.WantedID,
+				Username:         chosenUser,
+				RemoteFilename:   chosenFile.Filename,
+				TransferID:       transferID,
+				Status:           "imported",
+				SourcePath:       localPath,
+				FinalPath:        dstPath,
+				ActualDurationMS: tr.DurationMS,
+				CleanedAt:        cleanedAt,
+			})
 			w.RecordPeerOutcome(ctx, chosenUser, true, false, "")
 			return dstPath, chosenUser
 		}
+		w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
+			WantedID:       p.WantedID,
+			Username:       chosenUser,
+			RemoteFilename: chosenFile.Filename,
+			TransferID:     transferID,
+			Status:         "failed",
+			Reason:         pErr.Error(),
+			SourcePath:     localPath,
+		})
 		*failedPeers = append(*failedPeers, chosenUser)
 		w.blacklistPeer(ctx, p.WantedID, chosenUser, pErr)
 		w.RecordPeerOutcome(ctx, chosenUser, false, isQuarantineStageErr(pErr), pErr.Error())
@@ -451,6 +476,14 @@ func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID i
 		*failedPeers = append(*failedPeers, user)
 		w.blacklistPeer(ctx, wantedID, user, err)
 		_ = slskdCli.DeleteTransfer(ctx, user, transferID, true)
+		w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
+			WantedID:       wantedID,
+			Username:       user,
+			RemoteFilename: file.Filename,
+			TransferID:     transferID,
+			Status:         "failed",
+			Reason:         err.Error(),
+		})
 		return "", "", false
 	}
 	if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(wantedID, 0)) {

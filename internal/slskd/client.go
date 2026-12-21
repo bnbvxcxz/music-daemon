@@ -224,6 +224,7 @@ type Client struct {
 	peerCooldown       map[string]time.Time
 	peerRRIdx          int
 	searchCache        *SearchCache
+	poller             *downloadPoller
 }
 
 // Option represents Option data.
@@ -327,6 +328,7 @@ func NewClient(baseURL string, opts ...Option) *Client {
 	if c.searchCache == nil {
 		c.searchCache = NewSearchCache(defaultSearchCacheTTL, defaultSearchCacheMaxEntries, c.now)
 	}
+	c.poller = newDownloadPoller()
 	return c
 }
 
@@ -815,15 +817,28 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 
 	lastBytes := make(map[string]int64, len(transferIDs))
 	lastProgress := time.Now()
-	poll := c.pollInterval
-	if poll <= 0 {
-		poll = defaultPollInterval
+	if c.poller == nil {
+		c.poller = newDownloadPoller()
 	}
+	c.poller.addWaiter(c)
+	defer c.poller.removeWaiter()
 
+	var lastSeq uint64
 	for {
-		all, err := c.pollDownloadsOnce(ctx, lastProgress, poll)
-		if err != nil {
+		seq, all, err, ok := c.poller.waitForTick(ctx, lastSeq)
+		if !ok {
 			return nil, err
+		}
+		lastSeq = seq
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if time.Since(lastProgress) >= c.stallTimeout {
+				return nil, fmt.Errorf("%w (slskd unreachable: %w)", ErrTransferStalled, err)
+			}
+			domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
+			continue
 		}
 
 		matched := make([]Transfer, 0, len(transferIDs))
@@ -858,37 +873,6 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 		if time.Since(lastProgress) >= c.stallTimeout {
 			c.markPeerStalled(username)
 			return matched, fmt.Errorf("%w after %s for peer %s", ErrTransferStalled, c.stallTimeout, username)
-		}
-
-		timer := time.NewTimer(poll)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return matched, ctx.Err()
-		case <-timer.C:
-		}
-	}
-}
-
-func (c *Client) pollDownloadsOnce(ctx context.Context, lastProgress time.Time, poll time.Duration) ([]Transfer, error) {
-	for {
-		all, err := c.ListDownloads(ctx)
-		if err == nil {
-			return all, nil
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if time.Since(lastProgress) >= c.stallTimeout {
-			return nil, fmt.Errorf("%w (slskd unreachable: %w)", ErrTransferStalled, err)
-		}
-		domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
-		timer := time.NewTimer(poll)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
 		}
 	}
 }

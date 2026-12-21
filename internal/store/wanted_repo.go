@@ -65,6 +65,22 @@ type ImportListRow struct {
 	LastError    string
 }
 
+// SlskdTransferHistoryRow represents a persisted slskd transfer attempt record.
+type SlskdTransferHistoryRow struct {
+	ID               int64
+	WantedID         int64
+	Username         string
+	RemoteFilename   string
+	TransferID       string
+	Status           string
+	Reason           string
+	SourcePath       string
+	FinalPath        string
+	ActualDurationMS int
+	CreatedAt        time.Time
+	CleanedAt        *time.Time
+}
+
 // WantedRepo encapsulates wanted_items, rejected_sources, slskd_peer_reputation, and import_lists SQL.
 type WantedRepo interface {
 	ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error)
@@ -118,6 +134,10 @@ type WantedRepo interface {
 	ListImportLists(ctx context.Context, enabledOnly bool) ([]ImportListRow, error)
 	CreateImportList(ctx context.Context, name, kind, source string) (int64, error)
 	ToggleImportList(ctx context.Context, id int64, enabled bool) error
+
+	RecordSlskdTransferHistory(ctx context.Context, row SlskdTransferHistoryRow) error
+	MarkSlskdTransferCleaned(ctx context.Context, transferID string, cleanedAt time.Time) error
+	ListSlskdTransferHistory(ctx context.Context, wantedID int64, limit int) ([]SlskdTransferHistoryRow, error)
 	DeleteImportList(ctx context.Context, id int64) error
 	UpdateImportListSync(ctx context.Context, id int64, lastErr string, synced bool) error
 	PruneCompletedHistory(ctx context.Context, maxAge time.Duration, keepMin int) (int64, error)
@@ -1137,4 +1157,86 @@ func (r *pgWantedRepo) ScheduleWantedRetry(ctx context.Context, id int64, lastEr
 		return fmt.Errorf("ScheduleWantedRetry: %w", err)
 	}
 	return nil
+}
+
+func (r *pgWantedRepo) RecordSlskdTransferHistory(ctx context.Context, row SlskdTransferHistoryRow) error {
+	if r.db == nil {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO slskd_transfer_history (
+			wanted_id, username, remote_filename, transfer_id, status, reason,
+			source_path, final_path, actual_duration_ms, cleaned_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		row.WantedID,
+		strings.TrimSpace(row.Username),
+		strings.TrimSpace(row.RemoteFilename),
+		strings.TrimSpace(row.TransferID),
+		strings.TrimSpace(row.Status),
+		strings.TrimSpace(row.Reason),
+		strings.TrimSpace(row.SourcePath),
+		strings.TrimSpace(row.FinalPath),
+		row.ActualDurationMS,
+		row.CleanedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("RecordSlskdTransferHistory: %w", err)
+	}
+	return nil
+}
+
+func (r *pgWantedRepo) MarkSlskdTransferCleaned(ctx context.Context, transferID string, cleanedAt time.Time) error {
+	if r.db == nil || strings.TrimSpace(transferID) == "" {
+		return nil
+	}
+	if cleanedAt.IsZero() {
+		cleanedAt = time.Now().UTC()
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE slskd_transfer_history
+		SET cleaned_at = $2
+		WHERE transfer_id = $1 AND cleaned_at IS NULL`,
+		strings.TrimSpace(transferID), cleanedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("MarkSlskdTransferCleaned: %w", err)
+	}
+	return nil
+}
+
+func (r *pgWantedRepo) ListSlskdTransferHistory(ctx context.Context, wantedID int64, limit int) ([]SlskdTransferHistoryRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, wanted_id, username, remote_filename, transfer_id, status, reason,
+		       source_path, final_path, actual_duration_ms, created_at, cleaned_at
+		FROM slskd_transfer_history
+		WHERE ($1 = 0 OR wanted_id = $1)
+		ORDER BY created_at DESC, id DESC
+		LIMIT $2`, wantedID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("ListSlskdTransferHistory: %w", err)
+	}
+	defer rows.Close()
+	var out []SlskdTransferHistoryRow
+	for rows.Next() {
+		var item SlskdTransferHistoryRow
+		var cleaned sql.NullTime
+		if err := rows.Scan(
+			&item.ID, &item.WantedID, &item.Username, &item.RemoteFilename, &item.TransferID,
+			&item.Status, &item.Reason, &item.SourcePath, &item.FinalPath, &item.ActualDurationMS,
+			&item.CreatedAt, &cleaned,
+		); err != nil {
+			return out, fmt.Errorf("ListSlskdTransferHistory scan: %w", err)
+		}
+		if cleaned.Valid {
+			t := cleaned.Time
+			item.CleanedAt = &t
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

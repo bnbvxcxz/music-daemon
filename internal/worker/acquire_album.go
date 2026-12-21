@@ -591,8 +591,20 @@ func (w *Worker) attemptCandidateDownload(
 		w.active.TrackTransfers(p.WantedID, slskdCli, cand.folder.Username, ids)
 	}
 	if _, err := slskdCli.WaitForTransfers(ctx, cand.folder.Username, ids); err != nil {
-		for _, id := range ids {
+		for i, id := range ids {
 			_ = slskdCli.DeleteTransfer(ctx, cand.folder.Username, id, true)
+			remoteName := ""
+			if i < len(enqueueFiles) {
+				remoteName = enqueueFiles[i].Filename
+			}
+			w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
+				WantedID:       p.WantedID,
+				Username:       cand.folder.Username,
+				RemoteFilename: remoteName,
+				TransferID:     id,
+				Status:         "failed",
+				Reason:         err.Error(),
+			})
 		}
 		if isTransientSlskdErr(err) || errors.Is(err, context.Canceled) {
 			return nil, cand.folder.Username, true, err
@@ -617,20 +629,67 @@ func (w *Worker) attemptCandidateDownload(
 	if stageErr != nil {
 		musicRoot, _, _ := w.dirs()
 		w.rollbackCandidate(ctx, rollbacks, musicRoot)
+		for i, id := range ids {
+			remoteName := ""
+			if i < len(enqueueFiles) {
+				remoteName = enqueueFiles[i].Filename
+			}
+			w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
+				WantedID:       p.WantedID,
+				Username:       cand.folder.Username,
+				RemoteFilename: remoteName,
+				TransferID:     id,
+				Status:         "failed",
+				Reason:         stageErr.Error(),
+			})
+		}
 		*failedPeers = append(*failedPeers, cand.folder.Username)
 		quarantined := isQuarantineStageErr(stageErr)
 		w.recordCandidateFailure(ctx, p.WantedID, cand.folder.Username, targetRel.MBID, stageErr, quarantined)
 		return nil, cand.folder.Username, true, stageErr
 	}
 	cleanupRollbackBackups(rollbacks)
+	var cleanedAt *time.Time
 	if hyg.CleanupSlskdDownloads {
 		cleanupSlskdTransfers(ctx, slskdCli, cand.folder.Username, ids)
+		now := time.Now().UTC()
+		cleanedAt = &now
+	}
+	for i, id := range ids {
+		remoteName := ""
+		if i < len(enqueueFiles) {
+			remoteName = enqueueFiles[i].Filename
+		}
+		finalPath := ""
+		if i < len(importedPaths) {
+			finalPath = importedPaths[i]
+		}
+		srcPath, _ := slskdCli.TranslatePath(remoteName)
+		w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
+			WantedID:       p.WantedID,
+			Username:       cand.folder.Username,
+			RemoteFilename: remoteName,
+			TransferID:     id,
+			Status:         "imported",
+			SourcePath:     srcPath,
+			FinalPath:      finalPath,
+			CleanedAt:      cleanedAt,
+		})
 	}
 	if len(importedPaths) > 0 && targetRel.MBID != "" && targetRel.MBID != rel.MBID {
 		w.persistFallbackRelease(ctx, p.WantedID, targetRel)
 	}
 	w.RecordPeerOutcome(ctx, cand.folder.Username, true, false, "")
 	return importedPaths, cand.folder.Username, true, nil
+}
+
+func (w *Worker) recordSlskdTransferHistory(ctx context.Context, row store.SlskdTransferHistoryRow) {
+	if w == nil || w.st == nil || !w.st.HasDB() {
+		return
+	}
+	rCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_ = w.st.Wanted().RecordSlskdTransferHistory(rCtx, row)
 }
 
 func cleanupSlskdTransfers(ctx context.Context, slskdCli SlskdClient, username string, transferIDs []string) {
