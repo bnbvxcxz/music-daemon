@@ -20,15 +20,56 @@ func TestUnicodeNFCBidiAnd255ByteTruncation(t *testing.T) {
 		t.Fatalf("non-Latin script corrupted: %q", got)
 	}
 
-	// Long multi-byte CJK title must truncate cleanly to <= 255 UTF-8 bytes without invalid UTF-8.
+	// Long multi-byte CJK title must truncate cleanly to <= 255 UTF-8 bytes without invalid UTF-8
+	// and reserve room for extensions and temp/sidecar suffixes.
 	longTitle := strings.Repeat("あ", 120) // 360 bytes
 	p := BuildTrackPath("/music", "Artist", "Album", 1, 1, longTitle, ".flac", false)
 	base := filepath.Base(p)
-	if len(base) > 255 {
-		t.Fatalf("filename exceeds 255 UTF-8 bytes: %d", len(base))
+	if len(base) > maxPathComponentBytes {
+		t.Fatalf("filename exceeds %d UTF-8 bytes: %d", maxPathComponentBytes, len(base))
+	}
+	if len(base)+maxSidecarTempReserveBytes > maxPathComponentBytes {
+		t.Fatalf("filename %d leaves insufficient suffix reserve (<%d)", len(base), maxSidecarTempReserveBytes)
 	}
 	if !utf8.ValidString(base) {
 		t.Fatalf("filename is not valid UTF-8: %q", base)
+	}
+
+	// Deterministic hash suffix prevents collisions for >300-byte CJK/emoji/classical titles.
+	prefix260 := strings.Repeat("交響曲", 30) // 270 bytes
+	titleA := prefix260 + " 第1番 🎵"
+	titleB := prefix260 + " 第2番 🎶"
+	pathA1 := FormatPathTemplate("/music", DefaultPathRulesConfig().StandardTemplate, PathTemplateData{
+		AlbumArtist: prefix260 + " 管弦楽団",
+		Album:       prefix260 + " 全集 💿",
+		TrackNumber: 1,
+		Title:       titleA,
+	}, ".flac")
+	pathA2 := FormatPathTemplate("/music", DefaultPathRulesConfig().StandardTemplate, PathTemplateData{
+		AlbumArtist: prefix260 + " 管弦楽団",
+		Album:       prefix260 + " 全集 💿",
+		TrackNumber: 1,
+		Title:       titleA,
+	}, ".flac")
+	pathB := FormatPathTemplate("/music", DefaultPathRulesConfig().StandardTemplate, PathTemplateData{
+		AlbumArtist: prefix260 + " 管弦楽団",
+		Album:       prefix260 + " 全集 💿",
+		TrackNumber: 1,
+		Title:       titleB,
+	}, ".flac")
+	if pathA1 != pathA2 {
+		t.Fatalf("truncation not deterministic: %q != %q", pathA1, pathA2)
+	}
+	if pathA1 == pathB {
+		t.Fatalf("distinct >300-byte titles collided at %q", pathA1)
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(pathA1, "/music/"), string(filepath.Separator)) {
+		if len(seg) > maxPathComponentBytes {
+			t.Fatalf("path component exceeds %d bytes: %d (%q)", maxPathComponentBytes, len(seg), seg)
+		}
+		if !utf8.ValidString(seg) {
+			t.Fatalf("path component is not valid UTF-8: %q", seg)
+		}
 	}
 }
 

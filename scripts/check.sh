@@ -100,6 +100,13 @@ if [[ "${RUN_BUILD_VET}" == "true" ]]; then
     exit 1
   fi
 
+  if command -v node >/dev/null 2>&1; then
+    for js in internal/web/static/*.js; do
+      [[ "$(basename "$js")" == "htmx.min.js" ]] && continue
+      run_step "node --check $(basename "$js")" node --check "$js"
+    done
+  fi
+
   run_step "go build" go build -buildvcs=false ./...
   run_step "go vet" go vet ./...
 fi

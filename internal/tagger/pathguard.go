@@ -4,6 +4,8 @@ package tagger
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -425,6 +427,11 @@ func CleanupEmptyDirs(dir, stopAt string, guard *PathGuard) error {
 	return nil
 }
 
+const (
+	maxPathComponentBytes      = 255
+	maxSidecarTempReserveBytes = 7
+)
+
 // BuildTrackPath formats the canonical library destination path for a track:
 // <root>/<AlbumArtist>/<Album>/<TrackNum> - <Title><ext> (or <Disc>-<TrackNum> for multi-disc).
 func BuildTrackPath(root, albumArtist, album string, discNum, trackNum int, title, ext string, multiDisc bool) string {
@@ -452,7 +459,8 @@ func BuildTrackPath(root, albumArtist, album string, discNum, trackNum int, titl
 	if cleanExt != "" && !strings.HasPrefix(cleanExt, ".") {
 		cleanExt = "." + cleanExt
 	}
-	filename := truncateUTF8Bytes(fmt.Sprintf("%s - %s", prefix, trackTitle), 255-len(cleanExt)) + cleanExt
+	reserve := max(len(cleanExt), 5) + maxSidecarTempReserveBytes
+	filename := truncateUTF8Bytes(fmt.Sprintf("%s - %s", prefix, trackTitle), maxPathComponentBytes-reserve) + cleanExt
 	return filepath.Join(root, artistDir, albumDir, filename)
 }
 
@@ -482,7 +490,7 @@ func SanitizePathComponent(s string) string {
 	cleaned := strings.TrimSpace(b.String())
 	cleaned = strings.Trim(cleaned, ".")
 	cleaned = strings.TrimSpace(cleaned)
-	return truncateUTF8Bytes(cleaned, 255)
+	return truncateUTF8Bytes(cleaned, maxPathComponentBytes)
 }
 
 func isInvisibleOrControl(r rune) bool {
@@ -497,6 +505,25 @@ func isInvisibleOrControl(r rune) bool {
 }
 
 func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	suffix := "-" + hex.EncodeToString(sum[:4])
+	if maxBytes <= len(suffix) {
+		return truncateUTF8BytesPlain(s, maxBytes)
+	}
+	prefix := truncateUTF8BytesPlain(s, maxBytes-len(suffix))
+	if prefix == "" {
+		return strings.TrimPrefix(suffix, "-")
+	}
+	return prefix + suffix
+}
+
+func truncateUTF8BytesPlain(s string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
 	}

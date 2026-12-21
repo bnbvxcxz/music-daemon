@@ -115,7 +115,8 @@ func FormatPathTemplate(root, tmpl string, meta PathTemplateData, ext string) st
 	if cleanExt != "" && !strings.HasPrefix(cleanExt, ".") {
 		cleanExt = "." + cleanExt
 	}
-	last := truncateUTF8Bytes(parts[len(parts)-1], 255-len(cleanExt))
+	reserve := max(len(cleanExt), 5) + maxSidecarTempReserveBytes
+	last := truncateUTF8Bytes(parts[len(parts)-1], maxPathComponentBytes-reserve)
 	if last == "" {
 		last = "track"
 	}

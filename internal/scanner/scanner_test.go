@@ -615,3 +615,72 @@ func TestScannerFolderMtimeSkipCache(t *testing.T) {
 		t.Fatalf("fourth Scan tracks=%d skipped_dirs=%d, want 2, 0", len(res4.Tracks), res4.SkippedDirs)
 	}
 }
+
+func TestLongUTF8TaggerToScannerRoundTrip(t *testing.T) {
+	musicRoot := t.TempDir()
+	guard := tagger.NewPathGuard([]string{musicRoot}, nil)
+	rules := tagger.DefaultPathRulesConfig()
+
+	longCJK := strings.Repeat("夢の浮橋", 30)  // 360 bytes
+	longEmoji := strings.Repeat("🎵🎶🎹", 30) // 360 bytes
+	cases := []struct {
+		artist string
+		album  string
+		title  string
+		track  int
+	}{
+		{artist: longCJK + " 楽団", album: longCJK + " 交響曲全集", title: longCJK + " 第一楽章", track: 1},
+		{artist: longCJK + " 楽団", album: longCJK + " 交響曲全集", title: longCJK + " 第二楽章", track: 2},
+		{artist: "DJ " + longEmoji, album: "Live " + longEmoji, title: "Encore " + longEmoji, track: 3},
+	}
+
+	tagMap := make(map[string]tagger.AudioTags, len(cases))
+	for _, tc := range cases {
+		rendered := tagger.FormatPathTemplate(musicRoot, rules.StandardTemplate, tagger.PathTemplateData{
+			AlbumArtist: tc.artist,
+			Artist:      tc.artist,
+			Album:       tc.album,
+			TrackNumber: tc.track,
+			Title:       tc.title,
+		}, ".flac")
+		dst := tagger.ReuseNormalizedParentDirs(musicRoot, rendered)
+		if err := tagger.AtomicWriteFile(context.Background(), dst, []byte("fake-flac"), 0o644, guard); err != nil {
+			t.Fatalf("AtomicWriteFile(%s): %v", dst, err)
+		}
+		lrc := strings.TrimSuffix(dst, filepath.Ext(dst)) + ".lrc"
+		if err := tagger.AtomicWriteFile(context.Background(), lrc, []byte("[00:01.00]test\n"), 0o644, guard); err != nil {
+			t.Fatalf("AtomicWriteFile sidecar(%s): %v", lrc, err)
+		}
+		// Repeat resolution must land on the exact same path on repeat import/rescan.
+		repeat := tagger.ReuseNormalizedParentDirs(musicRoot, rendered)
+		if repeat != dst {
+			t.Fatalf("repeat ReuseNormalizedParentDirs mismatch: %q != %q", repeat, dst)
+		}
+		tagMap[dst] = tagger.AudioTags{
+			AlbumArtist: tc.artist,
+			Artist:      tc.artist,
+			Album:       tc.album,
+			Title:       tc.title,
+			TrackNumber: tc.track,
+		}
+	}
+
+	scn := New(RootConfig{WritableRoots: []string{musicRoot}}, &stubTagReader{byPath: tagMap}).WithBatchPause(0)
+	res, err := scn.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(res.Tracks) != len(cases) {
+		t.Fatalf("scanned %d tracks, want %d", len(res.Tracks), len(cases))
+	}
+	seen := make(map[string]bool, len(res.Tracks))
+	for _, tr := range res.Tracks {
+		if _, ok := tagMap[tr.Path]; !ok {
+			t.Fatalf("unexpected scanned path: %q", tr.Path)
+		}
+		seen[tr.Path] = true
+	}
+	if len(seen) != len(cases) {
+		t.Fatalf("expected %d distinct scanned paths, got %d", len(cases), len(seen))
+	}
+}
