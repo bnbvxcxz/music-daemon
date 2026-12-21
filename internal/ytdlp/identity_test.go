@@ -59,6 +59,13 @@ func TestVerifyIdentityYouTubeMusicAndVideoRules(t *testing.T) {
 	if err := VerifyIdentity(lyricVid, req); err != nil {
 		t.Fatalf("expected lyric video to pass, got %v", err)
 	}
+	visualizerVid := SearchResult{
+		Title:   "Midori - Yukikosan (Official Visualizer)",
+		Channel: "MidoriVEVO",
+	}
+	if err := VerifyIdentity(visualizerVid, req); err != nil {
+		t.Fatalf("expected VEVO visualizer video to pass, got %v", err)
+	}
 
 	// 3. Unlisted edits ("Concept", "Reworked") rejected.
 	concept := SearchResult{

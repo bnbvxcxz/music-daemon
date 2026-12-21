@@ -48,6 +48,9 @@ func TestVariantDetectionHardening(t *testing.T) {
 	if SameVersion("Track (Avalon Remix)", "Track (Tiesto Remix)") {
 		t.Fatalf("expected Avalon Remix vs Tiesto Remix to mismatch")
 	}
+	if SameVersion("Track (Avalon Remix)", "Track (Laughing Buddha Remix)") {
+		t.Fatalf("expected Avalon Remix vs Laughing Buddha Remix to mismatch")
+	}
 
 	// YouTube noise filters
 	for _, bad := range []string{

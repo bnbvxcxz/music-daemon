@@ -110,7 +110,7 @@ func (b *StoreBackend) TrackStreamPath(ctx context.Context, trackID int64) (stri
 
 // QuarantineStreamPath implements QuarantineStreamPath.
 func (b *StoreBackend) QuarantineStreamPath(path string) (string, error) {
-	return b.AssertInQuarantineDir(b.bgCtxOr(context.TODO()), path)
+	return b.AssertInQuarantineDir(b.bgCtxOr(context.Background()), path)
 }
 
 // AcoustIDClient implements AcoustIDClient.

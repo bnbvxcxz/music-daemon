@@ -201,7 +201,7 @@ func (b *StoreBackend) bgCtxOr(ctx context.Context) context.Context {
 	if ctx != nil {
 		return context.WithoutCancel(ctx)
 	}
-	return context.TODO()
+	return context.Background()
 }
 
 func (b *StoreBackend) goTracked(ctx context.Context, fn func(ctx context.Context)) {
