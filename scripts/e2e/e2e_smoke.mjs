@@ -544,6 +544,60 @@ async function runForBrowser(browserName) {
       if (!hasPreview) {
         failures.push(`[${browserName}] clicking track row did not activate audio preview bar`);
       } else {
+        // Stamp active <audio> node and verify continuous playback across player-bar link navigation
+        const playerSetup = await page.evaluate(() => {
+          const a = document.getElementById("audio-preview-a");
+          const b = document.getElementById("audio-preview-b");
+          const active = (a && a.getAttribute("src")) ? a : ((b && b.getAttribute("src")) ? b : a);
+          if (!active) return { ok: false, reason: "missing audio element" };
+          active.loop = true;
+          active.__e2eAudioMarker = "kept";
+          window.__e2eAudioEl = active;
+          window.__e2ePlayerNavAlive = "1";
+          return {
+            ok: true,
+            wasPlaying: !active.paused,
+            titleHref: document.getElementById("player-title-link")?.getAttribute("href") || "",
+            artistHref: document.getElementById("player-artist-link")?.getAttribute("href") || "",
+            albumHref: document.getElementById("player-album-link")?.getAttribute("href") || "",
+          };
+        });
+        if (!playerSetup.ok) {
+          failures.push(`[${browserName}] player setup failed: ${playerSetup.reason}`);
+        } else {
+          const navChecks = [
+            { sel: "#player-title-link", href: playerSetup.titleHref, expectPath: "/albums/local/" },
+            { sel: "#player-artist-link", href: playerSetup.artistHref, expectPath: "/artists/local" },
+            { sel: "#player-album-link", href: playerSetup.albumHref, expectPath: "/albums/local/" },
+          ];
+          for (const nc of navChecks) {
+            if (!nc.href || nc.href === "#") {
+              failures.push(`[${browserName}] ${nc.sel} had empty/hash href: ${JSON.stringify(nc.href)}`);
+              continue;
+            }
+            await Promise.all([
+              page.waitForURL((u) => u.pathname.startsWith(nc.expectPath), { timeout: 10000 }),
+              page.locator(nc.sel).click(),
+            ]);
+            await page.waitForLoadState("networkidle").catch(() => {});
+            await assertLayoutClean(`player nav ${nc.sel}`);
+            const navState = await page.evaluate(() => {
+              const el = window.__e2eAudioEl;
+              return {
+                alive: window.__e2ePlayerNavAlive === "1",
+                sameNode: Boolean(el && el.isConnected && el.__e2eAudioMarker === "kept"),
+                hasBar: document.body.classList.contains("has-audio-preview"),
+                hasSrc: Boolean(el && el.getAttribute("src")),
+                paused: el ? el.paused : true,
+                ended: el ? el.ended : true,
+              };
+            });
+            if (!navState.alive || !navState.sameNode || !navState.hasBar || !navState.hasSrc || navState.ended || (playerSetup.wasPlaying && navState.paused)) {
+              failures.push(`[${browserName}] player nav ${nc.sel} broke playback/persistence: ${JSON.stringify(navState)}`);
+            }
+          }
+        }
+
         await page.keyboard.press("Space");
         await page.keyboard.press("ArrowRight");
         const qBtn = page.locator("#player-queue-btn");
@@ -553,6 +607,37 @@ async function runForBrowser(browserName) {
           await page.keyboard.press("Escape");
         }
       }
+
+      // Keyset pagination Next -> Prev via HTMX (core.js prevLink fix)
+      await page.goto(`${BASE_URL}/library?tab=tracks&limit=1`, { waitUntil: "networkidle" });
+      const nextPgLink = page.locator("a[data-lib-next]").first();
+      if ((await nextPgLink.count()) === 1) {
+        await page.evaluate(() => { window.__e2ePaginationAlive = "1"; });
+        await Promise.all([
+          page.waitForURL((u) => u.searchParams.has("cursor"), { timeout: 10000 }),
+          nextPgLink.click(),
+        ]);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await assertLayoutClean("library keyset next");
+        const prevPgLink = page.locator("a[data-lib-prev]").first();
+        if ((await prevPgLink.count()) !== 1) {
+          failures.push(`[${browserName}] expected a[data-lib-prev] on page 2 of /library?tab=tracks&limit=1`);
+        } else {
+          await Promise.all([
+            page.waitForURL((u) => !u.searchParams.has("cursor"), { timeout: 10000 }),
+            prevPgLink.click(),
+          ]);
+          await page.waitForLoadState("networkidle").catch(() => {});
+          await assertLayoutClean("library keyset prev");
+          const pgAlive = await page.evaluate(() => window.__e2ePaginationAlive === "1");
+          if (!pgAlive) {
+            failures.push(`[${browserName}] clicking a[data-lib-prev] triggered a full page reload`);
+          }
+        }
+      }
+
+      // Return to full /library?tab=tracks for bulk selection bar & context menu checks
+      await page.goto(`${BASE_URL}/library?tab=tracks`, { waitUntil: "networkidle" });
 
       // Bulk selection bar check
       const cbs = page.locator("tr.track-row .track-select");
