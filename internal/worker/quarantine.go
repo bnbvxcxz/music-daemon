@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -261,8 +263,21 @@ func parseAstatsRMSLine(line string) (float64, bool) {
 	return 0, false
 }
 
+var activeFFmpegDecodes atomic.Int64
+
+func canSplitFFmpegDecode(durationMS int) bool {
+	if durationMS < 90000 {
+		return false
+	}
+	cpus := runtime.GOMAXPROCS(0)
+	if cpus < 2 {
+		return false
+	}
+	return activeFFmpegDecodes.Load()+2 <= int64(cpus)
+}
+
 func verifyFFmpegDecode(ctx context.Context, ffmpeg, path string, durationMS int) (bool, error) {
-	if durationMS >= 90000 {
+	if canSplitFFmpegDecode(durationMS) {
 		halfSec := float64(durationMS) / 2000.0
 		t1 := fmt.Sprintf("%.3f", halfSec+2.0)
 		ss2 := fmt.Sprintf("%.3f", max(0.0, halfSec-2.0))
@@ -280,18 +295,21 @@ func verifyFFmpegDecode(ctx context.Context, ffmpeg, path string, durationMS int
 			ch <- segRes{checked: ok, err: err}
 		}()
 		r1, r2 := <-ch, <-ch
-		if r1.err != nil {
-			return r1.checked, r1.err
+		if r1.err == nil && r2.err == nil && r1.checked && r2.checked {
+			return true, nil
 		}
-		if r2.err != nil {
-			return r2.checked, r2.err
+		if ctx.Err() != nil {
+			return false, nil //nolint:nilerr // treat canceled/timed-out context as unchecked
 		}
-		return r1.checked && r2.checked, nil
+		// Fall back to full single-pass decode if either slice is inconclusive or errors.
 	}
 	return runFFmpegDecodeSegment(ctx, ffmpeg, path, "", "")
 }
 
 func runFFmpegDecodeSegment(ctx context.Context, ffmpeg, path, ss, dur string) (bool, error) {
+	activeFFmpegDecodes.Add(1)
+	defer activeFFmpegDecodes.Add(-1)
+
 	args := make([]string, 0, 16)
 	args = append(args, "-v", "error", "-err_detect", "crccheck")
 	if ss != "" {
