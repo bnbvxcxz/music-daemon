@@ -50,6 +50,7 @@ CLI subcommands: `status`, `scan`, `organize`, `backup`.
 | `STAGING_ROOT` | Writable staging/quarantine path |
 | `READ_ONLY_ROOTS` | Comma-separated read-only library paths (indexed only, never modified) |
 | `TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs allowed to pass reverse-proxy auth headers |
+| `SETTINGS_ENCRYPTION_KEY` | Optional AES-256-GCM master key (or `SETTINGS_ENCRYPTION_KEY_FILE`) for encrypting stored API keys/secrets at rest |
 | `FANART_TV_API_KEY` | Optional [invalid URL] API key for cover art |
 | `DEEZER_ARL` | Optional Deezer ARL token for cover art |
 
