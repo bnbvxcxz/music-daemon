@@ -419,6 +419,28 @@ func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page
 	return out, nil
 }
 
+func (b *StoreBackend) loadPersistedHealthCounts(ctx context.Context, seq uint64, ttl time.Duration) (healthTabCounts, bool) {
+	var saved struct {
+		Seq           uint64 `json:"seq"`
+		Corrupt       int    `json:"corrupt"`
+		MissingTags   int    `json:"missing_tags"`
+		MissingMBIDs  int    `json:"missing_mbids"`
+		MissingCovers int    `json:"missing_covers"`
+	}
+	if ok, _ := b.getCachedStateJSON(ctx, store.StateKeyHealthCounts, ttl, &saved); !ok {
+		return healthTabCounts{}, false
+	}
+	if saved.Seq != seq {
+		return healthTabCounts{}, false
+	}
+	return healthTabCounts{
+		corrupt:       saved.Corrupt,
+		missingTags:   saved.MissingTags,
+		missingMBIDs:  saved.MissingMBIDs,
+		missingCovers: saved.MissingCovers,
+	}, true
+}
+
 func paginateHealthSlice[T any](items []T, offset, limit int) []T {
 	if offset >= len(items) {
 		return nil
@@ -478,6 +500,122 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 	}
 }
 
+func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCounts, error) {
+	const healthCountsTTL = 30 * time.Minute
+	seq := b.currentLibrarySeq()
+	b.homeCacheMu.Lock()
+	countsWarm := !b.healthCountsAt.IsZero() && b.healthCountsSeq == seq && time.Since(b.healthCountsAt) < healthCountsTTL
+	hc := b.healthCountsCached
+	b.homeCacheMu.Unlock()
+	if countsWarm {
+		return hc, nil
+	}
+
+	sfVal, sfErr, _ := b.healthSF.Do(fmt.Sprintf("counts:%d", seq), func() (any, error) {
+		if persisted, ok := b.loadPersistedHealthCounts(qCtx, seq, healthCountsTTL); ok {
+			b.homeCacheMu.Lock()
+			b.healthCountsCached = persisted
+			b.healthCountsAt = time.Now()
+			b.healthCountsSeq = seq
+			b.homeCacheMu.Unlock()
+			return persisted, nil
+		}
+		var loaded healthTabCounts
+		var err0, err1, err2, err3 error
+		var wg sync.WaitGroup
+		wg.Add(4)
+		go func() { defer wg.Done(); loaded.corrupt, err0 = b.st.Tracks().CountTracksWithZeroDuration(qCtx) }()
+		go func() { defer wg.Done(); loaded.missingTags, err1 = b.st.Tracks().CountTracksWithMissingTags(qCtx) }()
+		go func() { defer wg.Done(); loaded.missingMBIDs, err2 = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx) }()
+		go func() { defer wg.Done(); loaded.missingCovers, err3 = b.st.Tracks().CountAlbumsMissingCover(qCtx) }()
+		wg.Wait()
+		for _, err := range []error{err0, err1, err2, err3} {
+			if err != nil {
+				return healthTabCounts{}, err
+			}
+		}
+		b.homeCacheMu.Lock()
+		b.healthCountsCached = loaded
+		b.healthCountsAt = time.Now()
+		b.healthCountsSeq = seq
+		b.homeCacheMu.Unlock()
+		_ = b.setStateJSON(qCtx, store.StateKeyHealthCounts, map[string]any{
+			"seq":            seq,
+			"corrupt":        loaded.corrupt,
+			"missing_tags":   loaded.missingTags,
+			"missing_mbids":  loaded.missingMBIDs,
+			"missing_covers": loaded.missingCovers,
+			"updated_at":     time.Now().UTC().Format(time.RFC3339),
+		})
+		return loaded, nil
+	})
+	if sfErr != nil {
+		return healthTabCounts{}, fmt.Errorf("load health counts: %w", sfErr)
+	}
+	loaded, _ := sfVal.(healthTabCounts)
+	return loaded, nil
+}
+
+func (b *StoreBackend) buildMissingCoverRows(ctx context.Context, albRows []store.AlbumPageRow) []LibraryAlbumRow {
+	rows := make([]LibraryAlbumRow, len(albRows))
+	if len(albRows) == 0 {
+		return rows
+	}
+	const maxWorkers = 8
+	idxCh := make(chan int, len(albRows))
+	for i := range albRows {
+		idxCh <- i
+	}
+	close(idxCh)
+	var wg sync.WaitGroup
+	workers := min(maxWorkers, len(albRows))
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range idxCh {
+				if ctx.Err() != nil {
+					return
+				}
+				rows[i] = b.buildMissingCoverRow(ctx, albRows[i])
+			}
+		}()
+	}
+	wg.Wait()
+	return rows
+}
+
+func (b *StoreBackend) buildMissingCoverRow(ctx context.Context, r store.AlbumPageRow) LibraryAlbumRow {
+	relMBID := domain.NormalizeMBID(r.ReleaseMBID)
+	rgMBID := domain.NormalizeMBID(r.ReleaseGroupMBID)
+	coverURL := fmt.Sprintf("/covers/track/%d", r.FirstTrackID)
+	if domain.IsValidMBID(relMBID) {
+		coverURL = "/covers/" + relMBID
+	} else if domain.IsValidMBID(rgMBID) {
+		coverURL = "/covers/" + rgMBID
+	}
+	hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
+	hasEmbedded := false
+	if r.FirstTrackPath != "" {
+		if data, _ := b.extractEmbeddedCoverCached(ctx, r.FirstTrackPath); len(data) > 0 {
+			hasEmbedded = true
+		}
+	}
+	return LibraryAlbumRow{
+		ReleaseMBID:      r.ReleaseMBID,
+		ReleaseGroupMBID: r.ReleaseGroupMBID,
+		FirstTrackID:     r.FirstTrackID,
+		DetailURL:        canonicalAlbumURL(rgMBID, relMBID, r.FirstTrackID),
+		CoverURL:         coverURL,
+		AlbumArtist:      r.AlbumArtist,
+		Title:            r.Title,
+		TrackCount:       r.TrackCount,
+		ReadOnly:         r.ReadOnly,
+		HasCachedCover:   hasCached,
+		HasEmbeddedCover: hasEmbedded,
+	}
+}
+
 func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _, limit, offset int, out *LibraryHealthView) error {
 	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -486,42 +624,14 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 	b.mu.RUnlock()
 	prof := QualityProfileForRule(defRule)
 
-	const healthCountsTTL = 30 * time.Second
-	seq := b.currentLibrarySeq()
-	b.homeCacheMu.Lock()
-	countsWarm := !b.healthCountsAt.IsZero() && b.healthCountsSeq == seq && time.Since(b.healthCountsAt) < healthCountsTTL
-	hc := b.healthCountsCached
-	b.homeCacheMu.Unlock()
-
-	if countsWarm {
-		out.CorruptTotal = hc.corrupt
-		out.MissingTagsTotal = hc.missingTags
-		out.MissingMBIDsTotal = hc.missingMBIDs
-		out.MissingCoversTotal = hc.missingCovers
-	} else {
-		var err0, err1, err2, err3 error
-		var wg sync.WaitGroup
-		wg.Add(4)
-		go func() { defer wg.Done(); hc.corrupt, err0 = b.st.Tracks().CountTracksWithZeroDuration(qCtx) }()
-		go func() { defer wg.Done(); hc.missingTags, err1 = b.st.Tracks().CountTracksWithMissingTags(qCtx) }()
-		go func() { defer wg.Done(); hc.missingMBIDs, err2 = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx) }()
-		go func() { defer wg.Done(); hc.missingCovers, err3 = b.st.Tracks().CountAlbumsMissingCover(qCtx) }()
-		wg.Wait()
-		for _, err := range []error{err0, err1, err2, err3} {
-			if err != nil {
-				return err
-			}
-		}
-		b.homeCacheMu.Lock()
-		b.healthCountsCached = hc
-		b.healthCountsAt = time.Now()
-		b.healthCountsSeq = seq
-		b.homeCacheMu.Unlock()
-		out.CorruptTotal = hc.corrupt
-		out.MissingTagsTotal = hc.missingTags
-		out.MissingMBIDsTotal = hc.missingMBIDs
-		out.MissingCoversTotal = hc.missingCovers
+	hc, err := b.loadHealthCountsCached(qCtx)
+	if err != nil {
+		return err
 	}
+	out.CorruptTotal = hc.corrupt
+	out.MissingTagsTotal = hc.missingTags
+	out.MissingMBIDsTotal = hc.missingMBIDs
+	out.MissingCoversTotal = hc.missingCovers
 
 	switch tab {
 	case "corrupt":
@@ -547,37 +657,7 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 		if err != nil {
 			return err
 		}
-		out.MissingCovers = make([]LibraryAlbumRow, 0, len(albRows))
-		for _, r := range albRows {
-			relMBID := domain.NormalizeMBID(r.ReleaseMBID)
-			rgMBID := domain.NormalizeMBID(r.ReleaseGroupMBID)
-			coverURL := fmt.Sprintf("/covers/track/%d", r.FirstTrackID)
-			if domain.IsValidMBID(relMBID) {
-				coverURL = "/covers/" + relMBID
-			} else if domain.IsValidMBID(rgMBID) {
-				coverURL = "/covers/" + rgMBID
-			}
-			hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
-			hasEmbedded := false
-			if r.FirstTrackPath != "" {
-				if data, _ := b.extractEmbeddedCoverCached(ctx, r.FirstTrackPath); len(data) > 0 {
-					hasEmbedded = true
-				}
-			}
-			out.MissingCovers = append(out.MissingCovers, LibraryAlbumRow{
-				ReleaseMBID:      r.ReleaseMBID,
-				ReleaseGroupMBID: r.ReleaseGroupMBID,
-				FirstTrackID:     r.FirstTrackID,
-				DetailURL:        canonicalAlbumURL(rgMBID, relMBID, r.FirstTrackID),
-				CoverURL:         coverURL,
-				AlbumArtist:      r.AlbumArtist,
-				Title:            r.Title,
-				TrackCount:       r.TrackCount,
-				ReadOnly:         r.ReadOnly,
-				HasCachedCover:   hasCached,
-				HasEmbeddedCover: hasEmbedded,
-			})
-		}
+		out.MissingCovers = b.buildMissingCoverRows(ctx, albRows)
 	}
 	return nil
 }

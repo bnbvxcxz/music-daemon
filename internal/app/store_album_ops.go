@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -111,6 +112,23 @@ func (b *StoreBackend) MatchAlbum(ctx context.Context, currentReleaseMBID, newRe
 	return b.matchAlbumPathsToRelease(ctx, paths, newReleaseMBID)
 }
 
+// MatchAlbumAsync queues MatchAlbum in a tracked background goroutine without blocking HTTP handlers.
+func (b *StoreBackend) MatchAlbumAsync(ctx context.Context, currentReleaseMBID, newReleaseMBID string) error {
+	paths, err := b.releaseTrackPaths(ctx, currentReleaseMBID)
+	if err != nil {
+		return err
+	}
+	domain.Debugf("match_album: queued background match current=%s target=%s tracks=%d", currentReleaseMBID, newReleaseMBID, len(paths))
+	b.goTracked(ctx, func(bgCtx context.Context) {
+		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, newReleaseMBID); mErr != nil {
+			log.Printf("WARN background match_album %s -> %s: %v", currentReleaseMBID, newReleaseMBID, mErr)
+			return
+		}
+		domain.Debugf("match_album: completed current=%s target=%s tracks=%d", currentReleaseMBID, newReleaseMBID, len(paths))
+	})
+	return nil
+}
+
 // MatchLocalAlbum matches an untagged local album and its individual tracks to a MusicBrainz release.
 func (b *StoreBackend) MatchLocalAlbum(ctx context.Context, firstTrackID int64, newReleaseMBID string) error {
 	paths, err := b.localAlbumPaths(ctx, firstTrackID)
@@ -118,6 +136,23 @@ func (b *StoreBackend) MatchLocalAlbum(ctx context.Context, firstTrackID int64, 
 		return err
 	}
 	return b.matchAlbumPathsToRelease(ctx, paths, newReleaseMBID)
+}
+
+// MatchLocalAlbumAsync queues MatchLocalAlbum in a tracked background goroutine without blocking HTTP handlers.
+func (b *StoreBackend) MatchLocalAlbumAsync(ctx context.Context, firstTrackID int64, newReleaseMBID string) error {
+	paths, err := b.localAlbumPaths(ctx, firstTrackID)
+	if err != nil {
+		return err
+	}
+	domain.Debugf("match_local_album: queued background match first_track_id=%d target=%s tracks=%d", firstTrackID, newReleaseMBID, len(paths))
+	b.goTracked(ctx, func(bgCtx context.Context) {
+		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, newReleaseMBID); mErr != nil {
+			log.Printf("WARN background match_local_album %d -> %s: %v", firstTrackID, newReleaseMBID, mErr)
+			return
+		}
+		domain.Debugf("match_local_album: completed first_track_id=%d target=%s tracks=%d", firstTrackID, newReleaseMBID, len(paths))
+	})
+	return nil
 }
 
 func (b *StoreBackend) matchAlbumPathsToRelease(ctx context.Context, paths []string, newReleaseMBID string) error {
@@ -142,6 +177,9 @@ func (b *StoreBackend) matchAlbumPathsToRelease(ctx context.Context, paths []str
 		}
 	}
 	if len(paths) > 0 {
+		if b.st != nil && b.st.HasDB() {
+			_ = b.st.Tracks().RefreshLibrarySummaries(ctx)
+		}
 		b.triggerSubsonicScan(ctx)
 	}
 	return nil
@@ -173,7 +211,7 @@ func (b *StoreBackend) matchAndSyncOneAlbumPath(ctx context.Context, tgr *tagger
 		if hasTagDiff {
 			b.recordTagAudit(ctx, txSt, "tag_write", path, "album match to MusicBrainz", prev)
 		}
-		return txSt.Tracks().RefreshLibrarySummaries(ctx)
+		return nil
 	})
 }
 
@@ -181,7 +219,7 @@ func (b *StoreBackend) syncMatchedTrackDB(ctx context.Context, txSt *store.Store
 	if txSt == nil || !txSt.HasDB() {
 		return nil
 	}
-	if err := txSt.Tracks().UpdateTrackReleaseMBIDByPath(ctx, path, newReleaseMBID); err != nil {
+	if err := txSt.Tracks().UpdateTrackReleaseAndGroupMBIDByPath(ctx, path, newReleaseMBID, rel.ReleaseGroupMBID); err != nil {
 		return err
 	}
 	if rel.Title != "" {
@@ -275,9 +313,53 @@ func (b *StoreBackend) GenerateReleaseSeed(ctx context.Context, releaseMBID stri
 	return worker.GenerateTracklistSeed(ctx, paths, b.tagBackend)
 }
 
+const primaryEditionStatePrefix = "mb_rg_primary:"
+
+// GetPrimaryReleaseGroupEdition returns the designated primary release MBID for rgMBID, if any.
+func (b *StoreBackend) GetPrimaryReleaseGroupEdition(ctx context.Context, rgMBID string) string {
+	normRG := domain.NormalizeMBID(rgMBID)
+	if !domain.IsValidMBID(normRG) {
+		return ""
+	}
+	var rec struct {
+		ReleaseMBID string `json:"release_mbid"`
+	}
+	if ok, _ := b.getStateJSON(ctx, primaryEditionStatePrefix+normRG, &rec); ok && domain.IsValidMBID(rec.ReleaseMBID) {
+		return domain.NormalizeMBID(rec.ReleaseMBID)
+	}
+	return ""
+}
+
+// SetPrimaryReleaseGroupEdition persists the designated primary release MBID for rgMBID.
+func (b *StoreBackend) SetPrimaryReleaseGroupEdition(ctx context.Context, rgMBID, releaseMBID string) error {
+	normRG := domain.NormalizeMBID(rgMBID)
+	normRel := domain.NormalizeMBID(releaseMBID)
+	if !domain.IsValidMBID(normRG) || !domain.IsValidMBID(normRel) {
+		return nil
+	}
+	return b.setStateJSON(ctx, primaryEditionStatePrefix+normRG, map[string]string{
+		"release_mbid": normRel,
+	})
+}
+
 // SwitchReleaseEdition implements SwitchReleaseEdition.
 func (b *StoreBackend) SwitchReleaseEdition(ctx context.Context, currentReleaseMBID, newReleaseMBID string) error {
-	return b.MatchAlbum(ctx, currentReleaseMBID, newReleaseMBID)
+	if err := b.MatchAlbum(ctx, currentReleaseMBID, newReleaseMBID); err != nil {
+		return err
+	}
+	normNew := domain.NormalizeMBID(newReleaseMBID)
+	if b.catalog != nil {
+		if rel, err := b.catalog.GetRelease(ctx, normNew); err == nil && domain.IsValidMBID(rel.ReleaseGroupMBID) {
+			_ = b.SetPrimaryReleaseGroupEdition(ctx, rel.ReleaseGroupMBID, normNew)
+			return nil
+		}
+	}
+	if b.st != nil && b.st.HasDB() {
+		if relRow, ok, err := b.st.Artists().GetRelease(ctx, normNew); err == nil && ok && domain.IsValidMBID(relRow.ReleaseGroupMBID) {
+			_ = b.SetPrimaryReleaseGroupEdition(ctx, relRow.ReleaseGroupMBID, normNew)
+		}
+	}
+	return nil
 }
 
 // DeleteRelease implements DeleteRelease.

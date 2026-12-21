@@ -34,6 +34,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 	xdraw "golang.org/x/image/draw"
+	"golang.org/x/sync/singleflight"
 )
 
 func (s *Server) readCoverSubmissionForTarget(r *http.Request, releaseMBID string, trackID int64) ([]byte, string, bool, error) {
@@ -302,11 +303,11 @@ func serveDiskThumbOrBuild(w http.ResponseWriter, r *http.Request, thumbsDir str
 		return false
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	if tryWriteThumbToDisk(r.Context(), thumbsDir, thumbPath, thumb, guard) {
-		http.ServeFile(w, r, thumbPath)
-		return true
-	}
 	_, _ = w.Write(thumb)
+	bgCtx := context.WithoutCancel(r.Context())
+	go func(ctx context.Context, dir, path string, data []byte, g *tagger.PathGuard) {
+		tryWriteThumbToDisk(ctx, dir, path, data, g)
+	}(bgCtx, thumbsDir, thumbPath, thumb, guard)
 	return true
 }
 
@@ -433,7 +434,8 @@ var (
 	coverThumbMap   = make(map[string]*list.Element)
 	coverThumbLRU   = list.New()
 	coverThumbBytes int
-	coverResizeSem  = make(chan struct{}, 4)
+	coverThumbSF    singleflight.Group
+	coverResizeSem  = make(chan struct{}, max(4, runtime.NumCPU()))
 	transcodeSem    = make(chan struct{}, max(1, min(4, runtime.NumCPU())))
 )
 
@@ -447,58 +449,71 @@ func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 	}
 	coverThumbMu.Unlock()
 
-	coverResizeSem <- struct{}{}
-	defer func() { <-coverResizeSem }()
-
-	raw, err := load()
-	if err != nil || len(raw) == 0 {
-		return nil
-	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil
-	}
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	const maxDim = 300
-	if w <= maxDim && h <= maxDim {
-		return nil
-	}
-	nw, nh := maxDim, max(1, h*maxDim/w)
-	if h > w {
-		nh, nw = maxDim, max(1, w*maxDim/h)
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, xdraw.Over, nil)
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil || out.Len() == 0 {
-		return nil
-	}
-	thumb := out.Bytes()
-
-	coverThumbMu.Lock()
-	const maxCacheBytes = 16 << 20
-	if existing, ok := coverThumbMap[key]; ok {
-		coverThumbLRU.MoveToFront(existing)
-		old := existing.Value.(*thumbCacheEntry)
-		coverThumbBytes += len(thumb) - len(old.data)
-		old.data = thumb
-	} else {
-		el := coverThumbLRU.PushFront(&thumbCacheEntry{key: key, data: thumb})
-		coverThumbMap[key] = el
-		coverThumbBytes += len(thumb)
-	}
-	for coverThumbBytes > maxCacheBytes && coverThumbLRU.Len() > 0 {
-		back := coverThumbLRU.Back()
-		if back == nil {
-			break
+	v, _, _ := coverThumbSF.Do(key, func() (any, error) {
+		coverThumbMu.Lock()
+		if el, ok := coverThumbMap[key]; ok {
+			coverThumbLRU.MoveToFront(el)
+			data := el.Value.(*thumbCacheEntry).data
+			coverThumbMu.Unlock()
+			return data, nil
 		}
-		ent := back.Value.(*thumbCacheEntry)
-		coverThumbBytes -= len(ent.data)
-		delete(coverThumbMap, ent.key)
-		coverThumbLRU.Remove(back)
-	}
-	coverThumbMu.Unlock()
+		coverThumbMu.Unlock()
+
+		coverResizeSem <- struct{}{}
+		defer func() { <-coverResizeSem }()
+
+		raw, err := load()
+		if err != nil || len(raw) == 0 {
+			return []byte(nil), nil
+		}
+		img, _, err := image.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return []byte(nil), nil
+		}
+		b := img.Bounds()
+		w, h := b.Dx(), b.Dy()
+		const maxDim = 300
+		if w <= maxDim && h <= maxDim {
+			return []byte(nil), nil
+		}
+		nw, nh := maxDim, max(1, h*maxDim/w)
+		if h > w {
+			nh, nw = maxDim, max(1, w*maxDim/h)
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+		xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, xdraw.Over, nil)
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil || out.Len() == 0 {
+			return []byte(nil), nil
+		}
+		thumb := out.Bytes()
+
+		coverThumbMu.Lock()
+		const maxCacheBytes = 16 << 20
+		if existing, ok := coverThumbMap[key]; ok {
+			coverThumbLRU.MoveToFront(existing)
+			old := existing.Value.(*thumbCacheEntry)
+			coverThumbBytes += len(thumb) - len(old.data)
+			old.data = thumb
+		} else {
+			el := coverThumbLRU.PushFront(&thumbCacheEntry{key: key, data: thumb})
+			coverThumbMap[key] = el
+			coverThumbBytes += len(thumb)
+		}
+		for coverThumbBytes > maxCacheBytes && coverThumbLRU.Len() > 0 {
+			back := coverThumbLRU.Back()
+			if back == nil {
+				break
+			}
+			ent := back.Value.(*thumbCacheEntry)
+			coverThumbBytes -= len(ent.data)
+			delete(coverThumbMap, ent.key)
+			coverThumbLRU.Remove(back)
+		}
+		coverThumbMu.Unlock()
+		return thumb, nil
+	})
+	thumb, _ := v.([]byte)
 	return thumb
 }
 
@@ -740,12 +755,40 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+func (s *Server) handleDownloadTrack(w http.ResponseWriter, r *http.Request) {
+	s.serveTrackAudio(w, r, true)
+}
+
 func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
+	download := r.URL.Query().Get("download") == "1"
+	s.serveTrackAudio(w, r, download)
+}
+
+func (s *Server) sendTrackDownload(w http.ResponseWriter, r *http.Request, localPath string) {
+	resolved := localPath
+	if s.guard != nil {
+		var gErr error
+		resolved, gErr = s.guard.AssertReadablePath(localPath)
+		if gErr != nil {
+			http.Error(w, "track path unavailable", http.StatusNotFound)
+			return
+		}
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(resolved)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, resolved)
+}
+
+func (s *Server) serveTrackAudio(w http.ResponseWriter, r *http.Request, download bool) {
 	id, ok := parsePathID(w, r, "id")
 	if !ok {
 		return
 	}
 	localPath, dc, title, err := s.backend.TrackStreamPath(r.Context(), id)
+	if localPath != "" && download {
+		s.sendTrackDownload(w, r, localPath)
+		return
+	}
 	if localPath != "" {
 		if s.activeStreams.Add(1) == 1 {
 			s.backend.SetNowPlaying(true)
@@ -758,7 +801,7 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 		serveAudioFile(w, r, localPath)
 		return
 	}
-	if proxySubsonicTrackStream(w, r, dc, title) {
+	if !download && proxySubsonicTrackStream(w, r, dc, title) {
 		return
 	}
 	if err != nil {

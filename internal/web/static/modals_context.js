@@ -252,6 +252,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (tid) {
       addCtxBtn(ctxMenu, "Play Preview", () => playAudioPreview("/stream/track/" + encodeURIComponent(tid), title));
+      addCtxLink(ctxMenu, "Download Track", "/export/track/" + encodeURIComponent(tid));
     } else if (recMbid) {
       addCtxPost(ctxMenu, "Grab Track", "/wanted", false, "", { kind: "recording", mbid: recMbid, artist_name: artist, title: title, redirect: curLoc });
     }

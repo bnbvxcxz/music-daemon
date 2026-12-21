@@ -438,7 +438,7 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 			SmartView: smartView,
 		}, 0, nil
 	}
-	const statsCacheTTL = 5 * time.Second
+	const statsCacheTTL = 60 * time.Second
 	seq := b.currentLibrarySeq()
 	b.homeCacheMu.Lock()
 	cacheWarm := !b.statsCachedAt.IsZero() && b.statsCachedSeq == seq && time.Since(b.statsCachedAt) < statsCacheTTL
@@ -1088,6 +1088,7 @@ func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloade
 	cfg := coverart.NormalizeConfig(base)
 	var stored coverart.Config
 	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, "coverart_config", &stored); ok {
+		b.decryptCoverArtConfig(&stored)
 		cfg = coverart.NormalizeConfig(stored)
 		if cfg.FanartTVAPIKey == "" {
 			cfg.FanartTVAPIKey = base.FanartTVAPIKey
@@ -1103,11 +1104,33 @@ func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloade
 	return cfg
 }
 
+func (b *StoreBackend) decryptCoverArtConfig(cfg *coverart.Config) {
+	key := b.secretKeyBytes()
+	if len(key) != 32 {
+		return
+	}
+	if dec, err := store.DecryptSecret(key, cfg.FanartTVAPIKey); err == nil {
+		cfg.FanartTVAPIKey = dec
+	}
+	if dec, err := store.DecryptSecret(key, cfg.DeezerARL); err == nil {
+		cfg.DeezerARL = dec
+	}
+}
+
 // SaveCoverArtConfig implements SaveCoverArtConfig.
 func (b *StoreBackend) SaveCoverArtConfig(ctx context.Context, cfg coverart.Config) error {
 	cfg = coverart.NormalizeConfig(cfg)
 	b.invalidateSettingsCache()
-	return b.setStateJSON(ctx, "coverart_config", cfg)
+	toSave := cfg
+	if key := b.secretKeyBytes(); len(key) == 32 {
+		if enc, err := store.EncryptSecret(key, toSave.FanartTVAPIKey); err == nil {
+			toSave.FanartTVAPIKey = enc
+		}
+		if enc, err := store.EncryptSecret(key, toSave.DeezerARL); err == nil {
+			toSave.DeezerARL = enc
+		}
+	}
+	return b.setStateJSON(ctx, "coverart_config", toSave)
 }
 
 // GetLyricsConfig implements GetLyricsConfig.
@@ -1351,7 +1374,7 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 }
 
 func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string) []BinaryVersionInfo {
-	const binDiagTTL = 5 * time.Minute
+	const binDiagTTL = 30 * time.Minute
 	b.binDiagMu.Lock()
 	if len(b.binDiagCached) > 0 && b.binDiagYtdlp == ytdlpBin && time.Since(b.binDiagCachedAt) < binDiagTTL {
 		out := append([]BinaryVersionInfo(nil), b.binDiagCached...)
@@ -1360,31 +1383,43 @@ func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string)
 	}
 	b.binDiagMu.Unlock()
 
-	specs := []struct {
-		name string
-		arg  string
-	}{
-		{"ffmpeg", "-version"},
-		{"ffprobe", "-version"},
-		{"fpcalc", "-version"},
-		{ytdlpBin, "--version"},
-	}
-	out := make([]BinaryVersionInfo, len(specs))
-	var wg sync.WaitGroup
-	for i, sp := range specs {
-		wg.Add(1)
-		go func(idx int, name, arg string) {
-			defer wg.Done()
-			out[idx] = probeBinaryVersion(ctx, name, arg)
-		}(i, sp.name, sp.arg)
-	}
-	wg.Wait()
+	v, _, _ := b.healthSF.Do("binaries:"+ytdlpBin, func() (any, error) {
+		b.binDiagMu.Lock()
+		if len(b.binDiagCached) > 0 && b.binDiagYtdlp == ytdlpBin && time.Since(b.binDiagCachedAt) < binDiagTTL {
+			out := append([]BinaryVersionInfo(nil), b.binDiagCached...)
+			b.binDiagMu.Unlock()
+			return out, nil
+		}
+		b.binDiagMu.Unlock()
 
-	b.binDiagMu.Lock()
-	b.binDiagCached = append([]BinaryVersionInfo(nil), out...)
-	b.binDiagYtdlp = ytdlpBin
-	b.binDiagCachedAt = time.Now()
-	b.binDiagMu.Unlock()
+		specs := []struct {
+			name string
+			arg  string
+		}{
+			{"ffmpeg", "-version"},
+			{"ffprobe", "-version"},
+			{"fpcalc", "-version"},
+			{ytdlpBin, "--version"},
+		}
+		out := make([]BinaryVersionInfo, len(specs))
+		var wg sync.WaitGroup
+		for i, sp := range specs {
+			wg.Add(1)
+			go func(idx int, name, arg string) {
+				defer wg.Done()
+				out[idx] = probeBinaryVersion(ctx, name, arg)
+			}(i, sp.name, sp.arg)
+		}
+		wg.Wait()
+
+		b.binDiagMu.Lock()
+		b.binDiagCached = append([]BinaryVersionInfo(nil), out...)
+		b.binDiagYtdlp = ytdlpBin
+		b.binDiagCachedAt = time.Now()
+		b.binDiagMu.Unlock()
+		return out, nil
+	})
+	out, _ := v.([]BinaryVersionInfo)
 	return out
 }
 

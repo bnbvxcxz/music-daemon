@@ -27,6 +27,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"golang.org/x/time/rate"
 )
@@ -158,6 +159,27 @@ func thumbURLForCover(u string) string {
 	return u + "?size=thumb"
 }
 
+func isSingleArtistAlbum(relArtist string, tracks []TrackRow) bool {
+	ra := strings.TrimSpace(relArtist)
+	if matcher.IsVariousArtists(ra) {
+		return false
+	}
+	for _, tr := range tracks {
+		ta := strings.TrimSpace(tr.ArtistCredit)
+		if ta == "" {
+			continue
+		}
+		if ra == "" {
+			ra = ta
+			continue
+		}
+		if !strings.EqualFold(ta, ra) && !matcher.ArtistNamesEquivalent(ta, ra) {
+			return false
+		}
+	}
+	return ra != ""
+}
+
 func templateFuncs() template.FuncMap {
 	return template.FuncMap{
 		"formatGenreAliases": func(m map[string]string) string {
@@ -178,6 +200,10 @@ func templateFuncs() template.FuncMap {
 		"join":      strings.Join,
 		"hasPrefix": strings.HasPrefix,
 		"thumbURL":  thumbURLForCover,
+		"eqFold": func(a, b string) bool {
+			return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+		},
+		"isSingleArtistAlbum": isSingleArtistAlbum,
 		"containsFold": func(items []string, target string) bool {
 			for _, item := range items {
 				if strings.EqualFold(strings.TrimSpace(item), strings.TrimSpace(target)) {
@@ -598,6 +624,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /stats", s.handleStatsPage)
 	mux.HandleFunc("GET /export/playlist.m3u", s.handleExportM3U)
 	mux.HandleFunc("GET /export/album.zip", s.handleDownloadAlbumZIP)
+	mux.HandleFunc("GET /export/track/{id}", s.handleDownloadTrack)
 	mux.HandleFunc("POST /library/push-playlist", s.handlePushNavidromePlaylist)
 	mux.HandleFunc("GET /export/library.csv", s.handleExportCSV)
 	mux.HandleFunc("GET /audit", s.handleAuditPage)
@@ -620,6 +647,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /logs", s.handleLogsPage)
 	mux.HandleFunc("GET /logs/rows", s.handleLogsRows)
 	mux.HandleFunc("GET /logs/stream", s.handleLogsStream)
+	mux.HandleFunc("GET /logs/export", s.handleLogsExport)
 	mux.HandleFunc("POST /logs/clear", s.handleLogsClear)
 	mux.HandleFunc("POST /logs/problems/ack", s.handleLogsProblemsAck)
 	mux.HandleFunc("POST /logs/debug", s.handleToggleDebugLogs)
@@ -750,6 +778,8 @@ func (s *Server) allowExpensiveRoute(r *http.Request, p string) bool {
 func isExcludedSlowPath(p string) bool {
 	return strings.HasPrefix(p, "/stream/") ||
 		strings.HasPrefix(p, "/static/") ||
+		strings.HasPrefix(p, "/export/track/") ||
+		p == "/export/album.zip" ||
 		strings.HasSuffix(p, "/chunk") ||
 		p == "/logs/stream" ||
 		p == "/settings/test-connection"
@@ -808,7 +838,7 @@ func shouldCompressHTTP(r *http.Request, p string) bool {
 	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
 		return false
 	}
-	if p == "/logs/stream" || strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
+	if p == "/logs/stream" || p == "/export/album.zip" || strings.HasPrefix(p, "/export/track/") || strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
 		return false
 	}
 	if strings.HasPrefix(p, "/static/") {

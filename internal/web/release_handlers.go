@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"net/http"
@@ -67,6 +68,16 @@ func (s *Server) handleMatchAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	targetMBID, ok := parseMBIDParam(w, r.FormValue("target_release_mbid"))
 	if !ok {
+		return
+	}
+	if async, ok := s.backend.(interface {
+		MatchAlbumAsync(context.Context, string, string) error
+	}); ok {
+		if err := async.MatchAlbumAsync(r.Context(), mbid, targetMBID); err != nil {
+			handlePathGuardError(w, err, false)
+			return
+		}
+		redirectWithFlash(w, r, "/releases/mbz/"+targetMBID, "Album match started in background")
 		return
 	}
 	if err := s.backend.MatchAlbum(r.Context(), mbid, targetMBID); err != nil {
@@ -462,6 +473,16 @@ func (s *Server) handleMatchLocalAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	targetMBID, ok := parseMBIDParam(w, r.FormValue("target_release_mbid"))
 	if !ok {
+		return
+	}
+	if async, ok := s.backend.(interface {
+		MatchLocalAlbumAsync(context.Context, int64, string) error
+	}); ok {
+		if err := async.MatchLocalAlbumAsync(r.Context(), id, targetMBID); err != nil {
+			handlePathGuardError(w, err, false)
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+targetMBID), "Album match started in background")
 		return
 	}
 	if err := s.backend.MatchLocalAlbum(r.Context(), id, targetMBID); err != nil {

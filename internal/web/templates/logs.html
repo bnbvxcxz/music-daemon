@@ -14,7 +14,7 @@
         <button type="submit">Start fresh</button>
       </form>
     {{end}}
-    <button type="button" data-ui-action="logs-download">Download .log</button>
+    <a href="/logs/export?level=ALL" hx-boost="false" download="music-daemon.log"><button type="button">Download .log</button></a>
     <form method="post" action="/logs/debug" class="inline">
       <button type="submit">{{if .Logs.DebugEnabled}}Debug Logging: ON{{else}}Debug Logging: OFF{{end}}</button>
     </form>
@@ -193,7 +193,11 @@
   function copyVisibleLogs(btn) {
     const txt = gatherVisibleLogs();
     if (!txt) return;
-    if (navigator.clipboard) navigator.clipboard.writeText(txt);
+    if (typeof window.copyToClipboard === "function") {
+      window.copyToClipboard(txt);
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(txt).catch(() => {});
+    }
     const orig = btn.textContent;
     btn.textContent = "Copied!";
     setTimeout(() => { btn.textContent = orig; }, 1200);
@@ -259,12 +263,21 @@
     window.__mdLogRowCopyWired = true;
     document.addEventListener("click", (e) => {
       const row = e.target.closest("#log-rows tr");
-      if (!row || !navigator.clipboard) return;
+      if (!row) return;
+      const sel = window.getSelection ? window.getSelection().toString() : "";
+      if (sel && sel.trim().length > 0) return;
       const cells = Array.from(row.querySelectorAll("td")).map(td => td.textContent.trim().replace(/\s+/g, " "));
       if (cells.length >= 3) {
-        navigator.clipboard.writeText(cells.join(" | "));
+        const line = cells.join(" | ");
+        const ok = typeof window.copyToClipboard === "function"
+          ? window.copyToClipboard(line)
+          : (navigator.clipboard ? (navigator.clipboard.writeText(line).catch(() => {}), true) : false);
+        if (ok && typeof window.showFlashToast === "function") {
+          window.showFlashToast("Copied log row ✓", false);
+        }
       }
     });
   }
 </script>
+<style>#log-rows tr { cursor: pointer; }</style>
 {{end}}

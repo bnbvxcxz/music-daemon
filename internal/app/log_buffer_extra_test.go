@@ -43,6 +43,9 @@ func TestLogBufferProblemsAckStreamAndRotation(t *testing.T) {
 	if probsAfter := lb.Problems(20); len(probsAfter) != 0 {
 		t.Fatalf("expected 0 problems after AckProblems, got %+v", probsAfter)
 	}
+	if got := DetectLogLevel("WARN subsonic startScan error: round trip failed"); got != "WARN" {
+		t.Fatalf("DetectLogLevel(WARN ... error:) = %q, want WARN", got)
+	}
 
 	logDir := filepath.Join(t.TempDir(), "logs")
 	rw, err := NewRotatingFileWriter(logDir, 64, 2)

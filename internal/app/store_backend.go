@@ -93,6 +93,7 @@ type StoreBackend struct {
 	downloaderCfg      DownloaderConfig
 	directoryCfg       DirectoryConfig
 	coverArtCfg        coverart.Config
+	secretKey          []byte
 	health             *domain.ServiceHealthRegistry
 	onDownloaderChange func(DownloaderConfig)
 	onDirectoryChange  func(DirectoryConfig)
@@ -129,6 +130,7 @@ type StoreBackend struct {
 	healthCountsCached healthTabCounts
 	healthCountsAt     time.Time
 	healthCountsSeq    uint64
+	healthSF           singleflight.Group
 
 	settingsMu       sync.Mutex
 	settingsCached   SettingsView

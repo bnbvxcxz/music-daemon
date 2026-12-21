@@ -14,7 +14,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
-const defaultLogCapacity = 500
+const defaultLogCapacity = 5000
 
 var stdLogPrefixRe = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+(.*)$`)
 
@@ -451,17 +451,22 @@ func isBoundaryLogLine(msg string) bool {
 func DetectLogLevel(msg string) string {
 	upper := strings.ToUpper(msg)
 	switch {
-	case strings.HasPrefix(upper, "DEBUG"),
-		strings.Contains(upper, "DEBUG:"):
+	case strings.HasPrefix(upper, "DEBUG"):
 		return "DEBUG"
-	case strings.HasPrefix(upper, "ERROR"),
-		strings.Contains(upper, "ERROR:"),
+	case strings.HasPrefix(upper, "ERROR"):
+		return "ERROR"
+	case strings.HasPrefix(upper, "WARN"):
+		return "WARN"
+	case strings.HasPrefix(upper, "INFO"):
+		return "INFO"
+	case strings.Contains(upper, "DEBUG:"):
+		return "DEBUG"
+	case strings.Contains(upper, "ERROR:"),
 		strings.Contains(upper, "FAILED"),
 		strings.Contains(upper, "FATAL"),
 		strings.Contains(upper, "HTTP 5"):
 		return "ERROR"
-	case strings.HasPrefix(upper, "WARN"),
-		strings.Contains(upper, "WARN:"),
+	case strings.Contains(upper, "WARN:"),
 		strings.Contains(upper, "WARNING"),
 		strings.Contains(upper, "RETRY"),
 		strings.Contains(upper, "TIMED OUT"):

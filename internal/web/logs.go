@@ -264,3 +264,29 @@ func (s *Server) handleToggleDebugLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	redirectWithFlash(w, r, "/logs", "Log level set to "+mode)
 }
+
+func (s *Server) handleLogsExport(w http.ResponseWriter, r *http.Request) {
+	lb := s.logBuf
+	if lb == nil {
+		lb = DefaultLogBuffer()
+	}
+	level := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("level")))
+	if !IsValidLogLevel(level) {
+		level = "ALL"
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	loc := locationFromContext(r.Context())
+	entries := lb.Entries(level, query, 0)
+	var buf bytes.Buffer
+	for _, e := range entries {
+		ts := e.Timestamp
+		if !e.Time.IsZero() {
+			ts = e.Time.In(loc).Format("2006-01-02 15:04:05")
+		}
+		fmt.Fprintf(&buf, "%s | %s | %s\n", ts, e.Level, e.Message)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="music-daemon.log"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(buf.Bytes())
+}

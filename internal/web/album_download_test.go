@@ -43,7 +43,7 @@ func TestAlbumDownloadZIP(t *testing.T) {
 	}
 
 	guard := tagger.NewPathGuard([]string{rwRoot}, []string{roRoot})
-	be := &smokeBackend{
+	baseBe := &smokeBackend{
 		fakeWebBackend: &fakeWebBackend{guard: guard},
 		localAlbums: map[int64]ReleaseDetailView{
 			10: {
@@ -71,6 +71,7 @@ func TestAlbumDownloadZIP(t *testing.T) {
 			},
 		},
 	}
+	be := &zipTrackStreamBackend{smokeBackend: baseBe}
 
 	srv, err := NewServer(be, guard)
 	if err != nil {
@@ -89,11 +90,16 @@ func TestAlbumDownloadZIP(t *testing.T) {
 		t.Fatalf("expected Download ZIP link in release_detail page")
 	}
 
-	// 2. GET /export/album.zip?album_id=10 streams ZIP containing rw + ro audio files, excluding outside & non-audio.
+	// 2. GET /export/album.zip?album_id=10 streams ZIP containing rw + ro audio files, excluding outside & non-audio, without gzip wrapping.
+	zipReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/export/album.zip?album_id=10", nil)
+	zipReq.Header.Set("Accept-Encoding", "gzip")
 	zipRec := httptest.NewRecorder()
-	h.ServeHTTP(zipRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/export/album.zip?album_id=10", nil))
+	h.ServeHTTP(zipRec, zipReq)
 	if zipRec.Code != http.StatusOK {
 		t.Fatalf("GET /export/album.zip?album_id=10 = %d: %s", zipRec.Code, zipRec.Body.String())
+	}
+	if ce := zipRec.Header().Get("Content-Encoding"); ce != "" {
+		t.Fatalf("expected no Content-Encoding on album.zip, got %q", ce)
 	}
 	if ct := zipRec.Header().Get("Content-Type"); ct != "application/zip" {
 		t.Fatalf("expected Content-Type application/zip, got %q", ct)
@@ -133,4 +139,34 @@ func TestAlbumDownloadZIP(t *testing.T) {
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid album_id, got %d", badRec.Code)
 	}
+
+	// 5. GET /export/track/10 downloads a single track with attachment disposition.
+	trReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/export/track/10", nil)
+	trReq.Header.Set("Accept-Encoding", "gzip")
+	trRec := httptest.NewRecorder()
+	h.ServeHTTP(trRec, trReq)
+	if trRec.Code != http.StatusOK {
+		t.Fatalf("GET /export/track/10 = %d: %s", trRec.Code, trRec.Body.String())
+	}
+	if cd := trRec.Header().Get("Content-Disposition"); cd != `attachment; filename="01 - Opening.flac"` {
+		t.Fatalf("unexpected track Content-Disposition: %q", cd)
+	}
+	if trRec.Body.String() != "flac-one" {
+		t.Fatalf("unexpected track body: %q", trRec.Body.String())
+	}
+}
+
+type zipTrackStreamBackend struct {
+	*smokeBackend
+}
+
+func (b *zipTrackStreamBackend) TrackStreamPath(_ context.Context, id int64) (string, DownloaderConfig, string, error) {
+	for _, alb := range b.localAlbums {
+		for _, tr := range alb.Tracks {
+			if tr.ID == id {
+				return tr.Path, DownloaderConfig{}, tr.Title, nil
+			}
+		}
+	}
+	return "", DownloaderConfig{}, "", nil
 }

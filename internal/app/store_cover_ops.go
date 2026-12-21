@@ -572,8 +572,14 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 // ResolveCover implements ResolveCover.
 func (b *StoreBackend) ResolveCover(ctx context.Context, mbid string) (string, []byte, string) {
 	paths, _ := b.releaseTrackPaths(ctx, mbid)
+	seenDirs := make(map[string]struct{}, 4)
 	for _, p := range paths {
-		if cand, ext := findSidecarCover(filepath.Dir(p)); cand != "" {
+		dir := filepath.Dir(p)
+		if _, seen := seenDirs[dir]; seen {
+			continue
+		}
+		seenDirs[dir] = struct{}{}
+		if cand, ext := findSidecarCover(dir); cand != "" {
 			domain.Debugf("covers: resolved sidecar mbid=%s path=%s", mbid, cand)
 			return cand, nil, ext
 		}
@@ -714,7 +720,9 @@ func (b *StoreBackend) ProposeAlbumCovers(ctx context.Context, releaseMBID strin
 		return append(localCands, cached...)
 	}
 	cfg := b.GetCoverArtConfig(ctx)
+	start := time.Now()
 	found := b.ensureCoverRegistry().Search(ctx, q, cfg)
+	domain.Debugf("covers: candidates mbid=%s track_id=%d found=%d dur=%s", mbid, trackID, len(found), time.Since(start).Round(time.Millisecond))
 	var localOut, remoteOut []CoverCandidate
 	for _, c := range found {
 		cand := CoverCandidate{

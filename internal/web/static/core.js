@@ -103,11 +103,37 @@ function toggleSidebar() {
   try { localStorage.setItem("md_sidebar_collapsed", document.body.classList.contains("sidebar-collapsed") ? "1" : "0"); } catch (_) {}
 }
 
+function copyToClipboard(text) {
+  if (!text) return false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(text).catch(() => fallbackExecCopy(text));
+    return true;
+  }
+  return fallbackExecCopy(text);
+}
+
+function fallbackExecCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+window.copyToClipboard = copyToClipboard;
+
 function copyText(text, btn) {
   if (!text) return;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).catch(() => {});
-  }
+  copyToClipboard(text);
   if (!btn) {
     showFlashToast("Copied ✓", false);
     return;
