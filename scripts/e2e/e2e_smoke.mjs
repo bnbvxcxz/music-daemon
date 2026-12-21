@@ -17,6 +17,7 @@ async function runForBrowser(browserName) {
 
   const failures = [];
   let expectBadDirPost = false;
+  let expectBadWantedPost = false;
   const monitoredTypes = new Set(["document", "script", "stylesheet", "xhr", "fetch"]);
 
   page.on("pageerror", (err) => {
@@ -25,12 +26,14 @@ async function runForBrowser(browserName) {
   page.on("console", (msg) => {
     if (msg.type() === "error") {
       if (expectBadDirPost && (msg.text().includes("/settings/directories") || msg.text().includes("status of 400"))) return;
+      if (expectBadWantedPost && (msg.text().includes("/wanted") || msg.text().includes("status of 400"))) return;
       failures.push(`[${browserName}] console.error: ${msg.text()}`);
     }
   });
   page.on("response", (res) => {
     const req = res.request();
     if (expectBadDirPost && res.status() === 400 && req.method() === "POST" && req.url().includes("/settings/directories")) return;
+    if (expectBadWantedPost && res.status() === 400 && req.method() === "POST" && req.url().includes("/wanted")) return;
     if (res.status() >= 400) {
       failures.push(`[${browserName}] HTTP ${res.status()} on ${req.method()} ${res.url()} (${req.resourceType()})`);
     }
@@ -544,13 +547,22 @@ async function runForBrowser(browserName) {
       if (!hasPreview) {
         failures.push(`[${browserName}] clicking track row did not activate audio preview bar`);
       } else {
-        // Stamp active <audio> node and verify continuous playback across player-bar link navigation
-        const playerSetup = await page.evaluate(() => {
+        // Stamp active <audio> node, ensure playback actually started, and verify continuous playback across player-bar link navigation
+        const playerSetup = await page.evaluate(async () => {
           const a = document.getElementById("audio-preview-a");
           const b = document.getElementById("audio-preview-b");
           const active = (a && a.getAttribute("src")) ? a : ((b && b.getAttribute("src")) ? b : a);
           if (!active) return { ok: false, reason: "missing audio element" };
           active.loop = true;
+          active.muted = true;
+          if (active.paused) {
+            try {
+              await active.play();
+            } catch (_) {}
+          }
+          for (let i = 0; i < 10 && active.paused; i++) {
+            await new Promise((r) => setTimeout(r, 50));
+          }
           active.__e2eAudioMarker = "kept";
           window.__e2eAudioEl = active;
           window.__e2ePlayerNavAlive = "1";
@@ -565,6 +577,9 @@ async function runForBrowser(browserName) {
         if (!playerSetup.ok) {
           failures.push(`[${browserName}] player setup failed: ${playerSetup.reason}`);
         } else {
+          if (!playerSetup.wasPlaying) {
+            failures.push(`[${browserName}] seeded audio playback did not start (active.paused === true)`);
+          }
           const navChecks = [
             { sel: "#player-title-link", href: playerSetup.titleHref, expectPath: "/albums/local/" },
             { sel: "#player-artist-link", href: playerSetup.artistHref, expectPath: "/artists/local" },
@@ -592,10 +607,90 @@ async function runForBrowser(browserName) {
                 ended: el ? el.ended : true,
               };
             });
-            if (!navState.alive || !navState.sameNode || !navState.hasBar || !navState.hasSrc || navState.ended || (playerSetup.wasPlaying && navState.paused)) {
+            if (!navState.alive || !navState.sameNode || !navState.hasBar || !navState.hasSrc || navState.ended || navState.paused) {
               failures.push(`[${browserName}] player nav ${nc.sel} broke playback/persistence: ${JSON.stringify(navState)}`);
             }
           }
+
+          // Tag editor modal open -> edit -> save round-trip without redirecting away or cutting off playback
+          await clickSidebarAndCheck("/library");
+          await Promise.all([
+            page.waitForURL((u) => u.pathname === "/library" && u.searchParams.get("tab") === "tracks", { timeout: 10000 }),
+            page.locator('.tabs a[href^="/library?tab=tracks"]').first().click(),
+          ]);
+          await page.waitForLoadState("networkidle").catch(() => {});
+          await page.waitForTimeout(150);
+          await page.locator("tr.track-row[data-track-id]").first().waitFor({ state: "visible", timeout: 10000 });
+          const firstTrackId = await page.locator("tr.track-row[data-track-id]").first().getAttribute("data-track-id");
+          if (firstTrackId) {
+            const beforeURL = page.url();
+            await Promise.all([
+              page.waitForResponse((r) => r.url().includes(`/tracks/${firstTrackId}/inspect`), { timeout: 10000 }),
+              page.evaluate((id) => window.openEditTrackModal && window.openEditTrackModal(id), firstTrackId),
+            ]);
+            await page.locator("#edit-track-modal.open").waitFor({ state: "visible", timeout: 5000 });
+            const titleInp = page.locator("#et-title");
+            await titleInp.waitFor({ state: "visible", timeout: 5000 });
+            const origTitle = await titleInp.inputValue();
+            await titleInp.fill(origTitle || "E2E Edited Track");
+            await Promise.all([
+              page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/tags"), { timeout: 10000 }),
+              page.locator('#edit-track-form button[type="submit"]').click(),
+            ]);
+            await page.waitForTimeout(250);
+            await assertLayoutClean("tag editor save round-trip");
+            const tagSaveState = await page.evaluate((expectedPath) => {
+              const el = window.__e2eAudioEl;
+              return {
+                samePage: (window.location.pathname + window.location.search).includes(expectedPath),
+                modalClosed: !document.getElementById("edit-track-modal")?.classList.contains("open"),
+                alive: window.__e2ePlayerNavAlive === "1",
+                sameNode: Boolean(el && el.isConnected && el.__e2eAudioMarker === "kept"),
+                paused: el ? el.paused : true,
+              };
+            }, "/library?tab=tracks");
+            if (!tagSaveState.samePage || !tagSaveState.modalClosed || !tagSaveState.alive || !tagSaveState.sameNode || tagSaveState.paused) {
+              failures.push(`[${browserName}] tag editor save broke state/playback (before=${beforeURL}): ${JSON.stringify(tagSaveState)}`);
+            }
+          }
+
+          // Footer upload pill & floating upload popup navigation via mdNavigate without killing playback
+          await page.evaluate(() => {
+            window.__mdUploadState = {
+              id: "e2e-nav-check",
+              uploading: true,
+              received: 512,
+              total: 1024,
+              label: "e2e-nav.wav"
+            };
+            if (typeof window.refreshUploadStatusPill === "function") window.refreshUploadStatusPill();
+          });
+          await page.waitForTimeout(150);
+          const pillLink = page.locator("#footer-upload-pill");
+          if ((await pillLink.count()) === 1 && (await pillLink.isVisible())) {
+            await Promise.all([
+              page.waitForURL((u) => u.pathname.startsWith("/import"), { timeout: 10000 }),
+              pillLink.click(),
+            ]);
+            await page.waitForLoadState("networkidle").catch(() => {});
+            await assertLayoutClean("footer-upload-pill mdNavigate");
+            const pillNavState = await page.evaluate(() => {
+              const el = window.__e2eAudioEl;
+              return {
+                alive: window.__e2ePlayerNavAlive === "1",
+                sameNode: Boolean(el && el.isConnected && el.__e2eAudioMarker === "kept"),
+                paused: el ? el.paused : true,
+              };
+            });
+            if (!pillNavState.alive || !pillNavState.sameNode || pillNavState.paused) {
+              failures.push(`[${browserName}] #footer-upload-pill navigation killed playback: ${JSON.stringify(pillNavState)}`);
+            }
+          }
+          await page.evaluate(() => {
+            window.__mdUploadState = { id: "", uploading: false };
+            localStorage.removeItem("md_active_upload");
+            if (typeof window.refreshUploadStatusPill === "function") window.refreshUploadStatusPill();
+          });
         }
 
         await page.keyboard.press("Space");
@@ -679,8 +774,97 @@ async function runForBrowser(browserName) {
       }
     }
 
-    // Basic user pages: /import, /duplicates, /review, /artists
-    for (const p of ["/import", "/duplicates", "/review", "/artists"]) {
+    // Chunked upload/import wizard happy path (/import) with a tiny generated WAV fixture
+    await page.goto(`${BASE_URL}/import`, { waitUntil: "networkidle" });
+    await assertLayoutClean("page /import");
+    const fileInput = page.locator("#import-file-input");
+    if ((await fileInput.count()) === 1) {
+      // Build a minimal valid 44-byte RIFF/WAVE PCM header + 4410 bytes (0.05s silence)
+      const pcmBytes = 4410;
+      const wavBuf = Buffer.alloc(44 + pcmBytes);
+      wavBuf.write("RIFF", 0);
+      wavBuf.writeUInt32LE(36 + pcmBytes, 4);
+      wavBuf.write("WAVEfmt ", 8);
+      wavBuf.writeUInt32LE(16, 16);
+      wavBuf.writeUInt16LE(1, 20);
+      wavBuf.writeUInt16LE(1, 22);
+      wavBuf.writeUInt32LE(44100, 24);
+      wavBuf.writeUInt32LE(88200, 28);
+      wavBuf.writeUInt16LE(2, 32);
+      wavBuf.writeUInt16LE(16, 34);
+      wavBuf.write("data", 36);
+      wavBuf.writeUInt32LE(pcmBytes, 40);
+
+      await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/upload/session"), { timeout: 10000 }),
+        fileInput.setInputFiles({
+          name: "e2e-upload-test.wav",
+          mimeType: "audio/wav",
+          buffer: wavBuf,
+        }),
+      ]);
+      await page.waitForFunction(
+        () => {
+          const b = document.getElementById("wiz-status-badge");
+          return b && b.textContent && b.textContent.trim() !== "Idle";
+        },
+        null,
+        { timeout: 10000 }
+      );
+      await assertLayoutClean("import chunked upload");
+      await page.evaluate(() => {
+        localStorage.removeItem("md_active_upload");
+        if (typeof window.refreshUploadStatusPill === "function") window.refreshUploadStatusPill();
+      });
+    }
+
+    // Add by MusicBrainz ID duplicate/invalid guard feedback on /activity?tab=queue
+    await page.goto(`${BASE_URL}/activity?tab=queue`, { waitUntil: "networkidle" });
+    const mbidDetails = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
+    if ((await mbidDetails.count()) === 1) {
+      await mbidDetails.locator("summary").click();
+      const mbidForm = mbidDetails.locator('form[action="/wanted"]');
+      await mbidForm.locator('input[name="mbid"]').fill("not-a-valid-uuid");
+      expectBadWantedPost = true;
+      const [badResp] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/wanted"), { timeout: 10000 }),
+        mbidForm.locator('button[type="submit"]').click(),
+      ]);
+      await page.waitForTimeout(150);
+      expectBadWantedPost = false;
+      if (badResp.status() !== 400) {
+        failures.push(`[${browserName}] expected HTTP 400 for invalid MBID in Add by MusicBrainz ID, got ${badResp.status()}`);
+      }
+
+      // Valid UUID queued once, then duplicate submit shows guard feedback
+      await page.goto(`${BASE_URL}/activity?tab=queue`, { waitUntil: "networkidle" });
+      const mbidDetails2 = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
+      await mbidDetails2.locator("summary").click();
+      const mbidForm2 = mbidDetails2.locator('form[action="/wanted"]');
+      const guardUUID = "99999999-9999-4999-8999-999999999999";
+      await mbidForm2.locator('input[name="mbid"]').fill(guardUUID);
+      await mbidForm2.locator('input[name="artist_name"]').fill("E2E Guard Artist");
+      await mbidForm2.locator('input[name="title"]').fill("E2E Guard Album");
+      await Promise.all([
+        page.waitForLoadState("networkidle").catch(() => {}),
+        mbidForm2.locator('button[type="submit"]').click(),
+      ]);
+
+      const mbidDetails3 = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
+      await mbidDetails3.locator("summary").click();
+      const mbidForm3 = mbidDetails3.locator('form[action="/wanted"]');
+      await mbidForm3.locator('input[name="mbid"]').fill(guardUUID);
+      await mbidForm3.locator('input[name="artist_name"]').fill("E2E Guard Artist");
+      await mbidForm3.locator('input[name="title"]').fill("E2E Guard Album");
+      await Promise.all([
+        page.waitForLoadState("networkidle").catch(() => {}),
+        mbidForm3.locator('button[type="submit"]').click(),
+      ]);
+      await assertLayoutClean("add by mbid duplicate guard");
+    }
+
+    // Basic user pages: /duplicates, /review, /artists
+    for (const p of ["/duplicates", "/review", "/artists"]) {
       await page.goto(`${BASE_URL}${p}`, { waitUntil: "networkidle" });
       await assertLayoutClean(`page ${p}`);
     }

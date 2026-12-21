@@ -255,7 +255,10 @@ function openEditTrackModal(trackId) {
   activeEditTrackMeta = { album: "", durationMs: 0 };
   const m = document.getElementById("edit-track-modal");
   const form = document.getElementById("edit-track-form");
-  form.action = "/tracks/" + encodeURIComponent(trackId) + "/tags";
+  form.setAttribute("action", "/tracks/" + encodeURIComponent(trackId) + "/tags");
+  if (window.htmx && typeof window.htmx.process === "function") {
+    window.htmx.process(form);
+  }
   document.getElementById("et-redirect").value = window.location.pathname + window.location.search;
   document.getElementById("edit-track-modal-title").textContent = "Edit Track #" + trackId;
   document.getElementById("et-disc").value = "";
