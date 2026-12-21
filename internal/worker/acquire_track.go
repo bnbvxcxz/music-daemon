@@ -189,6 +189,9 @@ func (w *Worker) checkExistingPromotionConflict(ctx context.Context, localSrc, d
 }
 
 func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool, hygOpts HygieneOptions, forceReplace bool, rollbackBackups *[]rollbackEntry) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
 	musicRoot, stagingRoot, quarantineDir := w.dirs()
 	if staged, copied, err := w.ensureStagedCopy(localSrc); err != nil {
 		return "", false, err
@@ -218,6 +221,9 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 
 	unlockAlbum := w.lockAlbumDir(filepath.Dir(dstPath))
 	defer unlockAlbum()
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
 
 	profile := w.liveQualityProfile(ctx)
 	if info, sErr := os.Stat(localSrc); sErr != nil || info.Size() == 0 {
@@ -313,7 +319,7 @@ func (w *Worker) trySlskdRecordingAndPromote(ctx context.Context, p RecordingAcq
 			}
 			searched[qKey] = true
 			queriesRun++
-			search, err := slskdCli.SearchAndPoll(ctx, q, slskd.SearchOptions{})
+			search, err := slskdCli.SearchAndPoll(ctx, q, slskd.SearchOptions{BypassCache: p.ForceReplace})
 			if err != nil {
 				if isTransientSlskdErr(err) {
 					w.reportSlskdBanOrDisconnect(err)
@@ -438,10 +444,17 @@ func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID i
 		return "", "", false
 	}
 	transferID := enq.Transfers[0].ID
+	if w.active != nil {
+		w.active.TrackTransfers(wantedID, slskdCli, user, []string{transferID})
+	}
 	if _, err := slskdCli.WaitForTransfers(ctx, user, []string{transferID}); err != nil {
 		*failedPeers = append(*failedPeers, user)
 		w.blacklistPeer(ctx, wantedID, user, err)
 		_ = slskdCli.DeleteTransfer(ctx, user, transferID, true)
+		return "", "", false
+	}
+	if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(wantedID, 0)) {
+		_ = slskdCli.DeleteTransfer(context.Background(), user, transferID, true)
 		return "", "", false
 	}
 	localPath, err := slskdCli.TranslatePath(file.Filename)

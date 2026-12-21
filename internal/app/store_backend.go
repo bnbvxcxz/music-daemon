@@ -97,6 +97,7 @@ type StoreBackend struct {
 	health             *domain.ServiceHealthRegistry
 	onDownloaderChange func(DownloaderConfig)
 	onDirectoryChange  func(DirectoryConfig)
+	onCancelWanted     func(int64)
 	subsonicNotifier   worker.SubsonicNotifier
 	acoustIDBaseURL    string
 

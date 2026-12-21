@@ -76,6 +76,7 @@ type SearchOptions struct {
 	MinimumPeerUploadSpeed   int
 	MinimumResponseFileCount int
 	ResponseLimit            int
+	BypassCache              bool
 }
 
 // SearchFile represents SearchFile data.
@@ -222,6 +223,7 @@ type Client struct {
 	peerActive         map[string]int
 	peerCooldown       map[string]time.Time
 	peerRRIdx          int
+	searchCache        *SearchCache
 }
 
 // Option represents Option data.
@@ -297,6 +299,13 @@ func WithSearchSpacing(d time.Duration) Option {
 	}
 }
 
+// WithSearchCache configures the bounded TTL search response cache.
+func WithSearchCache(ttl time.Duration, maxEntries int) Option {
+	return func(c *Client) {
+		c.searchCache = NewSearchCache(ttl, maxEntries, c.now)
+	}
+}
+
 // NewClient performs NewClient.
 func NewClient(baseURL string, opts ...Option) *Client {
 	c := &Client{
@@ -315,7 +324,24 @@ func NewClient(baseURL string, opts ...Option) *Client {
 			opt(c)
 		}
 	}
+	if c.searchCache == nil {
+		c.searchCache = NewSearchCache(defaultSearchCacheTTL, defaultSearchCacheMaxEntries, c.now)
+	}
 	return c
+}
+
+// InvalidateSearchCache removes a cached search entry for query.
+func (c *Client) InvalidateSearchCache(query string) {
+	if c != nil && c.searchCache != nil {
+		c.searchCache.Invalidate(query)
+	}
+}
+
+// ClearSearchCache clears all cached search responses.
+func (c *Client) ClearSearchCache() {
+	if c != nil && c.searchCache != nil {
+		c.searchCache.Clear()
+	}
 }
 
 func (c *Client) nowFn() time.Time {
@@ -622,6 +648,11 @@ func (c *Client) DeleteSearch(ctx context.Context, searchID string) error {
 // SearchAndPoll runs a Soulseek search, polls until completion or idle timeout,
 // and deletes the search from slskd immediately after collecting responses.
 func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts SearchOptions) (Search, error) {
+	if !opts.BypassCache && c.searchCache != nil {
+		if cached, ok := c.searchCache.Get(searchText); ok {
+			return cached, nil
+		}
+	}
 	searchID, err := c.CreateSearch(ctx, searchText, opts)
 	if err != nil {
 		return Search{}, err
@@ -667,9 +698,15 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		}
 
 		if search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed") {
+			if c.searchCache != nil {
+				c.searchCache.Set(searchText, search)
+			}
 			return search, nil
 		}
 		if time.Now().After(deadline) || time.Since(lastActivity) >= idleTTL {
+			if c.searchCache != nil {
+				c.searchCache.Set(searchText, search)
+			}
 			return search, nil
 		}
 

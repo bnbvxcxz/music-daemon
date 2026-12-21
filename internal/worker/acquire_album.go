@@ -338,7 +338,7 @@ func (w *Worker) tryReleaseQuery(
 	repScores map[string]int,
 	hyg HygieneConfig,
 ) ([]string, string, bool, bool, error) {
-	candidates, hadResp, ok, sErr := w.searchScoredReleaseCandidates(ctx, q, manifest, rel, slskdCli, profile, *failedPeers, searchCache, repScores)
+	candidates, hadResp, ok, sErr := w.searchScoredReleaseCandidates(ctx, q, manifest, rel, slskdCli, profile, *failedPeers, searchCache, repScores, p.ForceReplace)
 	if sErr != nil || !ok {
 		return nil, "", false, hadResp, sErr
 	}
@@ -406,12 +406,13 @@ func (w *Worker) searchScoredReleaseCandidates(
 	failedPeers []string,
 	searchCache map[string]slskd.Search,
 	repScores map[string]int,
+	bypassCache bool,
 ) ([]scoredReleaseCandidate, bool, bool, error) {
 	qKey := strings.ToLower(strings.TrimSpace(q))
 	search, ok := searchCache[qKey]
 	if !ok {
 		var sErr error
-		search, sErr = slskdCli.SearchAndPoll(ctx, q, slskd.SearchOptions{})
+		search, sErr = slskdCli.SearchAndPoll(ctx, q, slskd.SearchOptions{BypassCache: bypassCache})
 		if sErr != nil {
 			return nil, false, false, sErr
 		}
@@ -586,6 +587,9 @@ func (w *Worker) attemptCandidateDownload(
 	for i, tr := range enq.Transfers {
 		ids[i] = tr.ID
 	}
+	if w.active != nil {
+		w.active.TrackTransfers(p.WantedID, slskdCli, cand.folder.Username, ids)
+	}
 	if _, err := slskdCli.WaitForTransfers(ctx, cand.folder.Username, ids); err != nil {
 		for _, id := range ids {
 			_ = slskdCli.DeleteTransfer(ctx, cand.folder.Username, id, true)
@@ -596,6 +600,10 @@ func (w *Worker) attemptCandidateDownload(
 		*failedPeers = append(*failedPeers, cand.folder.Username)
 		w.recordCandidateFailure(ctx, p.WantedID, cand.folder.Username, targetRel.MBID, err, false)
 		return nil, cand.folder.Username, true, err
+	}
+	if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(p.WantedID, 0)) {
+		cleanupSlskdTransfers(context.Background(), slskdCli, cand.folder.Username, ids)
+		return nil, cand.folder.Username, true, context.Canceled
 	}
 
 	var importedPaths []string

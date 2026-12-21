@@ -143,6 +143,12 @@ func (b *StoreBackend) DeleteWanted(ctx context.Context, id int64) error {
 	if !b.st.HasDB() {
 		return fmt.Errorf("database unavailable")
 	}
+	b.mu.RLock()
+	onCancel := b.onCancelWanted
+	b.mu.RUnlock()
+	if onCancel != nil {
+		onCancel(id)
+	}
 	if wr, ok, _ := b.st.Wanted().GetWanted(ctx, id); ok && wr.SlskdUsername != "" {
 		if wr.Status == string(domain.WantedStatusDownloading) || wr.Status == string(domain.WantedStatusSearching) || wr.Status == string(domain.WantedStatusPending) || wr.Status == string(domain.WantedStatusStaged) {
 			b.cancelSlskdTransfersForPeers(ctx, []string{wr.SlskdUsername})
@@ -173,6 +179,18 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 		statuses = []string{"imported", "failed"}
 	}
 	if cancelActive {
+		b.mu.RLock()
+		onCancel := b.onCancelWanted
+		b.mu.RUnlock()
+		if onCancel != nil {
+			for _, st := range []string{"pending", "searching", "downloading", "staged"} {
+				if rows, lErr := b.st.Wanted().ListWanted(ctx, st); lErr == nil {
+					for _, r := range rows {
+						onCancel(r.ID)
+					}
+				}
+			}
+		}
 		if peers, qErr := b.st.Wanted().ListActivePeersByStatuses(ctx, statuses); qErr == nil {
 			b.cancelSlskdTransfersForPeers(ctx, peers)
 		}

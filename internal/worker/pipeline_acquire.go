@@ -21,6 +21,9 @@ import (
 )
 
 func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePayload) error {
+	if w.active != nil && w.active.IsCanceled(p.WantedID, 0) {
+		return context.Canceled
+	}
 	if ok, reason := w.rootsWritable(); !ok {
 		return fmt.Errorf("worker paused: %s", reason)
 	}
@@ -57,6 +60,9 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 
 	importedPaths, matchedAny, lastPeer, lastErr := w.tryAcquireRelease(ctx, p, rel, officialTitle, slskdCli, profile, &failedPeers, searchCache, hyg)
 	if len(importedPaths) > 0 {
+		if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(p.WantedID, 0)) {
+			return context.Canceled
+		}
 		w.postProcessRelease(ctx, rel, importedPaths, hyg)
 		w.finalizeImported(ctx, p.WantedID, "", importedPaths)
 		return nil
@@ -74,6 +80,9 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 			lastErr = altErr
 		}
 		if len(altPaths) > 0 {
+			if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(p.WantedID, 0)) {
+				return context.Canceled
+			}
 			w.persistFallbackRelease(ctx, p.WantedID, altRel)
 			w.postProcessRelease(ctx, altRel, altPaths, hyg)
 			w.finalizeImported(ctx, p.WantedID, "", altPaths)

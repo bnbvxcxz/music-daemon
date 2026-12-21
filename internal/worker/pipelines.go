@@ -195,7 +195,24 @@ type Worker struct {
 	upgradePassFn  func(context.Context) error
 	albumLockMu    sync.Mutex
 	albumLocks     map[string]*sync.Mutex
+	active         *ActiveDownloadRegistry
 	wakeCh         chan struct{}
+}
+
+// CancelWanted cancels an in-flight acquisition job for wantedID and cleans up its remote transfers.
+func (w *Worker) CancelWanted(wantedID int64) bool {
+	if w == nil || w.active == nil {
+		return false
+	}
+	return w.active.CancelWanted(wantedID)
+}
+
+// ClearCanceledWanted clears any cancellation tombstone for wantedID when re-queued.
+func (w *Worker) ClearCanceledWanted(wantedID int64) {
+	if w == nil || w.active == nil {
+		return
+	}
+	w.active.ClearCanceled(wantedID)
 }
 
 // Wake nudges the worker loop to poll immediately instead of waiting for PollInterval.
@@ -263,6 +280,7 @@ func NewWorker(
 		scanner:        scn,
 		lyrics:         lyr,
 		subsonic:       sub,
+		active:         NewActiveDownloadRegistry(),
 		releaseChecker: slskd.NewReleaseChecker(),
 		wakeCh:         make(chan struct{}, 1),
 	}
@@ -446,13 +464,21 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 		if err := json.Unmarshal(job.Payload, &p); err != nil {
 			return fmt.Errorf("decode release_acquire payload: %w", err)
 		}
-		return w.handleReleaseAcquire(ctx, p)
+		jobCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		unregister := w.active.Register(p.WantedID, job.ID, cancel)
+		defer unregister()
+		return w.handleReleaseAcquire(jobCtx, p)
 	case JobKindRecordingAcquire:
 		var p RecordingAcquirePayload
 		if err := json.Unmarshal(job.Payload, &p); err != nil {
 			return fmt.Errorf("decode recording_acquire payload: %w", err)
 		}
-		return w.handleRecordingAcquire(ctx, p)
+		jobCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		unregister := w.active.Register(p.WantedID, job.ID, cancel)
+		defer unregister()
+		return w.handleRecordingAcquire(jobCtx, p)
 	case JobKindLibraryScan:
 		var p LibraryScanPayload
 		if len(job.Payload) > 0 {

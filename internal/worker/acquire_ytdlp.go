@@ -15,6 +15,9 @@ import (
 )
 
 func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquirePayload) error {
+	if w.active != nil && w.active.IsCanceled(p.WantedID, 0) {
+		return context.Canceled
+	}
 	if ok, reason := w.rootsWritable(); !ok {
 		return fmt.Errorf("worker paused: %s", reason)
 	}
@@ -105,6 +108,9 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 	if err := w.verifyYtdlpAcoustID(ctx, outcome.FilePath, p, quarantineDir); err != nil {
 		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
 		return err
+	}
+	if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(p.WantedID, 0)) {
+		return context.Canceled
 	}
 	dstPath, _, err := w.promoteStagedTrackInternal(ctx, outcome.FilePath, rel, tr, domain.FirstNonEmpty(p.AlbumName, "Singles"), false, nil, HygieneOptions{SkipReplayGain: true}, p.ForceReplace, nil)
 	if err != nil {

@@ -56,6 +56,13 @@ func (b *StoreBackend) SetOnDirectoryChange(fn func(DirectoryConfig)) {
 	b.mu.Unlock()
 }
 
+// SetOnCancelWanted sets a callback invoked when an active/queued wanted item is deleted or canceled.
+func (b *StoreBackend) SetOnCancelWanted(fn func(int64)) {
+	b.mu.Lock()
+	b.onCancelWanted = fn
+	b.mu.Unlock()
+}
+
 func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfig {
 	return b.loadDownloaderConfigWithStates(ctx, nil)
 }

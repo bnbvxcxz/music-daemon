@@ -378,6 +378,9 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	webBackend.SetOnDirectoryChange(func(dc app.DirectoryConfig) {
 		wrk.SetDirectoryConfig(dc.MusicRoot, dc.StagingRoot, dc.ReadOnlyRoots)
 	})
+	webBackend.SetOnCancelWanted(func(id int64) {
+		wrk.CancelWanted(id)
+	})
 	configureWebBackend(webBackend, cfg, readOnlyRoots, mbClient, tagBackend, budget, healthReg)
 
 	webSrv, err := buildWebServer(ctx, cfg, webBackend, guard)
