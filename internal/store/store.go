@@ -41,6 +41,7 @@ type Store struct {
 	tx           *sql.Tx
 	librarySeq   *atomic.Uint64
 	summarySched *summaryScheduler
+	nowFn        func() time.Time
 }
 
 type summaryScheduler struct {

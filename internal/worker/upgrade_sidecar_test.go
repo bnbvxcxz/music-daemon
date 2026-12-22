@@ -120,6 +120,44 @@ func TestPromoteStagedTrackPreservesLRCSidecarOnQualityUpgrade(t *testing.T) {
 	}
 }
 
+func TestReclaimCanonicalTrackPathSuffixAndCollision(t *testing.T) {
+	dir := t.TempDir()
+	guard := tagger.NewPathGuard([]string{dir}, nil)
+
+	// 1. Suffix reclaim: "07 - Title (2).flac" -> "07 - Title.flac" when canonical is absent.
+	suffixed := filepath.Join(dir, "07 - Title (2).flac")
+	canonical := filepath.Join(dir, "07 - Title.flac")
+	if err := os.WriteFile(suffixed, []byte("upgraded-flac"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := reclaimCanonicalTrackPath(suffixed, guard)
+	if got != canonical {
+		t.Fatalf("reclaimCanonicalTrackPath = %q, want %q", got, canonical)
+	}
+	if _, err := os.Stat(suffixed); !os.IsNotExist(err) {
+		t.Fatalf("expected suffixed path %s to be unlinked", suffixed)
+	}
+	if data, err := os.ReadFile(canonical); err != nil || string(data) != "upgraded-flac" {
+		t.Fatalf("expected canonical file content preserved, err=%v data=%q", err, string(data))
+	}
+
+	// 2. Collision preservation: if canonical already exists, keep suffixed and do not overwrite.
+	if err := os.WriteFile(canonical, []byte("existing-keeper"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	suffixed2 := filepath.Join(dir, "07 - Title (2).flac")
+	if err := os.WriteFile(suffixed2, []byte("other-track"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got2 := reclaimCanonicalTrackPath(suffixed2, guard)
+	if got2 != suffixed2 {
+		t.Fatalf("expected collision to keep %q, got %q", suffixed2, got2)
+	}
+	if data, err := os.ReadFile(canonical); err != nil || string(data) != "existing-keeper" {
+		t.Fatalf("existing canonical file was modified: err=%v data=%q", err, string(data))
+	}
+}
+
 type spyBudgetSlskdClient struct {
 	queries []string
 }

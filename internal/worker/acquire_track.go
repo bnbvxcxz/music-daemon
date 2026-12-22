@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -61,6 +62,56 @@ func (w *Worker) removeWritableFile(path, cleanRoot string) {
 			_ = tagger.CleanupEmptyDirs(filepath.Dir(p), cleanRoot, w.guard)
 		}
 	}
+}
+
+func stripCollisionSuffix(p string) (string, bool) {
+	ext := filepath.Ext(p)
+	base := strings.TrimSuffix(filepath.Base(p), ext)
+	if !strings.HasSuffix(base, ")") {
+		return p, false
+	}
+	openIdx := strings.LastIndex(base, " (")
+	if openIdx <= 0 {
+		return p, false
+	}
+	numStr := base[openIdx+2 : len(base)-1]
+	if numStr == "" {
+		return p, false
+	}
+	for _, r := range numStr {
+		if r < '0' || r > '9' {
+			return p, false
+		}
+	}
+	return filepath.Join(filepath.Dir(p), base[:openIdx]+ext), true
+}
+
+// reclaimCanonicalTrackPath hardlinks+unlinks a suffixed track file (e.g. "07 - Title (2).flac")
+// back to its canonical path ("07 - Title.flac") when the canonical path is absent.
+func reclaimCanonicalTrackPath(dstPath string, guard *tagger.PathGuard) string {
+	canonical, ok := stripCollisionSuffix(dstPath)
+	if !ok || canonical == dstPath {
+		return dstPath
+	}
+	if guard != nil {
+		if _, err := guard.AssertWritablePath(dstPath); err != nil {
+			return dstPath
+		}
+		if _, err := guard.AssertWritablePath(canonical); err != nil {
+			return dstPath
+		}
+	}
+	if _, err := os.Stat(canonical); !errors.Is(err, os.ErrNotExist) {
+		return dstPath
+	}
+	if err := os.Link(dstPath, canonical); err != nil {
+		return dstPath
+	}
+	if err := os.Remove(dstPath); err != nil {
+		_ = os.Remove(canonical)
+		return dstPath
+	}
+	return canonical
 }
 
 func disambiguateAlbumTrackDst(dstPath string, track domain.TrackManifest, usedDst map[string]bool) string {
@@ -265,6 +316,12 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 		})
 	}
 	w.preserveUpgradeSidecarAndCleanup(ctx, dstPath, track, incomingTier, profile, forceReplace, stagingRoot, rollbackBackups)
+	if reclaimed := reclaimCanonicalTrackPath(dstPath, w.guard); reclaimed != dstPath {
+		if usedDst != nil {
+			delete(usedDst, dstPath)
+		}
+		dstPath = reclaimed
+	}
 	if usedDst != nil {
 		usedDst[dstPath] = true
 	}
