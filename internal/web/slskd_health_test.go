@@ -150,14 +150,14 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 		}
 	}
 
-	// 4. Settings renders dismissible slskd upload-limit tip & static JS persists 7d localStorage dismissal.
+	// 4. Settings renders dismissible slskd upload-limit tip & static JS persists 14d cookie dismissal.
 	setRec := httptest.NewRecorder()
 	h.ServeHTTP(setRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
-	if setRec.Code != http.StatusOK || !strings.Contains(setRec.Body.String(), `id="slskd-throttle-reminder"`) || !strings.Contains(setRec.Body.String(), `id="slskd-throttle-dismiss-btn"`) {
+	if setRec.Code != http.StatusOK || !strings.Contains(setRec.Body.String(), `id="slskd-throttle-reminder"`) || !strings.Contains(setRec.Body.String(), `id="slskd-throttle-dismiss-btn"`) || !strings.Contains(setRec.Body.String(), "Dismiss for 14 days") {
 		t.Fatalf("GET /settings?tab=downloaders missing dismissible slskd upload throttling reminder: status=%d", setRec.Code)
 	}
-	if !strings.Contains(jsRec.Body.String(), "md_slskd_throttle_dismissed") {
-		t.Fatalf("/static/core.js missing 7-day slskd throttle reminder persistence")
+	if !strings.Contains(jsRec.Body.String(), "md_slskd_throttle_dismissed") || !strings.Contains(jsRec.Body.String(), "max-age=1209600") {
+		t.Fatalf("/static/core.js missing 14-day slskd throttle reminder persistence")
 	}
 
 	// 5. Auto-hide #slskd-throttle-reminder when both upload limits are configured below math.MaxInt32.

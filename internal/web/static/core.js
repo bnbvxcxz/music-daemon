@@ -811,7 +811,7 @@ function syncSlskdThrottleReminder() {
   if (btn && !btn.dataset.wired) {
     btn.dataset.wired = "1";
     btn.addEventListener("click", () => {
-      document.cookie = "md_slskd_throttle_dismissed=1; path=/; max-age=604800; SameSite=Lax";
+      document.cookie = "md_slskd_throttle_dismissed=1; path=/; max-age=1209600; SameSite=Lax";
       el.remove();
     });
   }
