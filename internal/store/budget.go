@@ -115,7 +115,10 @@ func (b *ProviderBudget) Wait(ctx context.Context, provider string) error {
 	}
 	for {
 		reserved, until, err := b.ReserveSlot(ctx, provider, 0)
-		if err != nil || reserved {
+		if err != nil {
+			return err
+		}
+		if reserved {
 			return nil
 		}
 		now := b.now()

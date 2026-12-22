@@ -66,7 +66,7 @@ func (s *Store) AcquireRefreshLease(ctx context.Context, leaseKey, ownerID strin
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("acquire refresh lease rows: %w", err)
 	}
 	return n > 0, nil
 }
@@ -91,7 +91,7 @@ func (s *Store) RenewRefreshLease(ctx context.Context, leaseKey, ownerID string,
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("renew refresh lease rows: %w", err)
 	}
 	return n > 0, nil
 }
@@ -105,7 +105,10 @@ func (s *Store) ReleaseRefreshLease(ctx context.Context, leaseKey, ownerID strin
 		DELETE FROM metadata_refresh_leases
 		WHERE lease_key = $1 AND owner_id = $2`,
 		strings.TrimSpace(leaseKey), strings.TrimSpace(ownerID))
-	return err
+	if err != nil {
+		return fmt.Errorf("release refresh lease %q: %w", leaseKey, err)
+	}
+	return nil
 }
 
 // RunWithRefreshLease acquires leaseKey, maintains a background renewal heartbeat,
@@ -160,7 +163,7 @@ func RunWithRefreshLease(
 	defer func() {
 		close(stopRenew)
 		wg.Wait()
-		relCtx, relCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		relCtx, relCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		_ = st.ReleaseRefreshLease(relCtx, leaseKey, ownerID)
 		relCancel()
 	}()

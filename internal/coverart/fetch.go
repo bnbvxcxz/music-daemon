@@ -8,16 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
+	_ "image/gif"  // Register GIF decoder for DecodeConfig pixel bounds checks.
+	_ "image/jpeg" // Register JPEG decoder for DecodeConfig pixel bounds checks.
+	_ "image/png"  // Register PNG decoder for DecodeConfig pixel bounds checks.
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // Register WebP decoder for DecodeConfig pixel bounds checks.
 	"golang.org/x/sync/singleflight"
 )
 
@@ -80,12 +80,79 @@ func ValidateImageBytes(raw []byte, maxBytes, maxPixels int64) (image.Config, st
 	return cfg, DetectImageExt(raw, ct), nil
 }
 
+func resolveImageHTTPClient(client *http.Client, allowLocal bool) *http.Client {
+	if client == nil {
+		return httpclient.NewSafeClient(0)
+	}
+	if allowLocal {
+		return client
+	}
+	cloned := *client
+	origRedirect := cloned.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if _, err := httpclient.ValidateExternalURL(req.URL.String()); err != nil {
+			return fmt.Errorf("ssrf redirect blocked: %w", err)
+		}
+		if origRedirect != nil {
+			return origRedirect(req, via)
+		}
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		return nil
+	}
+	return &cloned
+}
+
+func fetchImageOnce(ctx context.Context, client *http.Client, rawURL string, maxBytes, maxPixels int64, allowLocal bool) (fetchedImageResult, error) {
+	flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+
+	select {
+	case imageWorkSem <- struct{}{}:
+		defer func() { <-imageWorkSem }()
+	case <-flightCtx.Done():
+		return fetchedImageResult{}, fmt.Errorf("wait image worker slot: %w", flightCtx.Err())
+	}
+
+	req, err := http.NewRequestWithContext(flightCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return fetchedImageResult{}, fmt.Errorf("build image request: %w", err)
+	}
+	req.Header.Set("User-Agent", httpclient.DefaultUserAgent)
+	req.Header.Set("Accept", "image/*,*/*;q=0.8")
+
+	resp, err := resolveImageHTTPClient(client, allowLocal).Do(req)
+	if err != nil {
+		return fetchedImageResult{}, fmt.Errorf("fetch image: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fetchedImageResult{}, fmt.Errorf("unexpected image HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxBytes {
+		return fetchedImageResult{}, fmt.Errorf("image Content-Length %d exceeds max %d", resp.ContentLength, maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return fetchedImageResult{}, fmt.Errorf("read image body: %w", err)
+	}
+	if int64(len(raw)) > maxBytes {
+		return fetchedImageResult{}, fmt.Errorf("image body exceeds max %d bytes", maxBytes)
+	}
+	_, ext, err := ValidateImageBytes(raw, maxBytes, maxPixels)
+	if err != nil {
+		return fetchedImageResult{}, err
+	}
+	return fetchedImageResult{data: raw, ext: ext}, nil
+}
+
 // FetchRemoteImage downloads and validates a remote image with SSRF protection,
 // singleflight in-flight deduplication, bounded concurrency, and byte/pixel caps.
 func FetchRemoteImage(ctx context.Context, client *http.Client, rawURL string, opts FetchImageOptions) ([]byte, string, error) {
 	if !opts.AllowLocal {
 		if _, err := httpclient.ValidateExternalURL(rawURL); err != nil {
-			return nil, "", err
+			return nil, "", fmt.Errorf("ssrf image url blocked: %w", err)
 		}
 	}
 	maxBytes := opts.MaxBytes
@@ -102,71 +169,10 @@ func FetchRemoteImage(ctx context.Context, client *http.Client, rawURL string, o
 	}
 
 	v, err, _ := imageFetchFlight.Do(key, func() (any, error) {
-		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-
-		select {
-		case imageWorkSem <- struct{}{}:
-			defer func() { <-imageWorkSem }()
-		case <-flightCtx.Done():
-			return nil, flightCtx.Err()
-		}
-
-		c := client
-		if c == nil {
-			c = httpclient.NewSafeClient(0)
-		} else if !opts.AllowLocal {
-			// Ensure redirects are also SSRF-checked when caller provides a custom client.
-			cloned := *c
-			origRedirect := cloned.CheckRedirect
-			cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				if _, err := httpclient.ValidateExternalURL(req.URL.String()); err != nil {
-					return err
-				}
-				if origRedirect != nil {
-					return origRedirect(req, via)
-				}
-				if len(via) >= 5 {
-					return fmt.Errorf("too many redirects")
-				}
-				return nil
-			}
-			c = &cloned
-		}
-
-		req, err := http.NewRequestWithContext(flightCtx, http.MethodGet, rawURL, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", httpclient.DefaultUserAgent)
-		req.Header.Set("Accept", "image/*,*/*;q=0.8")
-
-		resp, err := c.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("unexpected image HTTP %d", resp.StatusCode)
-		}
-		if resp.ContentLength > maxBytes {
-			return nil, fmt.Errorf("image Content-Length %d exceeds max %d", resp.ContentLength, maxBytes)
-		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(raw)) > maxBytes {
-			return nil, fmt.Errorf("image body exceeds max %d bytes", maxBytes)
-		}
-		_, ext, err := ValidateImageBytes(raw, maxBytes, maxPixels)
-		if err != nil {
-			return nil, err
-		}
-		return fetchedImageResult{data: raw, ext: ext}, nil
+		return fetchImageOnce(ctx, client, rawURL, maxBytes, maxPixels, opts.AllowLocal)
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("fetch remote image: %w", err)
 	}
 	res := v.(fetchedImageResult)
 	return res.data, res.ext, nil

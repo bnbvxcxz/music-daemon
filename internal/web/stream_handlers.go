@@ -1100,7 +1100,7 @@ func (s *Server) handleTrackSpectrogram(w http.ResponseWriter, r *http.Request) 
 	}
 	png, err := s.backend.TrackSpectrogramPNG(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, app.ErrCorruptAudioInput) {
+		if strings.Contains(strings.ToLower(err.Error()), "corrupt or unreadable audio input") {
 			http.Error(w, FormatUserError(err), http.StatusUnprocessableEntity)
 			return
 		}

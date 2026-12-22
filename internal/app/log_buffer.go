@@ -431,7 +431,6 @@ func parseLogLine(line string) LogEntry {
 		}
 	}
 	level := DetectLogLevel(msg)
-	msg = stripLeadingSeverityPrefix(msg, level)
 	return LogEntry{
 		Timestamp: ts,
 		Level:     level,
@@ -441,13 +440,14 @@ func parseLogLine(line string) LogEntry {
 	}
 }
 
-func stripLeadingSeverityPrefix(msg, level string) string {
+// StripLeadingSeverityPrefix removes a redundant leading ERROR/WARN/DEBUG/INFO prefix
+// when the caller already formats the log level in a dedicated column.
+func StripLeadingSeverityPrefix(msg string) string {
 	trimmed := strings.TrimSpace(msg)
 	for _, prefix := range []string{"ERROR", "WARN", "DEBUG", "INFO"} {
 		if len(trimmed) > len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
 			rest := trimmed[len(prefix):]
 			if rest[0] == ' ' || rest[0] == ':' {
-				_ = level
 				return strings.TrimSpace(strings.TrimPrefix(rest, ":"))
 			}
 		}

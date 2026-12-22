@@ -903,28 +903,8 @@ func hasCacheControlNoStore(cc string) bool {
 	return false
 }
 
-func ifNoneMatchMatches(headerVal, etag string) bool {
-	headerVal = strings.TrimSpace(headerVal)
-	if headerVal == "" || etag == "" {
-		return false
-	}
-	if headerVal == "*" {
-		return true
-	}
-	for _, cand := range strings.Split(headerVal, ",") {
-		c := strings.TrimSpace(cand)
-		if strings.HasPrefix(c, "W/") || strings.HasPrefix(c, "w/") {
-			c = strings.TrimSpace(c[2:])
-		}
-		if c == etag {
-			return true
-		}
-	}
-	return false
-}
-
 // jsonETagWriter buffers eligible 200 GET JSON responses to compute a weak-compatible ETag
-// and short-circuit matching If-None-Match requests with 304 Not Modified.
+// and short-circuit matching conditional requests with 304 Not Modified.
 type jsonETagWriter struct {
 	http.ResponseWriter
 	req         *http.Request
@@ -989,11 +969,23 @@ func (e *jsonETagWriter) Write(p []byte) (int, error) {
 	if e.buffering {
 		if e.buf.Len()+len(p) > maxJSONETagBufferBytes || !e.canBuffer(e.status) {
 			e.startPassthrough(e.status)
-			return e.dst.Write(p)
+			n, err := e.dst.Write(p)
+			if err != nil {
+				return n, fmt.Errorf("write etag passthrough: %w", err)
+			}
+			return n, nil
 		}
-		return e.buf.Write(p)
+		n, err := e.buf.Write(p)
+		if err != nil {
+			return n, fmt.Errorf("buffer etag response: %w", err)
+		}
+		return n, nil
 	}
-	return e.dst.Write(p)
+	n, err := e.dst.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("write etag response: %w", err)
+	}
+	return n, nil
 }
 
 func (e *jsonETagWriter) Flush() {
@@ -1031,7 +1023,7 @@ func (e *jsonETagWriter) finish() {
 	sum := sha256.Sum256(e.buf.Bytes())
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	e.Header().Set("ETag", etag)
-	if ifNoneMatchMatches(e.req.Header.Get("If-None-Match"), etag) {
+	if headerMatchesETag(e.req.Header.Get("If-None-Match"), etag) {
 		e.Header().Del("Content-Length")
 		e.Header().Del("Content-Encoding")
 		e.ResponseWriter.WriteHeader(http.StatusNotModified)
@@ -1369,7 +1361,10 @@ func headerMatchesETag(hdr, etag string) bool {
 		return false
 	}
 	for _, candidate := range strings.Split(hdr, ",") {
-		c := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
+		c := strings.TrimSpace(candidate)
+		if strings.HasPrefix(c, "W/") || strings.HasPrefix(c, "w/") {
+			c = strings.TrimSpace(c[2:])
+		}
 		if c == "*" || c == etag {
 			return true
 		}

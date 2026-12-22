@@ -61,14 +61,12 @@ func TestLogBufferProblemsAckStreamAndRotation(t *testing.T) {
 		t.Fatalf("expected rotated log .1 to exist: %v", err)
 	}
 
-	// Leading severity prefix is stripped in LogEntry.Message so "| ERROR | ERROR ..." never duplicates.
-	parsed := parseLogLine("2026/12/22 10:00:00 ERROR something failed")
-	if parsed.Level != "ERROR" || parsed.Message != "something failed" {
-		t.Fatalf("parseLogLine = (%q, %q), want (ERROR, 'something failed')", parsed.Level, parsed.Message)
+	// StripLeadingSeverityPrefix removes redundant leading severity so "| ERROR | ERROR ..." never duplicates.
+	if got := StripLeadingSeverityPrefix("ERROR something failed"); got != "something failed" {
+		t.Fatalf("StripLeadingSeverityPrefix(ERROR) = %q, want 'something failed'", got)
 	}
-	parsedWarn := parseLogLine("2026/12/22 10:00:00 WARN: slow probe")
-	if parsedWarn.Level != "WARN" || parsedWarn.Message != "slow probe" {
-		t.Fatalf("parseLogLine warn = (%q, %q), want (WARN, 'slow probe')", parsedWarn.Level, parsedWarn.Message)
+	if got := StripLeadingSeverityPrefix("WARN: slow probe"); got != "slow probe" {
+		t.Fatalf("StripLeadingSeverityPrefix(WARN) = %q, want 'slow probe'", got)
 	}
 
 	// Corrupt ffmpeg stderr is compacted to a single line and classified.

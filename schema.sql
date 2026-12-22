@@ -221,7 +221,6 @@ CREATE TABLE IF NOT EXISTS metadata_provider_budget (
     rate_limited_until TIMESTAMPTZ,
     forbidden_until    TIMESTAMPTZ,
     last_status        INT NOT NULL DEFAULT 0,
-    consec_503         INT NOT NULL DEFAULT 0,
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -669,7 +668,9 @@ CREATE INDEX IF NOT EXISTS idx_slskd_transfer_history_wanted_id
 
 CREATE INDEX IF NOT EXISTS idx_slskd_transfer_history_username
     ON slskd_transfer_history (username, created_at DESC);
-
+-- Track consecutive 503 responses on metadata_provider_budget for jittered exponential backoff.
+ALTER TABLE metadata_provider_budget
+    ADD COLUMN IF NOT EXISTS consec_503 INT NOT NULL DEFAULT 0;
 -- Persist distributed leases for metadata refresh jobs so overlapping workers do not stomp each other.
 CREATE TABLE IF NOT EXISTS metadata_refresh_leases (
     lease_key  TEXT PRIMARY KEY,

@@ -283,7 +283,7 @@ func (s *Server) handleLogsExport(w http.ResponseWriter, r *http.Request) {
 		if !e.Time.IsZero() {
 			ts = e.Time.In(loc).Format("2006-01-02 15:04:05")
 		}
-		fmt.Fprintf(&buf, "%s | %s | %s\n", ts, e.Level, e.Message)
+		fmt.Fprintf(&buf, "%s | %s | %s\n", ts, e.Level, app.StripLeadingSeverityPrefix(e.Message))
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="music-daemon.log"`)

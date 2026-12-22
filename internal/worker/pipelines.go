@@ -171,37 +171,37 @@ type Config struct {
 
 // Worker represents Worker data.
 type Worker struct {
-	mu             sync.RWMutex
-	cfg            Config
-	st             *store.Store
-	queue          JobQueue
-	mb             MusicBrainzClient
-	slskd          SlskdClient
-	ytdlp          YtdlpClient
-	tagger         *tagger.Tagger
-	guard          *tagger.PathGuard
-	scanner        *scanner.Scanner
-	lyrics         *lyrics.Service
-	subsonic       SubsonicNotifier
-	validator      *QuarantineValidator
-	scheduler      *UsageScheduler
-	health         *domain.ServiceHealthRegistry
-	releaseChecker *slskd.ReleaseChecker
-	acoustid       *AcoustIDClient
-	secretKey      []byte
-	coverHTTP      *http.Client
+	mu                    sync.RWMutex
+	cfg                   Config
+	st                    *store.Store
+	queue                 JobQueue
+	mb                    MusicBrainzClient
+	slskd                 SlskdClient
+	ytdlp                 YtdlpClient
+	tagger                *tagger.Tagger
+	guard                 *tagger.PathGuard
+	scanner               *scanner.Scanner
+	lyrics                *lyrics.Service
+	subsonic              SubsonicNotifier
+	validator             *QuarantineValidator
+	scheduler             *UsageScheduler
+	health                *domain.ServiceHealthRegistry
+	releaseChecker        *slskd.ReleaseChecker
+	acoustid              *AcoustIDClient
+	secretKey             []byte
+	coverHTTP             *http.Client
 	probeMu               sync.Mutex
 	probeTimeout          time.Duration
 	probeConsecTimeouts   int
 	probeNextAllowedAt    time.Time
 	probeConsecConnecting int
 	probeNowFn            func() time.Time
-	onHygieneWrite func()
-	upgradePassFn  func(context.Context) error
-	albumLockMu    sync.Mutex
-	albumLocks     map[string]*sync.Mutex
-	active         *ActiveDownloadRegistry
-	wakeCh         chan struct{}
+	onHygieneWrite        func()
+	upgradePassFn         func(context.Context) error
+	albumLockMu           sync.Mutex
+	albumLocks            map[string]*sync.Mutex
+	active                *ActiveDownloadRegistry
+	wakeCh                chan struct{}
 }
 
 // CancelWanted cancels an in-flight acquisition job for wantedID and cleans up its remote transfers.
