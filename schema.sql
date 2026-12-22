@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS metadata_provider_budget (
     rate_limited_until TIMESTAMPTZ,
     forbidden_until    TIMESTAMPTZ,
     last_status        INT NOT NULL DEFAULT 0,
+    consec_503         INT NOT NULL DEFAULT 0,
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
