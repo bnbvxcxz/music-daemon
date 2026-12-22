@@ -425,9 +425,10 @@ async function runForBrowser(browserName) {
       if (!wasChecked) {
         await lowDataCb.check();
         await Promise.all([
-          page.waitForLoadState("networkidle").catch(() => {}),
+          page.waitForResponse((resp) => resp.url().includes("/settings/covers") && resp.request().method() === "POST"),
           page.locator('form[action="/settings/covers"] button[type="submit"]').click(),
         ]);
+        await page.waitForLoadState("networkidle").catch(() => {});
         await page.goto(`${BASE_URL}/library?tab=albums`, { waitUntil: "networkidle" });
         const lowAttr = await page.evaluate(() => document.body.dataset.lowData || "");
         if (lowAttr !== "1") {
@@ -436,9 +437,10 @@ async function runForBrowser(browserName) {
         await page.goto(`${BASE_URL}/settings?tab=downloaders`, { waitUntil: "networkidle" });
         await page.locator('input[name="low_data_mode"]').first().uncheck();
         await Promise.all([
-          page.waitForLoadState("networkidle").catch(() => {}),
+          page.waitForResponse((resp) => resp.url().includes("/settings/covers") && resp.request().method() === "POST"),
           page.locator('form[action="/settings/covers"] button[type="submit"]').click(),
         ]);
+        await page.waitForLoadState("networkidle").catch(() => {});
       }
     }
 
