@@ -830,19 +830,24 @@ func upsertTrackBatch(ctx context.Context, tx dbConn, batch []ScannedTrackInput)
 	searchNorms := make([]string, n)
 
 	for i, tr := range batch {
-		paths[i] = tr.Path
-		relMBIDs[i] = nullableUUIDNullString(tr.ReleaseMBID)
-		recMBIDs[i] = nullableUUIDNullString(tr.RecordingMBID)
-		artists[i] = tr.ArtistCredit
-		albums[i] = tr.AlbumTitle
-		titles[i] = tr.TrackTitle
+		path := stripNUL(tr.Path)
+		artist := stripNUL(tr.ArtistCredit)
+		albumArtist := stripNUL(tr.AlbumArtist)
+		album := stripNUL(tr.AlbumTitle)
+		title := stripNUL(tr.TrackTitle)
+		paths[i] = path
+		relMBIDs[i] = nullableUUIDNullString(stripNUL(tr.ReleaseMBID))
+		recMBIDs[i] = nullableUUIDNullString(stripNUL(tr.RecordingMBID))
+		artists[i] = artist
+		albums[i] = album
+		titles[i] = title
 		discs[i] = int32(tr.DiscNumber)
 		trackNums[i] = int32(tr.TrackNumber)
 		if tr.DurationMS > 0 {
 			durations[i] = sql.NullInt32{Int32: int32(tr.DurationMS), Valid: true}
 		}
 		readOnlies[i] = tr.ReadOnly
-		searchNorms[i] = domain.FoldSearchText(tr.ArtistCredit + " " + tr.AlbumArtist + " " + tr.AlbumTitle + " " + tr.TrackTitle)
+		searchNorms[i] = stripNUL(domain.FoldSearchText(artist + " " + albumArtist + " " + album + " " + title))
 	}
 
 	const q = `
@@ -896,6 +901,10 @@ func (r *pgTrackRepo) PersistScannedTrackMeta(ctx context.Context, tracks []Scan
 	return nil
 }
 
+func stripNUL(s string) string {
+	return strings.ReplaceAll(s, "\x00", "")
+}
+
 func upsertTrackMetaBatch(ctx context.Context, db dbConn, batch []ScannedTrackInput) error {
 	n := len(batch)
 	paths := make([]string, n)
@@ -912,16 +921,16 @@ func upsertTrackMetaBatch(ctx context.Context, db dbConn, batch []ScannedTrackIn
 	mtimeNs := make([]int64, n)
 
 	for i, tr := range batch {
-		paths[i] = tr.Path
-		formats[i] = tr.Format
+		paths[i] = stripNUL(tr.Path)
+		formats[i] = stripNUL(tr.Format)
 		bitrates[i] = int32(tr.BitrateKbps)
 		bitDepths[i] = int32(tr.BitDepth)
 		sampleRates[i] = int32(tr.SampleRate)
 		sizeBytes[i] = tr.SizeBytes
-		genres[i] = tr.Genres
-		rgMBIDs[i] = tr.ReleaseGroupMBID
-		rtMBIDs[i] = tr.ReleaseTrackMBID
-		albumArtists[i] = strings.TrimSpace(tr.AlbumArtist)
+		genres[i] = stripNUL(tr.Genres)
+		rgMBIDs[i] = stripNUL(tr.ReleaseGroupMBID)
+		rtMBIDs[i] = stripNUL(tr.ReleaseTrackMBID)
+		albumArtists[i] = stripNUL(strings.TrimSpace(tr.AlbumArtist))
 		years[i] = int32(tr.Year)
 		mtimeNs[i] = tr.MtimeNs
 	}

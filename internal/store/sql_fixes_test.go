@@ -95,3 +95,37 @@ func TestListQualityAndRootCountsSQL(t *testing.T) {
 		t.Fatalf("expected starts_with root grouping query, got: %v", queries)
 	}
 }
+
+func TestUpsertTrackBatchStripsNULBytes(t *testing.T) {
+	var capturedArgs []driver.NamedValue
+	drv := &fnDriver{
+		execFn: func(_ string, args []driver.NamedValue) (driver.Result, error) {
+			capturedArgs = append(capturedArgs, args...)
+			return driver.RowsAffected(1), nil
+		},
+	}
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	batch := []ScannedTrackInput{{
+		Path:         "/music/Art\x00ist/01.flac",
+		ArtistCredit: "Art\x00ist",
+		AlbumArtist:  "Album\x00Artist",
+		AlbumTitle:   "Al\x00bum",
+		TrackTitle:   "Ti\x00tle",
+		Format:       "fl\x00ac",
+		Genres:       "Ro\x00ck",
+	}}
+	if err := upsertTrackBatch(context.Background(), sqlDB, batch); err != nil {
+		t.Fatalf("upsertTrackBatch: %v", err)
+	}
+	if err := st.Tracks().PersistScannedTrackMeta(context.Background(), batch); err != nil {
+		t.Fatalf("PersistScannedTrackMeta: %v", err)
+	}
+	for i, arg := range capturedArgs {
+		if s, ok := arg.Value.(string); ok && strings.Contains(s, "\x00") {
+			t.Fatalf("arg[%d] still contains NUL byte: %q", i, s)
+		}
+	}
+}

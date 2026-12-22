@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,5 +59,23 @@ func TestLogBufferProblemsAckStreamAndRotation(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(logDir, "music-daemon.log.1")); err != nil {
 		t.Fatalf("expected rotated log .1 to exist: %v", err)
+	}
+
+	// Leading severity prefix is stripped in LogEntry.Message so "| ERROR | ERROR ..." never duplicates.
+	parsed := parseLogLine("2026/12/22 10:00:00 ERROR something failed")
+	if parsed.Level != "ERROR" || parsed.Message != "something failed" {
+		t.Fatalf("parseLogLine = (%q, %q), want (ERROR, 'something failed')", parsed.Level, parsed.Message)
+	}
+	parsedWarn := parseLogLine("2026/12/22 10:00:00 WARN: slow probe")
+	if parsedWarn.Level != "WARN" || parsedWarn.Message != "slow probe" {
+		t.Fatalf("parseLogLine warn = (%q, %q), want (WARN, 'slow probe')", parsedWarn.Level, parsedWarn.Message)
+	}
+
+	// Corrupt ffmpeg stderr is compacted to a single line and classified.
+	if !isCorruptFFmpegError(errors.New("exit status 183"), []byte("line1\nInvalid data found when processing input\n")) {
+		t.Fatal("expected Invalid data found when processing input to be classified as corrupt")
+	}
+	if got := compactFFmpegStderr([]byte("foo\n  bar\r\nbaz")); got != "foo bar baz" {
+		t.Fatalf("compactFFmpegStderr = %q, want 'foo bar baz'", got)
 	}
 }

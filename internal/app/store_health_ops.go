@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -272,7 +273,11 @@ func (b *StoreBackend) TrackSpectrogramPNG(ctx context.Context, trackID int64) (
 	if _, err := cmd.CombinedOutput(); err != nil {
 		cmd2 := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", p, "-t", "90", "-lavfi", "showspectrumpic=s=640x240:legend=0", tmpPath)
 		if out2, err2 := cmd2.CombinedOutput(); err2 != nil {
-			return nil, fmt.Errorf("ffmpeg spectrogram: %w (%s)", err2, strings.TrimSpace(string(out2)))
+			msg := compactFFmpegStderr(out2)
+			if isCorruptFFmpegError(err2, out2) {
+				return nil, fmt.Errorf("%w: %s", ErrCorruptAudioInput, msg)
+			}
+			return nil, fmt.Errorf("ffmpeg spectrogram: %w (%s)", err2, msg)
 		}
 	}
 	data, err := os.ReadFile(tmpPath)
@@ -284,6 +289,38 @@ func (b *StoreBackend) TrackSpectrogramPNG(ctx context.Context, trackID int64) (
 		pruneDiskCoverCache(cacheDir, 14*24*time.Hour, 256<<20)
 	}
 	return data, nil
+}
+
+// ErrCorruptAudioInput indicates an audio file is corrupt or unreadable by ffmpeg.
+var ErrCorruptAudioInput = errors.New("corrupt or unreadable audio input")
+
+func compactFFmpegStderr(raw []byte) string {
+	s := strings.Join(strings.Fields(string(raw)), " ")
+	if len(s) > 240 {
+		return s[:237] + "..."
+	}
+	return s
+}
+
+func isCorruptFFmpegError(err error, out []byte) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(string(out))
+	for _, tok := range []string{
+		"invalid data found when processing input",
+		"moov atom not found",
+		"error reading header",
+		"could not find codec parameters",
+		"end of file",
+		"truncated",
+	} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 183
 }
 
 // TranscodeCheckResult represents TranscodeCheckResult data.

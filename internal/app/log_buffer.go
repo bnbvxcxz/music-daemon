@@ -431,6 +431,7 @@ func parseLogLine(line string) LogEntry {
 		}
 	}
 	level := DetectLogLevel(msg)
+	msg = stripLeadingSeverityPrefix(msg, level)
 	return LogEntry{
 		Timestamp: ts,
 		Level:     level,
@@ -438,6 +439,20 @@ func parseLogLine(line string) LogEntry {
 		Boundary:  isBoundaryLogLine(msg),
 		Time:      parsedTime,
 	}
+}
+
+func stripLeadingSeverityPrefix(msg, level string) string {
+	trimmed := strings.TrimSpace(msg)
+	for _, prefix := range []string{"ERROR", "WARN", "DEBUG", "INFO"} {
+		if len(trimmed) > len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+			rest := trimmed[len(prefix):]
+			if rest[0] == ' ' || rest[0] == ':' {
+				_ = level
+				return strings.TrimSpace(strings.TrimPrefix(rest, ":"))
+			}
+		}
+	}
+	return trimmed
 }
 
 func isBoundaryLogLine(msg string) bool {

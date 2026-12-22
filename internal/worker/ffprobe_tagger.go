@@ -89,6 +89,7 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 	}
 
 	tags := tagger.BuildAudioTagsFromRawMap(merged)
+	sanitizeAudioTags(&tags)
 	if durSec, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil && durSec > 0 {
 		tags.DurationMS = int(durSec * 1000)
 	}
@@ -174,6 +175,44 @@ func (b *FFmpegTagBackend) WriteTags(ctx context.Context, path string, patch tag
 
 func sanitizeFFmpegMeta(v string) string {
 	return strings.ReplaceAll(v, "\x00", "")
+}
+
+func sanitizeStringSliceNUL(vals []string) []string {
+	if len(vals) == 0 {
+		return vals
+	}
+	for i, v := range vals {
+		vals[i] = sanitizeFFmpegMeta(v)
+	}
+	return vals
+}
+
+func sanitizeAudioTags(tags *tagger.AudioTags) {
+	if tags == nil {
+		return
+	}
+	tags.Title = sanitizeFFmpegMeta(tags.Title)
+	tags.Artist = sanitizeFFmpegMeta(tags.Artist)
+	tags.Artists = sanitizeStringSliceNUL(tags.Artists)
+	tags.AlbumArtist = sanitizeFFmpegMeta(tags.AlbumArtist)
+	tags.Album = sanitizeFFmpegMeta(tags.Album)
+	tags.Date = sanitizeFFmpegMeta(tags.Date)
+	tags.Genres = sanitizeStringSliceNUL(tags.Genres)
+	tags.ArtistMBIDs = sanitizeStringSliceNUL(tags.ArtistMBIDs)
+	tags.AlbumArtistMBIDs = sanitizeStringSliceNUL(tags.AlbumArtistMBIDs)
+	tags.ReleaseGroupMBID = sanitizeFFmpegMeta(tags.ReleaseGroupMBID)
+	tags.ReleaseMBID = sanitizeFFmpegMeta(tags.ReleaseMBID)
+	tags.RecordingMBID = sanitizeFFmpegMeta(tags.RecordingMBID)
+	tags.ReleaseTrackMBID = sanitizeFFmpegMeta(tags.ReleaseTrackMBID)
+	tags.ReleaseCountry = sanitizeFFmpegMeta(tags.ReleaseCountry)
+	tags.Label = sanitizeStringSliceNUL(tags.Label)
+	tags.Media = sanitizeFFmpegMeta(tags.Media)
+	tags.Barcode = sanitizeFFmpegMeta(tags.Barcode)
+	tags.CatalogNumber = sanitizeStringSliceNUL(tags.CatalogNumber)
+	tags.OriginalDate = sanitizeFFmpegMeta(tags.OriginalDate)
+	tags.ReleaseType = sanitizeFFmpegMeta(tags.ReleaseType)
+	tags.ISRC = sanitizeFFmpegMeta(tags.ISRC)
+	tags.Lyrics = sanitizeFFmpegMeta(tags.Lyrics)
 }
 
 func buildFFmpegMetadataArgs(ext string, patch tagger.TagPatch) []string {
