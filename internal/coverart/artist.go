@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -11,7 +12,55 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
-const maxArtistPhotoBytes = 8 << 20
+// ArtistImageCandidate represents an artist artwork candidate with optional kind and dimensions.
+type ArtistImageCandidate struct {
+	URL    string
+	Kind   string
+	Width  int
+	Height int
+}
+
+// RankArtistImageKind returns the priority rank for an artist image kind (lower is preferred).
+func RankArtistImageKind(kind string) int {
+	low := strings.ToLower(strings.TrimSpace(kind))
+	switch {
+	case strings.Contains(low, "poster"):
+		return 1
+	case low == "artist":
+		return 2
+	case strings.Contains(low, "thumb"):
+		return 3
+	case strings.Contains(low, "fanart"):
+		return 4
+	case strings.Contains(low, "background"):
+		return 5
+	case strings.Contains(low, "banner"):
+		return 6
+	case strings.Contains(low, "clearlogo") || strings.Contains(low, "logo"):
+		return 7
+	default:
+		return 8
+	}
+}
+
+// SortArtistImageCandidates filters candidates by dimension/aspect-ratio sanity checks
+// and orders them by preferred artist image kind.
+func SortArtistImageCandidates(cands []ArtistImageCandidate, cfg Config) []ArtistImageCandidate {
+	filtered := make([]ArtistImageCandidate, 0, len(cands))
+	for _, c := range cands {
+		if strings.TrimSpace(c.URL) == "" {
+			continue
+		}
+		if !passesQualityFilter(Candidate{Width: c.Width, Height: c.Height}, cfg) {
+			continue
+		}
+		filtered = append(filtered, c)
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return RankArtistImageKind(filtered[i].Kind) < RankArtistImageKind(filtered[j].Kind)
+	})
+	return filtered
+}
 
 // FetchArtistPhoto queries Fanart.tv, direct image/Wikimedia relations, and Deezer
 // for a clean artist portrait, honoring ProviderBudget and failing fast on 403/SSRF errors.
@@ -58,13 +107,17 @@ func FetchArtistPhoto(
 
 func fetchFanartArtistPhoto(ctx context.Context, client *http.Client, budget httpclient.ProviderBudget, mbid, apiKey string) ([]byte, string) {
 	endpoint := "https://webservice.fanart.tv/v3/music/" + url.PathEscape(mbid) + "?api_key=" + url.QueryEscape(strings.TrimSpace(apiKey))
+	type fanartEntry struct {
+		URL string `json:"url"`
+	}
 	var doc struct {
-		Thumbs []struct {
-			URL string `json:"url"`
-		} `json:"artistthumb"`
-		Backgrounds []struct {
-			URL string `json:"url"`
-		} `json:"artistbackground"`
+		Posters     []fanartEntry `json:"artistposter"`
+		Thumbs      []fanartEntry `json:"artistthumb"`
+		Fanart      []fanartEntry `json:"fanart"`
+		Backgrounds []fanartEntry `json:"artistbackground"`
+		Banners     []fanartEntry `json:"musicbanner"`
+		HDLogos     []fanartEntry `json:"hdmusiclogo"`
+		Logos       []fanartEntry `json:"musiclogo"`
 	}
 	if err := httpclient.DoJSON(ctx, client, httpclient.JSONRequest{
 		URL:      endpoint,
@@ -76,19 +129,24 @@ func fetchFanartArtistPhoto(ctx context.Context, client *http.Client, budget htt
 	}, &doc); err != nil {
 		return nil, ""
 	}
-	var cands []string
-	for _, t := range doc.Thumbs {
-		if u := strings.TrimSpace(t.URL); u != "" {
-			cands = append(cands, u)
+	var cands []ArtistImageCandidate
+	appendKind := func(kind string, entries []fanartEntry) {
+		for _, e := range entries {
+			if u := strings.TrimSpace(e.URL); u != "" {
+				cands = append(cands, ArtistImageCandidate{URL: u, Kind: kind})
+			}
 		}
 	}
-	for _, b := range doc.Backgrounds {
-		if u := strings.TrimSpace(b.URL); u != "" {
-			cands = append(cands, u)
-		}
-	}
-	for _, u := range cands {
-		if raw, ext := downloadSafeImageBytes(ctx, client, u); len(raw) > 0 {
+	appendKind("poster", doc.Posters)
+	appendKind("thumb", doc.Thumbs)
+	appendKind("fanart", doc.Fanart)
+	appendKind("background", doc.Backgrounds)
+	appendKind("banner", doc.Banners)
+	appendKind("logo", doc.HDLogos)
+	appendKind("logo", doc.Logos)
+
+	for _, c := range SortArtistImageCandidates(cands, Config{}) {
+		if raw, ext := downloadSafeImageBytes(ctx, client, c.URL); len(raw) > 0 {
 			return raw, ext
 		}
 	}
@@ -159,26 +217,12 @@ func resolveArtistRelationImageURL(ctx context.Context, client *http.Client, raw
 }
 
 func downloadSafeImageBytes(ctx context.Context, client *http.Client, rawURL string) ([]byte, string) {
-	if _, err := httpclient.ValidateExternalURL(rawURL); err != nil {
-		return nil, ""
-	}
-	raw, err := httpclient.DoBytes(ctx, client, httpclient.JSONRequest{
-		URL:      rawURL,
-		Headers:  map[string]string{"User-Agent": httpclient.DefaultUserAgent, "Accept": "image/*,*/*;q=0.8"},
-		MaxBytes: maxArtistPhotoBytes,
+	raw, ext, err := FetchRemoteImage(ctx, client, rawURL, FetchImageOptions{
+		MaxBytes:  MaxRemoteImageBytes,
+		MaxPixels: MaxImagePixels,
 	})
-	if err != nil || len(raw) < 128 {
+	if err != nil {
 		return nil, ""
 	}
-	ct := strings.ToLower(http.DetectContentType(raw))
-	switch {
-	case strings.Contains(ct, "png"):
-		return raw, ".png"
-	case strings.Contains(ct, "webp"):
-		return raw, ".webp"
-	case strings.HasPrefix(ct, "image/"):
-		return raw, ".jpg"
-	default:
-		return nil, ""
-	}
+	return raw, ext
 }

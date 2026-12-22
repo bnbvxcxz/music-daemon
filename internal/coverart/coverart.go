@@ -667,6 +667,9 @@ func (p *CAAProvider) fetchEndpoint(ctx context.Context, endpoint, label string)
 		if img.Image == "" {
 			continue
 		}
+		if IsNonFrontAlbumPart(img.Types, img.Front, "") {
+			continue
+		}
 		thumb := img.Thumbnails["250"]
 		if thumb == "" {
 			thumb = img.Thumbnails["small"]
@@ -937,6 +940,57 @@ func (p *LocalSidecarProvider) Search(_ context.Context, q Query, _ Config) ([]C
 		})
 	}
 	return out, nil
+}
+
+// IsNonFrontAlbumPart reports whether an album image is explicitly a non-front part
+// (such as back, booklet, medium, tray, spine, disc, or logo).
+func IsNonFrontAlbumPart(types []string, front bool, label string) bool {
+	if front {
+		return false
+	}
+	nonFrontTokens := []string{"back", "booklet", "medium", "tray", "spine", "disc", "logo", "obi", "sticker"}
+	hasNonFront := false
+	hasFront := false
+	for _, t := range types {
+		low := strings.ToLower(strings.TrimSpace(t))
+		if low == "" {
+			continue
+		}
+		if low == "front" || strings.Contains(low, "front") {
+			hasFront = true
+		}
+		for _, tok := range nonFrontTokens {
+			if strings.Contains(low, tok) {
+				hasNonFront = true
+			}
+		}
+	}
+	if hasNonFront && !hasFront {
+		return true
+	}
+	if len(types) > 0 && !hasFront {
+		return true
+	}
+	if lowLabel := strings.ToLower(strings.TrimSpace(label)); lowLabel != "" && !strings.Contains(lowLabel, "front") {
+		for _, tok := range nonFrontTokens {
+			if strings.Contains(lowLabel, tok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// FilterPrimaryAlbumCovers drops candidates labeled as non-front album parts.
+func FilterPrimaryAlbumCovers(cands []Candidate) []Candidate {
+	out := make([]Candidate, 0, len(cands))
+	for _, c := range cands {
+		if IsNonFrontAlbumPart(nil, false, c.Label) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // DetectImageExt returns .png, .webp, or .jpg based on magic bytes and Content-Type.

@@ -3,6 +3,9 @@ package coverart
 import (
 	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"strings"
@@ -14,8 +17,11 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func minimalValidPNG() []byte {
-	hdr := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
-	return append(hdr, make([]byte, 200)...)
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	img.Set(0, 0, color.RGBA{R: 120, G: 80, B: 200, A: 255})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
 }
 
 func TestFetchArtistPhotoDeezerFallbackAndSSRFGuard(t *testing.T) {
