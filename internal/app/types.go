@@ -466,6 +466,7 @@ type FooterStatus struct {
 	TotalBytes           uint64
 	StorageLabel         string
 	SlskdDown            bool
+	SlskdConnecting      bool
 	SlskdBanned          bool
 	SlskdHealth          string
 	SlskdNotSharing      bool

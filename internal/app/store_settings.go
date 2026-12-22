@@ -1560,6 +1560,7 @@ func (b *StoreBackend) applySlskdRefreshSnapshot(st slskd.ApplicationStatus, stE
 		snap.Version = st.Version
 		snap.ShareAutoRescan = st.ShareAutoRescan
 		snap.ShareCacheRetention = st.ShareCacheRetention
+		snap.Connecting = st.IsConnecting()
 		snap.Disconnected = st.IsDisconnectedOrBanned()
 		snap.BanReason = ""
 		snap.Detail = st.ServerState

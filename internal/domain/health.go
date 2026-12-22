@@ -17,6 +17,7 @@ type ServiceHealthStatus struct {
 type SlskdHealthSnapshot struct {
 	Configured          bool
 	Reachable           bool
+	Connecting          bool
 	Disconnected        bool
 	BanReason           string
 	Version             string

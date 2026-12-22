@@ -728,9 +728,12 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 			st.SlskdHealth = sl.Detail
 		}
 		slSnap := hReg.Slskd()
+		st.SlskdConnecting = slSnap.Connecting
 		st.SlskdBanned = slSnap.Disconnected
 		if st.SlskdBanned && slSnap.BanReason != "" {
 			st.SlskdHealth = slSnap.BanReason
+		} else if st.SlskdConnecting && slSnap.Detail != "" {
+			st.SlskdHealth = slSnap.Detail
 		}
 		st.SlskdNotSharing = slSnap.NotSharing
 		st.SlskdVersion = slSnap.Version

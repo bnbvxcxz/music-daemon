@@ -190,7 +190,12 @@ type Worker struct {
 	acoustid       *AcoustIDClient
 	secretKey      []byte
 	coverHTTP      *http.Client
-	probeMu        sync.Mutex
+	probeMu               sync.Mutex
+	probeTimeout          time.Duration
+	probeConsecTimeouts   int
+	probeNextAllowedAt    time.Time
+	probeConsecConnecting int
+	probeNowFn            func() time.Time
 	onHygieneWrite func()
 	upgradePassFn  func(context.Context) error
 	albumLockMu    sync.Mutex
@@ -775,6 +780,30 @@ func (w *Worker) ProbeServicesNow(ctx context.Context) {
 	w.probeServices(ctx)
 }
 
+const (
+	defaultSlskdProbeTimeout       = 15 * time.Second
+	slskdProbeTimeoutBaseBackoff   = 30 * time.Second
+	slskdProbeMaxConnectingStrikes = 3
+)
+
+func (w *Worker) probeNow() time.Time {
+	if w.probeNowFn != nil {
+		return w.probeNowFn()
+	}
+	return time.Now()
+}
+
+func isProbeTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr interface{ Timeout() bool }
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 func (w *Worker) probeServices(ctx context.Context) {
 	w.probeMu.Lock()
 	defer w.probeMu.Unlock()
@@ -785,7 +814,14 @@ func (w *Worker) probeServices(ctx context.Context) {
 	}
 	slskdCli, _, _ := w.liveClients()
 	if slskdCli == nil {
+		w.probeConsecTimeouts = 0
+		w.probeNextAllowedAt = time.Time{}
+		w.probeConsecConnecting = 0
 		reg.SetSlskd(domain.SlskdHealthSnapshot{Configured: false})
+		return
+	}
+	now := w.probeNow()
+	if !w.probeNextAllowedAt.IsZero() && now.Before(w.probeNextAllowedAt) {
 		return
 	}
 	prober, ok := slskdCli.(interface {
@@ -794,9 +830,28 @@ func (w *Worker) probeServices(ctx context.Context) {
 	if !ok {
 		return
 	}
-	pCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeout := w.probeTimeout
+	if timeout <= 0 {
+		timeout = defaultSlskdProbeTimeout
+	}
+	pCtx, cancel := context.WithTimeout(ctx, timeout)
 	st, err := prober.TestConnection(pCtx)
 	cancel()
+
+	if isProbeTimeoutErr(err) {
+		w.probeConsecTimeouts++
+		shift := min(w.probeConsecTimeouts-1, 4)
+		backoff := slskdProbeTimeoutBaseBackoff << shift
+		w.probeNextAllowedAt = w.probeNow().Add(backoff)
+		if w.probeConsecTimeouts == 1 {
+			log.Printf("WARN slskd probe timed out (backing off %s): %v", backoff, err)
+		} else {
+			log.Printf("DEBUG slskd probe timed out (%d consecutive, backing off %s): %v", w.probeConsecTimeouts, backoff, err)
+		}
+	} else {
+		w.probeConsecTimeouts = 0
+		w.probeNextAllowedAt = time.Time{}
+	}
 
 	snap := w.buildSlskdProbeSnapshot(ctx, slskdCli, st, err)
 
@@ -808,10 +863,10 @@ func (w *Worker) probeServices(ctx context.Context) {
 	switch {
 	case err != nil:
 		reg.Set("slskd", false, err.Error())
-	case st.IsDisconnectedOrBanned():
+	case snap.Disconnected:
 		reg.Set("slskd", false, snap.Detail)
 	default:
-		reg.Set("slskd", true, st.ServerState)
+		reg.Set("slskd", true, snap.Detail)
 	}
 	reg.SetSlskd(snap)
 }
@@ -822,9 +877,10 @@ func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClie
 		Version:             st.Version,
 		ShareAutoRescan:     st.ShareAutoRescan,
 		ShareCacheRetention: st.ShareCacheRetention,
-		CheckedAt:           time.Now().UTC(),
+		CheckedAt:           w.probeNow().UTC(),
 	}
 	if probeErr != nil {
+		w.probeConsecConnecting = 0
 		snap.Detail = probeErr.Error()
 		if slskd.IsBanOrLogoutError(probeErr) || slskd.IsSoulseekBanText(probeErr.Error()) {
 			snap.Disconnected = true
@@ -834,7 +890,27 @@ func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClie
 		return snap
 	}
 	snap.Reachable = true
-	if st.IsDisconnectedOrBanned() {
+	switch {
+	case st.IsConnecting():
+		w.probeConsecConnecting++
+		stateText := domain.FirstNonEmpty(strings.TrimSpace(st.ServerState), "Connecting")
+		if w.probeConsecConnecting < slskdProbeMaxConnectingStrikes {
+			snap.Connecting = true
+			snap.Detail = stateText
+			if w.probeConsecConnecting == 1 {
+				log.Printf("WARN slskd probe: Soulseek state %q (connecting)", stateText)
+			} else {
+				log.Printf("DEBUG slskd probe: Soulseek state %q (connecting)", stateText)
+			}
+		} else {
+			// Escalate to disconnected only after sustained connecting strikes.
+			snap.Disconnected = true
+			snap.BanReason = "slskd: disconnected from Soulseek (stuck in " + stateText + ")"
+			snap.Detail = snap.BanReason
+			log.Printf("ERROR slskd probe: %s", snap.BanReason)
+		}
+	case st.IsDisconnectedOrBanned():
+		w.probeConsecConnecting = 0
 		snap.Disconnected = true
 		snap.BanReason = "slskd: banned / disconnected from Soulseek"
 		if trimmed := strings.TrimSpace(st.ServerState); trimmed != "" {
@@ -842,7 +918,8 @@ func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClie
 		}
 		snap.Detail = snap.BanReason
 		log.Printf("ERROR slskd probe: %s", snap.BanReason)
-	} else {
+	default:
+		w.probeConsecConnecting = 0
 		snap.Detail = st.ServerState
 	}
 	w.enrichSlskdSharesAndRelease(ctx, slskdCli, &snap)
@@ -874,7 +951,11 @@ func (w *Worker) enrichSlskdSharesAndRelease(ctx context.Context, slskdCli Slskd
 	if shareProber, ok := slskdCli.(interface {
 		GetShares(context.Context) (slskd.SharesSummary, error)
 	}); ok {
-		sCtx, sCancel := context.WithTimeout(ctx, 5*time.Second)
+		timeout := w.probeTimeout
+		if timeout <= 0 {
+			timeout = defaultSlskdProbeTimeout
+		}
+		sCtx, sCancel := context.WithTimeout(ctx, timeout)
 		shares, err := shareProber.GetShares(sCtx)
 		sCancel()
 		if err == nil {

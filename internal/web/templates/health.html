@@ -20,6 +20,8 @@
     {{if .Health.Diagnostics.Slskd.Configured}}
       {{if .Health.Diagnostics.Slskd.Disconnected}}
         <span class="badge badge-err">slskd: disconnected</span>
+      {{else if .Health.Diagnostics.Slskd.Connecting}}
+        <span class="badge badge-warn">slskd: connecting</span>
       {{else if .Health.Diagnostics.Slskd.NotSharing}}
         <span class="badge badge-warn">slskd: not sharing</span>
       {{else if .Health.Diagnostics.Slskd.Reachable}}
@@ -123,11 +125,13 @@
 {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
 <h3>System Tools &amp; Storage Diagnostics</h3>
 {{if .Health.Diagnostics.Slskd.Configured}}
-<div class="card" style="margin-bottom:1rem;{{if .Health.Diagnostics.Slskd.Disconnected}}border-color:var(--err);background:#2a1215;{{else if .Health.Diagnostics.Slskd.NotSharing}}border-color:var(--warn);background:#1c1917;{{end}}">
+<div class="card" style="margin-bottom:1rem;{{if .Health.Diagnostics.Slskd.Disconnected}}border-color:var(--err);background:#2a1215;{{else if or .Health.Diagnostics.Slskd.Connecting .Health.Diagnostics.Slskd.NotSharing}}border-color:var(--warn);background:#1c1917;{{end}}">
   <div>
     <strong>slskd</strong>
     {{if .Health.Diagnostics.Slskd.Disconnected}}
       <span class="badge badge-err" style="margin-left:0.4rem;">slskd: banned / disconnected from Soulseek</span>
+    {{else if .Health.Diagnostics.Slskd.Connecting}}
+      <span class="badge badge-warn" style="margin-left:0.4rem;">Connecting to Soulseek{{if .Health.Diagnostics.Slskd.Detail}} ({{.Health.Diagnostics.Slskd.Detail}}){{end}}</span>
     {{else if .Health.Diagnostics.Slskd.Reachable}}
       <span class="badge badge-ok" style="margin-left:0.4rem;">Reachable</span>
     {{else}}

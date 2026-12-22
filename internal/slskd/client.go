@@ -174,8 +174,20 @@ func IsBanOrLogoutError(err error) bool {
 	return errors.Is(err, ErrSoulseekBanned) || errors.Is(err, ErrSoulseekLoggedOut)
 }
 
+// IsConnecting reports whether slskd is in a transient Soulseek connecting or login state.
+func (s ApplicationStatus) IsConnecting() bool {
+	if IsSoulseekBanText(s.ServerState) {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(s.ServerState))
+	return strings.Contains(low, "connecting") || strings.Contains(low, "loggingin") || strings.Contains(low, "logging in")
+}
+
 // IsDisconnectedOrBanned reports whether slskd is disconnected from Soulseek or in a banned server state.
 func (s ApplicationStatus) IsDisconnectedOrBanned() bool {
+	if s.IsConnecting() {
+		return false
+	}
 	return !s.IsConnected || !s.IsLoggedIn || IsSoulseekBanText(s.ServerState)
 }
 
@@ -410,7 +422,7 @@ func (c *Client) GetApplicationStatus(ctx context.Context) (ApplicationStatus, e
 		} else {
 			c.pauseSearches(defaultSearchBanCooldown, fmt.Errorf("%w: server disconnected (state=%q)", ErrSoulseekLoggedOut, strings.TrimSpace(st.ServerState)))
 		}
-	} else {
+	} else if st.IsConnected && st.IsLoggedIn {
 		c.clearSearchPauseIfConnected()
 	}
 	return st, nil
