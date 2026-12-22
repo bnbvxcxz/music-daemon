@@ -877,6 +877,9 @@ func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClie
 		Version:             st.Version,
 		ShareAutoRescan:     st.ShareAutoRescan,
 		ShareCacheRetention: st.ShareCacheRetention,
+		UploadSlots:         st.UploadSlots,
+		UploadSpeedLimit:    st.UploadSpeedLimit,
+		UploadThrottled:     st.UploadThrottled,
 		CheckedAt:           w.probeNow().UTC(),
 	}
 	if probeErr != nil {

@@ -31,19 +31,25 @@ import (
 
 const settingsCacheTTL = 30 * time.Second
 
+func (b *StoreBackend) populateSlskdHealthFields(sv *SettingsView) {
+	if b.health == nil || !sv.Downloaders.IsSourceEnabled("slskd") {
+		return
+	}
+	sl := b.health.Slskd()
+	sv.SlskdConfigured = sl.Configured
+	sv.SlskdReachable = sl.Reachable
+	sv.SlskdNotSharing = sl.NotSharing
+	sv.SlskdSharedFiles = sl.SharedFiles
+	sv.SlskdShareAutoRescan = sl.ShareAutoRescan
+	sv.SlskdUploadThrottled = sl.HasUploadThrottle()
+}
+
 func (b *StoreBackend) refreshLiveSettingsFields(sv *SettingsView) {
 	if b.scheduler != nil {
 		sv.SleepConfig = b.scheduler.Config()
 		sv.ScheduleMode = string(b.scheduler.Mode(time.Now()))
 	}
-	if b.health != nil && sv.Downloaders.IsSourceEnabled("slskd") {
-		sl := b.health.Slskd()
-		sv.SlskdConfigured = sl.Configured
-		sv.SlskdReachable = sl.Reachable
-		sv.SlskdNotSharing = sl.NotSharing
-		sv.SlskdSharedFiles = sl.SharedFiles
-		sv.SlskdShareAutoRescan = sl.ShareAutoRescan
-	}
+	b.populateSlskdHealthFields(sv)
 }
 
 func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[string]string, belowCutoff int, importLists []ImportListRow, users []UserRow) {
@@ -161,51 +167,36 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	coverCfg := b.getCoverArtConfigWithStates(ctx, states)
 	lyricsCfg := b.getLyricsConfigWithStates(ctx, states)
 	dlCfg := b.loadDownloaderConfigWithStates(ctx, states)
-	slEnabled := dlCfg.IsSourceEnabled("slskd")
-	var slskConfigured, slskReachable, slskNotSharing, slskShareAutoRescan bool
-	var slskSharedFiles int
-	if b.health != nil && slEnabled {
-		sl := b.health.Slskd()
-		slskConfigured = sl.Configured
-		slskReachable = sl.Reachable
-		slskNotSharing = sl.NotSharing
-		slskSharedFiles = sl.SharedFiles
-		slskShareAutoRescan = sl.ShareAutoRescan
-	}
 	dailyBackup := worker.DailyBackupConfig{Enabled: true, RetainCount: 7}
 	_, _ = b.decodeStateFromMapOrDB(ctx, states, "daily_backup_config", &dailyBackup)
 	if dailyBackup.RetainCount <= 0 {
 		dailyBackup.RetainCount = 7
 	}
 	sv := SettingsView{
-		CoverArt:             coverCfg,
-		LyricsConfig:         lyricsCfg,
-		PathRules:            rules,
-		SleepConfig:          b.scheduler.Config(),
-		ScheduleMode:         string(b.scheduler.Mode(time.Now())),
-		HygieneConfig:        hyg,
-		ReleasePrefs:         prefs,
-		DefaultRule:          defRule,
-		Health:               health,
-		WritableRoots:        writable,
-		ReadOnlyRoots:        readOnly,
-		PreviewStandard:      tagger.FormatPathTemplate("/library", rules.StandardTemplate, sample, ".flac"),
-		PreviewComp:          tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
-		PreviewSingle:        tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
-		Downloaders:          dlCfg,
-		Directories:          b.loadDirectoryConfigWithStates(ctx, states),
-		UpgradePolicy:        b.loadUpgradePolicyWithStates(ctx, states),
-		BelowCutoffCount:     belowCutoff,
-		SlskdConfigured:      slskConfigured,
-		SlskdReachable:       slskReachable,
-		SlskdNotSharing:      slskNotSharing,
-		SlskdSharedFiles:     slskSharedFiles,
-		SlskdShareAutoRescan: slskShareAutoRescan,
-		RootStatuses:         rootStatuses,
-		DailyBackup:          dailyBackup,
-		ImportLists:          importLists,
-		Users:                users,
+		CoverArt:         coverCfg,
+		LyricsConfig:     lyricsCfg,
+		PathRules:        rules,
+		SleepConfig:      b.scheduler.Config(),
+		ScheduleMode:     string(b.scheduler.Mode(time.Now())),
+		HygieneConfig:    hyg,
+		ReleasePrefs:     prefs,
+		DefaultRule:      defRule,
+		Health:           health,
+		WritableRoots:    writable,
+		ReadOnlyRoots:    readOnly,
+		PreviewStandard:  tagger.FormatPathTemplate("/library", rules.StandardTemplate, sample, ".flac"),
+		PreviewComp:      tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
+		PreviewSingle:    tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
+		Downloaders:      dlCfg,
+		Directories:      b.loadDirectoryConfigWithStates(ctx, states),
+		UpgradePolicy:    b.loadUpgradePolicyWithStates(ctx, states),
+		BelowCutoffCount: belowCutoff,
+		RootStatuses:     rootStatuses,
+		DailyBackup:      dailyBackup,
+		ImportLists:      importLists,
+		Users:            users,
 	}
+	b.populateSlskdHealthFields(&sv)
 	b.settingsMu.Lock()
 	b.settingsCached = sv
 	b.settingsCachedAt = time.Now()
@@ -1560,6 +1551,9 @@ func (b *StoreBackend) applySlskdRefreshSnapshot(st slskd.ApplicationStatus, stE
 		snap.Version = st.Version
 		snap.ShareAutoRescan = st.ShareAutoRescan
 		snap.ShareCacheRetention = st.ShareCacheRetention
+		snap.UploadSlots = st.UploadSlots
+		snap.UploadSpeedLimit = st.UploadSpeedLimit
+		snap.UploadThrottled = st.UploadThrottled
 		snap.Connecting = st.IsConnecting()
 		snap.Disconnected = st.IsDisconnectedOrBanned()
 		snap.BanReason = ""

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -153,6 +154,9 @@ type ApplicationStatus struct {
 	Version             string
 	ShareAutoRescan     bool
 	ShareCacheRetention int
+	UploadSlots         int
+	UploadSpeedLimit    int
+	UploadThrottled     bool
 }
 
 // IsSoulseekBanText reports whether s indicates a Soulseek ban, kick, flood limit, or forced disconnect.
@@ -470,6 +474,12 @@ func (c *Client) TestConnection(ctx context.Context) (ApplicationStatus, error) 
 				Retention *int `json:"retention"`
 			} `json:"cache"`
 		} `json:"shares"`
+		Global struct {
+			Upload struct {
+				Slots      *int `json:"slots"`
+				SpeedLimit *int `json:"speedLimit"`
+			} `json:"upload"`
+		} `json:"global"`
 	}
 	if err := c.doJSON(ctx, http.MethodGet, "/api/v0/options", nil, &opts); err == nil {
 		status.DownloadPath = strings.TrimSpace(opts.Directories.Downloads)
@@ -477,6 +487,15 @@ func (c *Client) TestConnection(ctx context.Context) (ApplicationStatus, error) 
 			status.ShareAutoRescan = true
 			status.ShareCacheRetention = *opts.Shares.Cache.Retention
 		}
+		if opts.Global.Upload.Slots != nil {
+			status.UploadSlots = *opts.Global.Upload.Slots
+		}
+		if opts.Global.Upload.SpeedLimit != nil {
+			status.UploadSpeedLimit = *opts.Global.Upload.SpeedLimit
+		}
+		// Treat both positive limits below math.MaxInt32 (slskd's unlimited sentinel) as throttled.
+		status.UploadThrottled = status.UploadSlots > 0 && status.UploadSlots < math.MaxInt32 &&
+			status.UploadSpeedLimit > 0 && status.UploadSpeedLimit < math.MaxInt32
 	}
 	return status, nil
 }

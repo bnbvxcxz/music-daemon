@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -157,5 +158,35 @@ func TestSlskdLeechWarningAndUpdateNoticeInHealthAndFooter(t *testing.T) {
 	}
 	if !strings.Contains(jsRec.Body.String(), "md_slskd_throttle_dismissed") {
 		t.Fatalf("/static/core.js missing 7-day slskd throttle reminder persistence")
+	}
+
+	// 5. Auto-hide #slskd-throttle-reminder when both upload limits are configured below math.MaxInt32.
+	reg.SetSlskd(domain.SlskdHealthSnapshot{
+		Configured:       true,
+		Reachable:        true,
+		UploadSlots:      10,
+		UploadSpeedLimit: 512,
+		UploadThrottled:  true,
+		Detail:           "Connected, LoggedIn",
+	})
+	throttledRec := httptest.NewRecorder()
+	h.ServeHTTP(throttledRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
+	if throttledRec.Code != http.StatusOK || strings.Contains(throttledRec.Body.String(), `id="slskd-throttle-reminder"`) {
+		t.Fatalf("expected #slskd-throttle-reminder hidden when upload slots and speed limit are configured, status=%d", throttledRec.Code)
+	}
+
+	// Keep #slskd-throttle-reminder visible when either limit is missing or at the unlimited sentinel.
+	for _, snap := range []domain.SlskdHealthSnapshot{
+		{Configured: true, Reachable: true, UploadSlots: 10, UploadSpeedLimit: 0},
+		{Configured: true, Reachable: true, UploadSlots: 0, UploadSpeedLimit: 512},
+		{Configured: true, Reachable: true, UploadSlots: 10, UploadSpeedLimit: math.MaxInt32},
+		{Configured: true, Reachable: true},
+	} {
+		reg.SetSlskd(snap)
+		unthrottledRec := httptest.NewRecorder()
+		h.ServeHTTP(unthrottledRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
+		if unthrottledRec.Code != http.StatusOK || !strings.Contains(unthrottledRec.Body.String(), `id="slskd-throttle-reminder"`) {
+			t.Fatalf("expected #slskd-throttle-reminder visible for unthrottled/unknown snapshot %+v, status=%d", snap, unthrottledRec.Code)
+		}
 	}
 }

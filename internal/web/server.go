@@ -1485,7 +1485,12 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	}
 	if page == "settings" {
 		if _, ok := data["SlskdThrottleDismissed"]; !ok {
-			data["SlskdThrottleDismissed"] = hasCookieFlag(r, cookieSlskdThrottleDismiss)
+			dismissed := hasCookieFlag(r, cookieSlskdThrottleDismiss)
+			// Suppress the tip automatically once slskd reports both upload limits are active.
+			if sv, ok := data["Settings"].(SettingsView); ok && sv.SlskdUploadThrottled {
+				dismissed = true
+			}
+			data["SlskdThrottleDismissed"] = dismissed
 		}
 	}
 	if _, ok := data["Density"]; !ok {

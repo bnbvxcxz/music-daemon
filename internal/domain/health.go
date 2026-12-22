@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -30,8 +31,19 @@ type SlskdHealthSnapshot struct {
 	NotSharing          bool
 	ShareAutoRescan     bool
 	ShareCacheRetention int
+	UploadSlots         int
+	UploadSpeedLimit    int
+	UploadThrottled     bool
 	Detail              string
 	CheckedAt           time.Time
+}
+
+// HasUploadThrottle reports whether slskd reports both upload slot and speed limits below unthrottled sentinels.
+func (s SlskdHealthSnapshot) HasUploadThrottle() bool {
+	if s.UploadSlots > 0 || s.UploadSpeedLimit > 0 {
+		return s.UploadSlots > 0 && s.UploadSlots < math.MaxInt32 && s.UploadSpeedLimit > 0 && s.UploadSpeedLimit < math.MaxInt32
+	}
+	return s.UploadThrottled
 }
 
 // ServiceHealthRegistry is a thread-safe store of external service health snapshots.

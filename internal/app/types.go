@@ -603,6 +603,7 @@ type SettingsView struct {
 	SlskdNotSharing      bool
 	SlskdSharedFiles     int
 	SlskdShareAutoRescan bool
+	SlskdUploadThrottled bool
 	RootStatuses         []RootStatus
 	RestorePreview       *BackupPreview
 	DailyBackup          worker.DailyBackupConfig

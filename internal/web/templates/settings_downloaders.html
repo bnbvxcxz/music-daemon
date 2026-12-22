@@ -49,7 +49,7 @@
       {{end}}
     </div>
 
-    {{if and ($.Settings.Downloaders.IsSourceEnabled "slskd") (not .SlskdThrottleDismissed)}}
+    {{if and ($.Settings.Downloaders.IsSourceEnabled "slskd") (not .SlskdThrottleDismissed) (not $.Settings.SlskdUploadThrottled)}}
     <div id="slskd-throttle-reminder" class="card" style="display:flex;border-color:var(--warn);background:#1c1917;margin-bottom:1rem;padding:0.55rem 0.75rem;font-size:0.8rem;gap:0.65rem;">
       <div>
         <span class="badge badge-warn">slskd Upload Limit Tip</span>
