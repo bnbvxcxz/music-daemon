@@ -225,6 +225,10 @@ func (r *Registry) search(ctx context.Context, q Query, cfg Config, hedge bool) 
 	} else {
 		out = r.collectAllCandidates(ctx, ordered, q, cfg)
 	}
+	// Prefer primary front artwork when available; fall back to all candidates if filtering drops everything.
+	if filtered := FilterPrimaryAlbumCovers(out); len(filtered) > 0 {
+		out = filtered
+	}
 	if len(out) > 0 {
 		r.storeCache(cacheKey, out)
 	}
@@ -388,6 +392,9 @@ func (r *Registry) runProvider(ctx context.Context, prov CoverProvider, q Query,
 		if c.URL != "" && passesQualityFilter(c, cfg) {
 			valid = append(valid, c)
 		}
+	}
+	if filtered := FilterPrimaryAlbumCovers(valid); len(filtered) > 0 {
+		return filtered
 	}
 	return valid
 }

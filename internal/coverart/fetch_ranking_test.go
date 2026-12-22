@@ -170,6 +170,54 @@ func TestNonFrontAlbumPartFiltering(t *testing.T) {
 	}
 }
 
+type stubCoverProvider struct {
+	id    string
+	cands []Candidate
+}
+
+func (s *stubCoverProvider) ID() string          { return s.id }
+func (s *stubCoverProvider) Name() string        { return s.id }
+func (s *stubCoverProvider) Enabled(Config) bool { return true }
+func (s *stubCoverProvider) Search(_ context.Context, _ Query, _ Config) ([]Candidate, error) {
+	return s.cands, nil
+}
+
+func TestRegistrySearchFiltersNonFrontPartsWithFallback(t *testing.T) {
+	// 1. When a Front cover exists alongside non-front parts, Registry.Search drops non-front parts.
+	reg := NewRegistry()
+	reg.Register(&stubCoverProvider{
+		id: "caa",
+		cands: []Candidate{
+			{URL: "https://ex/back.jpg", Label: "Back", Provider: "caa"},
+			{URL: "https://ex/booklet.jpg", Label: "Booklet", Provider: "caa"},
+			{URL: "https://ex/medium.jpg", Label: "Medium", Provider: "caa"},
+			{URL: "https://ex/tray.jpg", Label: "Tray", Provider: "caa"},
+			{URL: "https://ex/spine.jpg", Label: "Spine", Provider: "caa"},
+			{URL: "https://ex/disc.jpg", Label: "Disc", Provider: "caa"},
+			{URL: "https://ex/logo.jpg", Label: "Logo", Provider: "caa"},
+			{URL: "https://ex/front.jpg", Label: "Front", Provider: "caa"},
+		},
+	})
+	cfg := Config{Priority: []string{"caa"}, EnabledProviders: map[string]bool{"caa": true}}
+	got := reg.Search(context.Background(), Query{Album: "Test"}, cfg)
+	if len(got) != 1 || got[0].URL != "https://ex/front.jpg" {
+		t.Fatalf("expected Registry.Search to keep only front.jpg, got %+v", got)
+	}
+
+	// 2. When filtering drops every candidate, Registry.Search falls back so the album isn't left empty.
+	regFallback := NewRegistry()
+	regFallback.Register(&stubCoverProvider{
+		id: "caa",
+		cands: []Candidate{
+			{URL: "https://ex/back-only.jpg", Label: "Back", Provider: "caa"},
+		},
+	})
+	gotFallback := regFallback.Search(context.Background(), Query{Album: "Test"}, cfg)
+	if len(gotFallback) != 1 || gotFallback[0].URL != "https://ex/back-only.jpg" {
+		t.Fatalf("expected fallback to return back-only.jpg when no front exists, got %+v", gotFallback)
+	}
+}
+
 func TestArtistImageKindRanking(t *testing.T) {
 	cands := []ArtistImageCandidate{
 		{URL: "https://ex/logo.png", Kind: "clearlogo", Width: 1000, Height: 1000},
