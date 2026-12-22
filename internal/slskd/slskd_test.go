@@ -566,3 +566,66 @@ func TestPeerCooldownPruning(t *testing.T) {
 		t.Fatalf("expected only 1 fresh entry after write-path prune, got %d", len(c.peerCooldown))
 	}
 }
+
+func TestTestConnectionUploadThrottleOptions(t *testing.T) {
+	cases := []struct {
+		name      string
+		options   string
+		wantSlots int
+		wantSpeed int
+		wantOK    bool
+	}{
+		{
+			name:      "transfers.upload throttled",
+			options:   `{"transfers":{"upload":{"slots":2,"speedLimit":10000}}}`,
+			wantSlots: 2,
+			wantSpeed: 10000,
+			wantOK:    true,
+		},
+		{
+			name:      "global.upload fallback",
+			options:   `{"global":{"upload":{"slots":4,"speedLimit":512}}}`,
+			wantSlots: 4,
+			wantSpeed: 512,
+			wantOK:    true,
+		},
+		{
+			name:      "unlimited speed sentinel",
+			options:   `{"transfers":{"upload":{"slots":2,"speedLimit":2147483647}}}`,
+			wantSlots: 2,
+			wantSpeed: 2147483647,
+			wantOK:    false,
+		},
+		{
+			name:    "missing upload limits",
+			options: `{"directories":{"downloads":"/downloads"}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v0/application":
+					_, _ = w.Write([]byte(`{"version":{"current":"0.22.3"},"server":{"state":"Connected, LoggedIn","isConnected":true,"isLoggedIn":true}}`))
+				case "/api/v0/options":
+					_, _ = w.Write([]byte(tc.options))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			c := NewClient(srv.URL)
+			st, err := c.TestConnection(context.Background())
+			if err != nil {
+				t.Fatalf("TestConnection err: %v", err)
+			}
+			if st.UploadSlots != tc.wantSlots || st.UploadSpeedLimit != tc.wantSpeed || st.UploadThrottled != tc.wantOK {
+				t.Fatalf("got (slots=%d, speed=%d, throttled=%v), want (%d, %d, %v)",
+					st.UploadSlots, st.UploadSpeedLimit, st.UploadThrottled, tc.wantSlots, tc.wantSpeed, tc.wantOK)
+			}
+		})
+	}
+}

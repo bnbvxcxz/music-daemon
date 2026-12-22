@@ -474,6 +474,12 @@ func (c *Client) TestConnection(ctx context.Context) (ApplicationStatus, error) 
 				Retention *int `json:"retention"`
 			} `json:"cache"`
 		} `json:"shares"`
+		Transfers struct {
+			Upload struct {
+				Slots      *int `json:"slots"`
+				SpeedLimit *int `json:"speedLimit"`
+			} `json:"upload"`
+		} `json:"transfers"`
 		Global struct {
 			Upload struct {
 				Slots      *int `json:"slots"`
@@ -487,11 +493,20 @@ func (c *Client) TestConnection(ctx context.Context) (ApplicationStatus, error) 
 			status.ShareAutoRescan = true
 			status.ShareCacheRetention = *opts.Shares.Cache.Retention
 		}
-		if opts.Global.Upload.Slots != nil {
-			status.UploadSlots = *opts.Global.Upload.Slots
+		// Live slskd nests upload limits under transfers.upload; fall back to global.upload.
+		slots := opts.Transfers.Upload.Slots
+		if slots == nil {
+			slots = opts.Global.Upload.Slots
 		}
-		if opts.Global.Upload.SpeedLimit != nil {
-			status.UploadSpeedLimit = *opts.Global.Upload.SpeedLimit
+		speed := opts.Transfers.Upload.SpeedLimit
+		if speed == nil {
+			speed = opts.Global.Upload.SpeedLimit
+		}
+		if slots != nil {
+			status.UploadSlots = *slots
+		}
+		if speed != nil {
+			status.UploadSpeedLimit = *speed
 		}
 		// Treat both positive limits below math.MaxInt32 (slskd's unlimited sentinel) as throttled.
 		status.UploadThrottled = status.UploadSlots > 0 && status.UploadSlots < math.MaxInt32 &&

@@ -23,7 +23,12 @@ func TestWorkerProbeServicesPopulatesLeechWarningAndUpdate(t *testing.T) {
 				"server":  map[string]any{"state": "Connected, LoggedIn", "isConnected": true, "isLoggedIn": true},
 			})
 		case "/api/v0/options":
-			_ = json.NewEncoder(w).Encode(map[string]any{"directories": map[string]string{"downloads": "/downloads"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"directories": map[string]string{"downloads": "/downloads"},
+				"transfers": map[string]any{
+					"upload": map[string]int{"slots": 2, "speedLimit": 10000},
+				},
+			})
 		case "/api/v0/shares":
 			_, _ = w.Write([]byte(`[]`))
 		default:
@@ -53,6 +58,9 @@ func TestWorkerProbeServicesPopulatesLeechWarningAndUpdate(t *testing.T) {
 	}
 	if !snap.UpdateAvailable || snap.Version != "0.22.1" || snap.LatestVersion != "0.22.3" {
 		t.Fatalf("expected UpdateAvailable 0.22.1 -> 0.22.3, got %+v", snap)
+	}
+	if !snap.UploadThrottled || snap.UploadSlots != 2 || snap.UploadSpeedLimit != 10000 {
+		t.Fatalf("expected UploadThrottled=true (slots=2, speed=10000), got %+v", snap)
 	}
 }
 
