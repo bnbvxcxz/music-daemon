@@ -658,6 +658,10 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://musicbrainz.org ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://musicbrainz.org; frame-ancestors 'self'")
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+		w.Header().Set("X-DNS-Prefetch-Control", "off")
+		w.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
 
 		if rejectReason := s.rejectUnsafeCrossOrigin(r); rejectReason != "" {
 			http.Error(w, rejectReason, http.StatusForbidden)
@@ -695,22 +699,33 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		}
 		start := time.Now()
 		outW := http.ResponseWriter(&timingResponseWriter{ResponseWriter: w, start: start})
-		var gz *gzip.Writer
-		if shouldCompressHTTP(r, p) {
-			w.Header().Add("Vary", "Accept-Encoding")
-			w.Header().Set("Content-Encoding", "gzip")
-			w.Header().Del("Content-Length")
-			gz, _ = gzipWriterPool.Get().(*gzip.Writer)
-			gz.Reset(outW)
-			defer func() {
-				_ = gz.Close()
-				gz.Reset(io.Discard)
-				gzipWriterPool.Put(gz)
-			}()
-			outW = &gzipResponseWriter{ResponseWriter: outW, Writer: gz, gz: gz}
-		}
 		rec := &statusRecorder{ResponseWriter: outW, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
+		if r.Method == http.MethodGet && isJSONETagCandidatePath(p) {
+			ew := &jsonETagWriter{
+				ResponseWriter: rec,
+				req:            r,
+				path:           p,
+				compress:       shouldCompressHTTP(r, p),
+			}
+			next.ServeHTTP(ew, r)
+			ew.finish()
+		} else {
+			handlerW := http.ResponseWriter(rec)
+			if shouldCompressHTTP(r, p) {
+				w.Header().Add("Vary", "Accept-Encoding")
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Del("Content-Length")
+				gz, _ := gzipWriterPool.Get().(*gzip.Writer)
+				gz.Reset(rec)
+				defer func() {
+					_ = gz.Close()
+					gz.Reset(io.Discard)
+					gzipWriterPool.Put(gz)
+				}()
+				handlerW = &gzipResponseWriter{ResponseWriter: rec, Writer: gz, gz: gz}
+			}
+			next.ServeHTTP(handlerW, r)
+		}
 		dur := time.Since(start)
 		switch {
 		case rec.status >= http.StatusInternalServerError:
@@ -858,6 +873,177 @@ func (g *gzipResponseWriter) Flush() {
 		_ = g.gz.Flush()
 	}
 	_ = http.NewResponseController(g.ResponseWriter).Flush()
+}
+
+const maxJSONETagBufferBytes = 4 << 20
+
+func isJSONETagCandidatePath(p string) bool {
+	if p == "/logs/stream" || p == "/export/album.zip" ||
+		strings.HasPrefix(p, "/static/") ||
+		strings.HasPrefix(p, "/covers/") ||
+		strings.HasPrefix(p, "/export/track/") ||
+		strings.HasPrefix(p, "/stream/") ||
+		strings.HasSuffix(p, "/spectrogram.png") {
+		return false
+	}
+	return true
+}
+
+func isJSONContentType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	return strings.HasPrefix(ct, "application/json")
+}
+
+func hasCacheControlNoStore(cc string) bool {
+	for _, part := range strings.Split(strings.ToLower(cc), ",") {
+		if strings.TrimSpace(part) == "no-store" {
+			return true
+		}
+	}
+	return false
+}
+
+func ifNoneMatchMatches(headerVal, etag string) bool {
+	headerVal = strings.TrimSpace(headerVal)
+	if headerVal == "" || etag == "" {
+		return false
+	}
+	if headerVal == "*" {
+		return true
+	}
+	for _, cand := range strings.Split(headerVal, ",") {
+		c := strings.TrimSpace(cand)
+		if strings.HasPrefix(c, "W/") || strings.HasPrefix(c, "w/") {
+			c = strings.TrimSpace(c[2:])
+		}
+		if c == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonETagWriter buffers eligible 200 GET JSON responses to compute a weak-compatible ETag
+// and short-circuit matching If-None-Match requests with 304 Not Modified.
+type jsonETagWriter struct {
+	http.ResponseWriter
+	req         *http.Request
+	path        string
+	compress    bool
+	wroteHeader bool
+	buffering   bool
+	passthrough bool
+	status      int
+	buf         bytes.Buffer
+	dst         http.ResponseWriter
+	gz          *gzip.Writer
+}
+
+func (e *jsonETagWriter) canBuffer(code int) bool {
+	h := e.Header()
+	return code == http.StatusOK &&
+		isJSONContentType(h.Get("Content-Type")) &&
+		h.Get("ETag") == "" &&
+		len(h.Values("Set-Cookie")) == 0 &&
+		!hasCacheControlNoStore(h.Get("Cache-Control"))
+}
+
+func (e *jsonETagWriter) startPassthrough(code int) {
+	e.passthrough = true
+	e.buffering = false
+	dst := e.ResponseWriter
+	if e.compress {
+		e.Header().Add("Vary", "Accept-Encoding")
+		e.Header().Set("Content-Encoding", "gzip")
+		e.Header().Del("Content-Length")
+		gz, _ := gzipWriterPool.Get().(*gzip.Writer)
+		gz.Reset(e.ResponseWriter)
+		e.gz = gz
+		dst = &gzipResponseWriter{ResponseWriter: e.ResponseWriter, Writer: gz, gz: gz}
+	}
+	e.dst = dst
+	e.dst.WriteHeader(code)
+	if e.buf.Len() > 0 {
+		_, _ = e.dst.Write(e.buf.Bytes())
+		e.buf.Reset()
+	}
+}
+
+func (e *jsonETagWriter) WriteHeader(code int) {
+	if e.wroteHeader {
+		return
+	}
+	e.wroteHeader = true
+	e.status = code
+	if e.canBuffer(code) {
+		e.buffering = true
+		return
+	}
+	e.startPassthrough(code)
+}
+
+func (e *jsonETagWriter) Write(p []byte) (int, error) {
+	if !e.wroteHeader {
+		e.WriteHeader(http.StatusOK)
+	}
+	if e.buffering {
+		if e.buf.Len()+len(p) > maxJSONETagBufferBytes || !e.canBuffer(e.status) {
+			e.startPassthrough(e.status)
+			return e.dst.Write(p)
+		}
+		return e.buf.Write(p)
+	}
+	return e.dst.Write(p)
+}
+
+func (e *jsonETagWriter) Flush() {
+	if e.buffering {
+		e.startPassthrough(e.status)
+	}
+	if e.dst != nil {
+		_ = http.NewResponseController(e.dst).Flush()
+		return
+	}
+	_ = http.NewResponseController(e.ResponseWriter).Flush()
+}
+
+func (e *jsonETagWriter) finish() {
+	if e.gz != nil {
+		_ = e.gz.Close()
+		e.gz.Reset(io.Discard)
+		gzipWriterPool.Put(e.gz)
+		e.gz = nil
+		return
+	}
+	if !e.buffering {
+		return
+	}
+	if !e.canBuffer(e.status) {
+		e.startPassthrough(e.status)
+		if e.gz != nil {
+			_ = e.gz.Close()
+			e.gz.Reset(io.Discard)
+			gzipWriterPool.Put(e.gz)
+			e.gz = nil
+		}
+		return
+	}
+	sum := sha256.Sum256(e.buf.Bytes())
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	e.Header().Set("ETag", etag)
+	if ifNoneMatchMatches(e.req.Header.Get("If-None-Match"), etag) {
+		e.Header().Del("Content-Length")
+		e.Header().Del("Content-Encoding")
+		e.ResponseWriter.WriteHeader(http.StatusNotModified)
+		return
+	}
+	e.startPassthrough(e.status)
+	if e.gz != nil {
+		_ = e.gz.Close()
+		e.gz.Reset(io.Discard)
+		gzipWriterPool.Put(e.gz)
+		e.gz = nil
+	}
 }
 
 func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
