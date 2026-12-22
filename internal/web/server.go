@@ -658,7 +658,7 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://musicbrainz.org ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://musicbrainz.org; frame-ancestors 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://musicbrainz.org ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://musicbrainz.org; frame-ancestors 'self'")
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 		w.Header().Set("X-DNS-Prefetch-Control", "off")
 		w.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
