@@ -117,3 +117,46 @@ func TestAttachSlskdProgress(t *testing.T) {
 		t.Fatalf("unexpected progress on pending item: %+v", items[1])
 	}
 }
+
+func TestQueueRowsBlacklistButtonVisibility(t *testing.T) {
+	srv, err := NewServer(&fakeWebBackend{}, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	cases := []struct {
+		name string
+		row  WantedRow
+		want bool
+	}{
+		{
+			name: "pending without peer hides blacklist",
+			row:  WantedRow{ID: 1, Kind: domain.WantedKindRelease, Status: domain.WantedStatusPending},
+			want: false,
+		},
+		{
+			name: "imported with peer hides blacklist",
+			row:  WantedRow{ID: 2, Kind: domain.WantedKindRelease, Status: domain.WantedStatusImported, SlskdUsername: "peer1"},
+			want: false,
+		},
+		{
+			name: "failed without peer shows blacklist",
+			row:  WantedRow{ID: 3, Kind: domain.WantedKindRelease, Status: domain.WantedStatusFailed},
+			want: true,
+		},
+		{
+			name: "downloading with peer shows blacklist",
+			row:  WantedRow{ID: 4, Kind: domain.WantedKindRelease, Status: domain.WantedStatusDownloading, SlskdUsername: "peer2"},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			renderPartialTemplate(rec, srv.rowsTmpl, "queue_rows", []WantedRow{tc.row})
+			has := strings.Contains(rec.Body.String(), "Blacklist Peer &amp; Retry")
+			if has != tc.want {
+				t.Fatalf("Blacklist button present=%v, want %v; body=%s", has, tc.want, rec.Body.String())
+			}
+		})
+	}
+}

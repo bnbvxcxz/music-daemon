@@ -453,8 +453,7 @@ func (w *Worker) tryRecordingSearchCandidates(
 			SourcePath:     localPath,
 		})
 		*failedPeers = append(*failedPeers, chosenUser)
-		w.blacklistPeer(ctx, p.WantedID, chosenUser, pErr)
-		w.RecordPeerOutcome(ctx, chosenUser, false, isQuarantineStageErr(pErr), pErr.Error())
+		w.recordCandidateFailure(ctx, p.WantedID, chosenUser, p.RecordingMBID, pErr, isQuarantineStageErr(pErr))
 	}
 	return "", ""
 }

@@ -37,15 +37,31 @@
   </td>
   <td class="col-actions">
     <div class="actions">
-      {{if eq .Kind "release"}}
-      <span class="inline" style="display:inline-flex;gap:0.25rem;align-items:center;">
-        <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
-        <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest span">Set MBID</button>
-      </span>
-      {{end}}
-      <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
-      {{if eq .Kind "recording"}}
-      <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
+      {{if eq .Status "imported"}}
+        {{if eq .Kind "release"}}
+        <details class="queue-row-more">
+          <summary title="More actions">⋯</summary>
+          <div class="queue-row-more-menu">
+            <span class="queue-mbid-override">
+              <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
+              <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest span">Set MBID</button>
+            </span>
+          </div>
+        </details>
+        {{end}}
+      {{else}}
+        {{if eq .Kind "release"}}
+        <span class="queue-mbid-override">
+          <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
+          <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest span">Set MBID</button>
+        </span>
+        {{end}}
+        {{if or .SlskdUsername (ne .Status "pending")}}
+        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
+        {{end}}
+        {{if eq .Kind "recording"}}
+        <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
+        {{end}}
       {{end}}
       <button type="button" class="danger btn-danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this item from the queue?">Delete</button>
     </div>
