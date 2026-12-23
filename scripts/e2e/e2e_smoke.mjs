@@ -795,10 +795,26 @@ async function runForBrowser(browserName) {
 
     // Add by MusicBrainz ID duplicate/invalid guard feedback on /activity?tab=queue
     await page.goto(`${BASE_URL}/activity?tab=queue`, { waitUntil: "networkidle" });
+    const ensureMbidFormOpen = async () => {
+      await page
+        .waitForFunction(
+          () => !document.querySelector(".htmx-swapping, .htmx-settling, .htmx-request"),
+          null,
+          { timeout: 10000 }
+        )
+        .catch(() => {});
+      const details = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
+      await details.waitFor({ state: "visible", timeout: 10000 });
+      if (!(await details.evaluate((el) => el.hasAttribute("open")))) {
+        await details.locator("summary").click();
+      }
+      const form = details.locator('form[action="/wanted"]');
+      await form.locator('input[name="mbid"]').waitFor({ state: "visible", timeout: 10000 });
+      return form;
+    };
     const mbidDetails = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
     if ((await mbidDetails.count()) === 1) {
-      await mbidDetails.locator("summary").click();
-      const mbidForm = mbidDetails.locator('form[action="/wanted"]');
+      const mbidForm = await ensureMbidFormOpen();
       await mbidForm.locator('input[name="mbid"]').fill("not-a-valid-uuid");
       expectBadWantedPost = true;
       const [badResp] = await Promise.all([
@@ -813,28 +829,28 @@ async function runForBrowser(browserName) {
 
       // Valid UUID queued once, then duplicate submit shows guard feedback
       await page.goto(`${BASE_URL}/activity?tab=queue`, { waitUntil: "networkidle" });
-      const mbidDetails2 = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
-      await mbidDetails2.locator("summary").click();
-      const mbidForm2 = mbidDetails2.locator('form[action="/wanted"]');
+      const mbidForm2 = await ensureMbidFormOpen();
       const guardUUID = "99999999-9999-4999-8999-999999999999";
       await mbidForm2.locator('input[name="mbid"]').fill(guardUUID);
       await mbidForm2.locator('input[name="artist_name"]').fill("E2E Guard Artist");
       await mbidForm2.locator('input[name="title"]').fill("E2E Guard Album");
       await Promise.all([
-        page.waitForLoadState("networkidle").catch(() => {}),
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/wanted"), { timeout: 10000 }),
         mbidForm2.locator('button[type="submit"]').click(),
       ]);
+      await mbidForm2.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+      await page.waitForLoadState("networkidle").catch(() => {});
 
-      const mbidDetails3 = page.locator("details.card", { hasText: "Add by MusicBrainz ID" }).first();
-      await mbidDetails3.locator("summary").click();
-      const mbidForm3 = mbidDetails3.locator('form[action="/wanted"]');
+      const mbidForm3 = await ensureMbidFormOpen();
       await mbidForm3.locator('input[name="mbid"]').fill(guardUUID);
       await mbidForm3.locator('input[name="artist_name"]').fill("E2E Guard Artist");
       await mbidForm3.locator('input[name="title"]').fill("E2E Guard Album");
       await Promise.all([
-        page.waitForLoadState("networkidle").catch(() => {}),
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/wanted"), { timeout: 10000 }),
         mbidForm3.locator('button[type="submit"]').click(),
       ]);
+      await mbidForm3.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+      await page.waitForLoadState("networkidle").catch(() => {});
       await assertLayoutClean("add by mbid duplicate guard");
     }
 
