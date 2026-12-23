@@ -146,36 +146,35 @@ func IsDefaultMonitoredReleaseGroup(rg domain.ReleaseGroup) bool {
 	return (strings.EqualFold(pt, "Album") || strings.EqualFold(pt, "EP")) && len(rg.SecondaryTypes) == 0
 }
 
-type workerMonitoringRule struct {
-	Scope          string   `json:"scope"`
-	PrimaryTypes   []string `json:"primary_types"`
-	SecondaryTypes []string `json:"secondary_types"`
-}
-
-func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (workerMonitoringRule, bool) {
+func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (domain.MonitoringRule, bool) {
 	if !w.st.HasDB() {
-		return workerMonitoringRule{}, false
+		return domain.MonitoringRule{}, false
 	}
 	normArtist := domain.NormalizeMBID(artistMBID)
+	var directRule *domain.MonitoringRule
 	if domain.IsValidMBID(normArtist) {
-		var r workerMonitoringRule
+		var r domain.MonitoringRule
 		if raw, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+normArtist); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &r) == nil {
-			return r, true
+			directRule = &r
 		}
 	}
-	if raw, _, ok, err := w.st.State().Get(ctx, store.StateKeyArtistRules); err == nil && ok && raw != "" {
-		var rules map[string]workerMonitoringRule
-		if json.Unmarshal([]byte(raw), &rules) == nil {
-			if r, ok := rules[normArtist]; ok {
-				return r, true
-			}
+	var rules map[string]domain.MonitoringRule
+	if directRule == nil {
+		if raw, _, ok, err := w.st.State().Get(ctx, store.StateKeyArtistRules); err == nil && ok && raw != "" {
+			_ = json.Unmarshal([]byte(raw), &rules)
 		}
 	}
-	var defRule workerMonitoringRule
-	if raw, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &defRule) == nil {
-		return defRule, true
+	var defRule *domain.MonitoringRule
+	if raw, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && raw != "" {
+		var dr domain.MonitoringRule
+		if json.Unmarshal([]byte(raw), &dr) == nil {
+			defRule = &dr
+		}
 	}
-	return workerMonitoringRule{}, false
+	if directRule == nil && len(rules) == 0 && defRule == nil {
+		return domain.MonitoringRule{}, false
+	}
+	return domain.ResolveArtistRule(normArtist, directRule, rules, defRule), true
 }
 
 func (w *Worker) shouldMonitorRG(ctx context.Context, artistMBID string, rg domain.ReleaseGroup) bool {
@@ -183,53 +182,7 @@ func (w *Worker) shouldMonitorRG(ctx context.Context, artistMBID string, rg doma
 	if !found {
 		return IsDefaultMonitoredReleaseGroup(rg)
 	}
-	switch strings.ToLower(strings.TrimSpace(r.Scope)) {
-	case "none", "unmonitored":
-		return false
-	case "all":
-		return true
-	case "albums":
-		return IsDefaultMonitoredReleaseGroup(rg)
-	case "future":
-		return isFutureReleaseDate(rg.FirstReleaseDate, time.Now().UTC())
-	case "selected":
-		return matchSelectedMonitoringRule(r, rg)
-	default:
-		return IsDefaultMonitoredReleaseGroup(rg)
-	}
-}
-
-func isFutureReleaseDate(rawDate string, now time.Time) bool {
-	d := strings.TrimSpace(rawDate)
-	if d == "" {
-		return false
-	}
-	today := now.UTC().Format("2006-01-02")
-	if len(d) < len(today) {
-		return d >= today[:len(d)]
-	}
-	return d >= today
-}
-
-func matchSelectedMonitoringRule(r workerMonitoringRule, rg domain.ReleaseGroup) bool {
-	if len(r.PrimaryTypes) > 0 && !containsFoldTrim(r.PrimaryTypes, rg.PrimaryType) {
-		return false
-	}
-	for _, sec := range rg.SecondaryTypes {
-		if !containsFoldTrim(r.SecondaryTypes, sec) {
-			return false
-		}
-	}
-	return true
-}
-
-func containsFoldTrim(items []string, target string) bool {
-	for _, item := range items {
-		if strings.EqualFold(strings.TrimSpace(item), target) {
-			return true
-		}
-	}
-	return false
+	return domain.ShouldMonitorReleaseGroup(r, rg, time.Now().UTC())
 }
 
 // ErrRootsNotWritable indicates that music_root or staging_root is missing, unmounted, or not writable.
@@ -275,7 +228,7 @@ func (w *Worker) checkWritableRootList(roots []string) (bool, string) {
 		if err != nil || !info.IsDir() {
 			return false, fmt.Sprintf("root %q is missing or not a directory", clean)
 		}
-		f, err := os.CreateTemp(clean, ".md-perm-*")
+		f, err := tagger.CreateTempFile(clean, ".md-perm-")
 		if err != nil {
 			return false, fmt.Sprintf("root %q is not writable: %v", clean, err)
 		}
@@ -423,7 +376,7 @@ func NeedsCanonicalTracklist(rel domain.Release) bool {
 func mergeTrackAliases(dst *domain.TrackManifest, ot domain.TrackManifest) {
 	for _, alias := range append([]string{ot.Title}, ot.Aliases...) {
 		alias = strings.TrimSpace(alias)
-		if alias == "" || strings.EqualFold(alias, dst.Title) || containsFoldTrim(dst.Aliases, alias) {
+		if alias == "" || strings.EqualFold(alias, dst.Title) || domain.ContainsFold(dst.Aliases, alias) {
 			continue
 		}
 		dst.Aliases = append(dst.Aliases, alias)

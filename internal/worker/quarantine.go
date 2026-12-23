@@ -649,7 +649,7 @@ func copyQuarantineFile(src, dst string) error {
 		mode = info.Mode().Perm()
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".quarantine-copy-*")
+	tmp, err := tagger.CreateTempFile(filepath.Dir(dst), ".quarantine-copy-")
 	if err != nil {
 		return fmt.Errorf("create temp download file: %w", err)
 	}

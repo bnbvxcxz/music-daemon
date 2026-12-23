@@ -330,7 +330,7 @@ func copySyncRenameAndRemove(ctx context.Context, src, dst string) error {
 	}
 
 	dstDir := filepath.Dir(dst)
-	tmp, err := os.CreateTemp(dstDir, ".music-daemon-move-*")
+	tmp, err := CreateTempFile(dstDir, ".music-daemon-move-")
 	if err != nil {
 		return fmt.Errorf("create temp file in %s: %w", dstDir, err)
 	}

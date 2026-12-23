@@ -27,6 +27,20 @@ func nextTempID() string {
 	return fmt.Sprintf("%d_%d_%d", time.Now().UnixNano(), os.Getpid(), n)
 }
 
+// CreateTempFile creates a temporary file in dir with a non-audio .tmp suffix
+// so library scanners ignore in-flight writes.
+func CreateTempFile(dir, prefix string) (*os.File, error) {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		p = ".md-tmp-"
+	}
+	f, err := os.CreateTemp(dir, p+"*.tmp")
+	if err != nil {
+		return nil, fmt.Errorf("create temp file in %s: %w", dir, err)
+	}
+	return f, nil
+}
+
 // SyncDir flushes directory metadata updates to disk. Filesystems that do not
 // support directory fsync (such as some SMB/FUSE/NTFS/tmpfs mounts) return
 // EINVAL/ENOTSUP/EOPNOTSUPP/EBADF/EROFS and are tolerated gracefully.

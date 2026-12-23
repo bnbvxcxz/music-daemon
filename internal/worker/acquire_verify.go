@@ -28,7 +28,7 @@ func backupFileForRollback(src, stagingRoot string) string {
 		tmpDir = os.TempDir()
 	}
 	_ = os.MkdirAll(tmpDir, 0o755)
-	tmp, err := os.CreateTemp(tmpDir, ".md-rollback-*")
+	tmp, err := tagger.CreateTempFile(tmpDir, ".md-rollback-")
 	if err != nil {
 		return ""
 	}

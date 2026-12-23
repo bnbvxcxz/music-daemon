@@ -46,16 +46,8 @@ func (w WantedRow) FailedPeersJoined() string {
 	return strings.Join(w.FailedPeers, ", ")
 }
 
-// MonitoringRule represents MonitoringRule data.
-type MonitoringRule struct {
-	Scope          string   `json:"scope"` // all | future | albums | selected | none
-	PrimaryTypes   []string `json:"primary_types"`
-	SecondaryTypes []string `json:"secondary_types"`
-	QualityProfile string   `json:"quality_profile"` // lossless_preferred | flac_only | 320_or_better | any_acceptable
-	CutoffTier     string   `json:"cutoff_tier"`
-	MaxTier        string   `json:"max_tier"`   // "" (uncapped) | flac-standard (16-bit max) | opus | mp3-320
-	TierOrder      string   `json:"tier_order"` // optional comma-separated ordered preference list
-}
+// MonitoringRule aliases domain.MonitoringRule.
+type MonitoringRule = domain.MonitoringRule
 
 // UpgradePolicy represents UpgradePolicy data.
 type UpgradePolicy struct {
@@ -79,47 +71,14 @@ func DefaultUpgradePolicy() UpgradePolicy {
 	}
 }
 
-// DefaultMonitoringRule performs DefaultMonitoringRule.
+// DefaultMonitoringRule delegates to domain.DefaultMonitoringRule.
 func DefaultMonitoringRule() MonitoringRule {
-	return MonitoringRule{
-		Scope:          "selected",
-		PrimaryTypes:   []string{"Album", "EP"},
-		SecondaryTypes: nil,
-		QualityProfile: "lossless_preferred",
-		CutoffTier:     string(judge.TierFLACStandard),
-	}
+	return domain.DefaultMonitoringRule()
 }
 
-// ShouldMonitorReleaseGroup evaluates whether rg qualifies under rule.
+// ShouldMonitorReleaseGroup delegates to domain.ShouldMonitorReleaseGroup.
 func ShouldMonitorReleaseGroup(rule MonitoringRule, rg domain.ReleaseGroup, now time.Time) bool {
-	switch strings.ToLower(strings.TrimSpace(rule.Scope)) {
-	case "none", "unmonitored":
-		return false
-	case "all":
-		return true
-	case "albums":
-		return strings.EqualFold(rg.PrimaryType, "Album") && len(rg.SecondaryTypes) == 0
-	case "future":
-		d := strings.TrimSpace(rg.FirstReleaseDate)
-		if d == "" {
-			return false
-		}
-		today := now.UTC().Format("2006-01-02")
-		if len(d) < len(today) {
-			return d >= today[:len(d)]
-		}
-		return d >= today
-	default: // "selected"
-		if len(rule.PrimaryTypes) > 0 && !domain.ContainsFold(rule.PrimaryTypes, rg.PrimaryType) {
-			return false
-		}
-		for _, sec := range rg.SecondaryTypes {
-			if !domain.ContainsFold(rule.SecondaryTypes, sec) {
-				return false
-			}
-		}
-		return true
-	}
+	return domain.ShouldMonitorReleaseGroup(rule, rg, now)
 }
 
 // QualityProfileForRule performs QualityProfileForRule.

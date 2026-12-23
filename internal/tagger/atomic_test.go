@@ -100,3 +100,17 @@ func TestTwoStepRenameAndOrphanCleanup(t *testing.T) {
 		t.Fatalf("expected stale write tmp file removed")
 	}
 }
+
+func TestCreateTempFileSuffix(t *testing.T) {
+	dir := t.TempDir()
+	f, err := CreateTempFile(dir, ".md-test-")
+	if err != nil {
+		t.Fatalf("CreateTempFile: %v", err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	if filepath.Ext(name) != ".tmp" {
+		t.Fatalf("expected .tmp suffix, got %q", name)
+	}
+}

@@ -177,3 +177,45 @@ func TestSummaryRollupSyncCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonStateAccessGuard(t *testing.T) {
+	// Only approved state layer files may reference raw daemon_state SQL or legacy setStateJSON/decodeStateFromMapOrDB.
+	approved := map[string]bool{
+		"internal/store/state_repo.go":  true,
+		"internal/app/state_store.go":   true,
+		"internal/app/store_backend.go": true,
+	}
+	legacyAllowlist := map[string]bool{
+		"internal/app/catalog_artists.go":  true,
+		"internal/app/catalog_labels.go":   true,
+		"internal/app/catalog_releases.go": true,
+		"internal/app/catalog_search.go":   true,
+		"internal/app/store_album_ops.go":  true,
+		"internal/app/store_cover_ops.go":  true,
+		"internal/app/store_health_ops.go": true,
+		"internal/store/artist_repo.go":    true,
+	}
+	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return walkErr
+		}
+		slash := filepath.ToSlash(path)
+		if approved[slash] || legacyAllowlist[slash] {
+			return nil
+		}
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return rErr
+		}
+		src := string(raw)
+		for _, bad := range []string{"daemon_state", "setStateJSON(", "decodeStateFromMapOrDB("} {
+			if strings.Contains(src, bad) {
+				t.Errorf("daemon_state access violation in %s: contains %q (route through internal/app/state_store.go or internal/store/state_repo.go)", slash, bad)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/: %v", err)
+	}
+}
