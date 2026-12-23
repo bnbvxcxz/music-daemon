@@ -213,7 +213,7 @@
   <tbody>
     {{range .Activity.MBZSync}}
     <tr>
-      <td><code>{{.Kind}}</code></td>
+      <td style="white-space:nowrap;"><code>{{.Kind}}</code></td>
       <td>{{if .DetailURL}}<a href="{{.DetailURL}}"><strong>{{.Target}}</strong></a>{{else}}<strong>{{.Target}}</strong>{{end}}</td>
       <td>
         {{if or (eq .Status "ready") (eq .Status "done") (eq .Status "completed")}}

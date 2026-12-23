@@ -99,6 +99,7 @@ type WantedRepo interface {
 	DeleteWanted(ctx context.Context, id int64) error
 	ClearWantedByStatuses(ctx context.Context, statuses []string) (int64, error)
 	CountActiveWanted(ctx context.Context) (int, error)
+	CountWantedActivity(ctx context.Context, filter string) (queueCount, historyCount int, err error)
 	CountStagedWanted(ctx context.Context) (int, error)
 	CountWantedFailed(ctx context.Context) (int, error)
 	CountWantedHealth(ctx context.Context) (active, failed, staged int, err error)
@@ -493,11 +494,41 @@ func (r *pgWantedRepo) CountActiveWanted(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	var n int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE status IN ('pending','searching','downloading')`).Scan(&n)
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE status NOT IN ('imported','failed','canceled','rejected')`).Scan(&n)
 	if err != nil {
 		return n, fmt.Errorf("CountActiveWanted: %w", err)
 	}
 	return n, nil
+}
+
+func (r *pgWantedRepo) CountWantedActivity(ctx context.Context, filter string) (queueCount, historyCount int, err error) {
+	if r.db == nil {
+		return 0, 0, nil
+	}
+	fl := strings.ToLower(strings.TrimSpace(filter))
+	if fl == "" {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT
+				COUNT(*) FILTER (WHERE status NOT IN ('imported','failed','canceled','rejected')),
+				COUNT(*) FILTER (WHERE status IN ('imported','failed','canceled','rejected'))
+			FROM wanted_items`).Scan(&queueCount, &historyCount)
+	} else {
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		pat := "%" + esc.Replace(fl) + "%"
+		err = r.db.QueryRowContext(ctx, `
+			SELECT
+				COUNT(*) FILTER (WHERE status NOT IN ('imported','failed','canceled','rejected')),
+				COUNT(*) FILTER (WHERE status IN ('imported','failed','canceled','rejected'))
+			FROM wanted_items
+			WHERE LOWER(COALESCE(artist_name, '')) LIKE $1 ESCAPE '\'
+			   OR LOWER(COALESCE(title, '')) LIKE $1 ESCAPE '\'
+			   OR LOWER(COALESCE(last_error, '')) LIKE $1 ESCAPE '\'
+			   OR LOWER(COALESCE(status, '')) LIKE $1 ESCAPE '\'`, pat).Scan(&queueCount, &historyCount)
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("CountWantedActivity: %w", err)
+	}
+	return queueCount, historyCount, nil
 }
 
 func (r *pgWantedRepo) CountWantedHealth(ctx context.Context) (active, failed, staged int, err error) {

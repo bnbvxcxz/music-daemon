@@ -88,6 +88,7 @@ type ArtistRepo interface {
 	ListMonitoredReleaseGroupsWithCounts(ctx context.Context) ([]ReleaseGroupWithCounts, error)
 	ListMonitoredReleaseGroupsPartialPage(ctx context.Context, filter string, limit, offset int) ([]ReleaseGroupWithCounts, error)
 	CountActivityMissingItems(ctx context.Context, filter string) (int, error)
+	ListLibraryArtistMBIDsNeedingSync(ctx context.Context, ttl time.Duration, limit int) ([]string, error)
 
 	EnsureRelease(ctx context.Context, releaseMBID, rgMBID, title, artistCredit string) error
 	UpsertRelease(ctx context.Context, rel domain.Release, rgMBID string) error
@@ -108,6 +109,7 @@ type ReleaseGroupWithCounts struct {
 	ArtistName       string
 	Title            string
 	PrimaryType      string
+	SecondaryTypes   []string
 	FirstReleaseDate string
 	ReleaseMBID      string
 	ExpectedTracks   int
@@ -724,7 +726,7 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsPartialPage(ctx context.Context
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title,
-		       COALESCE(rg.primary_type, ''), COALESCE(rg.first_release_date, ''),
+		       COALESCE(rg.primary_type, ''), COALESCE(rg.secondary_types, '{}'), COALESCE(rg.first_release_date, ''),
 		       COALESCE(rel.mbid::text, ''), COALESCE(rel.track_count, 0),
 		       COUNT(lt.id) AS owned_count
 		FROM release_groups rg
@@ -732,7 +734,7 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsPartialPage(ctx context.Context
 		LEFT JOIN releases rel ON rel.release_group_mbid = rg.mbid
 		LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
 		WHERE rg.monitored = TRUE`+filterSQL+`
-		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.first_release_date, rel.mbid, rel.track_count
+		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.secondary_types, rg.first_release_date, rel.mbid, rel.track_count
 		HAVING COALESCE(rel.track_count, 0) > 0 AND COUNT(lt.id) > 0 AND COUNT(lt.id) < COALESCE(rel.track_count, 0)
 		ORDER BY rg.title ASC`+limitSQL, args...)
 	if err != nil {
@@ -787,7 +789,7 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsWithCounts(ctx context.Context)
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title,
-		       COALESCE(rg.primary_type, ''), COALESCE(rg.first_release_date, ''),
+		       COALESCE(rg.primary_type, ''), COALESCE(rg.secondary_types, '{}'), COALESCE(rg.first_release_date, ''),
 		       COALESCE(rel.mbid::text, ''), COALESCE(rel.track_count, 0),
 		       COUNT(lt.id) AS owned_count
 		FROM release_groups rg
@@ -795,7 +797,7 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsWithCounts(ctx context.Context)
 		LEFT JOIN releases rel ON rel.release_group_mbid = rg.mbid
 		LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
 		WHERE rg.monitored = TRUE
-		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.first_release_date, rel.mbid, rel.track_count
+		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.secondary_types, rg.first_release_date, rel.mbid, rel.track_count
 		ORDER BY rg.title ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list monitored release groups with counts: %w", err)
@@ -808,7 +810,7 @@ func scanReleaseGroupWithCounts(rows *sql.Rows) ([]ReleaseGroupWithCounts, error
 	var out []ReleaseGroupWithCounts
 	for rows.Next() {
 		var item ReleaseGroupWithCounts
-		if err := rows.Scan(&item.ReleaseGroupMBID, &item.ArtistMBID, &item.ArtistName, &item.Title, &item.PrimaryType, &item.FirstReleaseDate, &item.ReleaseMBID, &item.ExpectedTracks, &item.OwnedTracks); err != nil {
+		if err := rows.Scan(&item.ReleaseGroupMBID, &item.ArtistMBID, &item.ArtistName, &item.Title, &item.PrimaryType, pq.Array(&item.SecondaryTypes), &item.FirstReleaseDate, &item.ReleaseMBID, &item.ExpectedTracks, &item.OwnedTracks); err != nil {
 			return nil, fmt.Errorf("scan monitored release group counts: %w", err)
 		}
 		item.ReleaseGroupMBID = domain.NormalizeMBID(item.ReleaseGroupMBID)
@@ -818,6 +820,45 @@ func scanReleaseGroupWithCounts(rows *sql.Rows) ([]ReleaseGroupWithCounts, error
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate monitored release group counts: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) ListLibraryArtistMBIDsNeedingSync(ctx context.Context, ttl time.Duration, limit int) ([]string, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+	cutoff := time.Now().UTC().Add(-ttl)
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT a.mbid::text
+		FROM (
+			SELECT artist_mbid AS mbid FROM library_tracks WHERE artist_mbid IS NOT NULL
+			UNION
+			SELECT album_artist_mbid AS mbid FROM library_track_meta WHERE album_artist_mbid IS NOT NULL
+		) a
+		WHERE NOT EXISTS (
+			SELECT 1 FROM mb_entity_cache c
+			WHERE c.kind = 'artist' AND c.mbid = a.mbid AND c.cached_at > $1
+		)
+		LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list library artist mbids needing sync: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var mbid string
+		if sErr := rows.Scan(&mbid); sErr == nil {
+			if norm := domain.NormalizeMBID(mbid); norm != "" {
+				out = append(out, norm)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate library artist mbids needing sync: %w", err)
 	}
 	return out, nil
 }

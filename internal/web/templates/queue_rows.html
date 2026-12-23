@@ -36,8 +36,11 @@
     {{if .LastError}}<div class="badge-err">{{.LastError}}</div>{{end}}
   </td>
   <td class="col-actions">
-    <div class="actions">
-      {{if eq .Status "imported"}}
+    <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
+      {{if or (eq .Status "imported") (eq .Status "failed") (eq .Status "canceled") (eq .Status "rejected")}}
+        {{if and (eq .Status "failed") (or .SlskdUsername (ne .Status "pending"))}}
+        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
+        {{end}}
         {{if eq .Kind "release"}}
         <details class="queue-row-more">
           <summary title="More actions">⋯</summary>
@@ -50,17 +53,22 @@
         </details>
         {{end}}
       {{else}}
-        {{if eq .Kind "release"}}
-        <span class="queue-mbid-override">
-          <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
-          <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest span">Set MBID</button>
-        </span>
-        {{end}}
         {{if or .SlskdUsername (ne .Status "pending")}}
         <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
         {{end}}
         {{if eq .Kind "recording"}}
         <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
+        {{end}}
+        {{if eq .Kind "release"}}
+        <details class="queue-row-more">
+          <summary title="More actions">⋯</summary>
+          <div class="queue-row-more-menu">
+            <span class="queue-mbid-override">
+              <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
+              <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest span">Set MBID</button>
+            </span>
+          </div>
+        </details>
         {{end}}
       {{end}}
       <button type="button" class="danger btn-danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this item from the queue?">Delete</button>

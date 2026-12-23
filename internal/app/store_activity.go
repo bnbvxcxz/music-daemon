@@ -39,13 +39,17 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 	}
 
 	queueItems, historyItems := splitActivityWantedItems(allWanted, fl)
-	var missing []MissingItemRow
-	missingCount := 0
-	if tab == "missing" {
-		missing = b.loadActivityMissingItems(ctx, fl)
-		missingCount = len(missing)
-	} else {
-		missingCount = b.countActivityMissingItems(ctx, fl)
+	queueCount, historyCount := len(queueItems), len(historyItems)
+	if b.st != nil && b.st.HasDB() {
+		if qCnt, hCnt, cErr := b.st.Wanted().CountWantedActivity(ctx, fl); cErr == nil {
+			queueCount = qCnt
+			historyCount = hCnt
+		}
+	}
+	missing := b.loadActivityMissingItems(ctx, fl)
+	missingCount := len(missing)
+	if tab != "missing" {
+		missing = nil
 	}
 	var cutoffUnmet []LibraryTrackRow
 	var cutoffAlbums []CutoffAlbumGroup
@@ -70,8 +74,8 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		Tab:          tab,
 		Filter:       filter,
 		Paused:       paused,
-		QueueCount:   len(queueItems),
-		HistoryCount: len(historyItems),
+		QueueCount:   queueCount,
+		HistoryCount: historyCount,
 		MissingCount: missingCount,
 		CutoffCount:  cutoffCount,
 		MBZSyncCount: len(mbzSync),
@@ -97,38 +101,46 @@ func splitActivityWantedItems(allWanted []WantedRow, fl string) (queueItems, his
 			!strings.Contains(strings.ToLower(string(item.Status)), fl) {
 			continue
 		}
-		if item.Status == domain.WantedStatusImported {
+		switch item.Status {
+		case domain.WantedStatusImported, domain.WantedStatusFailed, domain.WantedStatus("canceled"), domain.WantedStatus("rejected"):
 			historyItems = append(historyItems, item)
-			continue
-		}
-		queueItems = append(queueItems, item)
-		if item.Status == domain.WantedStatusFailed {
-			historyItems = append(historyItems, item)
+		default:
+			queueItems = append(queueItems, item)
 		}
 	}
 	return queueItems, historyItems
-}
-
-func (b *StoreBackend) countActivityMissingItems(ctx context.Context, fl string) int {
-	if !b.st.HasDB() {
-		return 0
-	}
-	cnt, err := b.st.Artists().CountActivityMissingItems(ctx, fl)
-	if err != nil {
-		return 0
-	}
-	return cnt
 }
 
 func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) []MissingItemRow {
 	if !b.st.HasDB() {
 		return nil
 	}
-	const activityMissingPageLimit = 200
+	now := time.Now().UTC()
+	ruleCache := make(map[string]MonitoringRule)
+	ruleForArtist := func(mbid string) MonitoringRule {
+		norm := domain.NormalizeMBID(mbid)
+		if r, ok := ruleCache[norm]; ok {
+			return r
+		}
+		r := b.getArtistRule(ctx, norm)
+		ruleCache[norm] = r
+		return r
+	}
 	var missing []MissingItemRow
 	seenRG := make(map[string]bool)
-	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwnedPage(ctx, fl, activityMissingPageLimit, 0); err == nil {
+	if rgs, err := b.st.Artists().ListMonitoredReleaseGroupsMissingOwnedPage(ctx, fl, 0, 0); err == nil {
 		for _, rg := range rgs {
+			rule := ruleForArtist(rg.ArtistMBID)
+			if !ShouldMonitorReleaseGroup(rule, domain.ReleaseGroup{
+				MBID:             rg.MBID,
+				ArtistMBID:       rg.ArtistMBID,
+				Title:            rg.Title,
+				PrimaryType:      rg.PrimaryType,
+				SecondaryTypes:   rg.SecondaryTypes,
+				FirstReleaseDate: rg.FirstReleaseDate,
+			}, now) {
+				continue
+			}
 			seenRG[rg.MBID] = true
 			missing = append(missing, MissingItemRow{
 				ReleaseGroupMBID: rg.MBID,
@@ -141,12 +153,23 @@ func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) 
 			})
 		}
 	}
-	partials, err := b.st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, fl, activityMissingPageLimit, 0)
+	partials, err := b.st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, fl, 0, 0)
 	if err != nil {
 		return missing
 	}
 	for _, rg := range partials {
 		if seenRG[rg.ReleaseGroupMBID] {
+			continue
+		}
+		rule := ruleForArtist(rg.ArtistMBID)
+		if !ShouldMonitorReleaseGroup(rule, domain.ReleaseGroup{
+			MBID:             rg.ReleaseGroupMBID,
+			ArtistMBID:       rg.ArtistMBID,
+			Title:            rg.Title,
+			PrimaryType:      rg.PrimaryType,
+			SecondaryTypes:   rg.SecondaryTypes,
+			FirstReleaseDate: rg.FirstReleaseDate,
+		}, now) {
 			continue
 		}
 		seenRG[rg.ReleaseGroupMBID] = true
@@ -172,7 +195,7 @@ func (b *StoreBackend) loadActivityMBZSync(ctx context.Context, fl string) []MBZ
 	if b.st != nil && b.st.HasDB() {
 		if jobs, err := b.st.Jobs().ListRecent(ctx, 100); err == nil {
 			for _, j := range jobs {
-				if j.Kind != "artist_monitor" && !strings.Contains(strings.ToLower(j.Kind), "mb") {
+				if j.Kind != "artist_monitor" && j.Kind != "artist_sync" && !strings.Contains(strings.ToLower(j.Kind), "mb") {
 					continue
 				}
 				row := MBZSyncRow{
