@@ -366,8 +366,17 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 	}
 	artistQuery := BuildArtistSearchQuery(trimmed)
 	var searchErrs []error
-	if err := c.getJSON(ctx, "/artist", url.Values{"query": {artistQuery}, "limit": {"8"}}, &artistResp); err != nil {
+	err := c.getJSON(ctx, "/artist", url.Values{"query": {artistQuery}, "limit": {"8"}}, &artistResp)
+	if err != nil {
 		searchErrs = append(searchErrs, err)
+	} else if len(artistResp.Artists) == 0 {
+		// Fall back to an unfielded query so MusicBrainz can match across alternate
+		// indexed fields or tokenization when the fielded query returns zero hits.
+		if fallbackQuery := quoteMBFreeQuery(trimmed); fallbackQuery != "" && fallbackQuery != artistQuery {
+			if fbErr := c.getJSON(ctx, "/artist", url.Values{"query": {fallbackQuery}, "limit": {"8"}}, &artistResp); fbErr != nil {
+				searchErrs = append(searchErrs, fbErr)
+			}
+		}
 	}
 	for _, a := range artistResp.Artists {
 		out.Artists = append(out.Artists, ArtistSearchHit{
@@ -778,6 +787,8 @@ func containsLuceneSpecial(s string) bool {
 func isFieldedLuceneQuery(q string) bool {
 	lower := strings.ToLower(q)
 	return strings.Contains(lower, "artist:") ||
+		strings.Contains(lower, "alias:") ||
+		strings.Contains(lower, "sortname:") ||
 		strings.Contains(lower, "release:") ||
 		strings.Contains(lower, "recording:") ||
 		strings.Contains(lower, "arid:") ||
@@ -785,8 +796,9 @@ func isFieldedLuceneQuery(q string) bool {
 		strings.Contains(lower, "rgid:")
 }
 
-// BuildArtistSearchQuery builds a properly quoted/escaped MusicBrainz artist search
-// query so Lucene operators such as '+', '!', or '/' (e.g. "E+E") are matched literally.
+// BuildArtistSearchQuery builds a MusicBrainz artist search query across canonical name,
+// alias, and sort-name fields so romanized and alternate names match alongside exact names.
+// Lucene operators such as '+', '!', or '/' (e.g. "E+E") are escaped inside quotes.
 func BuildArtistSearchQuery(artist string) string {
 	trimmed := strings.TrimSpace(artist)
 	if trimmed == "" {
@@ -795,10 +807,16 @@ func BuildArtistSearchQuery(artist string) string {
 	if isFieldedLuceneQuery(trimmed) {
 		return trimmed
 	}
+	var quoted string
 	if containsLuceneSpecial(trimmed) {
-		return fmt.Sprintf(`artist:"%s"`, luceneSpecialReplacer.Replace(trimmed))
+		quoted = `"` + luceneSpecialReplacer.Replace(trimmed) + `"`
+	} else {
+		quoted = `"` + escapeLucenePhrase(trimmed) + `"`
 	}
-	return fmt.Sprintf(`artist:"%s"`, escapeLucenePhrase(trimmed))
+	if !containsLuceneSpecial(trimmed) && !strings.ContainsAny(trimmed, " \t\n\r") {
+		return fmt.Sprintf(`(artist:%s^3 OR alias:%s^2 OR sortname:%s^2 OR artist:%s)`, quoted, quoted, quoted, trimmed)
+	}
+	return fmt.Sprintf(`(artist:%s^3 OR alias:%s^2 OR sortname:%s^2)`, quoted, quoted, quoted)
 }
 
 func quoteMBFreeQuery(q string) string {
