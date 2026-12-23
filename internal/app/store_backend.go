@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -437,25 +436,8 @@ func (b *StoreBackend) getStatesMap(ctx context.Context, keys []string) map[stri
 	return m
 }
 
-func (b *StoreBackend) decodeStateFromMapOrDB(ctx context.Context, preloaded map[string]string, key string, dst any) (bool, error) {
-	if preloaded != nil {
-		raw, ok := preloaded[key]
-		if !ok {
-			return false, nil
-		}
-		if err := json.Unmarshal([]byte(raw), dst); err != nil {
-			return false, fmt.Errorf("unmarshal state %s: %w", key, err)
-		}
-		return true, nil
-	}
-	return b.getStateJSON(ctx, key, dst)
-}
-
 func (b *StoreBackend) setStateJSON(ctx context.Context, key string, val any) error {
-	if !b.st.HasDB() {
-		return nil
-	}
-	return b.st.State().SetJSON(ctx, key, val)
+	return stateSet(ctx, b, key, val)
 }
 
 func (b *StoreBackend) getCachedStateJSON(ctx context.Context, key string, maxAge time.Duration, dst any) (bool, error) {

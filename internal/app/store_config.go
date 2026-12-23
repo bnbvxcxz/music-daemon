@@ -82,8 +82,8 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 	b.mu.RLock()
 	cfg := b.downloaderCfg
 	b.mu.RUnlock()
-	var saved DownloaderConfig
-	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyDownloaderConfig, &saved); !ok {
+	saved, ok, _ := stateGet[DownloaderConfig](ctx, b, preloaded, store.StateKeyDownloaderConfig)
+	if !ok {
 		norm := NormalizeDownloaderConfig(cfg)
 		if b.st != nil && b.st.HasDB() {
 			b.settingsMu.Lock()
@@ -93,20 +93,7 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 		}
 		return norm
 	}
-	if key := b.secretKeyBytes(); len(key) == 32 {
-		if dec, err := store.DecryptSecret(key, saved.SlskdAPIKey); err == nil {
-			saved.SlskdAPIKey = dec
-		}
-		if dec, err := store.DecryptSecret(key, saved.AcoustIDAPIKey); err == nil {
-			saved.AcoustIDAPIKey = dec
-		}
-		if dec, err := store.DecryptSecret(key, saved.YtdlpCookies); err == nil {
-			saved.YtdlpCookies = dec
-		}
-		if dec, err := store.DecryptSecret(key, saved.SubsonicPass); err == nil {
-			saved.SubsonicPass = dec
-		}
-	}
+	b.decryptDownloaderSecrets(&saved)
 	cfg = saved
 	norm := NormalizeDownloaderConfig(cfg)
 	if b.st != nil && b.st.HasDB() {
@@ -144,13 +131,32 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 			toSave.SubsonicPass = enc
 		}
 	}
-	if err := b.setStateJSON(ctx, "downloader_config", toSave); err != nil {
+	if err := stateSet(ctx, b, store.StateKeyDownloaderConfig, toSave); err != nil {
 		return err
 	}
 	if cb != nil {
 		cb(cfg)
 	}
 	return nil
+}
+
+func (b *StoreBackend) decryptDownloaderSecrets(saved *DownloaderConfig) {
+	key := b.secretKeyBytes()
+	if len(key) != 32 {
+		return
+	}
+	if dec, err := store.DecryptSecret(key, saved.SlskdAPIKey); err == nil {
+		saved.SlskdAPIKey = dec
+	}
+	if dec, err := store.DecryptSecret(key, saved.AcoustIDAPIKey); err == nil {
+		saved.AcoustIDAPIKey = dec
+	}
+	if dec, err := store.DecryptSecret(key, saved.YtdlpCookies); err == nil {
+		saved.YtdlpCookies = dec
+	}
+	if dec, err := store.DecryptSecret(key, saved.SubsonicPass); err == nil {
+		saved.SubsonicPass = dec
+	}
 }
 
 func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig {
@@ -170,8 +176,7 @@ func (b *StoreBackend) loadDirectoryConfigWithStates(ctx context.Context, preloa
 	b.mu.RLock()
 	cfg := b.directoryCfg
 	b.mu.RUnlock()
-	var saved DirectoryConfig
-	ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyDirectoryConfig, &saved)
+	saved, ok, _ := stateGet[DirectoryConfig](ctx, b, preloaded, store.StateKeyDirectoryConfig)
 	if ok {
 		if strings.TrimSpace(saved.MusicRoot) != "" {
 			cfg.MusicRoot = saved.MusicRoot
@@ -238,7 +243,7 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 	}
 	cb := b.onDirectoryChange
 	b.mu.Unlock()
-	if err := b.setStateJSON(ctx, "directory_config", cfg); err != nil {
+	if err := stateSet(ctx, b, store.StateKeyDirectoryConfig, cfg); err != nil {
 		return err
 	}
 	b.pruneTracksForRemovedRoots(ctx, prevCfg, cfg)
@@ -316,8 +321,7 @@ func hasRemovedRoot(prevRoots, newRoots []string) bool {
 
 // IsInitialSetupDone implements IsInitialSetupDone.
 func (b *StoreBackend) IsInitialSetupDone(ctx context.Context) bool {
-	var done bool
-	if ok, _ := b.getStateJSON(ctx, "initial_setup_done", &done); ok && done {
+	if done, ok, _ := stateGet[bool](ctx, b, nil, "initial_setup_done"); ok && done {
 		return true
 	}
 	return false
@@ -325,7 +329,7 @@ func (b *StoreBackend) IsInitialSetupDone(ctx context.Context) bool {
 
 // MarkInitialSetupDone implements MarkInitialSetupDone.
 func (b *StoreBackend) MarkInitialSetupDone(ctx context.Context) error {
-	return b.setStateJSON(ctx, "initial_setup_done", true)
+	return stateSet(ctx, b, "initial_setup_done", true)
 }
 
 func (b *StoreBackend) prepareScanSnapshots(bgCtx context.Context, full bool) {

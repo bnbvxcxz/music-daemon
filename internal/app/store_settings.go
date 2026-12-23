@@ -96,38 +96,33 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 
 	states, belowCutoff, importLists := b.preloadSettingsInputs(ctx)
 
-	var rules tagger.PathRulesConfig
-	if found, err := b.decodeStateFromMapOrDB(ctx, states, "path_rules", &rules); err == nil && found {
+	if r, found, err := stateGet[tagger.PathRulesConfig](ctx, b, states, store.StateKeyPathRules); err == nil && found {
 		b.mu.Lock()
-		b.pathRules = rules
+		b.pathRules = r
 		b.mu.Unlock()
 	}
-	var defRule MonitoringRule
-	if found, err := b.decodeStateFromMapOrDB(ctx, states, "default_monitoring_rule", &defRule); err == nil && found {
+	if dr, found, err := stateGet[MonitoringRule](ctx, b, states, "default_monitoring_rule"); err == nil && found {
 		b.mu.Lock()
-		b.defaultRule = defRule
+		b.defaultRule = dr
 		b.mu.Unlock()
 	}
-	var savedSleep worker.SleepConfig
-	if found, err := b.decodeStateFromMapOrDB(ctx, states, store.StateKeySleepConfig, &savedSleep); err == nil && found && b.scheduler != nil {
+	if savedSleep, found, err := stateGet[worker.SleepConfig](ctx, b, states, store.StateKeySleepConfig); err == nil && found && b.scheduler != nil {
 		b.scheduler.UpdateConfig(savedSleep)
 	}
-	var savedHygiene worker.HygieneConfig
-	if found, err := b.decodeStateFromMapOrDB(ctx, states, "hygiene_config", &savedHygiene); err == nil && found {
+	if savedHygiene, found, err := stateGet[worker.HygieneConfig](ctx, b, states, store.StateKeyHygieneConfig); err == nil && found {
 		b.mu.Lock()
 		b.hygiene = savedHygiene
 		b.mu.Unlock()
 	}
-	var savedPrefs worker.ReleasePreferences
-	if found, err := b.decodeStateFromMapOrDB(ctx, states, "release_prefs", &savedPrefs); err == nil && found {
+	if savedPrefs, found, err := stateGet[worker.ReleasePreferences](ctx, b, states, store.StateKeyReleasePrefs); err == nil && found {
 		b.mu.Lock()
 		b.releasePrefs = savedPrefs
 		b.mu.Unlock()
 	}
 
 	b.mu.RLock()
-	rules = b.pathRules
-	defRule = b.defaultRule
+	rules := b.pathRules
+	defRule := b.defaultRule
 	hyg := b.hygiene
 	prefs := b.releasePrefs
 	b.mu.RUnlock()
@@ -164,7 +159,9 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	lyricsCfg := b.getLyricsConfigWithStates(ctx, states)
 	dlCfg := b.loadDownloaderConfigWithStates(ctx, states)
 	dailyBackup := worker.DailyBackupConfig{Enabled: true, RetainCount: 7}
-	_, _ = b.decodeStateFromMapOrDB(ctx, states, "daily_backup_config", &dailyBackup)
+	if savedBackup, ok, _ := stateGet[worker.DailyBackupConfig](ctx, b, states, "daily_backup_config"); ok {
+		dailyBackup = savedBackup
+	}
 	if dailyBackup.RetainCount <= 0 {
 		dailyBackup.RetainCount = 7
 	}
@@ -210,10 +207,10 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 	b.defaultRule = defaultRule
 	b.mu.Unlock()
 	b.invalidateSettingsCache()
-	if err := b.setStateJSON(ctx, "path_rules", rules); err != nil {
+	if err := stateSet(ctx, b, store.StateKeyPathRules, rules); err != nil {
 		return err
 	}
-	return b.setStateJSON(ctx, "default_monitoring_rule", defaultRule)
+	return stateSet(ctx, b, "default_monitoring_rule", defaultRule)
 }
 
 // PreviewOrganize implements PreviewOrganize.
@@ -306,7 +303,7 @@ func (b *StoreBackend) SaveDailyBackupConfig(ctx context.Context, cfg worker.Dai
 		cfg.RetainCount = 7
 	}
 	b.invalidateSettingsCache()
-	return b.setStateJSON(ctx, "daily_backup_config", cfg)
+	return stateSet(ctx, b, "daily_backup_config", cfg)
 }
 
 // ExportBackup implements ExportBackup.
@@ -320,34 +317,44 @@ func (b *StoreBackend) ExportBackup(ctx context.Context) (BackupSnapshot, error)
 		return BackupSnapshot{}, err
 	}
 	paused, _ := b.IsQueuePaused(ctx)
-	b.mu.RLock()
-	rules := b.pathRules
-	defRule := b.defaultRule
-	b.mu.RUnlock()
+	sv, _ := b.GetSettings(ctx)
+	dirs := sv.Directories
+	if dirs.ReadOnlyRoots == nil {
+		dirs.ReadOnlyRoots = []string{}
+	} else {
+		dirs.ReadOnlyRoots = append([]string(nil), dirs.ReadOnlyRoots...)
+	}
+	var dirsPtr *DirectoryConfig
+	if strings.TrimSpace(dirs.MusicRoot) != "" || strings.TrimSpace(dirs.StagingRoot) != "" {
+		dirsCopy := dirs
+		dirsPtr = &dirsCopy
+	}
+	sleepCfg := sv.SleepConfig
+	hygCfg := sv.HygieneConfig
+	relPrefs := sv.ReleasePrefs
+	upgPol := sv.UpgradePolicy
+	lyrCfg := sv.LyricsConfig
 	return BackupSnapshot{
-		Version:     1,
-		ExportedAt:  time.Now().UTC().Format(time.RFC3339),
-		Artists:     artists,
-		Wanted:      wanted,
-		PathRules:   rules,
-		DefaultRule: defRule,
-		QueuePaused: paused,
+		Version:       1,
+		ExportedAt:    time.Now().UTC().Format(time.RFC3339),
+		Artists:       artists,
+		Wanted:        wanted,
+		PathRules:     sv.PathRules,
+		DefaultRule:   sv.DefaultRule,
+		QueuePaused:   paused,
+		Directories:   dirsPtr,
+		SleepConfig:   &sleepCfg,
+		HygieneConfig: &hygCfg,
+		ReleasePrefs:  &relPrefs,
+		UpgradePolicy: &upgPol,
+		LyricsConfig:  &lyrCfg,
 	}, nil
 }
 
 // ImportBackup implements ImportBackup.
 func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) error {
-	if snap.PathRules.StandardTemplate != "" || snap.PathRules.CompilationTemplate != "" || snap.PathRules.SingleTemplate != "" {
-		if err := b.SavePathRules(ctx, snap.PathRules, snap.DefaultRule); err != nil {
-			return err
-		}
-	} else if snap.DefaultRule.Scope != "" {
-		b.mu.RLock()
-		rules := b.pathRules
-		b.mu.RUnlock()
-		if err := b.SavePathRules(ctx, rules, snap.DefaultRule); err != nil {
-			return err
-		}
+	if err := b.importBackupSettings(ctx, snap); err != nil {
+		return err
 	}
 	if err := b.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
 		return err
@@ -370,6 +377,59 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 	}
 	for _, w := range snap.Wanted {
 		if err := b.restoreWantedRow(ctx, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *StoreBackend) importBackupSettings(ctx context.Context, snap BackupSnapshot) error {
+	if snap.PathRules.StandardTemplate != "" || snap.PathRules.CompilationTemplate != "" || snap.PathRules.SingleTemplate != "" {
+		if err := b.SavePathRules(ctx, snap.PathRules, snap.DefaultRule); err != nil {
+			return err
+		}
+	} else if snap.DefaultRule.Scope != "" {
+		b.mu.RLock()
+		rules := b.pathRules
+		b.mu.RUnlock()
+		if err := b.SavePathRules(ctx, rules, snap.DefaultRule); err != nil {
+			return err
+		}
+	}
+	if snap.Directories != nil && (strings.TrimSpace(snap.Directories.MusicRoot) != "" || strings.TrimSpace(snap.Directories.StagingRoot) != "") {
+		dirs := *snap.Directories
+		if dirs.ReadOnlyRoots == nil {
+			dirs.ReadOnlyRoots = []string{}
+		}
+		if err := b.SaveDirectoryConfig(ctx, dirs); err != nil {
+			return err
+		}
+	}
+	if snap.SleepConfig != nil || snap.HygieneConfig != nil || snap.ReleasePrefs != nil {
+		sv, _ := b.GetSettings(ctx)
+		sleepCfg := sv.SleepConfig
+		if snap.SleepConfig != nil {
+			sleepCfg = *snap.SleepConfig
+		}
+		hygCfg := sv.HygieneConfig
+		if snap.HygieneConfig != nil {
+			hygCfg = *snap.HygieneConfig
+		}
+		relPrefs := sv.ReleasePrefs
+		if snap.ReleasePrefs != nil {
+			relPrefs = *snap.ReleasePrefs
+		}
+		if err := b.SaveExtendedSettings(ctx, sleepCfg, hygCfg, relPrefs); err != nil {
+			return err
+		}
+	}
+	if snap.UpgradePolicy != nil {
+		if err := b.SaveUpgradePolicy(ctx, *snap.UpgradePolicy); err != nil {
+			return err
+		}
+	}
+	if snap.LyricsConfig != nil {
+		if err := b.SaveLyricsConfig(ctx, *snap.LyricsConfig); err != nil {
 			return err
 		}
 	}
@@ -757,9 +817,9 @@ func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker
 	if b.scheduler != nil {
 		b.scheduler.UpdateConfig(sleepCfg)
 	}
-	_ = b.setStateJSON(ctx, "sleep_config", sleepCfg)
-	_ = b.setStateJSON(ctx, "hygiene_config", hygieneCfg)
-	_ = b.setStateJSON(ctx, "release_prefs", prefs)
+	_ = stateSet(ctx, b, store.StateKeySleepConfig, sleepCfg)
+	_ = stateSet(ctx, b, store.StateKeyHygieneConfig, hygieneCfg)
+	_ = stateSet(ctx, b, store.StateKeyReleasePrefs, prefs)
 	b.invalidateSettingsCache()
 	_, _ = b.audit.Record(ctx, "settings_update", "extended", "updated sleep/hygiene/release preferences", "", nil)
 	return nil
@@ -784,7 +844,7 @@ func (b *StoreBackend) TriggerReplayGainPass(ctx context.Context) (int, error) {
 func (b *StoreBackend) ToggleSleepMode(ctx context.Context, manualSleep bool) error {
 	if b.scheduler != nil {
 		b.scheduler.SetManualSleep(manualSleep)
-		_ = b.setStateJSON(ctx, "sleep_config", b.scheduler.Config())
+		_ = stateSet(ctx, b, store.StateKeySleepConfig, b.scheduler.Config())
 	}
 	b.invalidateSettingsCache()
 	_, _ = b.audit.Record(ctx, "sleep_toggle", "scheduler", fmt.Sprintf("manual_sleep=%t", manualSleep), "", nil)
@@ -797,8 +857,7 @@ func (b *StoreBackend) loadUpgradePolicy(ctx context.Context) UpgradePolicy {
 
 func (b *StoreBackend) loadUpgradePolicyWithStates(ctx context.Context, preloaded map[string]string) UpgradePolicy {
 	pol := DefaultUpgradePolicy()
-	var saved UpgradePolicy
-	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, "upgrade_policy", &saved); ok {
+	if saved, ok, _ := stateGet[UpgradePolicy](ctx, b, preloaded, store.StateKeyUpgradePolicy); ok {
 		pol = saved
 	}
 	if pol.MaxPerRun <= 0 {
@@ -819,7 +878,7 @@ func (b *StoreBackend) SaveUpgradePolicy(ctx context.Context, policy UpgradePoli
 		policy.CooldownHours = 72
 	}
 	b.invalidateSettingsCache()
-	return b.setStateJSON(ctx, "upgrade_policy", policy)
+	return stateSet(ctx, b, store.StateKeyUpgradePolicy, policy)
 }
 
 const upgradeTrackCooldown = 7 * 24 * time.Hour
@@ -915,16 +974,16 @@ func (b *StoreBackend) loadActiveWantedMBIDSet(ctx context.Context) map[string]b
 
 func (b *StoreBackend) recordUpgradeAttempt(ctx context.Context, releaseMBID string, tracks []TrackRow) {
 	now := time.Now().UTC()
-	_ = b.setStateJSON(ctx, "upgrade_attempt:"+releaseMBID, now)
+	_ = stateSet(ctx, b, "upgrade_attempt:"+releaseMBID, now)
 	for _, relTr := range tracks {
 		if !relTr.NeedsUpgrade || !strings.EqualFold(relTr.ReleaseMBID, releaseMBID) {
 			continue
 		}
 		if relTr.ID > 0 {
-			_ = b.setStateJSON(ctx, "upgrade_attempt_track:"+strconv.FormatInt(relTr.ID, 10), now)
+			_ = stateSet(ctx, b, "upgrade_attempt_track:"+strconv.FormatInt(relTr.ID, 10), now)
 		}
 		if domain.IsValidMBID(relTr.RecordingMBID) {
-			_ = b.setStateJSON(ctx, "upgrade_attempt_rec:"+domain.NormalizeMBID(relTr.RecordingMBID), now)
+			_ = stateSet(ctx, b, "upgrade_attempt_rec:"+domain.NormalizeMBID(relTr.RecordingMBID), now)
 		}
 	}
 }
@@ -1085,8 +1144,7 @@ func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloade
 	base := b.coverArtCfg
 	b.mu.RUnlock()
 	cfg := coverart.NormalizeConfig(base)
-	var stored coverart.Config
-	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, "coverart_config", &stored); ok {
+	if stored, ok, _ := stateGet[coverart.Config](ctx, b, preloaded, store.StateKeyCoverArtConfig); ok {
 		b.decryptCoverArtConfig(&stored)
 		cfg = coverart.NormalizeConfig(stored)
 	}
@@ -1123,7 +1181,7 @@ func (b *StoreBackend) SaveCoverArtConfig(ctx context.Context, cfg coverart.Conf
 			toSave.DeezerARL = enc
 		}
 	}
-	return b.setStateJSON(ctx, "coverart_config", toSave)
+	return stateSet(ctx, b, store.StateKeyCoverArtConfig, toSave)
 }
 
 // GetLyricsConfig implements GetLyricsConfig.
@@ -1133,8 +1191,7 @@ func (b *StoreBackend) GetLyricsConfig(ctx context.Context) lyrics.Config {
 
 func (b *StoreBackend) getLyricsConfigWithStates(ctx context.Context, preloaded map[string]string) lyrics.Config {
 	cfg := lyrics.DefaultConfig()
-	var stored lyrics.Config
-	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyLyricsConfig, &stored); ok {
+	if stored, ok, _ := stateGet[lyrics.Config](ctx, b, preloaded, store.StateKeyLyricsConfig); ok {
 		cfg = lyrics.NormalizeConfig(stored)
 	}
 	return cfg
@@ -1144,7 +1201,7 @@ func (b *StoreBackend) getLyricsConfigWithStates(ctx context.Context, preloaded 
 func (b *StoreBackend) SaveLyricsConfig(ctx context.Context, cfg lyrics.Config) error {
 	cfg = lyrics.NormalizeConfig(cfg)
 	b.invalidateSettingsCache()
-	return b.setStateJSON(ctx, store.StateKeyLyricsConfig, cfg)
+	return stateSet(ctx, b, store.StateKeyLyricsConfig, cfg)
 }
 
 // TestConnections implements TestConnections.

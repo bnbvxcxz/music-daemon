@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
@@ -224,13 +225,19 @@ type DuplicatesView struct {
 
 // BackupSnapshot represents BackupSnapshot data.
 type BackupSnapshot struct {
-	Version     int                    `json:"version"`
-	ExportedAt  string                 `json:"exported_at"`
-	Artists     []ArtistRow            `json:"artists"`
-	Wanted      []WantedRow            `json:"wanted_items"`
-	PathRules   tagger.PathRulesConfig `json:"path_rules"`
-	DefaultRule MonitoringRule         `json:"default_monitoring_rule"`
-	QueuePaused bool                   `json:"queue_paused"`
+	Version       int                        `json:"version"`
+	ExportedAt    string                     `json:"exported_at"`
+	Artists       []ArtistRow                `json:"artists"`
+	Wanted        []WantedRow                `json:"wanted_items"`
+	PathRules     tagger.PathRulesConfig     `json:"path_rules"`
+	DefaultRule   MonitoringRule             `json:"default_monitoring_rule"`
+	QueuePaused   bool                       `json:"queue_paused"`
+	Directories   *DirectoryConfig           `json:"directories,omitempty"`
+	SleepConfig   *worker.SleepConfig        `json:"sleep_config,omitempty"`
+	HygieneConfig *worker.HygieneConfig      `json:"hygiene_config,omitempty"`
+	ReleasePrefs  *worker.ReleasePreferences `json:"release_prefs,omitempty"`
+	UpgradePolicy *UpgradePolicy             `json:"upgrade_policy,omitempty"`
+	LyricsConfig  *lyrics.Config             `json:"lyrics_config,omitempty"`
 }
 
 // ArtistListEntry represents a parsed artist list entry for batch monitoring import.
