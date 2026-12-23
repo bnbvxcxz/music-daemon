@@ -2,10 +2,15 @@ package lyrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
@@ -107,21 +112,32 @@ func WithInitialConfig(cfg Config) ProviderOption {
 	}
 }
 
+const (
+	providerTimeoutThreshold = 2
+	providerTimeoutCooldown  = 5 * time.Minute
+)
+
 // MultiProvider queries enabled lyrics Fetcher providers in configured priority order,
 // returning immediately on synced/instrumental hits and falling back to the highest-priority
 // plain lyrics hit if no enabled provider returns synced lyrics.
 type MultiProvider struct {
-	mu      sync.RWMutex
-	cfg     Config
-	budget  ProviderBudget
-	clients map[string]Fetcher
+	mu              sync.RWMutex
+	cfg             Config
+	budget          ProviderBudget
+	clients         map[string]Fetcher
+	consecTimeouts  map[string]int
+	timeoutCooldown map[string]time.Time
+	nowFn           func() time.Time
 }
 
 // NewMultiProvider creates a MultiProvider with LRCLIB, NetEase, and Lyrics.ovh fetchers.
 func NewMultiProvider(opts ...ProviderOption) *MultiProvider {
 	m := &MultiProvider{
-		cfg:     DefaultConfig(),
-		clients: make(map[string]Fetcher, 3),
+		cfg:             DefaultConfig(),
+		clients:         make(map[string]Fetcher, 3),
+		consecTimeouts:  make(map[string]int, 3),
+		timeoutCooldown: make(map[string]time.Time, 3),
+		nowFn:           time.Now,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -160,45 +176,36 @@ func (m *MultiProvider) SetConfig(cfg Config) {
 
 // GetLyrics implements Fetcher across enabled providers in configured priority order.
 func (m *MultiProvider) GetLyrics(ctx context.Context, req LookupRequest) (LookupResult, error) {
-	m.mu.RLock()
-	cfg := m.cfg
-	clients := make(map[string]Fetcher, len(m.clients))
-	for k, v := range m.clients {
-		clients[k] = v
-	}
-	m.mu.RUnlock()
+	cfg, clients, cooldowns, now := m.snapshotState()
 
+	var bestSynced *LookupResult
 	var bestPlain *LookupResult
 	var firstErr error
 	enabledCount := 0
 
 	for _, name := range cfg.Priority {
-		if !cfg.EnabledProviders[name] {
-			continue
-		}
-		fetcher := clients[name]
+		fetcher := activeProviderFetcher(cfg, clients, cooldowns, name, now)
 		if fetcher == nil {
 			continue
 		}
 		enabledCount++
 		res, err := fetcher.GetLyrics(ctx, req)
 		if err != nil {
+			m.recordProviderErr(name, err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", name, err)
 			}
 			continue
 		}
-		switch res.Status {
-		case domain.LyricStatusSynced, domain.LyricStatusInstrumental:
-			return res, nil
-		case domain.LyricStatusPlain:
-			if bestPlain == nil && strings.TrimSpace(res.PlainLyrics) != "" {
-				cp := res
-				bestPlain = &cp
-			}
+		m.resetProviderTimeouts(name)
+		if winner, done := classifyProviderHit(res, req.UpgradeMode, &bestSynced, &bestPlain); done {
+			return winner, nil
 		}
 	}
 
+	if bestSynced != nil {
+		return *bestSynced, nil
+	}
 	if bestPlain != nil {
 		return *bestPlain, nil
 	}
@@ -209,6 +216,94 @@ func (m *MultiProvider) GetLyrics(ctx context.Context, req LookupRequest) (Looku
 		return LookupResult{}, firstErr
 	}
 	return LookupResult{Status: domain.LyricStatusNotFound}, nil
+}
+
+func (m *MultiProvider) snapshotState() (Config, map[string]Fetcher, map[string]time.Time, time.Time) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	clients := make(map[string]Fetcher, len(m.clients))
+	for k, v := range m.clients {
+		clients[k] = v
+	}
+	cooldowns := make(map[string]time.Time, len(m.timeoutCooldown))
+	for k, v := range m.timeoutCooldown {
+		cooldowns[k] = v
+	}
+	return m.cfg, clients, cooldowns, m.now()
+}
+
+func activeProviderFetcher(cfg Config, clients map[string]Fetcher, cooldowns map[string]time.Time, name string, now time.Time) Fetcher {
+	if !cfg.EnabledProviders[name] {
+		return nil
+	}
+	if until, ok := cooldowns[name]; ok && now.Before(until) {
+		return nil
+	}
+	return clients[name]
+}
+
+func classifyProviderHit(res LookupResult, upgradeMode bool, bestSynced, bestPlain **LookupResult) (LookupResult, bool) {
+	tier := TierFromResult(res)
+	if res.Status == domain.LyricStatusInstrumental {
+		return res, !upgradeMode
+	}
+	if tier == TierEnhanced {
+		return res, true
+	}
+	if tier == TierSynced {
+		if !upgradeMode {
+			return res, true
+		}
+		if *bestSynced == nil {
+			cp := res
+			*bestSynced = &cp
+		}
+		return LookupResult{}, false
+	}
+	if tier == TierPlain && *bestPlain == nil {
+		cp := res
+		*bestPlain = &cp
+	}
+	return LookupResult{}, false
+}
+
+func (m *MultiProvider) now() time.Time {
+	if m.nowFn != nil {
+		return m.nowFn()
+	}
+	return time.Now()
+}
+
+func (m *MultiProvider) recordProviderErr(name string, err error) {
+	if !isTimeoutError(err) {
+		return
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.consecTimeouts[name]++
+	if m.consecTimeouts[name] >= providerTimeoutThreshold {
+		m.timeoutCooldown[name] = now.Add(providerTimeoutCooldown)
+		log.Printf("WARN lyrics provider %s timed out %d times consecutively; skipping for %s", name, m.consecTimeouts[name], providerTimeoutCooldown)
+	}
+}
+
+func (m *MultiProvider) resetProviderTimeouts(name string) {
+	m.mu.Lock()
+	delete(m.consecTimeouts, name)
+	delete(m.timeoutCooldown, name)
+	m.mu.Unlock()
+}
+
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func cloneBoolMap(src map[string]bool) map[string]bool {

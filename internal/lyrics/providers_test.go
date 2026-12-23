@@ -182,3 +182,90 @@ func TestMultiProviderPriorityAndEnableToggle(t *testing.T) {
 		t.Fatalf("disabled NetEase provider must not be called, got %d calls", p2.calls)
 	}
 }
+
+func TestTieredLyricsUpgradeNoDowngradeAndTimeoutSkip(t *testing.T) {
+	if TierNone >= TierPlain || TierPlain >= TierSynced || TierSynced >= TierEnhanced {
+		t.Fatal("unexpected tier ordering")
+	}
+
+	root := t.TempDir()
+	track := filepath.Join(root, "Artist", "Album", "01 - Song.flac")
+	if err := os.MkdirAll(filepath.Dir(track), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(track, []byte("flac"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	synced := "[00:01.00]Synced line"
+	elrc := "[00:01.00]<00:01.00>Enhanced <00:01.50>line"
+	if err := os.WriteFile(SidecarPath(track), []byte(synced+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Provider 1 returns plain, Provider 2 returns synced, Provider 3 returns ELRC.
+	p1 := &stubLyricsFetcher{res: LookupResult{Status: domain.LyricStatusPlain, PlainLyrics: "Plain"}}
+	p2 := &stubLyricsFetcher{res: LookupResult{Status: domain.LyricStatusSynced, SyncedLyrics: synced}}
+	p3 := &stubLyricsFetcher{res: LookupResult{Status: domain.LyricStatusSynced, SyncedLyrics: elrc}}
+	mp := NewMultiProvider(
+		WithProviderFetcher(ProviderLRCLIB, p1),
+		WithProviderFetcher(ProviderNetEase, p2),
+		WithProviderFetcher(ProviderLyricsOVH, p3),
+	)
+
+	guard := tagger.NewPathGuard([]string{root}, nil)
+	svc := NewService(mp, guard)
+
+	// UpgradePass=true should upgrade synced -> ELRC.
+	res, err := svc.ProcessTrack(context.Background(), TrackInput{
+		Path:        track,
+		Artist:      "Artist",
+		Title:       "Song",
+		UpgradePass: true,
+	})
+	if err != nil || !res.WroteSidecar {
+		t.Fatalf("expected ELRC upgrade write, got res=%+v err=%v", res, err)
+	}
+	raw, _ := os.ReadFile(SidecarPath(track))
+	if got := strings.TrimSpace(string(raw)); got != elrc {
+		t.Fatalf("sidecar = %q, want %q", got, elrc)
+	}
+
+	// Now suppose another track has synced and providers only return plain -> must NOT downgrade.
+	track2 := filepath.Join(root, "Artist", "Album", "02 - Song.flac")
+	_ = os.WriteFile(track2, []byte("flac"), 0o644)
+	_ = os.WriteFile(SidecarPath(track2), []byte(synced+"\n"), 0o644)
+	mpPlain := NewMultiProvider(
+		WithProviderFetcher(ProviderLRCLIB, &stubLyricsFetcher{res: LookupResult{Status: domain.LyricStatusPlain, PlainLyrics: "Plain"}}),
+		WithProviderFetcher(ProviderNetEase, &stubLyricsFetcher{}),
+		WithProviderFetcher(ProviderLyricsOVH, &stubLyricsFetcher{}),
+	)
+	svcPlain := NewService(mpPlain, guard)
+	res2, err := svcPlain.ProcessTrack(context.Background(), TrackInput{
+		Path:        track2,
+		Artist:      "Artist",
+		Title:       "Song",
+		UpgradePass: true,
+	})
+	if err != nil || res2.WroteSidecar {
+		t.Fatalf("expected no downgrade overwrite, got res=%+v err=%v", res2, err)
+	}
+	raw2, _ := os.ReadFile(SidecarPath(track2))
+	if got := strings.TrimSpace(string(raw2)); got != synced {
+		t.Fatalf("sidecar was overwritten: %q", got)
+	}
+
+	// Consecutive timeouts skip slow provider for subsequent tracks in batch.
+	timeoutP := &stubLyricsFetcher{err: context.DeadlineExceeded}
+	fastP := &stubLyricsFetcher{res: LookupResult{Status: domain.LyricStatusNotFound}}
+	mpTimeout := NewMultiProvider(
+		WithProviderFetcher(ProviderLRCLIB, fastP),
+		WithProviderFetcher(ProviderNetEase, &stubLyricsFetcher{res: LookupResult{Status: domain.LyricStatusNotFound}}),
+		WithProviderFetcher(ProviderLyricsOVH, timeoutP),
+	)
+	for i := 0; i < 4; i++ {
+		_, _ = mpTimeout.GetLyrics(context.Background(), LookupRequest{Artist: "A", Title: "T"})
+	}
+	if timeoutP.calls != 2 {
+		t.Fatalf("expected timed-out provider to be skipped after 2 consecutive timeouts, got %d calls", timeoutP.calls)
+	}
+}

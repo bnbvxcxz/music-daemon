@@ -30,10 +30,11 @@ const (
 
 // LookupRequest describes a track query to LRCLIB.
 type LookupRequest struct {
-	Artist     string
-	Title      string
-	Album      string
-	DurationMS int
+	Artist      string
+	Title       string
+	Album       string
+	DurationMS  int
+	UpgradeMode bool
 }
 
 // LookupResult holds the normalized LRCLIB response and derived LyricStatus.
