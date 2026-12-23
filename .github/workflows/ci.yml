@@ -20,7 +20,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+
+  test-and-fuzz:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -56,12 +72,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg libchromaprint-tools
 
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v7
-        with:
-          version: latest
-
-      - name: Run check.sh and drift_check.sh
+      - name: Run check.sh, PG integration, and drift_check.sh
+        env:
+          PG_TEST_DSN: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
         run: |
           ./scripts/check.sh --no-lint
           ./scripts/drift_check.sh
@@ -72,21 +85,68 @@ jobs:
           go test -run='^$' -fuzz=FuzzParseCueSheet -fuzztime=5s ./internal/worker
           go test -run='^$' -fuzz=FuzzPathGuardAndSanitize -fuzztime=5s ./internal/tagger
 
-      - name: Run PostgreSQL integration & 500k scale tests
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
         env:
-          PG_TEST_DSN: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
-        run: go test -race -count=1 -v ./internal/store/...
+          POSTGRES_USER: music
+          POSTGRES_PASSWORD: music
+          POSTGRES_DB: music_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U music -d music_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install E2E Node dependencies
+        run: |
+          if [ -f scripts/e2e/package-lock.json ]; then
+            npm ci --prefix scripts/e2e
+          else
+            npm install --prefix scripts/e2e
+          fi
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('scripts/e2e/package-lock.json', 'scripts/e2e/package.json') }}
+
+      - name: Install Playwright system dependencies
+        run: npx --prefix scripts/e2e playwright install-deps firefox chromium
 
       - name: Install Playwright browsers
-        run: |
-          npm --prefix scripts/e2e install
-          npx --prefix scripts/e2e playwright install --with-deps firefox chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx --prefix scripts/e2e playwright install firefox chromium
 
       - name: Run Playwright E2E smoke tests
         env:
           DATABASE_URL: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
           HTTP_ADDR: 127.0.0.1:8080
-          AUTH_DISABLED: "true"
           BASE_URL: http://127.0.0.1:8080
           BROWSER: all
         run: |
@@ -109,5 +169,4 @@ jobs:
           node scripts/e2e/e2e_smoke.mjs
 
       - name: Validate docker compose
-        run: |
-          docker compose -f compose.yml config -q
+        run: docker compose -f compose.yml config -q
