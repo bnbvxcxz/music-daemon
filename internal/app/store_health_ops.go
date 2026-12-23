@@ -541,8 +541,10 @@ func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCo
 		return hc, nil
 	}
 
-	sfVal, sfErr, _ := b.healthSF.Do(fmt.Sprintf("counts:%d", seq), func() (any, error) {
-		if persisted, ok := b.loadPersistedHealthCounts(qCtx, seq, healthCountsTTL); ok {
+	ch := b.healthSF.DoChan(fmt.Sprintf("counts:%d", seq), func() (any, error) {
+		countsCtx, countsCancel := store.WithStatementTimeout(context.WithoutCancel(qCtx), 20*time.Second)
+		defer countsCancel()
+		if persisted, ok := b.loadPersistedHealthCounts(countsCtx, seq, healthCountsTTL); ok {
 			b.homeCacheMu.Lock()
 			b.healthCountsCached = persisted
 			b.healthCountsAt = time.Now()
@@ -554,10 +556,16 @@ func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCo
 		var err0, err1, err2, err3 error
 		var wg sync.WaitGroup
 		wg.Add(4)
-		go func() { defer wg.Done(); loaded.corrupt, err0 = b.st.Tracks().CountTracksWithZeroDuration(qCtx) }()
-		go func() { defer wg.Done(); loaded.missingTags, err1 = b.st.Tracks().CountTracksWithMissingTags(qCtx) }()
-		go func() { defer wg.Done(); loaded.missingMBIDs, err2 = b.st.Tracks().CountTracksMissingReleaseMBID(qCtx) }()
-		go func() { defer wg.Done(); loaded.missingCovers, err3 = b.st.Tracks().CountAlbumsMissingCover(qCtx) }()
+		go func() { defer wg.Done(); loaded.corrupt, err0 = b.st.Tracks().CountTracksWithZeroDuration(countsCtx) }()
+		go func() {
+			defer wg.Done()
+			loaded.missingTags, err1 = b.st.Tracks().CountTracksWithMissingTags(countsCtx)
+		}()
+		go func() {
+			defer wg.Done()
+			loaded.missingMBIDs, err2 = b.st.Tracks().CountTracksMissingReleaseMBID(countsCtx)
+		}()
+		go func() { defer wg.Done(); loaded.missingCovers, err3 = b.st.Tracks().CountAlbumsMissingCover(countsCtx) }()
 		wg.Wait()
 		for _, err := range []error{err0, err1, err2, err3} {
 			if err != nil {
@@ -569,7 +577,7 @@ func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCo
 		b.healthCountsAt = time.Now()
 		b.healthCountsSeq = seq
 		b.homeCacheMu.Unlock()
-		_ = b.setStateJSON(qCtx, store.StateKeyHealthCounts, map[string]any{
+		_ = b.setStateJSON(countsCtx, store.StateKeyHealthCounts, map[string]any{
 			"seq":            seq,
 			"corrupt":        loaded.corrupt,
 			"missing_tags":   loaded.missingTags,
@@ -579,11 +587,16 @@ func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCo
 		})
 		return loaded, nil
 	})
-	if sfErr != nil {
-		return healthTabCounts{}, fmt.Errorf("load health counts: %w", sfErr)
+	select {
+	case <-qCtx.Done():
+		return healthTabCounts{}, fmt.Errorf("load health counts: %w", qCtx.Err())
+	case sfRes := <-ch:
+		if sfRes.Err != nil {
+			return healthTabCounts{}, fmt.Errorf("load health counts: %w", sfRes.Err)
+		}
+		loaded, _ := sfRes.Val.(healthTabCounts)
+		return loaded, nil
 	}
-	loaded, _ := sfVal.(healthTabCounts)
-	return loaded, nil
 }
 
 func (b *StoreBackend) buildMissingCoverRows(ctx context.Context, albRows []store.AlbumPageRow) []LibraryAlbumRow {
@@ -851,7 +864,7 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 		out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(mapped)
 		out.MissingMBIDs = mapped
 	case "missing_covers":
-		albRows, err := b.st.Tracks().ListAlbumsMissingCoverPage(qCtx, 500, 0)
+		albRows, err := b.st.Tracks().ListAlbumsMissingCoverPage(qCtx, limit, offset)
 		if err != nil {
 			return err
 		}
@@ -898,6 +911,72 @@ func (b *StoreBackend) RetryHealthJob(ctx context.Context, jobID int64) error {
 		return fmt.Errorf("database unavailable")
 	}
 	return b.st.Jobs().RetryJob(ctx, jobID)
+}
+
+// RetryAllHealthJobs re-queues all failed or stale background jobs for immediate execution.
+func (b *StoreBackend) RetryAllHealthJobs(ctx context.Context) (int64, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	return b.st.Jobs().RetryFailedOrStale(ctx)
+}
+
+// RetryCorruptTrack re-probes a flagged corrupt/zero-duration track and updates its duration if valid.
+func (b *StoreBackend) RetryCorruptTrack(ctx context.Context, trackID int64) (bool, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return false, fmt.Errorf("database unavailable")
+	}
+	if b.tagBackend == nil {
+		return false, fmt.Errorf("tagger unavailable")
+	}
+	tr, ok, err := b.st.Tracks().GetTrackByID(ctx, trackID)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, fmt.Errorf("track #%d not found", trackID)
+	}
+	tags, rErr := b.tagBackend.ReadTags(ctx, tr.Path)
+	if rErr != nil || tags.DurationMS <= 0 {
+		return false, rErr
+	}
+	if uErr := b.st.Tracks().UpdateTrackDuration(ctx, tr.ID, tags.DurationMS); uErr != nil {
+		return false, uErr
+	}
+	b.InvalidateLibraryCache()
+	return true, nil
+}
+
+// RetryAllCorruptTracks re-probes flagged corrupt/zero-duration tracks and clears any that now pass cleanly.
+func (b *StoreBackend) RetryAllCorruptTracks(ctx context.Context) (int, int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, 0, fmt.Errorf("database unavailable")
+	}
+	if b.tagBackend == nil {
+		return 0, 0, fmt.Errorf("tagger unavailable")
+	}
+	rows, err := b.st.Tracks().ListTracksWithZeroDurationPage(ctx, 500, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	checked, fixed := 0, 0
+	for _, tr := range rows {
+		if ctx.Err() != nil {
+			break
+		}
+		checked++
+		tags, rErr := b.tagBackend.ReadTags(ctx, tr.Path)
+		if rErr != nil || tags.DurationMS <= 0 {
+			continue
+		}
+		if uErr := b.st.Tracks().UpdateTrackDuration(ctx, tr.ID, tags.DurationMS); uErr == nil {
+			fixed++
+		}
+	}
+	if fixed > 0 {
+		b.InvalidateLibraryCache()
+	}
+	return checked, fixed, nil
 }
 
 // DismissHealthJob deletes a failed or stale background job from the queue.

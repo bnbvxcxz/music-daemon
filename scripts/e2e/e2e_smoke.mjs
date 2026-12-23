@@ -844,6 +844,51 @@ async function runForBrowser(browserName) {
       await assertLayoutClean(`page ${p}`);
     }
 
+    // Activity Queue/History action overflow & MBZ Sync Kind single-line check
+    await page.setViewportSize({ width: 1280, height: 844 });
+    for (const actTab of ["queue", "history", "mbz_sync"]) {
+      await page.goto(`${BASE_URL}/activity?tab=${actTab}`, { waitUntil: "networkidle" });
+      const actCheck = await page.evaluate((tab) => {
+        const wrap = document.querySelector("#activity-results .table-wrap");
+        const overflow = wrap ? wrap.scrollWidth > wrap.clientWidth + 2 : false;
+        let kindWraps = false;
+        if (tab === "mbz_sync") {
+          for (const c of document.querySelectorAll("#activity-results tbody td:first-child code")) {
+            if (c.getBoundingClientRect().height > 28) kindWraps = true;
+          }
+        }
+        return { overflow, kindWraps };
+      }, actTab);
+      if (actCheck.overflow) {
+        failures.push(`[${browserName}] /activity?tab=${actTab} table overflows horizontally at desktop width`);
+      }
+      if (actCheck.kindWraps) {
+        failures.push(`[${browserName}] /activity?tab=mbz_sync Kind cell wrapped vertically`);
+      }
+    }
+
+    // Health Missing Tags Actions visibility & Jobs Job ID single-line check at desktop width
+    for (const hTab of ["missing_tags", "jobs"]) {
+      await page.goto(`${BASE_URL}/maintenance/health?tab=${hTab}`, { waitUntil: "networkidle" });
+      const hCheck = await page.evaluate((tab) => {
+        const wrap = document.querySelector(".table-wrap");
+        const overflow = wrap ? wrap.scrollWidth > wrap.clientWidth + 2 : false;
+        let idWraps = false;
+        if (tab === "jobs") {
+          for (const c of document.querySelectorAll(".table-wrap tbody td:first-child code")) {
+            if (c.getBoundingClientRect().height > 28) idWraps = true;
+          }
+        }
+        return { overflow, idWraps };
+      }, hTab);
+      if (hCheck.overflow) {
+        failures.push(`[${browserName}] /maintenance/health?tab=${hTab} table overflows horizontally at desktop width`);
+      }
+      if (hCheck.idWraps) {
+        failures.push(`[${browserName}] /maintenance/health?tab=jobs Job ID cell wrapped vertically`);
+      }
+    }
+
     // Mobile viewport horizontal-overflow + sidebar drawer open/close check
     await page.setViewportSize({ width: 390, height: 844 });
     for (const mobilePath of ["/library", "/settings", "/logs?tab=audit"]) {
@@ -867,6 +912,56 @@ async function runForBrowser(browserName) {
       }
       await page.keyboard.press("Escape");
       await page.waitForTimeout(150);
+    }
+
+    // Search scope toggle sync check (/search?scope=unified -> topbar MB; switching to local updates topbar)
+    await page.goto(`${BASE_URL}/search?scope=unified&q=test`, { waitUntil: "networkidle" });
+    const unifiedScopeVal = await page.locator("#global-search-scope").inputValue();
+    const unifiedBtnText = (await page.locator("#global-search-mode").innerText()).trim();
+    if (unifiedScopeVal !== "remote" || unifiedBtnText !== "MB") {
+      failures.push(`[${browserName}] /search?scope=unified topbar desync: scope=${unifiedScopeVal} btn=${unifiedBtnText}`);
+    }
+    const localScopeLink = page.locator('[data-search-scope-btn="local"]').first();
+    if ((await localScopeLink.count()) === 1) {
+      await Promise.all([
+        page.waitForLoadState("networkidle").catch(() => {}),
+        localScopeLink.click(),
+      ]);
+      const localScopeVal = await page.locator("#global-search-scope").inputValue();
+      const localBtnText = (await page.locator("#global-search-mode").innerText()).trim();
+      if (localScopeVal !== "local" || localBtnText !== "Local") {
+        failures.push(`[${browserName}] switching to Local Only did not sync topbar: scope=${localScopeVal} btn=${localBtnText}`);
+      }
+    }
+
+    // Mobile long-press on album card enters multi-select mode
+    await page.goto(`${BASE_URL}/library`, { waitUntil: "networkidle" });
+    const firstAlbumCard = page.locator(".album-card[data-track-id]").first();
+    if ((await firstAlbumCard.count()) === 1) {
+      await firstAlbumCard.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const touch = typeof Touch === "function"
+          ? new Touch({ identifier: 1, target: el, clientX: r.left + 20, clientY: r.top + 20 })
+          : { identifier: 1, target: el, clientX: r.left + 20, clientY: r.top + 20 };
+        const evStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperty(evStart, "touches", { value: [touch] });
+        el.dispatchEvent(evStart);
+      });
+      await page.waitForTimeout(550);
+      await firstAlbumCard.evaluate((el) => {
+        el.dispatchEvent(new Event("touchend", { bubbles: true, cancelable: true }));
+      });
+      const longPressState = await page.evaluate(() => ({
+        selecting: document.body.classList.contains("selecting-albums"),
+        cardSelected: document.querySelector(".album-card[data-track-id]")?.classList.contains("selected") || false,
+        barOpen: document.getElementById("album-bulk-bar")?.classList.contains("open") || false,
+      }));
+      if (!longPressState.selecting || !longPressState.cardSelected || !longPressState.barOpen) {
+        failures.push(`[${browserName}] mobile album long-press did not enter multi-select: ${JSON.stringify(longPressState)}`);
+      }
+      await page.evaluate(() => {
+        if (typeof window.clearAlbumSelection === "function") window.clearAlbumSelection();
+      });
     }
 
     if (failures.length > 0) {

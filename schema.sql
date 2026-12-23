@@ -681,3 +681,7 @@ CREATE TABLE IF NOT EXISTS metadata_refresh_leases (
 
 CREATE INDEX IF NOT EXISTS idx_metadata_refresh_leases_expires_at
     ON metadata_refresh_leases (expires_at);
+-- Dedicated partial index for missing release MBID health counts and pagination.
+CREATE INDEX IF NOT EXISTS idx_library_tracks_missing_release_mbid
+    ON library_tracks (id)
+    WHERE release_mbid IS NULL AND ignore_mb_matching = FALSE;

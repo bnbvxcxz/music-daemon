@@ -197,6 +197,7 @@ func templateFuncs() template.FuncMap {
 		},
 		"join":      strings.Join,
 		"hasPrefix": strings.HasPrefix,
+		"sub":       func(a, b int) int { return a - b },
 		"thumbURL":  thumbURLForCover,
 		"eqFold": func(a, b string) bool {
 			return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
@@ -603,7 +604,10 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", s.handleLibraryHealthPage)
 	mux.HandleFunc("GET /maintenance/health", s.handleLibraryHealthPage)
 	mux.HandleFunc("POST /maintenance/health/corrupt/delete-all", s.handleDeleteAllCorruptTracks)
+	mux.HandleFunc("POST /maintenance/health/corrupt/retry-all", s.handleRetryAllCorruptTracks)
+	mux.HandleFunc("POST /maintenance/health/corrupt/{id}/retry", s.handleRetryCorruptTrack)
 	mux.HandleFunc("POST /maintenance/health/jobs/{id}/retry", s.handleRetryHealthJob)
+	mux.HandleFunc("POST /maintenance/health/jobs/retry-all", s.handleRetryAllHealthJobs)
 	mux.HandleFunc("POST /maintenance/health/jobs/{id}/dismiss", s.handleDismissHealthJob)
 	mux.HandleFunc("POST /maintenance/health/jobs/clear", s.handleClearHealthJobs)
 	mux.HandleFunc("POST /releases/mbz/{mbid}/delete", s.handleDeleteRelease)

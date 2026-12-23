@@ -1101,6 +1101,10 @@ func (nopExtendedServices) RetryHealthJob(context.Context, int64) error {
 	return nil
 }
 
+func (nopExtendedServices) RetryAllHealthJobs(context.Context) (int64, error) {
+	return 0, nil
+}
+
 func (nopExtendedServices) DismissHealthJob(context.Context, int64) error {
 	return nil
 }
@@ -1199,6 +1203,14 @@ func (nopExtendedServices) RevertAuditByActor(context.Context, string) (worker.A
 }
 
 func (nopExtendedServices) DeleteAllCorruptTracks(context.Context) (int, int, error) {
+	return 0, 0, nil
+}
+
+func (nopExtendedServices) RetryCorruptTrack(context.Context, int64) (bool, error) {
+	return false, nil
+}
+
+func (nopExtendedServices) RetryAllCorruptTracks(context.Context) (int, int, error) {
 	return 0, 0, nil
 }
 

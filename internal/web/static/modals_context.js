@@ -322,6 +322,47 @@ document.addEventListener("DOMContentLoaded", () => {
   let lastAlbumIdx = -1;
   let lastTrackIdx = -1;
   let lastWantedTrackIdx = -1;
+  let albumLongPressTimer = null;
+  let albumLongPressStartX = 0;
+  let albumLongPressStartY = 0;
+  let albumSuppressUntil = 0;
+
+  const cancelAlbumLongPress = () => {
+    if (albumLongPressTimer) {
+      clearTimeout(albumLongPressTimer);
+      albumLongPressTimer = null;
+    }
+  };
+
+  document.addEventListener("touchstart", (e) => {
+    cancelAlbumLongPress();
+    if (!e.touches || e.touches.length !== 1) return;
+    if (e.target && e.target.closest && e.target.closest("button, input, select, form, details, .card-more, .select-pill")) return;
+    const card = e.target && e.target.closest ? e.target.closest(".album-card[data-track-id]") : null;
+    if (!card || !card.dataset.trackId) return;
+    albumLongPressStartX = e.touches[0].clientX;
+    albumLongPressStartY = e.touches[0].clientY;
+    albumLongPressTimer = setTimeout(() => {
+      albumLongPressTimer = null;
+      albumSuppressUntil = Date.now() + 700;
+      const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
+      lastAlbumIdx = cards.indexOf(card);
+      card.classList.add("selected");
+      window.syncAlbumSelection();
+    }, 480);
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!albumLongPressTimer || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - albumLongPressStartX;
+    const dy = e.touches[0].clientY - albumLongPressStartY;
+    if (Math.hypot(dx, dy) > 10) {
+      cancelAlbumLongPress();
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", cancelAlbumLongPress, { passive: true });
+  document.addEventListener("touchcancel", cancelAlbumLongPress, { passive: true });
 
   window.syncAlbumSelection = () => {
     const albumBar = document.getElementById("album-bulk-bar");
@@ -555,6 +596,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const card = e.target.closest(".album-card");
     if (card && !e.target.closest("button, input, select, form, details")) {
+      if (Date.now() < albumSuppressUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (e.altKey || document.body.classList.contains("selecting-albums")) {
         e.preventDefault();
         const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
@@ -578,6 +624,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("contextmenu", (e) => {
+    if (Date.now() < albumSuppressUntil && e.target.closest && e.target.closest(".album-card")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const typed = e.target.closest("[data-ctx-type]");
     if (typed) {
       const kind = typed.dataset.ctxType;

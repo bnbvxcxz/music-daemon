@@ -868,7 +868,12 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   bindCoverFallbacks(document);
   wireAllBulk();
-  setSearchScope(document.getElementById("global-search-scope")?.value || "local", true);
+  const pageScopeEl = document.querySelector("[data-search-page-scope]");
+  if (pageScopeEl) {
+    setSearchScope(pageScopeEl.getAttribute("data-search-page-scope") === "local" ? "local" : "remote", true);
+  } else {
+    setSearchScope(document.getElementById("global-search-scope")?.value || "local", true);
+  }
 
   document.addEventListener("click", (e) => {
     const copyEl = e.target.closest("[data-copy-text], .track-path");
@@ -1089,34 +1094,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("htmx:afterRequest", clearHtmxInflight);
   document.body.addEventListener("htmx:sendError", clearHtmxInflight);
 
-  // Hover/touch prefetch for boosted internal navigation links.
-  const prefetchedHrefs = new Set();
-  let hoverPrefetchTimer = null;
-  const triggerLinkPrefetch = (a) => {
-    if (!a || !a.getAttribute) return;
-    if (navigator.connection && navigator.connection.saveData) return;
-    const href = a.getAttribute("href") || "";
-    if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/stream/") || href.startsWith("/export/") || href === "/logout") return;
-    if (a.getAttribute("hx-boost") === "false" || prefetchedHrefs.has(href)) return;
-    if (prefetchedHrefs.size > 64) prefetchedHrefs.clear();
-    prefetchedHrefs.add(href);
-    fetch(href, {
-      method: "GET",
-      credentials: "same-origin",
-      headers: { "HX-Request": "true", "HX-Boosted": "true", "HX-Target": "main-content" },
-    }).catch(() => {});
-  };
-  document.addEventListener("pointerenter", (ev) => {
-    const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/"]') : null;
-    if (!a) return;
-    if (hoverPrefetchTimer) clearTimeout(hoverPrefetchTimer);
-    hoverPrefetchTimer = setTimeout(() => triggerLinkPrefetch(a), 120);
-  }, true);
-  document.addEventListener("touchstart", (ev) => {
-    const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/"]') : null;
-    if (a) triggerLinkPrefetch(a);
-  }, { passive: true });
-
   // Visibility-gated /ping RTT + Server-Timing measurement for the status footer.
   let lastPingText = "";
   let lastPingAt = 0;
@@ -1145,7 +1122,14 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("htmx:afterSwap", (ev) => {
     const el = document.getElementById("footer-rtt");
     if (el && lastPingText && !el.textContent) el.textContent = lastPingText;
-    if (ev.detail && ev.detail.target && ev.detail.target.id === "main-content") measureFooterPing(false);
+    if (ev.detail && ev.detail.target && ev.detail.target.id === "main-content") {
+      const scopeEl = document.querySelector("[data-search-page-scope]");
+      if (scopeEl) {
+        const s = scopeEl.getAttribute("data-search-page-scope");
+        setSearchScope(s === "local" ? "local" : "remote", true);
+      }
+      measureFooterPing(false);
+    }
   });
   setTimeout(() => measureFooterPing(false), 1500);
 
@@ -1300,6 +1284,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (lbImg && typeof window.openCoverLightbox === "function") {
       window.openCoverLightbox(lbImg.src, lbImg.alt || "");
       return;
+    }
+    const scopeBtn = ev.target.closest("[data-search-scope-btn]");
+    if (scopeBtn) {
+      const sc = scopeBtn.getAttribute("data-search-scope-btn");
+      setSearchScope(sc === "local" ? "local" : "remote", false);
     }
     const actBtn = ev.target.closest("[data-ui-action]");
     if (!actBtn) return;

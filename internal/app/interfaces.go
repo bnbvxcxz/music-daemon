@@ -155,6 +155,7 @@ type LibraryService interface {
 	GetLibraryHealth(ctx context.Context) (LibraryHealthView, error)
 	GetLibraryHealthTab(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error)
 	RetryHealthJob(ctx context.Context, jobID int64) error
+	RetryAllHealthJobs(ctx context.Context) (int64, error)
 	DismissHealthJob(ctx context.Context, jobID int64) error
 	ClearHealthJobs(ctx context.Context) (int64, error)
 	UnmatchAlbum(ctx context.Context, releaseMBID string) (int, error)
@@ -210,6 +211,8 @@ type MaintenanceService interface {
 	ListAuditPage(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error)
 	RevertAuditByActor(ctx context.Context, actor string) (worker.ActorRevertSummary, error)
 	DeleteAllCorruptTracks(ctx context.Context) (deleted int, skippedRO int, err error)
+	RetryCorruptTrack(ctx context.Context, trackID int64) (fixed bool, err error)
+	RetryAllCorruptTracks(ctx context.Context) (checked int, fixed int, err error)
 }
 
 // SettingsService groups extended configuration operations.

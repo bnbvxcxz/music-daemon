@@ -15,15 +15,18 @@ import (
 
 type batch1Backend struct {
 	*fakeWebBackend
-	jobs            []HealthJobRow
-	retriedJobID    int64
-	dismissedJobID  int64
-	clearedJobs     bool
-	matchedLocalID  int64
-	matchedLocalMB  string
-	updatedTrackTag TrackTagUpdate
-	replaceAlbCalls []AlbumReplaceInput
-	albCands        []AlbumReplaceCandidate
+	jobs              []HealthJobRow
+	retriedJobID      int64
+	retriedAllJobs    bool
+	dismissedJobID    int64
+	clearedJobs       bool
+	retriedCorruptID  int64
+	retriedAllCorrupt bool
+	matchedLocalID    int64
+	matchedLocalMB    string
+	updatedTrackTag   TrackTagUpdate
+	replaceAlbCalls   []AlbumReplaceInput
+	albCands          []AlbumReplaceCandidate
 }
 
 func (b *batch1Backend) GetLibraryHealth(context.Context) (LibraryHealthView, error) {
@@ -43,6 +46,21 @@ func (b *batch1Backend) GetLibraryHealthTab(ctx context.Context, _ string, _, _ 
 func (b *batch1Backend) RetryHealthJob(_ context.Context, id int64) error {
 	b.retriedJobID = id
 	return nil
+}
+
+func (b *batch1Backend) RetryAllHealthJobs(context.Context) (int64, error) {
+	b.retriedAllJobs = true
+	return int64(len(b.jobs)), nil
+}
+
+func (b *batch1Backend) RetryCorruptTrack(_ context.Context, id int64) (bool, error) {
+	b.retriedCorruptID = id
+	return true, nil
+}
+
+func (b *batch1Backend) RetryAllCorruptTracks(context.Context) (int, int, error) {
+	b.retriedAllCorrupt = true
+	return 2, 1, nil
 }
 
 func (b *batch1Backend) DismissHealthJob(_ context.Context, id int64) error {
@@ -112,13 +130,16 @@ func TestHealthJobsAndAdminRoutes(t *testing.T) {
 		}
 	}
 
-	for _, ep := range []string{"/maintenance/health/jobs/99/retry", "/maintenance/health/jobs/99/dismiss", "/maintenance/health/jobs/clear"} {
+	for _, ep := range []string{"/maintenance/health/jobs/99/retry", "/maintenance/health/jobs/retry-all", "/maintenance/health/jobs/99/dismiss", "/maintenance/health/jobs/clear", "/maintenance/health/corrupt/42/retry", "/maintenance/health/corrupt/retry-all"} {
 		pr := httptest.NewRequestWithContext(context.Background(), http.MethodPost, ep, nil)
 		pw := httptest.NewRecorder()
 		h.ServeHTTP(pw, pr)
 		if pw.Code != http.StatusSeeOther {
 			t.Fatalf("POST %s = %d", ep, pw.Code)
 		}
+	}
+	if !b.retriedAllJobs || b.retriedCorruptID != 42 || !b.retriedAllCorrupt {
+		t.Fatalf("unexpected retry flags: retriedAllJobs=%v corruptID=%d retriedAllCorrupt=%v", b.retriedAllJobs, b.retriedCorruptID, b.retriedAllCorrupt)
 	}
 	if b.retriedJobID != 99 || b.dismissedJobID != 99 || !b.clearedJobs {
 		t.Fatalf("unexpected job callbacks: retry=%d dismiss=%d cleared=%v", b.retriedJobID, b.dismissedJobID, b.clearedJobs)

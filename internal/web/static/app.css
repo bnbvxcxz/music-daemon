@@ -198,6 +198,17 @@ tr.track-row .track-select, tr.track-row td.col-actions .actions { opacity: 0.45
 tr.track-row:hover .track-select, tr.track-row.selected .track-select, tr.track-row:focus-within .track-select,
 tr.track-row:hover td.col-actions .actions, tr.track-row.selected td.col-actions .actions, tr.track-row:focus-within td.col-actions .actions, tr.track-row.is-playing td.col-actions .actions { opacity: 1; }
 tr.track-row .track-path { font-size: 0.76rem; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; display: block; max-width: clamp(140px, 34vw, 440px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.health-missing-tags-table, table.health-corrupt-table { table-layout: fixed; width: 100%; }
+table.health-missing-tags-table th:nth-child(1), table.health-missing-tags-table td:nth-child(1) { width: 18%; overflow: hidden; text-overflow: ellipsis; }
+table.health-missing-tags-table th:nth-child(2), table.health-missing-tags-table td:nth-child(2) { width: 16%; overflow: hidden; text-overflow: ellipsis; }
+table.health-missing-tags-table th:nth-child(3), table.health-missing-tags-table td:nth-child(3) { width: 16%; overflow: hidden; text-overflow: ellipsis; }
+table.health-missing-tags-table th:nth-child(4), table.health-missing-tags-table td:nth-child(4) { width: 30%; }
+table.health-missing-tags-table th.col-actions, table.health-missing-tags-table td.col-actions { width: 20%; }
+table.health-corrupt-table th:nth-child(1), table.health-corrupt-table td:nth-child(1) { width: 20%; overflow: hidden; text-overflow: ellipsis; }
+table.health-corrupt-table th:nth-child(2), table.health-corrupt-table td:nth-child(2) { width: 18%; overflow: hidden; text-overflow: ellipsis; }
+table.health-corrupt-table th:nth-child(3), table.health-corrupt-table td:nth-child(3) { width: 32%; }
+table.health-corrupt-table th.col-actions, table.health-corrupt-table td.col-actions { width: 30%; }
+table.health-missing-tags-table .track-path, table.health-corrupt-table .track-path { max-width: 100%; }
 .cover-split { display: grid; grid-template-columns: 240px 240px; gap: 1rem; justify-content: start; margin-bottom: 0.85rem; }
 .cover-box-240 { width: 240px; height: 240px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--input-bg); object-fit: cover; display: block; }
 .cover-drop-240 { width: 240px; height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }

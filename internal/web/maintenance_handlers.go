@@ -998,7 +998,9 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	if tab == "missing_covers" {
 		hv.MissingCovers = FilterMissingCoverAlbums(DeduplicateMissingCoverAlbums(hv.MissingCovers), coverFilter)
 		hv.CoverFilter = coverFilter
-		hv.MissingCoversTotal = len(hv.MissingCovers)
+		if hv.MissingCoversTotal == 0 || strings.EqualFold(strings.TrimSpace(coverFilter), "embedded_only") {
+			hv.MissingCoversTotal = len(hv.MissingCovers)
+		}
 	}
 	if tab == "missing_mbids" {
 		hv.MissingMBIDView = view
@@ -1104,6 +1106,32 @@ func (s *Server) handleDeleteAllCorruptTracks(w http.ResponseWriter, r *http.Req
 	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), msg)
 }
 
+func (s *Server) handleRetryCorruptTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	fixed, err := s.backend.RetryCorruptTrack(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := fmt.Sprintf("Track #%d still fails duration probe", id)
+	if fixed {
+		msg = fmt.Sprintf("Track #%d passed re-probe and was cleared", id)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), msg)
+}
+
+func (s *Server) handleRetryAllCorruptTracks(w http.ResponseWriter, r *http.Request) {
+	checked, fixed, err := s.backend.RetryAllCorruptTracks(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), fmt.Sprintf("Re-probed %d track(s): %d cleared", checked, fixed))
+}
+
 func (s *Server) handleRetryHealthJob(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePathID(w, r, "id")
 	if !ok {
@@ -1114,6 +1142,15 @@ func (s *Server) handleRetryHealthJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), fmt.Sprintf("Requeued job #%d", id))
+}
+
+func (s *Server) handleRetryAllHealthJobs(w http.ResponseWriter, r *http.Request) {
+	n, err := s.backend.RetryAllHealthJobs(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=jobs"), fmt.Sprintf("Requeued %d failed/stale job(s)", n))
 }
 
 func (s *Server) handleDismissHealthJob(w http.ResponseWriter, r *http.Request) {

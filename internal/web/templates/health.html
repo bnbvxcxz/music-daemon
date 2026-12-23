@@ -69,36 +69,42 @@
 <div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">
   <h3 style="margin:0;">Failed &amp; Stale Background Jobs ({{index .HealthCounts "jobs"}})</h3>
   {{if .Health.Jobs}}
-  <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" data-confirm="Dismiss all failed and stale jobs from the queue?">
-    <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
-    <button type="submit" class="danger">Dismiss All Failed / Stale</button>
-  </form>
+  <div class="actions">
+    <form method="post" action="/maintenance/health/jobs/retry-all" class="inline" hx-boost="false" data-confirm="Re-queue all failed and stale jobs?">
+      <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
+      <button type="submit">Retry All Failed</button>
+    </form>
+    <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" data-confirm="Dismiss all failed and stale jobs from the queue?">
+      <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
+      <button type="submit" class="danger">Dismiss All Failed / Stale</button>
+    </form>
+  </div>
   {{end}}
 </div>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead>
     <tr>
-      <th>Job ID</th>
+      <th style="white-space:nowrap;">Job ID</th>
       <th>Kind</th>
       <th>Target / Payload</th>
-      <th>Error</th>
-      <th>Attempts</th>
-      <th>Timestamps</th>
+      <th style="min-width:14rem;">Error</th>
+      <th style="white-space:nowrap;">Attempts</th>
+      <th style="white-space:nowrap;">Timestamps</th>
       <th class="col-actions">Actions</th>
     </tr>
   </thead>
   <tbody>
     {{range .Health.Jobs}}
     <tr>
-      <td><code>#{{.ID}}</code></td>
+      <td style="white-space:nowrap;"><code>#{{.ID}}</code></td>
       <td>
         <strong>{{.Kind}}</strong>
         <div>{{if .IsStale}}<span class="badge badge-warn">Stale</span>{{else}}<span class="badge badge-err">{{.Status}}</span>{{end}}</div>
       </td>
       <td class="muted">{{if .Summary}}{{.Summary}}{{else}}—{{end}}</td>
-      <td class="badge-err">{{if .Error}}{{.Error}}{{else}}—{{end}}</td>
-      <td>{{.Attempts}} / {{.MaxAttempts}}</td>
-      <td class="muted">
+      <td class="badge-err" style="min-width:14rem;max-width:28rem;word-break:break-word;">{{if .Error}}{{.Error}}{{else}}—{{end}}</td>
+      <td style="white-space:nowrap;">{{.Attempts}} / {{.MaxAttempts}}</td>
+      <td class="muted" style="white-space:nowrap;">
         <div>Upd: {{.UpdatedAt}}</div>
         {{if .LeaseExpiresAt}}<div>Lease: {{.LeaseExpiresAt}}</div>{{else}}<div>Run: {{.RunAt}}</div>{{end}}
       </td>
@@ -195,27 +201,39 @@
 <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
   <h3 style="margin:0;">Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
   {{if gt (index .HealthCounts "corrupt") 0}}
-  <form method="post" action="/maintenance/health/corrupt/delete-all" class="inline" data-confirm="Delete all corrupt / zero-duration files from writable roots and remove stale DB entries?">
-    <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
-    <button type="submit" class="danger">Delete All</button>
-  </form>
+  <div class="actions">
+    <form method="post" action="/maintenance/health/corrupt/retry-all" class="inline" hx-boost="false">
+      <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
+      <button type="submit">Retry All</button>
+    </form>
+    <form method="post" action="/maintenance/health/corrupt/delete-all" class="inline" data-confirm="Delete all corrupt / zero-duration files from writable roots and remove stale DB entries?">
+      <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
+      <button type="submit" class="danger">Delete All</button>
+    </form>
+  </div>
   {{end}}
 </div>
-<div class="table-wrap" style="margin-bottom:1.25rem;"><table>
-  <thead><tr><th>Title</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
+<div class="table-wrap" style="margin-bottom:1.25rem;"><table class="health-corrupt-table">
+  <thead><tr><th>Title</th><th>Album</th><th>Path</th><th class="col-actions">Actions</th></tr></thead>
   <tbody>
     {{range .Health.CorruptTracks}}
     <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-mbid="{{.ReleaseMBID}}" data-ro="{{.ReadOnly}}">
       <td><strong>{{.Title}}</strong></td>
       <td class="muted">{{.AlbumTitle}}</td>
-      <td><div class="track-path">{{.Path}}</div></td>
-      <td class="actions">
-        <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
-        <button type="button" data-ui-action="transcode-modal" data-track-id="{{.ID}}" data-title="{{.Title}}">Spectrogram</button>
-        <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" data-confirm="Delete this track from disk and library?">
-          <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
-          <button type="submit" class="danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
-        </form>
+      <td><div class="track-path" title="{{.Path}}">{{.Path}}</div></td>
+      <td class="col-actions">
+        <div class="actions">
+          <form method="post" action="/maintenance/health/corrupt/{{.ID}}/retry" class="inline" hx-boost="false">
+            <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+            <button type="submit">Retry</button>
+          </form>
+          <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
+          <button type="button" data-ui-action="transcode-modal" data-track-id="{{.ID}}" data-title="{{.Title}}">Spectrogram</button>
+          <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" data-confirm="Delete this track from disk and library?">
+            <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+            <button type="submit" class="danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
+          </form>
+        </div>
       </td>
     </tr>
     {{else}}
@@ -227,18 +245,20 @@
 
 {{if eq .HealthTab "missing_tags"}}
 <h3>Missing Core Tags ({{if .Health.MissingTagsTotal}}{{.Health.MissingTagsTotal}}{{else}}{{len .Health.MissingTags}}{{end}})</h3>
-<div class="table-wrap" style="margin-bottom:1.25rem;"><table>
-  <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
+<div class="table-wrap" style="margin-bottom:1.25rem;"><table class="health-missing-tags-table">
+  <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Path</th><th class="col-actions">Actions</th></tr></thead>
   <tbody>
     {{range .Health.MissingTags}}
     <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-mbid="{{.ReleaseMBID}}" data-ro="{{.ReadOnly}}">
       <td>{{if .Title}}{{.Title}}{{else}}<span class="badge badge-warn">Missing Title</span>{{end}}</td>
       <td>{{if .ArtistCredit}}{{.ArtistCredit}}{{else}}<span class="badge badge-warn">Missing Artist</span>{{end}}</td>
       <td>{{if .AlbumTitle}}{{.AlbumTitle}}{{else}}<span class="badge badge-warn">Missing Album</span>{{end}}</td>
-      <td><div class="track-path">{{.Path}}</div></td>
-      <td class="actions">
-        <button type="button" data-edit-track="{{.ID}}">Edit Tags</button>
-        <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
+      <td><div class="track-path" title="{{.Path}}">{{.Path}}</div></td>
+      <td class="col-actions">
+        <div class="actions">
+          <button type="button" data-edit-track="{{.ID}}">Edit Tags</button>
+          <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
+        </div>
       </td>
     </tr>
     {{else}}
