@@ -1,5 +1,4 @@
-// Package web provides lightweight user account management, trusted proxy-header
-// resolution, and context actor attribution for audit logs and wanted items.
+// Package web provides HTTP handlers and trusted proxy CIDR resolution.
 package web
 
 import (
@@ -25,11 +24,6 @@ var defaultTrustedCIDRs = func() []*net.IPNet {
 	}
 	return out
 }()
-
-// SetTrustedProxyHeader implements SetTrustedProxyHeader.
-func (s *Server) SetTrustedProxyHeader(header string) {
-	s.trustedProxyHeader = strings.TrimSpace(header)
-}
 
 // SetTrustedProxyCIDRs implements SetTrustedProxyCIDRs.
 func (s *Server) SetTrustedProxyCIDRs(cidrs []string) {
@@ -124,51 +118,4 @@ func forwardedClientIP(r *http.Request) string {
 // SetPrometheusMetrics implements SetPrometheusMetrics.
 func (s *Server) SetPrometheusMetrics(enabled bool) {
 	s.prometheusMetrics = enabled
-}
-
-func (s *Server) resolveActor(r *http.Request) string {
-	if s.trustedProxyHeader != "" && s.isTrustedProxy(r.RemoteAddr) {
-		if v := strings.TrimSpace(r.Header.Get(s.trustedProxyHeader)); v != "" {
-			return v
-		}
-	}
-	if s.auth != nil && s.auth.Enabled() {
-		if u := s.auth.SessionUsername(r); u != "" {
-			return u
-		}
-	}
-	return ""
-}
-
-func (s *Server) isAdminRequest(r *http.Request) bool {
-	if s.auth == nil || !s.auth.Enabled() {
-		return true
-	}
-	if s.trustedProxyHeader != "" && s.isTrustedProxy(r.RemoteAddr) {
-		if proxyUser := strings.TrimSpace(r.Header.Get(s.trustedProxyHeader)); proxyUser != "" {
-			if s.auth.IsBootstrapAdmin(proxyUser) {
-				return true
-			}
-			return s.backend != nil && s.backend.IsAdminUser(r.Context(), proxyUser)
-		}
-	}
-	return s.auth.SessionRole(r) == "admin"
-}
-
-// SessionUsername implements SessionUsername.
-func (a *AuthManager) SessionUsername(r *http.Request) string {
-	user, _, ok := a.verifySessionCookie(r)
-	if !ok {
-		return ""
-	}
-	return user
-}
-
-// SessionRole implements SessionRole.
-func (a *AuthManager) SessionRole(r *http.Request) string {
-	_, role, ok := a.verifySessionCookie(r)
-	if !ok {
-		return ""
-	}
-	return role
 }

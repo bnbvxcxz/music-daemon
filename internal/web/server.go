@@ -47,10 +47,8 @@ type Server struct {
 	logRowsTmpl         *template.Template
 	importSessionsTmpl  *template.Template
 	logBuf              *LogBuffer
-	auth                *AuthManager
 	authTmpls           map[string]*template.Template
 	setupPrompt         bool
-	trustedProxyHeader  string
 	trustedProxyCIDRs   []*net.IPNet
 	prometheusMetrics   bool
 	webhookClient       *http.Client
@@ -319,16 +317,11 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse import_sessions_rows template: %w", err)
 	}
-	authTmpls := make(map[string]*template.Template, 2)
-	for name, files := range map[string][]string{
-		"login": {"templates/login.html"},
-		"setup": {"templates/login.html", "templates/setup.html"},
-	} {
-		t, err := template.New("auth_layout").Funcs(funcs).ParseFS(templateFS, files...)
-		if err != nil {
-			return nil, fmt.Errorf("parse auth template %s: %w", name, err)
-		}
-		authTmpls[name] = t
+	authTmpls := make(map[string]*template.Template, 1)
+	if t, err := template.New("setup_layout").Funcs(funcs).ParseFS(templateFS, "templates/setup.html"); err != nil {
+		return nil, fmt.Errorf("parse setup template: %w", err)
+	} else {
+		authTmpls["setup"] = t
 	}
 	assets, assetVer := loadStaticAssets()
 	return &Server{
@@ -339,7 +332,6 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		logRowsTmpl:        logRowsTmpl,
 		importSessionsTmpl: importSessionsTmpl,
 		logBuf:             DefaultLogBuffer(),
-		auth:               NewAuthManager(false),
 		authTmpls:          authTmpls,
 		assetVersion:       assetVer,
 		staticAssets:       assets,
@@ -381,23 +373,6 @@ func loadStaticAssets() (map[string]staticAssetEntry, string) {
 	return assets, hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// EnableAuth implements EnableAuth.
-func (s *Server) EnableAuth(ctx context.Context, adminUser, adminPass string) error {
-	s.auth = NewAuthManager(true)
-	if rec, err := s.backend.LoadAuth(ctx); err == nil && rec.SetupDone {
-		s.auth.Load(rec)
-		return nil
-	}
-	if strings.TrimSpace(adminUser) != "" && len(adminPass) >= 8 {
-		rec, err := s.auth.CompleteSetup(adminUser, adminPass)
-		if err != nil {
-			return err
-		}
-		return s.backend.SaveAuth(ctx, rec)
-	}
-	return nil
-}
-
 // Handler implements Handler.
 func (s *Server) Handler() http.Handler {
 	return s.wrapHandler(s.routesMux())
@@ -433,9 +408,6 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /login", s.handleLoginPage)
-	mux.HandleFunc("POST /login", s.handleLoginSubmit)
-	mux.HandleFunc("POST /logout", s.handleLogout)
 	mux.HandleFunc("GET /setup", s.handleSetupPage)
 	mux.HandleFunc("POST /setup", s.handleSetupSubmit)
 
@@ -616,8 +588,6 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/import-lists", s.handleAddImportList)
 	mux.HandleFunc("POST /settings/import-lists/{id}/delete", s.handleDeleteImportList)
 	mux.HandleFunc("POST /settings/import-lists/{id}/sync", s.requireWritable(s.handleSyncImportList))
-	mux.HandleFunc("POST /settings/users", s.handleCreateUser)
-	mux.HandleFunc("POST /settings/users/{id}/delete", s.handleDeleteUser)
 	mux.HandleFunc("GET /api/preferences", s.handleGetUserPreferences)
 	mux.HandleFunc("POST /api/preferences", s.handleSaveUserPreferences)
 	mux.HandleFunc("PUT /api/preferences", s.handleSaveUserPreferences)
@@ -684,15 +654,8 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
-		if (!needSetup || (p != "/setup" && p != "/api/fs/browse")) && isAdminRoute(p) && !s.isAdminRequest(r) {
-			http.Error(w, "admin privileges required", http.StatusForbidden)
-			return
-		}
 		s.backend.RecordUIActivity(time.Now())
 		reqCtx := withRequestLocation(r.Context(), resolveRequestLocation(r))
-		if actor := s.resolveActor(r); actor != "" {
-			reqCtx = domain.WithActor(reqCtx, actor)
-		}
 		r = r.WithContext(reqCtx)
 		if shouldCapRequestBody(r, p) {
 			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
@@ -1097,8 +1060,7 @@ func (s *Server) rejectUnsafeCrossOrigin(r *http.Request) string {
 }
 
 func (s *Server) isSetupRequired(ctx context.Context) bool {
-	authEnabled := s.auth != nil && s.auth.Enabled()
-	return (authEnabled && !s.auth.IsSetupComplete()) || (!authEnabled && s.setupPrompt && !s.backend.IsInitialSetupDone(ctx))
+	return s.setupPrompt && !s.backend.IsInitialSetupDone(ctx)
 }
 
 func (s *Server) enforceSetupAndAuth(w http.ResponseWriter, r *http.Request, needSetup bool) bool {
@@ -1106,16 +1068,11 @@ func (s *Server) enforceSetupAndAuth(w http.ResponseWriter, r *http.Request, nee
 	if p == "/healthz" || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") {
 		return true
 	}
-	authEnabled := s.auth != nil && s.auth.Enabled()
 	if needSetup {
 		if p == "/setup" || p == "/api/fs/browse" {
 			return true
 		}
 		redirectOrHTMX(w, r, "/setup", "setup required")
-		return false
-	}
-	if authEnabled && p != "/login" && !s.auth.IsAuthenticated(r) {
-		redirectOrHTMX(w, r, "/login", "authentication required")
 		return false
 	}
 	return true
@@ -1423,23 +1380,9 @@ func (s *Server) populateShellTemplateData(r *http.Request, data map[string]any)
 			data["NavSections"] = BuildNavSections(ft)
 		}
 	}
-	if _, ok := data["AuthEnabled"]; !ok {
-		data["AuthEnabled"] = s.auth != nil && s.auth.Enabled()
-	}
 	if _, ok := data["TopbarSearchScope"]; !ok {
 		data["TopbarSearchScope"] = resolveSearchScopeFromRequest(r)
 	}
-}
-
-func (s *Server) isLowDataMode(ctx context.Context) bool {
-	if s == nil || s.backend == nil {
-		return false
-	}
-	sv, err := s.backend.GetSettings(ctx)
-	if err != nil {
-		return false
-	}
-	return sv.CoverArt.LowDataMode
 }
 
 func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
@@ -1455,20 +1398,6 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	if _, ok := data["View"]; !ok {
 		data["View"] = resolveViewMode(w, r)
 	}
-	var lowData bool
-	var lowDataOnce bool
-	if _, ok := data["LowDataMode"]; !ok {
-		lowDataOnce = true
-	}
-	var shellWg sync.WaitGroup
-	if lowDataOnce {
-		ctx := r.Context()
-		shellWg.Add(1)
-		go func(ctx context.Context) {
-			defer shellWg.Done()
-			lowData = s.isLowDataMode(ctx)
-		}(ctx)
-	}
 	if !boostedMain {
 		s.populateShellTemplateData(r, data)
 		s.hydrateUserPreferences(r, data)
@@ -1478,10 +1407,6 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	}
 	if _, ok := data["AssetVersion"]; !ok {
 		data["AssetVersion"] = s.assetVersion
-	}
-	if lowDataOnce {
-		shellWg.Wait()
-		data["LowDataMode"] = lowData
 	}
 	if page == "settings" {
 		if _, ok := data["SlskdThrottleDismissed"]; !ok {

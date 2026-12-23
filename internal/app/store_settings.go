@@ -52,9 +52,9 @@ func (b *StoreBackend) refreshLiveSettingsFields(sv *SettingsView) {
 	b.populateSlskdHealthFields(sv)
 }
 
-func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[string]string, belowCutoff int, importLists []ImportListRow, users []UserRow) {
+func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[string]string, belowCutoff int, importLists []ImportListRow) {
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(3)
 	go func(ctx context.Context) {
 		defer wg.Done()
 		states = b.getStatesMap(ctx, []string{
@@ -79,12 +79,8 @@ func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[st
 		defer wg.Done()
 		importLists = b.loadImportListsSilent(ctx)
 	}(ctx)
-	go func(ctx context.Context) {
-		defer wg.Done()
-		users, _ = b.ListUsers(ctx)
-	}(ctx)
 	wg.Wait()
-	return states, belowCutoff, importLists, users
+	return states, belowCutoff, importLists
 }
 
 // GetSettings implements GetSettings.
@@ -98,7 +94,7 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	}
 	b.settingsMu.Unlock()
 
-	states, belowCutoff, importLists, users := b.preloadSettingsInputs(ctx)
+	states, belowCutoff, importLists := b.preloadSettingsInputs(ctx)
 
 	var rules tagger.PathRulesConfig
 	if found, err := b.decodeStateFromMapOrDB(ctx, states, "path_rules", &rules); err == nil && found {
@@ -194,7 +190,6 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		RootStatuses:     rootStatuses,
 		DailyBackup:      dailyBackup,
 		ImportLists:      importLists,
-		Users:            users,
 	}
 	b.populateSlskdHealthFields(&sv)
 	b.settingsMu.Lock()

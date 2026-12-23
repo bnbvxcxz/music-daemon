@@ -50,9 +50,6 @@ type appConfig struct {
 	StagingRoot            string
 	QuarantineDir          string
 	Subcommand             string
-	AdminUser              string
-	AdminPass              string
-	AuthDisabled           bool
 	SlskdURL               string
 	SlskdAPIKey            string
 	SlskdDownloadRoot      string
@@ -65,7 +62,6 @@ type appConfig struct {
 	AcoustIDAPIKey         string
 	FetchCoverArt          bool
 	EmbedCoverArt          bool
-	TrustedProxyHeader     string
 	TrustedProxyCIDRs      []string
 	PrometheusMetrics      bool
 	FanartTVAPIKey         string
@@ -103,10 +99,6 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		AcoustIDAPIKey:         envOr("ACOUSTID_API_KEY", ""),
 		FetchCoverArt:          !strings.EqualFold(envOr("FETCH_COVER_ART", "true"), "false"),
 		EmbedCoverArt:          strings.EqualFold(envOr("EMBED_COVER_ART", "false"), "true"),
-		AdminUser:              envOr("ADMIN_USER", ""),
-		AdminPass:              envOr("ADMIN_PASS", ""),
-		AuthDisabled:           strings.EqualFold(envOr("AUTH_DISABLED", ""), "true"),
-		TrustedProxyHeader:     envOr("TRUSTED_PROXY_HEADER", ""),
 		PrometheusMetrics:      strings.EqualFold(envOr("PROMETHEUS_METRICS", ""), "true"),
 		FanartTVAPIKey:         envOr("FANART_TV_API_KEY", ""),
 		DeezerARL:              envOr("DEEZER_ARL", ""),
@@ -139,7 +131,6 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 	fs.StringVar(&cfg.MusicRoot, "music-root", cfg.MusicRoot, "writable /music library root")
 	readOnlyRaw := envOr("READ_ONLY_ROOTS", "")
 	fs.StringVar(&readOnlyRaw, "read-only-roots", readOnlyRaw, "comma-separated read-only library roots")
-	fs.StringVar(&cfg.TrustedProxyHeader, "trusted-proxy-header", cfg.TrustedProxyHeader, "trusted reverse-proxy auth header")
 	trustedCIDRsRaw := envOr("TRUSTED_PROXY_CIDRS", "")
 	fs.StringVar(&trustedCIDRsRaw, "trusted-proxy-cidrs", trustedCIDRsRaw, "comma-separated trusted reverse-proxy CIDRs")
 	fs.BoolVar(&cfg.PrometheusMetrics, "prometheus-metrics", cfg.PrometheusMetrics, "enable /metrics Prometheus endpoint")
@@ -470,16 +461,10 @@ func buildWebServer(ctx context.Context, cfg appConfig, wb *app.StoreBackend, gu
 		return nil, fmt.Errorf("init web server: %w", err)
 	}
 	webSrv.EnableSetupPrompt()
-	webSrv.SetTrustedProxyHeader(cfg.TrustedProxyHeader)
 	if len(cfg.TrustedProxyCIDRs) > 0 {
 		webSrv.SetTrustedProxyCIDRs(cfg.TrustedProxyCIDRs)
 	}
 	webSrv.SetPrometheusMetrics(cfg.PrometheusMetrics)
-	if !cfg.AuthDisabled {
-		if err := webSrv.EnableAuth(ctx, cfg.AdminUser, cfg.AdminPass); err != nil {
-			return nil, fmt.Errorf("init auth: %w", err)
-		}
-	}
 	return webSrv, nil
 }
 

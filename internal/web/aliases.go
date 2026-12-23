@@ -5,8 +5,6 @@ import "github.com/bnbvxcxz/music-daemon/internal/app"
 type (
 	// AcquisitionService aliases app.AcquisitionService.
 	AcquisitionService = app.AcquisitionService
-	// AuthService aliases app.AuthService.
-	AuthService = app.AuthService
 	// Backend aliases app.Backend.
 	Backend = app.Backend
 	// CatalogBackend aliases app.CatalogBackend.

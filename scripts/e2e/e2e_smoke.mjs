@@ -417,33 +417,6 @@ async function runForBrowser(browserName) {
       }
     }
 
-    // Low-Data Mode round-trip across reload (lives on /settings?tab=downloaders)
-    await page.goto(`${BASE_URL}/settings?tab=downloaders`, { waitUntil: "networkidle" });
-    const lowDataCb = page.locator('input[name="low_data_mode"]').first();
-    if ((await lowDataCb.count()) === 1) {
-      const wasChecked = await lowDataCb.isChecked();
-      if (!wasChecked) {
-        await lowDataCb.check();
-        await Promise.all([
-          page.waitForResponse((resp) => resp.url().includes("/settings/covers") && resp.request().method() === "POST"),
-          page.locator('form[action="/settings/covers"] button[type="submit"]').click(),
-        ]);
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.goto(`${BASE_URL}/library?tab=albums`, { waitUntil: "networkidle" });
-        const lowAttr = await page.evaluate(() => document.body.dataset.lowData || "");
-        if (lowAttr !== "1") {
-          failures.push(`[${browserName}] expected body[data-low-data="1"] after enabling Low-Data Mode`);
-        }
-        await page.goto(`${BASE_URL}/settings?tab=downloaders`, { waitUntil: "networkidle" });
-        await page.locator('input[name="low_data_mode"]').first().uncheck();
-        await Promise.all([
-          page.waitForResponse((resp) => resp.url().includes("/settings/covers") && resp.request().method() === "POST"),
-          page.locator('form[action="/settings/covers"] button[type="submit"]').click(),
-        ]);
-        await page.waitForLoadState("networkidle").catch(() => {});
-      }
-    }
-
     // Health sub-tabs, Library tabs + Grid/List toggle, Stats smart view
     for (const hTab of ["jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids"]) {
       await page.goto(`${BASE_URL}/maintenance/health?tab=${hTab}`, { waitUntil: "networkidle" });

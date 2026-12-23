@@ -49,7 +49,7 @@ CLI subcommands: `status`, `scan`, `organize`, `backup`.
 | `MUSIC_ROOT` | Writable primary music library path |
 | `STAGING_ROOT` | Writable staging/quarantine path |
 | `READ_ONLY_ROOTS` | Comma-separated read-only library paths (indexed only, never modified) |
-| `TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs allowed to pass reverse-proxy auth headers |
+| `TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs allowed to forward client IP headers (`X-Forwarded-For` / `X-Real-IP`) |
 | `SETTINGS_ENCRYPTION_KEY` | Optional AES-256-GCM master key (or `SETTINGS_ENCRYPTION_KEY_FILE`) for encrypting stored API keys/secrets at rest |
 | `FANART_TV_API_KEY` | Optional [invalid URL] API key for cover art |
 | `DEEZER_ARL` | Optional Deezer ARL token for cover art |

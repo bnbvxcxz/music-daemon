@@ -215,33 +215,19 @@ func TestUploadDoneProtectionTagPreservationAndClientIP(t *testing.T) {
 
 	// Trusted-proxy clientIP helper tests.
 	srv.SetTrustedProxyCIDRs([]string{"10.0.0.0/8"})
-	trustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil)
+	trustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	trustedReq.RemoteAddr = "10.1.2.3:4567"
 	trustedReq.Header.Set("X-Forwarded-For", "203.0.113.9, 10.1.2.3")
 	if got := srv.clientIP(trustedReq); got != "203.0.113.9" {
 		t.Fatalf("trusted clientIP(XFF) = %q, want 203.0.113.9", got)
 	}
 
-	untrustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil)
+	untrustedReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	untrustedReq.RemoteAddr = "198.51.100.77:5555"
 	untrustedReq.Header.Set("X-Forwarded-For", "203.0.113.9")
 	untrustedReq.Header.Set("X-Real-IP", "203.0.113.8")
 	if got := srv.clientIP(untrustedReq); got != "198.51.100.77" {
 		t.Fatalf("untrusted clientIP ignored headers = %q, want 198.51.100.77", got)
-	}
-
-	// AllowLoginAttempt tracks per trusted client IP independently.
-	auth := NewAuthManager(true)
-	for i := 0; i < 10; i++ {
-		if !auth.AllowLoginAttempt(srv.clientIP(trustedReq), time.Now()) {
-			t.Fatalf("attempt %d blocked prematurely", i)
-		}
-	}
-	if auth.AllowLoginAttempt(srv.clientIP(trustedReq), time.Now()) {
-		t.Fatal("11th attempt from same X-Forwarded-For IP should be rate-limited")
-	}
-	if !auth.AllowLoginAttempt(srv.clientIP(untrustedReq), time.Now()) {
-		t.Fatal("distinct untrusted client IP should still be allowed")
 	}
 }
 

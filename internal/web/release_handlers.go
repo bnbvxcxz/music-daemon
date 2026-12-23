@@ -210,10 +210,6 @@ func (s *Server) handleUpdateLocalAlbumCover(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleCoverCandidates(w http.ResponseWriter, r *http.Request) {
-	if s.isLowDataMode(r.Context()) {
-		writeJSON(w, http.StatusOK, []any{})
-		return
-	}
 	mbid := domain.NormalizeMBID(r.URL.Query().Get("mbid"))
 	trackID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("track_id")), 10, 64)
 	cands := s.backend.ProposeAlbumCovers(r.Context(), mbid, trackID)
@@ -228,11 +224,6 @@ func (s *Server) handleLocalCoverFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleServeLocalCoverFile(w http.ResponseWriter, r *http.Request) {
-	if s.isLowDataMode(r.Context()) {
-		w.Header().Set("Cache-Control", "no-store")
-		http.NotFound(w, r)
-		return
-	}
 	mbid := domain.NormalizeMBID(r.URL.Query().Get("mbid"))
 	trackID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("track_id")), 10, 64)
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
@@ -246,11 +237,6 @@ func (s *Server) handleServeLocalCoverFile(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleServeArtistCover(w http.ResponseWriter, r *http.Request) {
-	if s.isLowDataMode(r.Context()) {
-		w.Header().Set("Cache-Control", "no-store")
-		http.NotFound(w, r)
-		return
-	}
 	mbid := domain.NormalizeMBID(r.URL.Query().Get("mbid"))
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	localPath, raw, _ := s.backend.ResolveArtistCover(r.Context(), mbid, name)

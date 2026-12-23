@@ -1,13 +1,9 @@
 package web
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
-	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 )
 
@@ -21,32 +17,6 @@ func TestNeedsBrowserTranscode(t *testing.T) {
 		if needsBrowserTranscode(p) {
 			t.Fatalf("expected needsBrowserTranscode(%q) = false", p)
 		}
-	}
-}
-
-func TestTrustedProxyActorMiddleware(t *testing.T) {
-	fb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
-	srv, err := NewServer(fb, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.SetTrustedProxyHeader("X-Forwarded-User")
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
-	req.RemoteAddr = "127.0.0.1:1234"
-	req.Header.Set("X-Forwarded-User", "alice")
-	if got := srv.resolveActor(req); got != "alice" {
-		t.Fatalf("resolveActor = %q, want alice", got)
-	}
-	untrusted := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
-	untrusted.RemoteAddr = "203.0.113.5:1234"
-	untrusted.Header.Set("X-Forwarded-User", "mallory")
-	if got := srv.resolveActor(untrusted); got != "" {
-		t.Fatalf("expected untrusted proxy header to be ignored, got %q", got)
-	}
-	ctx := domain.WithActor(context.Background(), "alice")
-	if got := domain.ActorFromContext(ctx); got != "alice" {
-		t.Fatalf("ActorFromContext = %q, want alice", got)
 	}
 }
 

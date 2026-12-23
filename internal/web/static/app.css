@@ -373,17 +373,6 @@ body.has-audio-preview .upload-float-pill { bottom: 6.2rem; }
 .stats-genres-card { grid-column: 1 / -1; }
 .stats-genre-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 @media (max-width: 920px) { .stats-breakdown-grid { grid-template-columns: 1fr; } }
-
-body[data-low-data="1"] img.thumb,
-body[data-low-data="1"] .cover-art-img,
-body[data-low-data="1"] #player-cover,
-body[data-low-data="1"] .caa-cover-link {
-  visibility: hidden;
-}
-body[data-low-data="1"] .album-cover-wrap {
-  background: var(--card);
-  border: 1px dashed var(--border);
-}
 button.is-loading {
   opacity: 0.65;
   cursor: wait;

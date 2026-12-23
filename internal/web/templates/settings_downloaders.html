@@ -213,13 +213,6 @@
       </div>
     </div>
 
-    <div style="margin-bottom:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
-      <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;">
-        <input type="checkbox" name="low_data_mode" value="1" {{if .Settings.CoverArt.LowDataMode}}checked{{end}}>
-        <span><strong>Low-Data Mode</strong> <span class="muted" style="font-size:0.82rem;">— Disable cover art delivery and avoid external remote cover/photo requests in the browser.</span></span>
-      </label>
-    </div>
-
     <div id="cov-priority-list" style="display:flex;flex-direction:column;gap:0.4rem;margin-bottom:0.75rem;">
       {{range .Settings.CoverArt.Priority}}
       <div class="cov-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">

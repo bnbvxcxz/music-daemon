@@ -314,7 +314,6 @@ type fakeWebBackend struct {
 	dups    []scanner.DuplicateGroup
 	paused  bool
 	guard   *tagger.PathGuard
-	auth    AuthRecord
 	dlCfg   DownloaderConfig
 }
 
@@ -857,174 +856,37 @@ func (s *stubCatalogFetcher) SearchRecordings(context.Context, string, int) ([]m
 	return nil, nil
 }
 
-func (f *fakeWebBackend) LoadAuth(context.Context) (AuthRecord, error) { return f.auth, nil }
-func (f *fakeWebBackend) SaveAuth(_ context.Context, rec AuthRecord) error {
-	f.auth = rec
-	return nil
-}
-
-func TestSetupWizardLoginLogoutAndCSRFSafety(t *testing.T) {
+func TestCSRFSafetyAndProxiedPost(t *testing.T) {
 	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
 	fb := &fakeWebBackend{guard: guard}
 	srv, err := NewServer(fb, guard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.EnableAuth(context.Background(), "", ""); err != nil {
-		t.Fatal(err)
-	}
 	h := srv.Handler()
 
-	// 1. Unauthenticated / redirects to /setup when setup not complete.
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
-		t.Fatalf("expected redirect to /setup, got %d %q", rec.Code, rec.Header().Get("Location"))
-	}
-
-	// 2. /healthz stays accessible before setup.
-	hRec := httptest.NewRecorder()
-	h.ServeHTTP(hRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
-	if hRec.Code != http.StatusOK {
-		t.Fatalf("/healthz status = %d", hRec.Code)
-	}
-
-	// 3. Complete setup via POST /setup.
-	form := url.Values{
-		"username":         {"admin"},
-		"password":         {"supersecret123"},
-		"confirm_password": {"supersecret123"},
-		"music_root":       {t.TempDir()},
-		"staging_root":     {t.TempDir()},
-	}
-	sReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/setup", strings.NewReader(form.Encode()))
-	sReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	sRec := httptest.NewRecorder()
-	h.ServeHTTP(sRec, sReq)
-	if sRec.Code != http.StatusSeeOther || sRec.Header().Get("Location") != "/" {
-		t.Fatalf("POST /setup = %d (%s)", sRec.Code, sRec.Body.String())
-	}
-	cookies := sRec.Result().Cookies()
-	if len(cookies) == 0 || !cookies[0].HttpOnly {
-		t.Fatalf("expected HttpOnly session cookie, got %+v", cookies)
-	}
-
-	// 4. Subsequent POST /setup is forbidden (403) even when authenticated.
-	sReq2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/setup", strings.NewReader(form.Encode()))
-	sReq2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	sReq2.AddCookie(cookies[0])
-	sRec2 := httptest.NewRecorder()
-	h.ServeHTTP(sRec2, sReq2)
-	if sRec2.Code != http.StatusForbidden {
-		t.Fatalf("repeat POST /setup = %d, want 403", sRec2.Code)
-	}
-
-	// 5. Authenticated GET / succeeds.
-	okReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-	okReq.AddCookie(cookies[0])
-	okRec := httptest.NewRecorder()
-	h.ServeHTTP(okRec, okReq)
-	if okRec.Code != http.StatusOK {
-		t.Fatalf("authenticated GET / = %d", okRec.Code)
-	}
-
-	// 6. Cross-origin POST rejected with 403.
 	csrfReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil)
-	csrfReq.Host = "localhost:8080"
+	csrfReq.Host = "127.0.0.1:8080"
 	csrfReq.Header.Set("Origin", "https://evil.example")
-	csrfReq.AddCookie(cookies[0])
 	csrfRec := httptest.NewRecorder()
 	h.ServeHTTP(csrfRec, csrfReq)
 	if csrfRec.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin POST = %d, want 403", csrfRec.Code)
 	}
 
-	// 7. Wrong password rejected with 401; valid login succeeds.
-	badLogin := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"wrong"}}.Encode()))
-	badLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	badRec := httptest.NewRecorder()
-	h.ServeHTTP(badRec, badLogin)
-	if badRec.Code != http.StatusUnauthorized {
-		t.Fatalf("bad login = %d, want 401", badRec.Code)
-	}
-
-	goodLogin := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {"supersecret123"}}.Encode()))
-	goodLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	goodRec := httptest.NewRecorder()
-	h.ServeHTTP(goodRec, goodLogin)
-	if goodRec.Code != http.StatusSeeOther || goodRec.Header().Get("Location") != "/" {
-		t.Fatalf("good login = %d", goodRec.Code)
-	}
-}
-
-func TestReverseProxyAndAuthErgonomics(t *testing.T) {
-	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
-	fb := &fakeWebBackend{guard: guard}
-	srv, err := NewServer(fb, guard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.EnableAuth(context.Background(), "admin", "bootstrap123"); err != nil {
-		t.Fatalf("EnableAuth bootstrap: %v", err)
-	}
-	h := srv.Handler()
-
-	// 1. Unauthenticated HTMX request gets 401 + HX-Redirect: /login.
-	hxReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists", nil)
-	hxReq.Header.Set("HX-Request", "true")
-	hxRec := httptest.NewRecorder()
-	h.ServeHTTP(hxRec, hxReq)
-	if hxRec.Code != http.StatusUnauthorized || hxRec.Header().Get("HX-Redirect") != "/login" {
-		t.Fatalf("unauth HTMX = %d, HX-Redirect=%q", hxRec.Code, hxRec.Header().Get("HX-Redirect"))
-	}
-
-	// 2. Login behind reverse proxy (X-Forwarded-Proto: https + X-Forwarded-Host) sets Secure cookie and passes CSRF.
-	loginBody := url.Values{"username": {"admin"}, "password": {"bootstrap123"}}.Encode()
-	loginReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", strings.NewReader(loginBody))
-	loginReq.RemoteAddr = "127.0.0.1:1234"
-	loginReq.Host = "127.0.0.1:8080"
-	loginReq.Header.Set("Origin", "https://music.example.com")
-	loginReq.Header.Set("X-Forwarded-Host", "music.example.com, internal-proxy")
-	loginReq.Header.Set("X-Forwarded-Proto", "https")
-	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	loginRec := httptest.NewRecorder()
-	h.ServeHTTP(loginRec, loginReq)
-	if loginRec.Code != http.StatusSeeOther || loginRec.Header().Get("Location") != "/" {
-		t.Fatalf("proxied login = %d (%s)", loginRec.Code, loginRec.Body.String())
-	}
-	cookies := loginRec.Result().Cookies()
-	if len(cookies) == 0 || !cookies[0].Secure || !cookies[0].HttpOnly {
-		t.Fatalf("expected Secure+HttpOnly cookie behind https proxy, got %+v", cookies)
-	}
-
-	// 3. Authenticated POST behind reverse proxy with matching X-Forwarded-Host succeeds.
 	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/pause", nil)
 	postReq.RemoteAddr = "127.0.0.1:1234"
 	postReq.Host = "127.0.0.1:8080"
 	postReq.Header.Set("Origin", "https://music.example.com")
 	postReq.Header.Set("X-Forwarded-Host", "music.example.com")
-	postReq.AddCookie(cookies[0])
 	postRec := httptest.NewRecorder()
 	h.ServeHTTP(postRec, postReq)
 	if postRec.Code != http.StatusSeeOther && postRec.Code != http.StatusOK {
 		t.Fatalf("proxied POST /queue/pause = %d, want 303 or 200", postRec.Code)
 	}
-
-	// 4. Logout clears session.
-	outReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/logout", nil)
-	outReq.RemoteAddr = "127.0.0.1:1234"
-	outReq.Host = "127.0.0.1:8080"
-	outReq.Header.Set("Origin", "https://music.example.com")
-	outReq.Header.Set("X-Forwarded-Host", "music.example.com")
-	outReq.AddCookie(cookies[0])
-	outRec := httptest.NewRecorder()
-	h.ServeHTTP(outRec, outReq)
-	if outRec.Code != http.StatusSeeOther || outRec.Header().Get("Location") != "/login" {
-		t.Fatalf("logout = %d, Location=%q", outRec.Code, outRec.Header().Get("Location"))
-	}
 }
 
-func TestLibraryTabsSortAndAuthDisabledSetup(t *testing.T) {
+func TestLibraryTabsSortAndSetup(t *testing.T) {
 	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
 	fb := &fakeWebBackend{guard: guard}
 	srv, err := NewServer(fb, guard)
@@ -1034,25 +896,20 @@ func TestLibraryTabsSortAndAuthDisabledSetup(t *testing.T) {
 	srv.EnableSetupPrompt()
 	h := srv.Handler()
 
-	// When AUTH_DISABLED=true (EnableAuth not called) and setupPrompt enabled, GET / redirects to /setup.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
-		t.Fatalf("expected redirect to /setup when auth disabled & setup incomplete, got %d (%s)", rec.Code, rec.Header().Get("Location"))
+		t.Fatalf("expected redirect to /setup when setup incomplete, got %d (%s)", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// GET /setup notes AUTH_DISABLED=true and prompts for directories without password inputs.
 	sRec := httptest.NewRecorder()
 	h.ServeHTTP(sRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/setup", nil))
 	if sRec.Code != http.StatusOK {
 		t.Fatalf("GET /setup = %d", sRec.Code)
 	}
 	sBody := sRec.Body.String()
-	if !strings.Contains(sBody, "AUTH_DISABLED=true") || !strings.Contains(sBody, `name="music_root"`) {
-		t.Fatalf("expected AUTH_DISABLED=true notice and music_root input in /setup")
-	}
-	if strings.Contains(sBody, `name="password"`) {
-		t.Fatalf("did not expect password input when AUTH_DISABLED=true")
+	if !strings.Contains(sBody, `name="music_root"`) || strings.Contains(sBody, `name="password"`) {
+		t.Fatalf("expected music_root input and no password input in /setup")
 	}
 
 	// StoreBackend sorting test for ctime, last_added, alb_artist, album, title, year.
@@ -1353,13 +1210,6 @@ func (nopExtendedServices) GetLyricsConfig(context.Context) lyrics.Config {
 
 func (nopExtendedServices) SaveLyricsConfig(context.Context, lyrics.Config) error { return nil }
 
-func (nopExtendedServices) ListUsers(context.Context) ([]UserRow, error)             { return nil, nil }
-func (nopExtendedServices) CreateUser(context.Context, string, string, string) error { return nil }
-func (nopExtendedServices) DeleteUser(context.Context, int64) error                  { return nil }
-func (nopExtendedServices) VerifyUserPassword(context.Context, string, string) (string, bool) {
-	return "", false
-}
-
 func (nopExtendedServices) FetchRemoteCover(context.Context, string) ([]byte, string) { return nil, "" }
 
 func (nopExtendedServices) TrackStreamPath(context.Context, int64) (string, DownloaderConfig, string, error) {
@@ -1396,16 +1246,6 @@ func (nopExtendedServices) FingerprintTrack(context.Context, int64) ([]worker.Ac
 
 func (nopExtendedServices) FingerprintAlbumTracks(context.Context, []int64) ([]worker.AcoustIDMatch, error) {
 	return nil, nil
-}
-
-func (nopExtendedServices) IsAdminUser(context.Context, string) bool { return false }
-
-func (nopExtendedServices) GetUserPreferences(context.Context, string) (UserPreferences, error) {
-	return UserPreferences{}, nil
-}
-
-func (nopExtendedServices) SaveUserPreferences(context.Context, string, UserPreferences) error {
-	return nil
 }
 
 func TestWebPanicsRoutingAndBackupFixes(t *testing.T) {

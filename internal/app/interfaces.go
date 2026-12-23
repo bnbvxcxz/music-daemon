@@ -113,8 +113,6 @@ type SettingsBackend interface {
 	SaveExtendedSettings(ctx context.Context, sleepCfg worker.SleepConfig, hygieneCfg worker.HygieneConfig, prefs worker.ReleasePreferences) error
 	ToggleSleepMode(ctx context.Context, manualSleep bool) error
 	TriggerReplayGainPass(ctx context.Context) (int, error)
-	LoadAuth(ctx context.Context) (AuthRecord, error)
-	SaveAuth(ctx context.Context, rec AuthRecord) error
 	SaveDownloaderConfig(ctx context.Context, cfg DownloaderConfig) error
 	SaveUpgradePolicy(ctx context.Context, policy UpgradePolicy) error
 	SaveDirectoryConfig(ctx context.Context, cfg DirectoryConfig) error
@@ -134,7 +132,6 @@ type Backend interface {
 	AcquisitionService
 	MaintenanceService
 	SettingsService
-	AuthService
 	UploadService
 }
 
@@ -220,17 +217,6 @@ type SettingsService interface {
 	SaveCoverArtConfig(ctx context.Context, cfg coverart.Config) error
 	GetLyricsConfig(ctx context.Context) lyrics.Config
 	SaveLyricsConfig(ctx context.Context, cfg lyrics.Config) error
-}
-
-// AuthService groups user account management and credential verification.
-type AuthService interface {
-	ListUsers(ctx context.Context) ([]UserRow, error)
-	CreateUser(ctx context.Context, username, password, role string) error
-	DeleteUser(ctx context.Context, id int64) error
-	VerifyUserPassword(ctx context.Context, username, password string) (string, bool)
-	IsAdminUser(ctx context.Context, username string) bool
-	GetUserPreferences(ctx context.Context, username string) (UserPreferences, error)
-	SaveUserPreferences(ctx context.Context, username string, prefs UserPreferences) error
 }
 
 // UploadService groups chunked upload session management, extraction, and import.

@@ -41,7 +41,7 @@
   <script src="/static/modals_match.js?v={{.AssetVersion}}" defer></script>
   <script src="/static/modals_context.js?v={{.AssetVersion}}" defer></script>
 </head>
-<body{{if .Density}} data-density="{{.Density}}"{{end}}{{if .LowDataMode}} data-low-data="1"{{end}}{{if .AuthActiveUser}} data-auth-user="{{.AuthActiveUser}}"{{end}}>
+<body{{if .Density}} data-density="{{.Density}}"{{end}}>
   <script>(function(){try{var s=localStorage.getItem("md_sidebar_collapsed");if(s==="1"||(s===null&&window.innerWidth<=1024))document.body.classList.add("sidebar-collapsed");}catch(_){}})();</script>
   <header class="topbar" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
     <div class="topbar-left">
@@ -56,11 +56,6 @@
         <button type="submit">Search</button>
       </form>
       <button type="button" id="theme-mode-toggle" title="Cycle theme mode (Dark / Light / System)">Theme</button>
-      {{if .AuthEnabled}}
-      <form method="post" action="/logout" class="inline" hx-boost="false">
-        <button type="submit">Sign Out</button>
-      </form>
-      {{end}}
     </div>
   </header>
 
@@ -525,7 +520,6 @@
     {{if .Footer.Scanning}}<span class="badge badge-warn">Scanning Library...</span>{{end}}
     {{if .Footer.HighLoad}}<a href="/logs?tab=problems" class="badge badge-warn" style="text-decoration:none;" title="{{.Footer.SaturationDetail}}">{{.Footer.SaturationLabel}}</a>{{end}}
     {{if .Footer.SlskdBanned}}<a href="/maintenance/health" class="badge badge-err" style="text-decoration:none;" title="{{.Footer.SlskdHealth}}">slskd: banned / disconnected from Soulseek</a>{{else if .Footer.SlskdConnecting}}<a href="/maintenance/health" class="badge badge-warn" style="text-decoration:none;" title="{{.Footer.SlskdHealth}}">slskd: connecting</a>{{else if .Footer.SlskdDown}}<span class="badge badge-err" title="{{.Footer.SlskdHealth}}">slskd: down</span>{{end}}
-    {{if .Footer.SlskdNotSharing}}<a href="/maintenance/health" class="badge badge-warn" style="text-decoration:none;" title="slskd has 0 shared files/directories. Peers may block or deprioritize transfers.">slskd: not sharing</a><button type="button" hx-post="/maintenance/health/slskd/refresh?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;" title="Refresh slskd share counts">Refresh</button>{{end}}
     {{if .Footer.SlskdUpdateAvailable}}<a href="/maintenance/health" class="badge" style="text-decoration:none;" title="slskd {{.Footer.SlskdLatestVersion}} available (running {{.Footer.SlskdVersion}})">slskd update: {{.Footer.SlskdLatestVersion}}</a>{{end}}
     <a id="footer-upload-pill" hx-boost="false" href="/import" class="badge badge-warn" style="display:none;text-decoration:none;"></a>
     <button type="button" hx-post="/library/scan?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>

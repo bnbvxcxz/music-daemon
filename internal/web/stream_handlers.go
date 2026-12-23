@@ -205,11 +205,6 @@ func fetchCoverURL(ctx context.Context, rawURL string) ([]byte, string, error) {
 }
 
 func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
-	if s.isLowDataMode(r.Context()) {
-		w.Header().Set("Cache-Control", "no-store")
-		http.NotFound(w, r)
-		return
-	}
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {
 		return
@@ -518,11 +513,6 @@ func getOrBuildCoverThumb(key string, load func() ([]byte, error)) []byte {
 }
 
 func (s *Server) handleServeTrackCover(w http.ResponseWriter, r *http.Request) {
-	if s.isLowDataMode(r.Context()) {
-		w.Header().Set("Cache-Control", "no-store")
-		http.NotFound(w, r)
-		return
-	}
 	id, ok := parsePathID(w, r, "id")
 	if !ok {
 		return
@@ -539,76 +529,15 @@ func (s *Server) handleServeTrackCover(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-func (s *Server) renderAuthPage(w http.ResponseWriter, name string, status int, data map[string]any) {
-	t := s.authTmpls[name]
+func (s *Server) renderSetupPage(w http.ResponseWriter, status int, data map[string]any) {
+	t := s.authTmpls["setup"]
 	if t == nil {
-		http.Error(w, "auth template not found", http.StatusInternalServerError)
+		http.Error(w, "setup template not found", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = t.ExecuteTemplate(w, "auth_layout", data)
-}
-
-func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if s.auth != nil && s.auth.Enabled() && !s.auth.IsSetupComplete() {
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
-		return
-	}
-	if s.auth != nil && s.auth.IsAuthenticated(r) {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	s.renderAuthPage(w, "login", http.StatusOK, map[string]any{"Title": "Sign In"})
-}
-
-func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
-	if s.auth == nil || !s.auth.Enabled() {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if !s.auth.AllowLoginAttempt(s.clientIP(r), time.Now()) {
-		s.renderAuthPage(w, "login", http.StatusTooManyRequests, map[string]any{
-			"Title": "Sign In",
-			"Error": "Too many login attempts. Try again in a minute.",
-		})
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		s.renderAuthPage(w, "login", http.StatusBadRequest, map[string]any{"Title": "Sign In", "Error": "Invalid form"})
-		return
-	}
-	user := strings.TrimSpace(r.FormValue("username"))
-	pass := r.FormValue("password")
-	role := "admin"
-	validCred := s.auth.VerifyCredentials(user, pass)
-	if !validCred {
-		var matchedRole string
-		matchedRole, validCred = s.backend.VerifyUserPassword(r.Context(), user, pass)
-		if validCred {
-			role = matchedRole
-		}
-	}
-	if !validCred {
-		s.renderAuthPage(w, "login", http.StatusUnauthorized, map[string]any{
-			"Title":    "Sign In",
-			"Username": user,
-			"Error":    "Invalid username or password.",
-		})
-		return
-	}
-	if err := s.auth.issueSessionCookieForUser(w, r, user, role, s.isTrustedProxy(r.RemoteAddr)); err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
-		return
-	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if s.auth != nil {
-		s.auth.ClearSessionCookie(w)
-	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	_ = t.ExecuteTemplate(w, "setup_layout", data)
 }
 
 func (s *Server) setupDirsData(r *http.Request) DirectoryConfig {
@@ -617,29 +546,25 @@ func (s *Server) setupDirsData(r *http.Request) DirectoryConfig {
 }
 
 func (s *Server) handleSetupPage(w http.ResponseWriter, r *http.Request) {
-	authEnabled := s.auth != nil && s.auth.Enabled()
-	if (authEnabled && s.auth.IsSetupComplete()) || (!authEnabled && s.backend.IsInitialSetupDone(r.Context())) {
+	if s.backend.IsInitialSetupDone(r.Context()) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.renderAuthPage(w, "setup", http.StatusOK, map[string]any{
+	s.renderSetupPage(w, http.StatusOK, map[string]any{
 		"Title":       "Initial Setup",
-		"AuthEnabled": authEnabled,
 		"Directories": s.setupDirsData(r),
 		"PathRules":   tagger.DefaultPathRulesConfig(),
 	})
 }
 
 func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
-	authEnabled := s.auth != nil && s.auth.Enabled()
-	if (authEnabled && s.auth.IsSetupComplete()) || (!authEnabled && s.backend.IsInitialSetupDone(r.Context())) {
+	if s.backend.IsInitialSetupDone(r.Context()) {
 		http.Error(w, "setup already completed", http.StatusForbidden)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+		s.renderSetupPage(w, http.StatusBadRequest, map[string]any{
 			"Title":       "Initial Setup",
-			"AuthEnabled": authEnabled,
 			"Directories": s.setupDirsData(r),
 			"PathRules":   tagger.DefaultPathRulesConfig(),
 			"Error":       "Invalid form submission.",
@@ -658,10 +583,8 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		ReadOnlyRoots: roRoots,
 	}
 	if err := validateDirectoryConfig(dirCfg); err != nil {
-		s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+		s.renderSetupPage(w, http.StatusBadRequest, map[string]any{
 			"Title":       "Initial Setup",
-			"AuthEnabled": authEnabled,
-			"Username":    r.FormValue("username"),
 			"Directories": dirCfg,
 			"PathRules":   tagger.DefaultPathRulesConfig(),
 			"Error":       err.Error(),
@@ -669,44 +592,10 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateRootsCache()
-	if authEnabled {
-		user := r.FormValue("username")
-		pass := r.FormValue("password")
-		confirm := r.FormValue("confirm_password")
-		if pass != confirm {
-			s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
-				"Title":       "Initial Setup",
-				"AuthEnabled": authEnabled,
-				"Username":    user,
-				"Directories": s.setupDirsData(r),
-				"PathRules":   tagger.DefaultPathRulesConfig(),
-				"Error":       "Passwords do not match.",
-			})
-			return
-		}
-		rec, err := s.auth.CompleteSetup(user, pass)
-		if err != nil {
-			s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
-				"Title":       "Initial Setup",
-				"AuthEnabled": authEnabled,
-				"Username":    user,
-				"Directories": s.setupDirsData(r),
-				"PathRules":   tagger.DefaultPathRulesConfig(),
-				"Error":       err.Error(),
-			})
-			return
-		}
-		if err := s.backend.SaveAuth(r.Context(), rec); err != nil {
-			writeUserError(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
 
 	if err := s.backend.SaveDirectoryConfig(r.Context(), dirCfg); err != nil {
-		s.renderAuthPage(w, "setup", http.StatusBadRequest, map[string]any{
+		s.renderSetupPage(w, http.StatusBadRequest, map[string]any{
 			"Title":       "Initial Setup",
-			"AuthEnabled": authEnabled,
-			"Username":    r.FormValue("username"),
 			"Directories": dirCfg,
 			"PathRules":   tagger.DefaultPathRulesConfig(),
 			"Error":       err.Error(),
@@ -746,12 +635,6 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	})
 	_ = s.backend.MarkInitialSetupDone(r.Context())
 
-	if authEnabled {
-		if err := s.auth.IssueSessionCookie(w, r); err != nil {
-			writeUserError(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -1064,33 +947,6 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	_ = cmd.Wait()
-}
-
-func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	username := strings.TrimSpace(r.FormValue("username"))
-	password := r.FormValue("password")
-	role := strings.TrimSpace(r.FormValue("role"))
-	if err := s.backend.CreateUser(r.Context(), username, password, role); err != nil {
-		http.Redirect(w, r, "/settings?tab=backup&err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/settings?tab=backup&msg="+url.QueryEscape("User "+username+" created"), http.StatusSeeOther)
-}
-
-func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	id, okID := parsePathID(w, r, "id")
-	if !okID {
-		return
-	}
-	if err := s.backend.DeleteUser(r.Context(), id); err != nil {
-		http.Redirect(w, r, "/settings?tab=backup&err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/settings?tab=backup&msg="+url.QueryEscape("User deleted"), http.StatusSeeOther)
 }
 
 func (s *Server) handleTrackSpectrogram(w http.ResponseWriter, r *http.Request) {

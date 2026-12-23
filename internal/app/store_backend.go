@@ -933,19 +933,6 @@ func (b *StoreBackend) RecordUIActivity(now time.Time) {
 	}
 }
 
-// LoadAuth implements LoadAuth.
-func (b *StoreBackend) LoadAuth(ctx context.Context) (AuthRecord, error) {
-	var rec AuthRecord
-	_, err := b.getStateJSON(ctx, "auth_config", &rec)
-	return rec, err
-}
-
-// SaveAuth implements SaveAuth.
-func (b *StoreBackend) SaveAuth(ctx context.Context, rec AuthRecord) error {
-	b.invalidateSettingsCache()
-	return b.setStateJSON(ctx, "auth_config", rec)
-}
-
 // GetHome implements GetHome.
 func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 	var hv HomeView

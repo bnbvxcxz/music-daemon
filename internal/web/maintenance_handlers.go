@@ -965,7 +965,6 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		hv       LibraryHealthView
 		err      error
 		footer   FooterStatus
-		lowData  bool
 		hasShell bool
 		wg       sync.WaitGroup
 	)
@@ -977,14 +976,10 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	}(ctx)
 	if r.Header.Get("HX-Boosted") != "true" || r.Header.Get("HX-Target") != "main-content" {
 		hasShell = true
-		wg.Add(2)
+		wg.Add(1)
 		go func(ctx context.Context) {
 			defer wg.Done()
 			footer = s.applyRuntimeSaturation(s.backend.FooterStatus(ctx))
-		}(ctx)
-		go func(ctx context.Context) {
-			defer wg.Done()
-			lowData = s.isLowDataMode(ctx)
 		}(ctx)
 	}
 	wg.Wait()
@@ -1054,7 +1049,6 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	}
 	if hasShell {
 		pageData["Footer"] = footer
-		pageData["LowDataMode"] = lowData
 	}
 	s.renderPage(w, r, "health", pageData)
 }
@@ -1180,7 +1174,6 @@ func (s *Server) handleSaveCoverSettings(w http.ResponseWriter, r *http.Request)
 	if mr, err := strconv.Atoi(strings.TrimSpace(r.FormValue("min_resolution"))); err == nil && mr > 0 {
 		cfg.MinResolution = mr
 	}
-	cfg.LowDataMode = r.FormValue("low_data_mode") == "1" || r.FormValue("low_data_mode") == "on"
 	if err := s.backend.SaveCoverArtConfig(r.Context(), cfg); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return

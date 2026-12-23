@@ -175,7 +175,6 @@ if [[ "${RUN_E2E}" == "true" ]]; then
     HTTP_ADDR="127.0.0.1:18080" \
     MUSIC_ROOT="${WORK_TMP}/music" \
     STAGING_ROOT="${WORK_TMP}/staging" \
-    AUTH_DISABLED="true" \
     "${WORK_TMP}/music-daemon" >"${WORK_TMP}/daemon.log" 2>&1 &
     DAEMON_PID=$!
     export BASE_URL="http://127.0.0.1:18080"
@@ -193,30 +192,6 @@ if [[ "${RUN_E2E}" == "true" ]]; then
   fi
   echo "==> Running Playwright E2E smoke suite (BROWSER=${BROWSER:-firefox})"
   BASE_URL="${BASE_URL}" BROWSER="${BROWSER:-firefox}" node "${ROOT_DIR}/scripts/e2e/e2e_smoke.mjs"
-
-  if [[ -n "${PG_CONTAINER:-}" ]]; then
-    kill "${DAEMON_PID}" >/dev/null 2>&1 || true
-    wait "${DAEMON_PID}" >/dev/null 2>&1 || true
-    DAEMON_PID=""
-    docker exec "${PG_CONTAINER}" psql -U music -d music_test -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null
-    echo "==> Starting auth-enabled music-daemon for E2E auth smoke tests"
-    DATABASE_URL="${PG_TEST_DSN}" \
-    HTTP_ADDR="127.0.0.1:18081" \
-    MUSIC_ROOT="${WORK_TMP}/music" \
-    STAGING_ROOT="${WORK_TMP}/staging" \
-    AUTH_DISABLED="false" \
-    "${WORK_TMP}/music-daemon" >"${WORK_TMP}/daemon-auth.log" 2>&1 &
-    DAEMON_PID=$!
-    AUTH_URL="http://127.0.0.1:18081"
-    for _ in $(seq 1 30); do
-      if curl -sf "${AUTH_URL}/healthz" >/dev/null 2>&1; then
-        break
-      fi
-      sleep 1
-    done
-    echo "==> Running Playwright E2E auth suite (BROWSER=${BROWSER:-firefox})"
-    BASE_URL="${AUTH_URL}" BROWSER="${BROWSER:-firefox}" node "${ROOT_DIR}/scripts/e2e/e2e_auth_smoke.mjs"
-  fi
 fi
 
 if [[ "${RUN_FUZZ}" == "true" ]]; then
