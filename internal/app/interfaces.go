@@ -209,6 +209,7 @@ type MaintenanceService interface {
 	ListAuditFiltered(ctx context.Context, actionFilter, actorFilter string) ([]worker.AuditEntry, []string, error)
 	ListAuditPage(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error)
 	RevertAuditByActor(ctx context.Context, actor string) (worker.ActorRevertSummary, error)
+	DeleteAllCorruptTracks(ctx context.Context) (deleted int, skippedRO int, err error)
 }
 
 // SettingsService groups extended configuration operations.

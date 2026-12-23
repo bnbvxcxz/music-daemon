@@ -451,12 +451,26 @@ type HealthJobRow struct {
 	IsStale        bool
 }
 
+// MissingMBIDAlbumGroup groups tracks missing a Release MBID by album.
+type MissingMBIDAlbumGroup struct {
+	Key          string
+	ArtistName   string
+	AlbumTitle   string
+	FirstTrackID int64
+	TrackCount   int
+	ReadOnly     bool
+	TrackIDs     []int64
+}
+
 // LibraryHealthView represents LibraryHealthView data.
 type LibraryHealthView struct {
 	CorruptTracks      []LibraryTrackRow
 	MissingTags        []LibraryTrackRow
 	MissingMBIDs       []LibraryTrackRow
+	MissingMBIDAlbums  []MissingMBIDAlbumGroup
+	MissingMBIDView    string // albums | tracks
 	MissingCovers      []LibraryAlbumRow
+	CoverFilter        string // "" | embedded_only
 	CorruptTotal       int
 	MissingTagsTotal   int
 	MissingMBIDsTotal  int

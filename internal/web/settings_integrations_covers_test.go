@@ -124,7 +124,7 @@ func TestMissingCoversHealthDistinguishesLocalVsCachedAndTrackCount(t *testing.T
 	if !strings.Contains(body, "/releases/mbz/"+rel1) || !strings.Contains(body, "/release-groups/mbz/"+rg2) {
 		t.Fatalf("expected MissingCovers links to use typed /releases/mbz/ and /release-groups/mbz/ routes")
 	}
-	if !strings.Contains(body, "Missing Local Cover") || !strings.Contains(body, "Cached Remote Cover ✓") || !strings.Contains(body, "Missing Remote / Cached Cover") {
-		t.Fatalf("expected MissingCovers badges to distinguish local vs cached/remote cover")
+	if !strings.Contains(body, "Cached Remote Only") || !strings.Contains(body, "No Cover") {
+		t.Fatalf("expected collapsed MissingCovers badges (Cached Remote Only / No Cover), got %s", body)
 	}
 }

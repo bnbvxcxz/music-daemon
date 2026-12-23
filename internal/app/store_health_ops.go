@@ -523,7 +523,8 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 	case "missing_tags":
 		out.MissingTags, _ = PaginateSlice(missingTagsAll, page, limit, 50)
 	case "missing_mbids":
-		out.MissingMBIDs, _ = PaginateSlice(missingMBIDsAll, page, limit, 50)
+		out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(missingMBIDsAll)
+		out.MissingMBIDs = missingMBIDsAll
 	case "missing_covers":
 		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversPage(ctx, dirs, dirRep, dirCounts, page, limit)
 	}
@@ -611,7 +612,102 @@ func (b *StoreBackend) buildMissingCoverRows(ctx context.Context, albRows []stor
 		}()
 	}
 	wg.Wait()
-	return rows
+	return DeduplicateMissingCoverAlbums(rows)
+}
+
+func missingCoverAlbumKey(r LibraryAlbumRow) string {
+	if rel := domain.NormalizeMBID(r.ReleaseMBID); domain.IsValidMBID(rel) {
+		return "rel:" + rel
+	}
+	if rg := domain.NormalizeMBID(r.ReleaseGroupMBID); domain.IsValidMBID(rg) {
+		return "rg:" + rg
+	}
+	return "meta:" + strings.ToLower(strings.TrimSpace(r.AlbumArtist)) + "||" + strings.ToLower(strings.TrimSpace(r.Title))
+}
+
+// DeduplicateMissingCoverAlbums removes duplicate album rows by MBID or artist+title.
+func DeduplicateMissingCoverAlbums(rows []LibraryAlbumRow) []LibraryAlbumRow {
+	if len(rows) <= 1 {
+		return rows
+	}
+	seen := make(map[string]bool, len(rows))
+	out := make([]LibraryAlbumRow, 0, len(rows))
+	for _, r := range rows {
+		key := missingCoverAlbumKey(r)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, r)
+	}
+	return out
+}
+
+// FilterMissingCoverAlbums filters albums for Health -> Missing Covers.
+// By default it excludes albums that already have a local sidecar or embedded cover.
+func FilterMissingCoverAlbums(rows []LibraryAlbumRow, coverFilter string) []LibraryAlbumRow {
+	out := make([]LibraryAlbumRow, 0, len(rows))
+	embeddedOnly := strings.EqualFold(strings.TrimSpace(coverFilter), "embedded_only")
+	for _, r := range rows {
+		if r.HasLocalCover {
+			continue
+		}
+		if embeddedOnly {
+			if r.HasEmbeddedCover {
+				out = append(out, r)
+			}
+			continue
+		}
+		if r.HasEmbeddedCover {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// GroupMissingMBIDTracksByAlbum groups tracks missing a Release MBID by album.
+func GroupMissingMBIDTracksByAlbum(tracks []LibraryTrackRow) []MissingMBIDAlbumGroup {
+	if len(tracks) == 0 {
+		return nil
+	}
+	byKey := make(map[string]int, len(tracks))
+	groups := make([]MissingMBIDAlbumGroup, 0, len(tracks))
+	for _, tr := range tracks {
+		artist := domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit, "Unknown Artist")
+		album := domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle, "Unknown Album")
+		key := strings.ToLower(strings.TrimSpace(artist)) + "||" + strings.ToLower(strings.TrimSpace(album))
+		idx, exists := byKey[key]
+		if !exists {
+			groups = append(groups, MissingMBIDAlbumGroup{
+				Key:          key,
+				ArtistName:   artist,
+				AlbumTitle:   album,
+				FirstTrackID: tr.ID,
+				TrackCount:   1,
+				ReadOnly:     tr.ReadOnly,
+				TrackIDs:     []int64{tr.ID},
+			})
+			byKey[key] = len(groups) - 1
+			continue
+		}
+		g := &groups[idx]
+		g.TrackCount++
+		g.TrackIDs = append(g.TrackIDs, tr.ID)
+		if !tr.ReadOnly {
+			g.ReadOnly = false
+		}
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].TrackCount != groups[j].TrackCount {
+			return groups[i].TrackCount > groups[j].TrackCount
+		}
+		if c := cmpFold(groups[i].ArtistName, groups[j].ArtistName); c != 0 {
+			return c < 0
+		}
+		return cmpFold(groups[i].AlbumTitle, groups[j].AlbumTitle) < 0
+	})
+	return groups
 }
 
 func (b *StoreBackend) buildMissingCoverRow(ctx context.Context, r store.AlbumPageRow) LibraryAlbumRow {
@@ -624,8 +720,10 @@ func (b *StoreBackend) buildMissingCoverRow(ctx context.Context, r store.AlbumPa
 		coverURL = "/covers/" + rgMBID
 	}
 	hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
+	hasSidecar := false
 	hasEmbedded := false
 	if r.FirstTrackPath != "" {
+		hasSidecar = hasCoverSidecar(filepath.Dir(r.FirstTrackPath))
 		if data, _ := b.extractEmbeddedCoverCached(ctx, r.FirstTrackPath); len(data) > 0 {
 			hasEmbedded = true
 		}
@@ -640,9 +738,80 @@ func (b *StoreBackend) buildMissingCoverRow(ctx context.Context, r store.AlbumPa
 		Title:            r.Title,
 		TrackCount:       r.TrackCount,
 		ReadOnly:         r.ReadOnly,
+		HasLocalCover:    hasSidecar,
 		HasCachedCover:   hasCached,
 		HasEmbeddedCover: hasEmbedded,
 	}
+}
+
+// DeleteAllCorruptTracks removes all corrupt / zero-duration tracks from disk (when writable)
+// and deletes stale DB rows whose files are already missing on disk.
+func (b *StoreBackend) DeleteAllCorruptTracks(ctx context.Context) (deleted int, skippedRO int, err error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, 0, fmt.Errorf("database unavailable")
+	}
+	offset := 0
+	for {
+		rows, lErr := b.st.Tracks().ListTracksWithZeroDurationPage(ctx, 500, offset)
+		if lErr != nil {
+			return deleted, skippedRO, lErr
+		}
+		if len(rows) == 0 {
+			break
+		}
+		progressed := false
+		for _, tr := range rows {
+			if _, statErr := os.Stat(tr.Path); os.IsNotExist(statErr) {
+				if dErr := b.st.Tracks().DeleteTracksByPaths(ctx, []string{tr.Path}); dErr != nil {
+					if err == nil {
+						err = dErr
+					}
+					offset++
+					continue
+				}
+				deleted++
+				progressed = true
+				continue
+			}
+			targetPath := tr.Path
+			if b.guard != nil {
+				resolved, gErr := b.guard.AssertWritablePath(tr.Path)
+				if gErr != nil {
+					if errors.Is(gErr, tagger.ErrReadOnlyPath) {
+						skippedRO++
+						offset++
+						continue
+					}
+					if err == nil {
+						err = gErr
+					}
+					offset++
+					continue
+				}
+				targetPath = resolved
+			}
+			if dErr := b.deleteTrackFileWithAudit(ctx, tr.ID, targetPath, "delete_corrupt_track", "deleted corrupt track"); dErr != nil {
+				if err == nil {
+					err = dErr
+				}
+				offset++
+				continue
+			}
+			deleted++
+			progressed = true
+		}
+		if !progressed && len(rows) < 500 {
+			break
+		}
+		if !progressed {
+			offset += len(rows)
+		}
+	}
+	if deleted > 0 {
+		b.InvalidateCatalogCaches()
+		b.triggerSubsonicScan(ctx)
+	}
+	return deleted, skippedRO, err
 }
 
 func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _, limit, offset int, out *LibraryHealthView) error {
@@ -676,13 +845,15 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 		}
 		out.MissingTags = mapStoreTracksToWeb(ctx, rows, prof)
 	case "missing_mbids":
-		rows, err := b.st.Tracks().ListTracksMissingReleaseMBIDPage(qCtx, limit, offset)
+		rows, err := b.st.Tracks().ListTracksMissingReleaseMBIDPage(qCtx, 5000, 0)
 		if err != nil {
 			return err
 		}
-		out.MissingMBIDs = mapStoreTracksToWeb(ctx, rows, prof)
+		mapped := mapStoreTracksToWeb(ctx, rows, prof)
+		out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(mapped)
+		out.MissingMBIDs = mapped
 	case "missing_covers":
-		albRows, err := b.st.Tracks().ListAlbumsMissingCoverPage(qCtx, limit, offset)
+		albRows, err := b.st.Tracks().ListAlbumsMissingCoverPage(qCtx, 500, 0)
 		if err != nil {
 			return err
 		}
@@ -883,9 +1054,6 @@ func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []stri
 				hasEmbedded = true
 			}
 		}
-		if hasEmbedded || hasCached {
-			continue
-		}
 		allMissing = append(allMissing, LibraryAlbumRow{
 			ReleaseMBID:      tr.ReleaseMBID,
 			ReleaseGroupMBID: tr.ReleaseGroupMBID,
@@ -893,18 +1061,22 @@ func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []stri
 			DetailURL:        canonicalAlbumURL(rgMBID, relMBID, tr.ID),
 			CoverURL:         coverURL,
 			AlbumArtist:      tr.AlbumArtist,
-			Title:            tr.AlbumTitle,
+			Title:            domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle),
 			TrackCount:       dirCounts[dir],
 			ReadOnly:         tr.ReadOnly,
+			HasLocalCover:    false,
+			HasEmbeddedCover: hasEmbedded,
+			HasCachedCover:   hasCached,
 		})
 	}
-	total := len(allMissing)
+	allMissing = DeduplicateMissingCoverAlbums(allMissing)
+	defaultMissing := FilterMissingCoverAlbums(allMissing, "")
+	total := len(defaultMissing)
 	b.sidecarMu.Lock()
 	b.missingCoversTotal = total
 	b.missingCoversTotalAt = time.Now()
 	b.missingCoversHasTotal = true
 	b.sidecarMu.Unlock()
 
-	paged, _ := PaginateSlice(allMissing, page, limit, 50)
-	return paged, total
+	return allMissing, total
 }

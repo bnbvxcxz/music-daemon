@@ -1198,6 +1198,10 @@ func (nopExtendedServices) RevertAuditByActor(context.Context, string) (worker.A
 	return worker.ActorRevertSummary{}, nil
 }
 
+func (nopExtendedServices) DeleteAllCorruptTracks(context.Context) (int, int, error) {
+	return 0, 0, nil
+}
+
 func (nopExtendedServices) GetCoverArtConfig(context.Context) coverart.Config {
 	return coverart.Config{}
 }

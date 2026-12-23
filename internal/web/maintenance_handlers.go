@@ -961,6 +961,14 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		tab = "overview"
 	}
 	page, limit := parsePageParams(r, 50)
+	view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+	if tab == "missing_mbids" && view != "tracks" {
+		view = "albums"
+	}
+	coverFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("cover_filter")))
+	if coverFilter != "embedded_only" {
+		coverFilter = ""
+	}
 	var (
 		hv       LibraryHealthView
 		err      error
@@ -986,6 +994,17 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
+	}
+	if tab == "missing_covers" {
+		hv.MissingCovers = FilterMissingCoverAlbums(DeduplicateMissingCoverAlbums(hv.MissingCovers), coverFilter)
+		hv.CoverFilter = coverFilter
+		hv.MissingCoversTotal = len(hv.MissingCovers)
+	}
+	if tab == "missing_mbids" {
+		hv.MissingMBIDView = view
+		if len(hv.MissingMBIDAlbums) == 0 && len(hv.MissingMBIDs) > 0 {
+			hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
+		}
 	}
 	counts := map[string]int{
 		"jobs":           max(hv.JobsTotal, len(hv.Jobs)),
@@ -1027,30 +1046,57 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 			pg = paginateHealth(len(hv.MissingCovers), counts["missing_covers"])
 		}
 	case "missing_mbids":
-		if len(hv.MissingMBIDs) > limit {
-			hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
+		if view == "tracks" {
+			if len(hv.MissingMBIDs) > limit {
+				hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
+			} else {
+				pg = paginateHealth(len(hv.MissingMBIDs), counts["missing_mbids"])
+			}
 		} else {
-			pg = paginateHealth(len(hv.MissingMBIDs), counts["missing_mbids"])
+			hv.MissingMBIDAlbums, pg = PaginateSlice(hv.MissingMBIDAlbums, page, limit, 50)
 		}
 	}
-	retURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
+	baseURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
+	if tab == "missing_mbids" && view != "" {
+		baseURL += "&view=" + url.QueryEscape(view)
+	}
+	if tab == "missing_covers" && coverFilter != "" {
+		baseURL += "&cover_filter=" + url.QueryEscape(coverFilter)
+	}
+	retURL := baseURL
 	if tab != "overview" {
 		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
 	}
 	pageData := map[string]any{
-		"Title":           "Library Health",
-		"Nav":             "health",
-		"Health":          hv,
-		"HealthTab":       tab,
-		"HealthCounts":    counts,
-		"HealthReturnURL": retURL,
-		"Pagination":      pg,
-		"Message":         strings.TrimSpace(r.URL.Query().Get("msg")),
+		"Title":             "Library Health",
+		"Nav":               "health",
+		"Health":            hv,
+		"HealthTab":         tab,
+		"HealthView":        view,
+		"CoverFilter":       coverFilter,
+		"HealthCounts":      counts,
+		"HealthReturnURL":   retURL,
+		"PaginationBaseURL": baseURL,
+		"Pagination":        pg,
+		"Message":           strings.TrimSpace(r.URL.Query().Get("msg")),
 	}
 	if hasShell {
 		pageData["Footer"] = footer
 	}
 	s.renderPage(w, r, "health", pageData)
+}
+
+func (s *Server) handleDeleteAllCorruptTracks(w http.ResponseWriter, r *http.Request) {
+	deleted, skippedRO, err := s.backend.DeleteAllCorruptTracks(r.Context())
+	if err != nil && deleted == 0 {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := fmt.Sprintf("Deleted %d corrupt track(s)", deleted)
+	if skippedRO > 0 {
+		msg += fmt.Sprintf(" (%d read-only skipped)", skippedRO)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), msg)
 }
 
 func (s *Server) handleRetryHealthJob(w http.ResponseWriter, r *http.Request) {

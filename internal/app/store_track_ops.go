@@ -276,6 +276,12 @@ func (b *StoreBackend) BatchTrackAction(ctx context.Context, trackIDs []int64, a
 		return n, err
 	case "ignore_cutoff", "unignore_cutoff":
 		return b.batchSetCutoffLock(ctx, trackIDs, action == "ignore_cutoff")
+	case "ignore_mb", "unignore_mb":
+		if err := b.st.Tracks().SetTracksIgnoreMBMatching(ctx, trackIDs, action == "ignore_mb"); err != nil {
+			return 0, err
+		}
+		b.InvalidateCatalogCaches()
+		return len(trackIDs), nil
 	case "lyrics":
 		return b.batchBackfillLyrics(ctx, trackIDs)
 	case "edit_tags":

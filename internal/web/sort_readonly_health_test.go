@@ -111,8 +111,16 @@ func TestHealthRowBounds(t *testing.T) {
 		t.Fatalf("overview tab should not render full health tables")
 	}
 
+	// Default missing_mbids view groups by album and paginates.
+	recAlb := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recAlb, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids", nil))
+	if recAlb.Code != http.StatusOK || !strings.Contains(recAlb.Body.String(), "600 track(s)") {
+		t.Fatalf("expected album-grouped missing_mbids row with 600 track(s), status=%d", recAlb.Code)
+	}
+
+	// Tracks view paginates all 600 tracks without 500-row cap.
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids&page=12", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids&view=tracks&page=12", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Tracks Missing Release MBID (600)") {
 		t.Fatalf("expected total count 600 in /maintenance/health?tab=missing_mbids heading, status=%d", rec.Code)
 	}

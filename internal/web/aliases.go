@@ -253,3 +253,18 @@ func BuildPageMeta(page, limit, total int) PageMeta {
 func ClampPageLimit(page, limit, defaultLimit, maxLimit int) (int, int) {
 	return app.ClampPageLimit(page, limit, defaultLimit, maxLimit)
 }
+
+// DeduplicateMissingCoverAlbums delegates to app.DeduplicateMissingCoverAlbums.
+func DeduplicateMissingCoverAlbums(rows []LibraryAlbumRow) []LibraryAlbumRow {
+	return app.DeduplicateMissingCoverAlbums(rows)
+}
+
+// FilterMissingCoverAlbums delegates to app.FilterMissingCoverAlbums.
+func FilterMissingCoverAlbums(rows []LibraryAlbumRow, coverFilter string) []LibraryAlbumRow {
+	return app.FilterMissingCoverAlbums(rows, coverFilter)
+}
+
+// GroupMissingMBIDTracksByAlbum delegates to app.GroupMissingMBIDTracksByAlbum.
+func GroupMissingMBIDTracksByAlbum(tracks []LibraryTrackRow) []app.MissingMBIDAlbumGroup {
+	return app.GroupMissingMBIDTracksByAlbum(tracks)
+}

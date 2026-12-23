@@ -602,6 +602,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /audit/revert-actor", s.requireWritable(s.handleRevertActorAudit))
 	mux.HandleFunc("GET /health", s.handleLibraryHealthPage)
 	mux.HandleFunc("GET /maintenance/health", s.handleLibraryHealthPage)
+	mux.HandleFunc("POST /maintenance/health/corrupt/delete-all", s.handleDeleteAllCorruptTracks)
 	mux.HandleFunc("POST /maintenance/health/jobs/{id}/retry", s.handleRetryHealthJob)
 	mux.HandleFunc("POST /maintenance/health/jobs/{id}/dismiss", s.handleDismissHealthJob)
 	mux.HandleFunc("POST /maintenance/health/jobs/clear", s.handleClearHealthJobs)

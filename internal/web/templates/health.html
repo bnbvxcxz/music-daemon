@@ -192,7 +192,15 @@
 {{end}}
 
 {{if eq .HealthTab "corrupt"}}
-<h3>Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
+<div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+  <h3 style="margin:0;">Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
+  {{if gt (index .HealthCounts "corrupt") 0}}
+  <form method="post" action="/maintenance/health/corrupt/delete-all" class="inline" data-confirm="Delete all corrupt / zero-duration files from writable roots and remove stale DB entries?">
+    <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
+    <button type="submit" class="danger">Delete All</button>
+  </form>
+  {{end}}
+</div>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Title</th><th>Album</th><th>Path</th><th>Actions</th></tr></thead>
   <tbody>
@@ -241,7 +249,13 @@
 {{end}}
 
 {{if eq .HealthTab "missing_covers"}}
-<h3>Albums Missing Cover Art ({{if .Health.MissingCoversTotal}}{{.Health.MissingCoversTotal}}{{else}}{{len .Health.MissingCovers}}{{end}})</h3>
+<div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;flex-wrap:wrap;">
+  <h3 style="margin:0;">Albums Missing Cover Art ({{if .Health.MissingCoversTotal}}{{.Health.MissingCoversTotal}}{{else}}{{len .Health.MissingCovers}}{{end}})</h3>
+  <div class="actions">
+    <a href="/maintenance/health?tab=missing_covers" class="btn{{if ne .CoverFilter "embedded_only"}} btn-primary{{end}}">No Cover</a>
+    <a href="/maintenance/health?tab=missing_covers&cover_filter=embedded_only" class="btn{{if eq .CoverFilter "embedded_only"}} btn-primary{{end}}">Embedded Only (No Sidecar)</a>
+  </div>
+</div>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
   <thead><tr><th>Album</th><th>Artist</th><th>Tracks</th><th>Cover Status</th><th>Actions</th></tr></thead>
   <tbody>
@@ -251,9 +265,15 @@
       <td class="muted">{{.AlbumArtist}}</td>
       <td>{{.TrackCount}}</td>
       <td>
-        <span class="badge badge-warn">Missing Local Cover</span>
-        {{if .HasEmbeddedCover}}<span class="badge badge-ok">Embedded Only (No Sidecar)</span>{{else}}<span class="badge badge-err">Missing Both</span>{{end}}
-        {{if .HasCachedCover}}<span class="badge badge-ok">Cached Remote Cover ✓</span>{{else}}<span class="badge">Missing Remote / Cached Cover</span>{{end}}
+        {{if .HasLocalCover}}
+          <span class="badge badge-ok">Sidecar Only</span>
+        {{else if .HasEmbeddedCover}}
+          <span class="badge badge-ok">Embedded Only</span>
+        {{else if .HasCachedCover}}
+          <span class="badge badge-warn">Cached Remote Only</span>
+        {{else}}
+          <span class="badge badge-err">No Cover</span>
+        {{end}}
       </td>
       <td class="actions">
         <button type="button" data-ui-action="cover-modal" data-action="{{if .ReleaseMBID}}/releases/mbz/{{.ReleaseMBID}}/cover{{else}}/albums/local/{{.FirstTrackID}}/cover{{end}}" data-cover="{{.CoverURL}}" data-mbid="{{.ReleaseMBID}}" data-track-id="{{.FirstTrackID}}" data-title="{{.Title}}">Add Artwork</button>
@@ -267,7 +287,14 @@
 {{end}}
 
 {{if eq .HealthTab "missing_mbids"}}
-<h3>Tracks Missing Release MBID ({{if .Health.MissingMBIDsTotal}}{{.Health.MissingMBIDsTotal}}{{else}}{{len .Health.MissingMBIDs}}{{end}})</h3>
+<div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;flex-wrap:wrap;">
+  <h3 style="margin:0;">Tracks Missing Release MBID ({{if .Health.MissingMBIDsTotal}}{{.Health.MissingMBIDsTotal}}{{else}}{{len .Health.MissingMBIDs}}{{end}})</h3>
+  <div class="actions">
+    <a href="/maintenance/health?tab=missing_mbids&view=albums" class="btn{{if ne .HealthView "tracks"}} btn-primary{{end}}">Albums</a>
+    <a href="/maintenance/health?tab=missing_mbids&view=tracks" class="btn{{if eq .HealthView "tracks"}} btn-primary{{end}}">Tracks</a>
+  </div>
+</div>
+{{if eq .HealthView "tracks"}}
 <div class="table-wrap"><table>
   <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Actions</th></tr></thead>
   <tbody>
@@ -287,9 +314,34 @@
     {{end}}
   </tbody>
 </table></div>
+{{else}}
+<div class="table-wrap"><table>
+  <thead><tr><th>Album</th><th>Artist</th><th>Missing Tracks</th><th>Actions</th></tr></thead>
+  <tbody>
+    {{range .Health.MissingMBIDAlbums}}
+    <tr>
+      <td><a href="/albums/local/{{.FirstTrackID}}"><strong>{{.AlbumTitle}}</strong></a></td>
+      <td class="muted">{{.ArtistName}}</td>
+      <td><span class="badge badge-warn">{{.TrackCount}} track(s)</span></td>
+      <td class="actions">
+        <a href="/albums/local/{{.FirstTrackID}}"><button type="button">Open Album</button></a>
+        <button type="button" data-edit-track="{{.FirstTrackID}}">Edit / Match</button>
+        <form method="post" action="/library/tracks/batch" class="inline">
+          {{range .TrackIDs}}<input type="hidden" name="track_ids" value="{{.}}">{{end}}
+          <input type="hidden" name="action" value="ignore_mb">
+          <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+          <button type="submit" title="Mark all tracks in this album local-only">Ignore MB</button>
+        </form>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="muted">All indexed tracks have a Release MBID.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{end}}
 {{end}}
 {{if ne .HealthTab "overview"}}
-{{$baseURL := printf "/maintenance/health?tab=%s" .HealthTab}}
-{{template "pagination" (dict "Pagination" .Pagination "BaseURL" $baseURL "Label" "items")}}
+{{template "pagination" (dict "Pagination" .Pagination "BaseURL" .PaginationBaseURL "Label" "items")}}
 {{end}}
 {{end}}
