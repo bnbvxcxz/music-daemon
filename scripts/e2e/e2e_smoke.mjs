@@ -988,9 +988,10 @@ async function runForBrowser(browserName) {
           }
           const wrapRect = wrap.getBoundingClientRect();
           for (const btn of wrap.querySelectorAll("tbody tr td:last-child button, tbody tr td:last-child a.btn")) {
+            if (btn.closest("details:not([open])")) continue;
             const br = btn.getBoundingClientRect();
             if (br.width > 0 && br.right > wrapRect.right + 1) {
-              problems.push(`action button clipped right=${Math.round(br.right)} > wrapRight=${Math.round(wrapRect.right)}`);
+              problems.push(`action button (${btn.textContent.trim()}) clipped right=${Math.round(br.right)} > wrapRight=${Math.round(wrapRect.right)}`);
               break;
             }
           }

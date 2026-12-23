@@ -167,6 +167,7 @@ body.has-audio-preview .floating-bulk-bar { bottom: 5.5rem; }
 .tabs a:hover { color: var(--fg); }
 table { width: 100%; border-collapse: collapse; background: transparent; border: 1px solid var(--hairline); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 0.52rem 0.7rem; border-bottom: 1px solid var(--hairline); vertical-align: middle; font-size: 0.88rem; min-width: 0; }
+td:not(.col-actions), td:not(.col-actions) code { overflow-wrap: anywhere; word-break: break-word; }
 code { overflow-wrap: anywhere; word-break: break-word; }
 th { color: var(--muted); font-weight: 600; }
 .col-check { width: 2.5rem; cursor: pointer; user-select: none; }
@@ -198,7 +199,18 @@ tr.track-row .track-select, tr.track-row td.col-actions .actions { opacity: 0.45
 tr.track-row:hover .track-select, tr.track-row.selected .track-select, tr.track-row:focus-within .track-select,
 tr.track-row:hover td.col-actions .actions, tr.track-row.selected td.col-actions .actions, tr.track-row:focus-within td.col-actions .actions, tr.track-row.is-playing td.col-actions .actions { opacity: 1; }
 tr.track-row .track-path { font-size: 0.76rem; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; display: block; max-width: clamp(140px, 34vw, 440px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-table.health-missing-tags-table, table.health-corrupt-table { table-layout: fixed; width: 100%; }
+table.health-missing-tags-table, table.health-corrupt-table, table.activity-queue-table, table.activity-mbz-table { table-layout: fixed; width: 100%; }
+table.activity-queue-table th:nth-child(1) { width: 22%; }
+table.activity-queue-table th:nth-child(2) { width: 12%; }
+table.activity-queue-table th:nth-child(3) { width: 26%; }
+table.activity-queue-table th:nth-child(4) { width: 22%; }
+table.activity-queue-table th.col-actions, table.activity-queue-table td.col-actions { width: 18%; white-space: normal; }
+table.activity-queue-table td.col-actions .actions { flex-wrap: wrap; gap: 0.35rem; }
+table.activity-mbz-table th:nth-child(1) { width: 16%; }
+table.activity-mbz-table th:nth-child(2) { width: 24%; }
+table.activity-mbz-table th:nth-child(3) { width: 12%; }
+table.activity-mbz-table th:nth-child(4) { width: 32%; }
+table.activity-mbz-table th:nth-child(5) { width: 16%; }
 table.health-missing-tags-table th:nth-child(1), table.health-missing-tags-table td:nth-child(1) { width: 18%; overflow: hidden; text-overflow: ellipsis; }
 table.health-missing-tags-table th:nth-child(2), table.health-missing-tags-table td:nth-child(2) { width: 16%; overflow: hidden; text-overflow: ellipsis; }
 table.health-missing-tags-table th:nth-child(3), table.health-missing-tags-table td:nth-child(3) { width: 16%; overflow: hidden; text-overflow: ellipsis; }
