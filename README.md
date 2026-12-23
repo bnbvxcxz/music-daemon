@@ -51,8 +51,12 @@ CLI subcommands: `status`, `scan`, `organize`, `backup`.
 | `READ_ONLY_ROOTS` | Comma-separated read-only library paths (indexed only, never modified) |
 | `TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs allowed to forward client IP headers (`X-Forwarded-For` / `X-Real-IP`) |
 | `SETTINGS_ENCRYPTION_KEY` | Optional AES-256-GCM master key (or `SETTINGS_ENCRYPTION_KEY_FILE`) for encrypting stored API keys/secrets at rest |
-| `FANART_TV_API_KEY` | Optional [invalid URL] API key for cover art |
+| `FANART_TV_API_KEY` | Optional Fanart.tv API key for cover art |
 | `DEEZER_ARL` | Optional Deezer ARL token for cover art |
+| `DB_STATEMENT_TIMEOUT` | PostgreSQL statement timeout ceiling (default `60s`, `0` disables) |
+| `MIN_FREE_DISK_MB` | Minimum free disk space in MiB before downloads/staging (default `2048`, `0` disables) |
+| `LOG_LEVEL` | Stderr log verbosity (`debug`, `info`, `warn`, `error`; default `info`) |
+| `LOG_DEDUPE_WINDOW` | Suppression window for repeated identical `WARN`/`ERROR` log lines (default `60s`, `0` disables) |
 
 ## Database & Upgrades
 

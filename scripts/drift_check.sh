@@ -116,6 +116,33 @@ for gof in sorted(glob.glob("internal/**/*.go", recursive=True)):
     if re.search(r'\bos\.(?:Getenv|LookupEnv)\(', src):
         errors.append(f"{gof}: os.Getenv/LookupEnv must live in cmd/music-daemon/")
 
+# 7. Migration range cited in ARCHITECTURE.md matches internal/store/migrations/*.sql.
+migs = sorted(os.path.basename(p) for p in glob.glob("internal/store/migrations/*.sql"))
+if migs and os.path.exists("ARCHITECTURE.md"):
+    with open("ARCHITECTURE.md", "r", encoding="utf-8") as f:
+        arch_text = f.read()
+    m = re.search(r'\(`(001_[^`]+)`\.\.`([^`]+)`\)', arch_text)
+    if m and (m.group(1) != migs[0] or m.group(2) != migs[-1]):
+        errors.append(f"ARCHITECTURE.md: migration range ({m.group(1)}..{m.group(2)}) != ({migs[0]}..{migs[-1]})")
+
+# 8. Non-compose daemon env vars in .env.example exist in cmd/music-daemon/main.go.
+compose_only_env = {
+    "HTTP_BIND", "HTTP_PORT", "POSTGRES_PASSWORD", "TZ",
+    "PGDATA_VOLUME", "STAGING_ROOT_HOST", "MUSIC_ROOT_HOST", "SLSKD_DOWNLOAD_ROOT_HOST",
+    "HOST_UID", "HOST_GID",
+}
+if os.path.exists(".env.example") and os.path.exists("cmd/music-daemon/main.go"):
+    with open(".env.example", "r", encoding="utf-8") as f:
+        env_text = f.read()
+    with open("cmd/music-daemon/main.go", "r", encoding="utf-8") as f:
+        main_text = f.read()
+    for m in re.finditer(r'^#\s*([A-Z][A-Z0-9_]+)=', env_text, re.MULTILINE):
+        var = m.group(1)
+        if var in compose_only_env:
+            continue
+        if f'"{var}"' not in main_text:
+            errors.append(f".env.example: {var} is not read in cmd/music-daemon/main.go")
+
 if errors:
     for e in errors:
         print(e, file=sys.stderr)

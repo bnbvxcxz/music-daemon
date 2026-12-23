@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
@@ -75,5 +76,41 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 	}
 	if queueView.MissingCount != missingView.MissingCount {
 		t.Fatalf("MissingCount flipped across tabs: queue=%d missing=%d", queueView.MissingCount, missingView.MissingCount)
+	}
+}
+
+func TestHealthCountParityInvariant(t *testing.T) {
+	st := openAppStubStore(t, &appStubState{
+		onQuery: func(q string) ([]string, [][]driver.Value) {
+			switch {
+			case strings.Contains(q, "FROM daemon_state"):
+				return []string{"key", "value_json"}, nil
+			case strings.Contains(q, "FROM jobs") && strings.Contains(q, "COUNT("):
+				return []string{"failed_count"}, [][]driver.Value{{int64(19)}}
+			case strings.Contains(q, "FROM jobs"):
+				now := time.Now().UTC()
+				return []string{"id", "kind", "payload", "status", "attempts", "max_attempts", "run_at", "lease_expires_at", "last_error", "updated_at"}, [][]driver.Value{
+					{int64(1), "release_acquire", []byte("{}"), "failed", int64(3), int64(3), now, nil, "err1", now},
+					{int64(2), "release_acquire", []byte("{}"), "failed", int64(3), int64(3), now, nil, "err2", now},
+				}
+			case strings.Contains(q, "corrupt_count") || strings.Contains(q, "missing_tags"):
+				return []string{"corrupt", "missing_tags", "missing_covers", "missing_mbids"}, [][]driver.Value{{int64(7), int64(23), int64(11), int64(31)}}
+			case strings.Contains(q, "COUNT("):
+				return []string{"count"}, [][]driver.Value{{int64(0)}}
+			default:
+				return nil, nil
+			}
+		},
+	})
+	b := NewStoreBackend(context.Background(), st, nil, nil, nil)
+	hv, err := b.GetLibraryHealthTab(context.Background(), "jobs", 1, 2)
+	if err != nil {
+		t.Fatalf("GetLibraryHealthTab: %v", err)
+	}
+	if len(hv.Jobs) != 2 {
+		t.Fatalf("expected 2 sliced jobs on page 1, got %d", len(hv.Jobs))
+	}
+	if hv.JobsTotal != 19 {
+		t.Fatalf("expected JobsTotal=19 (true DB COUNT(*)), got %d", hv.JobsTotal)
 	}
 }

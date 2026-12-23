@@ -964,6 +964,44 @@ async function runForBrowser(browserName) {
       });
     }
 
+    // Desktop table-overflow invariant across Activity & Health tabbed views
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const tableRoutes = [
+      "/activity?tab=queue",
+      "/activity?tab=history",
+      "/activity?tab=missing",
+      "/activity?tab=cutoff",
+      "/activity?tab=mbz_sync",
+      "/maintenance/health?tab=jobs",
+      "/maintenance/health?tab=corrupt",
+      "/maintenance/health?tab=missing_tags",
+      "/maintenance/health?tab=missing_covers",
+      "/maintenance/health?tab=missing_mbids",
+    ];
+    for (const route of tableRoutes) {
+      await page.goto(`${BASE_URL}${route}`, { waitUntil: "networkidle" });
+      const overflowProblems = await page.evaluate(() => {
+        const problems = [];
+        for (const wrap of document.querySelectorAll(".table-wrap")) {
+          if (wrap.scrollWidth > wrap.clientWidth + 1) {
+            problems.push(`table-wrap overflow: scrollWidth=${wrap.scrollWidth} > clientWidth=${wrap.clientWidth}`);
+          }
+          const wrapRect = wrap.getBoundingClientRect();
+          for (const btn of wrap.querySelectorAll("tbody tr td:last-child button, tbody tr td:last-child a.btn")) {
+            const br = btn.getBoundingClientRect();
+            if (br.width > 0 && br.right > wrapRect.right + 1) {
+              problems.push(`action button clipped right=${Math.round(br.right)} > wrapRight=${Math.round(wrapRect.right)}`);
+              break;
+            }
+          }
+        }
+        return problems;
+      });
+      for (const prob of overflowProblems) {
+        failures.push(`[${browserName}] ${route}: ${prob}`);
+      }
+    }
+
     if (failures.length > 0) {
       throw new Error(`E2E smoke failures (${browserName}):\n- ${failures.join("\n- ")}`);
     }
