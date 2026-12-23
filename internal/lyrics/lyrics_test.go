@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -254,7 +255,7 @@ func TestRecordStatusUpdatesLibraryTracks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RecordStatus error: %v", err)
 	}
-	if state.status != "not_found" || state.path != "/music/Artist/Album/01.flac" {
+	if state.status != "not_found" || state.tier != "none" || state.path != "/music/Artist/Album/01.flac" {
 		t.Fatalf("recorded state = %+v", state)
 	}
 }
@@ -262,6 +263,7 @@ func TestRecordStatusUpdatesLibraryTracks(t *testing.T) {
 type lyricsStubDBState struct {
 	mu     sync.Mutex
 	status string
+	tier   string
 	path   string
 }
 
@@ -314,12 +316,14 @@ func (c *lyConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("
 func (c *lyConn) Close() error                        { return nil }
 func (c *lyConn) Begin() (driver.Tx, error)           { return &lyTx{}, nil }
 
-func (c *lyConn) ExecContext(_ context.Context, _ string, args []driver.NamedValue) (driver.Result, error) {
+func (c *lyConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
-	if len(args) >= 3 {
+	if strings.Contains(q, "UPDATE library_tracks") && len(args) >= 3 {
 		c.state.path, _ = args[0].Value.(string)
 		c.state.status, _ = args[1].Value.(string)
+	} else if strings.Contains(q, "track_lyrics_meta") && len(args) >= 2 {
+		c.state.tier, _ = args[1].Value.(string)
 	}
 	return driver.RowsAffected(1), nil
 }

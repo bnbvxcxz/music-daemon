@@ -18,7 +18,7 @@
 | `cmd/music-daemon` | Process entrypoint, env/flag loading, dependency wiring, CLI subcommands |
 | `internal/domain` | Pure domain types, `TypedMBID` validation, `MonitoringRule` evaluation, search normalization, health registry, panic recovery, actor context (zero `database/sql`, `net/http`, or `os` imports) |
 | `internal/httpclient` | Shared pooled HTTP client, `DefaultUserAgent`, interactive priority context, SSRF `ValidateExternalURL` / `NewSafeClient`, and `ProviderBudget` interface |
-| `internal/store` | PostgreSQL pool (`statement_timeout` ceiling), advisory-locked transactional SQL migrations (`001_init.sql`..`027_health_indexes.sql`), `pg_trgm` & scale indexes, and domain repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `UserRepo`, `EntityCacheRepo`) |
+| `internal/store` | PostgreSQL pool (`statement_timeout` ceiling), advisory-locked transactional SQL migrations (`001_init.sql`..`028_schema_promotions.sql`), `pg_trgm` & scale indexes, and domain repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `EntityCacheRepo`) |
 | `internal/mb` | MusicBrainz API client, `singleflight` deduplication, and release/label/artist lookup |
 | `internal/slskd` | `slskd` search, download queue, and error classification |
 | `internal/ytdlp` | `yt-dlp` fallback search and download wrapper |

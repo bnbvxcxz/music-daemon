@@ -459,5 +459,18 @@ func RecordStatus(ctx context.Context, st *store.Store, res BackfillResult) erro
 	if err := st.Tracks().UpdateTrackLyrics(ctx, res.Path, string(res.Status), res.CheckedAt); err != nil {
 		return fmt.Errorf("update lyric_status for %s: %w", res.Path, err)
 	}
+	tier := "none"
+	switch res.Status {
+	case domain.LyricStatusSynced:
+		tier = "synced"
+	case domain.LyricStatusPlain:
+		tier = "plain"
+	}
+	var attemptAt *time.Time
+	if !res.CheckedAt.IsZero() {
+		t := res.CheckedAt
+		attemptAt = &t
+	}
+	_ = st.Tracks().UpsertTrackLyricsMeta(ctx, res.Path, tier, "", attemptAt)
 	return nil
 }

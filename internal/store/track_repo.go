@@ -308,6 +308,9 @@ type TrackRepo interface {
 	ListWritableTracksMissingLoudness(ctx context.Context) ([]LibraryTrackRow, error)
 	UpdateTrackLyrics(ctx context.Context, path, status string, checkedAt time.Time) error
 	ListTracksNeedingLyrics(ctx context.Context, retryAfter time.Duration, limit int) ([]LibraryTrackRow, error)
+	UpsertTrackLyricsMeta(ctx context.Context, path, lyricTier, provider string, attemptAt *time.Time) error
+	ListTracksForLyricsUpgrade(ctx context.Context, cooldown time.Duration, limit int) ([]LibraryTrackRow, error)
+	UpdateTrackHealthMeta(ctx context.Context, path string, hasCover *bool, coverCheckedAt *time.Time, probeStatus string, probeCheckedAt *time.Time) error
 
 	DeleteTrackByID(ctx context.Context, id int64) error
 	DeleteTrackByPath(ctx context.Context, path string) error
@@ -861,6 +864,20 @@ func (r *pgTrackRepo) ListTracksNeedingLyrics(ctx context.Context, retryAfter ti
 		LIMIT $2`, cutoff, limit)
 }
 
+func (r *pgTrackRepo) ListTracksForLyricsUpgrade(ctx context.Context, cooldown time.Duration, limit int) ([]LibraryTrackRow, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	cutoff := time.Now().UTC().Add(-cooldown)
+	return r.queryTracks(ctx, "ListTracksForLyricsUpgrade", `
+		LEFT JOIN track_lyrics_meta tlm ON tlm.path = lt.path
+		WHERE lt.read_only = FALSE
+		  AND (tlm.lyric_tier IS NULL OR tlm.lyric_tier IN ('none', 'plain', 'synced'))
+		  AND (tlm.last_upgrade_attempt_at IS NULL OR tlm.last_upgrade_attempt_at < $1)
+		ORDER BY lt.id ASC
+		LIMIT $2`, cutoff, limit)
+}
+
 func (r *pgTrackRepo) CountMissingMBID(ctx context.Context) (int, error) {
 	if r.db == nil {
 		return 0, nil
@@ -1277,7 +1294,8 @@ func (r *pgTrackRepo) CountTracksWithZeroDuration(ctx context.Context) (int, err
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM library_tracks lt
-		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0`).Scan(&cnt)
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0 OR m.probe_status IN ('corrupt', 'unreadable')`).Scan(&cnt)
 	if err != nil {
 		return 0, fmt.Errorf("count tracks with zero duration: %w", err)
 	}
@@ -1292,7 +1310,7 @@ func (r *pgTrackRepo) ListTracksWithZeroDurationPage(ctx context.Context, limit,
 		offset = 0
 	}
 	return r.queryTracks(ctx, "ListTracksWithZeroDurationPage", `
-		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0
+		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0 OR m.probe_status IN ('corrupt', 'unreadable')
 		ORDER BY lt.id ASC
 		LIMIT $1 OFFSET $2`, limit, offset)
 }

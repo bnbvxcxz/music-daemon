@@ -75,6 +75,9 @@ type ArtistRepo interface {
 	MonitorReleaseGroupByMBIDOrRelease(ctx context.Context, mbid string) error
 	ToggleArtistMonitoredAndCancel(ctx context.Context, mbid string) (bool, error)
 	CancelUnstartedForArtist(ctx context.Context, mbid string) error
+	GetArtistRule(ctx context.Context, mbid string) (domain.MonitoringRule, bool, error)
+	ListArtistRules(ctx context.Context) (map[string]domain.MonitoringRule, error)
+	UpsertArtistRule(ctx context.Context, mbid string, rule domain.MonitoringRule) error
 
 	ListReleaseGroupsByArtist(ctx context.Context, artistMBID string) ([]ReleaseGroupRow, error)
 	GetReleaseGroup(ctx context.Context, rgMBID string) (ReleaseGroupRow, bool, error)
@@ -1178,4 +1181,99 @@ func (r *pgArtistRepo) GetReleaseWithTrackCount(ctx context.Context, mbid string
 		return "", 0, false, fmt.Errorf("get release track count: %w", err)
 	}
 	return title, cnt, true, nil
+}
+
+func (r *pgArtistRepo) GetArtistRule(ctx context.Context, mbid string) (domain.MonitoringRule, bool, error) {
+	if r.db == nil {
+		return domain.MonitoringRule{}, false, nil
+	}
+	norm := domain.NormalizeMBID(mbid)
+	if !domain.IsValidMBID(norm) {
+		return domain.MonitoringRule{}, false, nil
+	}
+	var out domain.MonitoringRule
+	var prim, sec pq.StringArray
+	err := r.db.QueryRowContext(ctx, `
+		SELECT scope, primary_types, secondary_types, quality_profile, cutoff_tier, max_tier, tier_order
+		FROM artist_monitoring_rules
+		WHERE artist_mbid = $1::uuid`, norm).Scan(
+		&out.Scope, &prim, &sec, &out.QualityProfile, &out.CutoffTier, &out.MaxTier, &out.TierOrder,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.MonitoringRule{}, false, nil
+	}
+	if err != nil {
+		return domain.MonitoringRule{}, false, fmt.Errorf("get artist monitoring rule %s: %w", norm, err)
+	}
+	out.PrimaryTypes = []string(prim)
+	out.SecondaryTypes = []string(sec)
+	return out, true, nil
+}
+
+func (r *pgArtistRepo) ListArtistRules(ctx context.Context) (map[string]domain.MonitoringRule, error) {
+	out := make(map[string]domain.MonitoringRule)
+	if r.db == nil {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT artist_mbid::text, scope, primary_types, secondary_types, quality_profile, cutoff_tier, max_tier, tier_order
+		FROM artist_monitoring_rules`)
+	if err != nil {
+		return out, fmt.Errorf("list artist monitoring rules: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mbid string
+		var rule domain.MonitoringRule
+		var prim, sec pq.StringArray
+		if err := rows.Scan(&mbid, &rule.Scope, &prim, &sec, &rule.QualityProfile, &rule.CutoffTier, &rule.MaxTier, &rule.TierOrder); err != nil {
+			return out, fmt.Errorf("scan artist monitoring rule: %w", err)
+		}
+		rule.PrimaryTypes = []string(prim)
+		rule.SecondaryTypes = []string(sec)
+		out[domain.NormalizeMBID(mbid)] = rule
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("iterate artist monitoring rules: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgArtistRepo) UpsertArtistRule(ctx context.Context, mbid string, rule domain.MonitoringRule) error {
+	if r.db == nil {
+		return nil
+	}
+	norm := domain.NormalizeMBID(mbid)
+	if !domain.IsValidMBID(norm) {
+		return fmt.Errorf("invalid artist MBID %q", mbid)
+	}
+	prim := rule.PrimaryTypes
+	if prim == nil {
+		prim = []string{}
+	}
+	sec := rule.SecondaryTypes
+	if sec == nil {
+		sec = []string{}
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO artist_monitoring_rules (
+			artist_mbid, scope, primary_types, secondary_types,
+			quality_profile, cutoff_tier, max_tier, tier_order, updated_at
+		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NOW())
+		ON CONFLICT (artist_mbid) DO UPDATE SET
+			scope = EXCLUDED.scope,
+			primary_types = EXCLUDED.primary_types,
+			secondary_types = EXCLUDED.secondary_types,
+			quality_profile = EXCLUDED.quality_profile,
+			cutoff_tier = EXCLUDED.cutoff_tier,
+			max_tier = EXCLUDED.max_tier,
+			tier_order = EXCLUDED.tier_order,
+			updated_at = NOW()`,
+		norm, rule.Scope, pq.Array(prim), pq.Array(sec),
+		rule.QualityProfile, rule.CutoffTier, rule.MaxTier, rule.TierOrder,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert artist monitoring rule %s: %w", norm, err)
+	}
+	return nil
 }

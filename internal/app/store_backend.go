@@ -780,6 +780,14 @@ func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) Monitorin
 	if ok {
 		return r
 	}
+	if b.st.HasDB() {
+		if stored, found, err := b.st.Artists().GetArtistRule(ctx, mbid); err == nil && found {
+			b.mu.Lock()
+			b.artistRules[mbid] = stored
+			b.mu.Unlock()
+			return stored
+		}
+	}
 	var stored MonitoringRule
 	if found, err := b.getStateJSON(ctx, "artist_rule:"+mbid, &stored); err == nil && found {
 		b.mu.Lock()
@@ -844,10 +852,10 @@ func (b *StoreBackend) UpdateArtistRule(ctx context.Context, mbid string, rule M
 	b.mu.Lock()
 	b.artistRules[mbid] = rule
 	b.mu.Unlock()
-	if err := b.setStateJSON(ctx, "artist_rule:"+mbid, rule); err != nil {
-		return err
-	}
 	if b.st.HasDB() {
+		if err := b.st.Artists().UpsertArtistRule(ctx, mbid, rule); err != nil {
+			return err
+		}
 		monitored := !strings.EqualFold(rule.Scope, "none") && !strings.EqualFold(rule.Scope, "unmonitored")
 		_ = b.st.Artists().SetArtistMonitored(ctx, mbid, monitored)
 		if !monitored {

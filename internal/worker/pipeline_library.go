@@ -153,9 +153,13 @@ func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (d
 	normArtist := domain.NormalizeMBID(artistMBID)
 	var directRule *domain.MonitoringRule
 	if domain.IsValidMBID(normArtist) {
-		var r domain.MonitoringRule
-		if raw, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+normArtist); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &r) == nil {
+		if r, ok, err := w.st.Artists().GetArtistRule(ctx, normArtist); err == nil && ok {
 			directRule = &r
+		} else {
+			var legacy domain.MonitoringRule
+			if raw, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+normArtist); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &legacy) == nil {
+				directRule = &legacy
+			}
 		}
 	}
 	var rules map[string]domain.MonitoringRule

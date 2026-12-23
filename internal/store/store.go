@@ -193,9 +193,6 @@ func (s *Store) Tracks() TrackRepo {
 	return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx, librarySeq: s.librarySeq, summarySched: s.summarySched}
 }
 
-// Users returns the UserRepo backed by this Store.
-func (s *Store) Users() UserRepo { return &pgUserRepo{db: s.db} }
-
 // EntityCache returns the EntityCacheRepo backed by this Store.
 func (s *Store) EntityCache() EntityCacheRepo { return &pgEntityCacheRepo{db: s.conn()} }
 

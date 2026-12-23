@@ -1078,3 +1078,54 @@ func (r *pgTrackRepo) UpdateTrackDuration(ctx context.Context, id int64, duratio
 	}
 	return nil
 }
+
+func (r *pgTrackRepo) UpsertTrackLyricsMeta(ctx context.Context, path, lyricTier, provider string, attemptAt *time.Time) error {
+	if r.db == nil {
+		return nil
+	}
+	tier := strings.ToLower(strings.TrimSpace(lyricTier))
+	switch tier {
+	case "plain", "synced", "enhanced":
+	default:
+		tier = "none"
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO track_lyrics_meta (path, lyric_tier, provider, last_upgrade_attempt_at, updated_at)
+		VALUES ($1, $2, $3, $4, NOW())
+		ON CONFLICT (path) DO UPDATE SET
+			lyric_tier = EXCLUDED.lyric_tier,
+			provider = CASE WHEN EXCLUDED.provider <> '' THEN EXCLUDED.provider ELSE track_lyrics_meta.provider END,
+			last_upgrade_attempt_at = COALESCE(EXCLUDED.last_upgrade_attempt_at, track_lyrics_meta.last_upgrade_attempt_at),
+			updated_at = NOW()`,
+		path, tier, strings.TrimSpace(provider), attemptAt,
+	); err != nil {
+		return fmt.Errorf("upsert track_lyrics_meta %s: %w", path, err)
+	}
+	return nil
+}
+
+func (r *pgTrackRepo) UpdateTrackHealthMeta(ctx context.Context, path string, hasCover *bool, coverCheckedAt *time.Time, probeStatus string, probeCheckedAt *time.Time) error {
+	if r.db == nil {
+		return nil
+	}
+	ps := strings.ToLower(strings.TrimSpace(probeStatus))
+	switch ps {
+	case "", "ok", "corrupt", "unreadable":
+	default:
+		ps = ""
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO library_track_meta (path, has_cover, cover_checked_at, probe_status, probe_checked_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, NOW())
+		ON CONFLICT (path) DO UPDATE SET
+			has_cover = COALESCE(EXCLUDED.has_cover, library_track_meta.has_cover),
+			cover_checked_at = COALESCE(EXCLUDED.cover_checked_at, library_track_meta.cover_checked_at),
+			probe_status = CASE WHEN EXCLUDED.probe_status <> '' THEN EXCLUDED.probe_status ELSE library_track_meta.probe_status END,
+			probe_checked_at = COALESCE(EXCLUDED.probe_checked_at, library_track_meta.probe_checked_at),
+			updated_at = NOW()`,
+		path, hasCover, coverCheckedAt, ps, probeCheckedAt,
+	); err != nil {
+		return fmt.Errorf("update track health meta %s: %w", path, err)
+	}
+	return nil
+}

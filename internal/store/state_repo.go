@@ -64,25 +64,7 @@ type ImportListRecord struct {
 	LastError    string
 }
 
-// UserRecord represents an authenticated user account row.
-type UserRecord struct {
-	ID           int64
-	Username     string
-	PasswordHash string
-	Role         string
-	CreatedAt    string
-}
-
-// UserRepo manages user accounts in the users table.
-type UserRepo interface {
-	List(ctx context.Context) ([]UserRecord, error)
-	Create(ctx context.Context, username, passwordHash, role string) error
-	Delete(ctx context.Context, id int64) error
-	GetByUsername(ctx context.Context, username string) (UserRecord, bool, error)
-	UpdatePasswordHash(ctx context.Context, username, passwordHash string) error
-	GetPreferences(ctx context.Context, username string) ([]byte, error)
-	SavePreferences(ctx context.Context, username string, prefsJSON []byte) error
-}
+// pgStateRepo implements StateRepo backed by PostgreSQL.
 
 type pgStateRepo struct{ db *sql.DB }
 
@@ -213,121 +195,6 @@ func (r *pgStateRepo) SetQueuePaused(ctx context.Context, paused bool) error {
 		val = "true"
 	}
 	return r.Set(ctx, StateKeyQueuePaused, val)
-}
-
-type pgUserRepo struct{ db *sql.DB }
-
-func (r *pgUserRepo) List(ctx context.Context) ([]UserRecord, error) {
-	if r.db == nil {
-		return nil, nil
-	}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, username, role, COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), '')
-		FROM users
-		ORDER BY id ASC`)
-	if err != nil {
-		return nil, fmt.Errorf("list users: %w", err)
-	}
-	defer rows.Close()
-	var out []UserRecord
-	for rows.Next() {
-		var u UserRecord
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan user row: %w", err)
-		}
-		out = append(out, u)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate users: %w", err)
-	}
-	return out, nil
-}
-
-func (r *pgUserRepo) Create(ctx context.Context, username, passwordHash, role string) error {
-	if r.db == nil {
-		return sql.ErrConnDone
-	}
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO users (username, password_hash, role)
-		VALUES ($1, $2, $3)`, username, passwordHash, role)
-	if err != nil {
-		return fmt.Errorf("Create: %w", err)
-	}
-	return nil
-}
-
-func (r *pgUserRepo) Delete(ctx context.Context, id int64) error {
-	if r.db == nil {
-		return sql.ErrConnDone
-	}
-	_, err := r.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, id)
-	if err != nil {
-		return fmt.Errorf("Delete: %w", err)
-	}
-	return nil
-}
-
-func (r *pgUserRepo) GetByUsername(ctx context.Context, username string) (UserRecord, bool, error) {
-	if r.db == nil {
-		return UserRecord{}, false, nil
-	}
-	var u UserRecord
-	u.Username = strings.TrimSpace(username)
-	err := r.db.QueryRowContext(ctx, `
-		SELECT id, password_hash, role
-		FROM users
-		WHERE username = $1`, u.Username).Scan(&u.ID, &u.PasswordHash, &u.Role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return UserRecord{}, false, nil
-	}
-	if err != nil {
-		return UserRecord{}, false, fmt.Errorf("get user by username: %w", err)
-	}
-	return u, true, nil
-}
-
-func (r *pgUserRepo) UpdatePasswordHash(ctx context.Context, username, passwordHash string) error {
-	if r.db == nil {
-		return nil
-	}
-	_, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE username = $1`, strings.TrimSpace(username), passwordHash)
-	if err != nil {
-		return fmt.Errorf("UpdatePasswordHash: %w", err)
-	}
-	return nil
-}
-
-func (r *pgUserRepo) GetPreferences(ctx context.Context, username string) ([]byte, error) {
-	if r.db == nil {
-		return nil, nil
-	}
-	var raw string
-	err := r.db.QueryRowContext(ctx, `
-		SELECT COALESCE(preferences, '{}'::jsonb)::text
-		FROM users
-		WHERE username = $1`, strings.TrimSpace(username)).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get user preferences: %w", err)
-	}
-	return []byte(raw), nil
-}
-
-func (r *pgUserRepo) SavePreferences(ctx context.Context, username string, prefsJSON []byte) error {
-	if r.db == nil {
-		return nil
-	}
-	payload := strings.TrimSpace(string(prefsJSON))
-	if payload == "" {
-		payload = "{}"
-	}
-	_, err := r.db.ExecContext(ctx, `UPDATE users SET preferences = $2::jsonb WHERE username = $1`, strings.TrimSpace(username), payload)
-	if err != nil {
-		return fmt.Errorf("save user preferences: %w", err)
-	}
-	return nil
 }
 
 func (r *pgStateRepo) ListImportLists(ctx context.Context) ([]ImportListRecord, error) {
