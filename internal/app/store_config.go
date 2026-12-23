@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -261,6 +262,7 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 		writable = append(writable, strings.TrimSpace(cfg.StagingRoot))
 	}
 	b.mu.Lock()
+	prevCfg := b.directoryCfg
 	b.directoryCfg = cfg
 	b.invalidateSettingsCache()
 	if b.guard != nil {
@@ -277,10 +279,77 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 	if err := b.setStateJSON(ctx, "directory_config", cfg); err != nil {
 		return err
 	}
+	b.pruneTracksForRemovedRoots(ctx, prevCfg, cfg)
 	if cb != nil {
 		cb(cfg)
 	}
 	return nil
+}
+
+func (b *StoreBackend) pruneTracksForRemovedRoots(ctx context.Context, prevCfg, newCfg DirectoryConfig) {
+	if b.st == nil || !b.st.HasDB() {
+		return
+	}
+	newRoots := collectLibraryRoots(newCfg)
+	if len(newRoots) == 0 {
+		return
+	}
+	prevRoots := collectLibraryRoots(prevCfg)
+	if !hasRemovedRoot(prevRoots, newRoots) {
+		return
+	}
+	n, err := b.st.Tracks().PruneTracksOutsideRoots(ctx, newRoots)
+	if err != nil {
+		log.Printf("WARN prune removed-root tracks: %v", err)
+		return
+	}
+	if n > 0 {
+		if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+			log.Printf("WARN refresh summaries after root prune: %v", rErr)
+		}
+		b.InvalidateLibraryCache()
+	}
+}
+
+func collectLibraryRoots(cfg DirectoryConfig) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		clean := filepath.Clean(raw)
+		if clean == "." || clean == string(filepath.Separator) || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	add(cfg.MusicRoot)
+	for _, r := range cfg.ReadOnlyRoots {
+		add(r)
+	}
+	return out
+}
+
+func hasRemovedRoot(prevRoots, newRoots []string) bool {
+	if len(prevRoots) == 0 {
+		return false
+	}
+	for _, pr := range prevRoots {
+		covered := false
+		for _, nr := range newRoots {
+			if pr == nr || strings.HasPrefix(pr, nr+string(filepath.Separator)) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return true
+		}
+	}
+	return false
 }
 
 // IsInitialSetupDone implements IsInitialSetupDone.
@@ -415,6 +484,13 @@ func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.Sc
 		prunedCount, err = scanner.PruneMissingTracksForRoots(finCtx, b.st, healthyRoots, res.Tracks)
 		if err != nil {
 			return err
+		}
+		if len(healthyRoots) == len(allRoots) {
+			if outside, oErr := b.st.Tracks().PruneTracksOutsideRoots(finCtx, healthyRoots); oErr == nil {
+				prunedCount += outside
+			} else {
+				log.Printf("WARN prune outside roots: %v", oErr)
+			}
 		}
 	}
 	if err := scanner.UpdateScannedAlbumCoverPresence(finCtx, b.st, res.Tracks); err != nil {

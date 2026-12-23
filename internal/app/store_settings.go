@@ -346,6 +346,13 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 		if err := b.SavePathRules(ctx, snap.PathRules, snap.DefaultRule); err != nil {
 			return err
 		}
+	} else if snap.DefaultRule.Scope != "" {
+		b.mu.RLock()
+		rules := b.pathRules
+		b.mu.RUnlock()
+		if err := b.SavePathRules(ctx, rules, snap.DefaultRule); err != nil {
+			return err
+		}
 	}
 	if err := b.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
 		return err
@@ -358,6 +365,11 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 			}
 			if err := b.AddArtistWithRule(ctx, a.MBID, a.Name, rule); err != nil {
 				return err
+			}
+			if !a.Monitored && b.st != nil && b.st.HasDB() {
+				if err := b.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
+					return err
+				}
 			}
 		}
 	}

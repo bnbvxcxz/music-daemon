@@ -1,0 +1,190 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+)
+
+type appStubState struct {
+	mu      sync.Mutex
+	execs   []string
+	onQuery func(query string) ([]string, [][]driver.Value)
+}
+
+type appStubDriver struct{ st *appStubState }
+
+func (d *appStubDriver) Open(string) (driver.Conn, error) { return &appStubConn{st: d.st}, nil }
+
+type appStubConn struct{ st *appStubState }
+
+func (c *appStubConn) Prepare(string) (driver.Stmt, error) { return nil, nil }
+func (c *appStubConn) Close() error                      { return nil }
+func (c *appStubConn) Begin() (driver.Tx, error)         { return &appStubTx{}, nil }
+func (c *appStubConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
+	c.st.mu.Lock()
+	c.st.execs = append(c.st.execs, q)
+	c.st.mu.Unlock()
+	return driver.RowsAffected(1), nil
+}
+func (c *appStubConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	if c.st.onQuery != nil {
+		cols, rows := c.st.onQuery(q)
+		return &appStubRows{cols: cols, rows: rows}, nil
+	}
+	return &appStubRows{}, nil
+}
+
+type appStubTx struct{}
+
+func (t *appStubTx) Commit() error   { return nil }
+func (t *appStubTx) Rollback() error { return nil }
+
+type appStubRows struct {
+	cols []string
+	rows [][]driver.Value
+	idx  int
+}
+
+func (r *appStubRows) Columns() []string { return r.cols }
+func (r *appStubRows) Close() error      { return nil }
+func (r *appStubRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+func openAppStubStore(t *testing.T, st *appStubState) *store.Store {
+	t.Helper()
+	name := "app-stub-" + t.Name()
+	sql.Register(name, &appStubDriver{st: st})
+	db, err := sql.Open(name, "")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return store.New(db)
+}
+
+func TestSaveDirectoryConfigPrunesRemovedRootAndPreservesArtists(t *testing.T) {
+	st := &appStubState{}
+	s := openAppStubStore(t, st)
+	b := NewStoreBackend(context.Background(), s, nil, nil, nil)
+
+	musicDir := t.TempDir()
+	stagingDir := t.TempDir()
+	roDir := t.TempDir()
+	b.directoryCfg = DirectoryConfig{
+		MusicRoot:     musicDir,
+		StagingRoot:   stagingDir,
+		ReadOnlyRoots: []string{roDir},
+	}
+
+	// Remove roDir on config save -> must prune outside remaining roots without touching artists/daemon_state.
+	err := b.SaveDirectoryConfig(context.Background(), DirectoryConfig{
+		MusicRoot:   musicDir,
+		StagingRoot: stagingDir,
+	})
+	if err != nil {
+		t.Fatalf("SaveDirectoryConfig: %v", err)
+	}
+	st.mu.Lock()
+	execs := append([]string(nil), st.execs...)
+	st.mu.Unlock()
+
+	var prunedTracks, deletedArtists bool
+	for _, q := range execs {
+		if strings.Contains(q, "DELETE FROM library_tracks WHERE NOT") {
+			prunedTracks = true
+		}
+		if strings.Contains(q, "DELETE FROM artists") || strings.Contains(q, "DELETE FROM daemon_state") {
+			deletedArtists = true
+		}
+	}
+	if !prunedTracks {
+		t.Fatalf("expected DELETE FROM library_tracks WHERE NOT when roDir was removed; execs=%v", execs)
+	}
+	if deletedArtists {
+		t.Fatalf("must not delete artists or daemon_state when pruning removed root")
+	}
+
+	// Empty roots guard: PruneTracksOutsideRoots(nil) must be a no-op.
+	st.mu.Lock()
+	st.execs = nil
+	st.mu.Unlock()
+	if n, err := s.Tracks().PruneTracksOutsideRoots(context.Background(), nil); err != nil || n != 0 {
+		t.Fatalf("PruneTracksOutsideRoots(nil) = (%d, %v), want (0, nil)", n, err)
+	}
+	if n, err := s.Tracks().PruneTracksOutsideRoots(context.Background(), []string{"/"}); err != nil || n != 0 {
+		t.Fatalf("PruneTracksOutsideRoots(\"/\") = (%d, %v), want (0, nil)", n, err)
+	}
+	st.mu.Lock()
+	if len(st.execs) != 0 {
+		t.Fatalf("expected zero SQL execs for empty/root-slash guard, got %v", st.execs)
+	}
+	st.mu.Unlock()
+}
+
+func TestExportImportBackupPreservesArtistsAndRulesWithoutTracks(t *testing.T) {
+	st := &appStubState{
+		onQuery: func(q string) ([]string, [][]driver.Value) {
+			if strings.Contains(q, "FROM artists") {
+				return []string{"mbid", "name", "monitored", "last_checked_at"}, [][]driver.Value{
+					{"11111111-1111-4111-8111-111111111111", "Artist One", true, nil},
+					{"22222222-2222-4222-8222-222222222222", "Artist Two", false, nil},
+				}
+			}
+			return nil, nil
+		},
+	}
+	s := openAppStubStore(t, st)
+	b := NewStoreBackend(context.Background(), s, nil, nil, nil)
+	b.defaultRule = MonitoringRule{Scope: "all", PrimaryTypes: []string{"Album"}}
+
+	snap, err := b.ExportBackup(context.Background())
+	if err != nil {
+		t.Fatalf("ExportBackup on empty library: %v", err)
+	}
+	if len(snap.Artists) != 2 {
+		t.Fatalf("expected 2 artists in backup, got %d", len(snap.Artists))
+	}
+	if snap.DefaultRule.Scope != "all" {
+		t.Fatalf("expected default_monitoring_rule preserved, got %+v", snap.DefaultRule)
+	}
+
+	// Import into fresh backend with empty PathRules and verify unmonitored artist stays unmonitored.
+	st.mu.Lock()
+	st.execs = nil
+	st.mu.Unlock()
+	snap.PathRules = b.pathRules
+	snap.PathRules.StandardTemplate = ""
+	snap.PathRules.CompilationTemplate = ""
+	snap.PathRules.SingleTemplate = ""
+	if err := b.ImportBackup(context.Background(), snap); err != nil {
+		t.Fatalf("ImportBackup: %v", err)
+	}
+	st.mu.Lock()
+	execs := append([]string(nil), st.execs...)
+	st.mu.Unlock()
+	var savedDefRule, setUnmonitored bool
+	for _, q := range execs {
+		if strings.Contains(q, "daemon_state") {
+			savedDefRule = true
+		}
+		if strings.Contains(q, "UPDATE artists SET monitored = $2") {
+			setUnmonitored = true
+		}
+	}
+	if !savedDefRule || !setUnmonitored {
+		t.Fatalf("expected default rule saved (%v) and unmonitored state preserved (%v); execs=%v", savedDefRule, setUnmonitored, execs)
+	}
+}

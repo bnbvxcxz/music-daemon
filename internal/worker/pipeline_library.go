@@ -487,6 +487,13 @@ func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanRe
 		if pErr != nil {
 			log.Printf("WARN prune missing tracks: %v", pErr)
 		}
+		if len(healthyRoots) == len(allRoots) {
+			if outside, oErr := w.st.Tracks().PruneTracksOutsideRoots(ctx, healthyRoots); oErr != nil {
+				log.Printf("WARN prune tracks outside roots: %v", oErr)
+			} else {
+				pruned += outside
+			}
+		}
 	}
 	if mErr := scanner.PersistTrackMeta(ctx, w.st, res.Tracks); mErr != nil {
 		log.Printf("WARN persist scanned track meta: %v", mErr)
@@ -774,16 +781,37 @@ func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time
 	if strings.TrimSpace(stagingRoot) == "" {
 		return nil
 	}
-	if ok, _ := w.rootsWritable(); !ok {
+	if st, err := os.Stat(stagingRoot); err != nil || !st.IsDir() {
 		return nil
 	}
 	artists, _ := w.st.Artists().ListArtists(ctx, "")
+	type backupArtist struct {
+		store.ArtistRow
+		Rule json.RawMessage `json:"rule,omitempty"`
+	}
+	artistPayloads := make([]backupArtist, 0, len(artists))
+	for _, a := range artists {
+		ba := backupArtist{ArtistRow: a}
+		if rawRule, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+domain.NormalizeMBID(a.MBID)); err == nil && ok && strings.TrimSpace(rawRule) != "" {
+			ba.Rule = json.RawMessage(rawRule)
+		}
+		artistPayloads = append(artistPayloads, ba)
+	}
 	wanted, _ := w.st.Wanted().ListWanted(ctx, "")
 	snap := map[string]any{
-		"version":     1,
-		"exported_at": now.Format(time.RFC3339),
-		"artists":     artists,
-		"wanted":      wanted,
+		"version":      1,
+		"exported_at":  now.Format(time.RFC3339),
+		"artists":      artistPayloads,
+		"wanted_items": wanted,
+	}
+	if rawDef, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(rawDef) != "" {
+		snap["default_monitoring_rule"] = json.RawMessage(rawDef)
+	}
+	if rawRules, _, ok, err := w.st.State().Get(ctx, "path_rules"); err == nil && ok && strings.TrimSpace(rawRules) != "" {
+		snap["path_rules"] = json.RawMessage(rawRules)
+	}
+	if rawPaused, _, ok, err := w.st.State().Get(ctx, "queue_paused"); err == nil && ok && strings.TrimSpace(rawPaused) != "" {
+		snap["queue_paused"] = strings.EqualFold(strings.TrimSpace(rawPaused), "true")
 	}
 	rawJSON, err := json.Marshal(snap)
 	if err != nil {

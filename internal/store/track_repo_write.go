@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -1015,6 +1016,45 @@ func (r *pgTrackRepo) PruneMissingTracksForRoot(ctx context.Context, root string
 		return n, fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
 	}
 	r.bumpSeq()
+	return n, nil
+}
+
+// PruneTracksOutsideRoots deletes indexed tracks whose path is not under any configured root.
+// An empty or "/" root list is a no-op so transient misconfiguration never wipes the library.
+func (r *pgTrackRepo) PruneTracksOutsideRoots(ctx context.Context, roots []string) (int64, error) {
+	if r.db == nil || len(roots) == 0 {
+		return 0, nil
+	}
+	var conds []string
+	var args []any
+	escaper := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	for _, raw := range roots {
+		clean := filepath.Clean(strings.TrimSpace(raw))
+		if clean == "" || clean == "." || clean == string(filepath.Separator) {
+			return 0, nil
+		}
+		prefix := clean + "/"
+		args = append(args, clean, escaper.Replace(prefix)+"%")
+		conds = append(conds, fmt.Sprintf(`NOT (path = $%d OR path LIKE $%d ESCAPE '\')`, len(args)-1, len(args)))
+	}
+	if len(conds) == 0 {
+		return 0, nil
+	}
+	where := strings.Join(conds, " AND ")
+	res, err := r.db.ExecContext(ctx, `DELETE FROM library_tracks WHERE `+where, args...)
+	if err != nil {
+		return 0, fmt.Errorf("prune library_tracks outside roots: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM library_track_meta WHERE `+where, args...); err != nil {
+		return n, fmt.Errorf("prune library_track_meta outside roots: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM loudness_cache WHERE `+where, args...); err != nil {
+		return n, fmt.Errorf("prune loudness_cache outside roots: %w", err)
+	}
+	if n > 0 {
+		r.bumpSeq()
+	}
 	return n, nil
 }
 

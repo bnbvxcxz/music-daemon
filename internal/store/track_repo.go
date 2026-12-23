@@ -260,6 +260,7 @@ type TrackRepo interface {
 	PersistScannedTrackMeta(ctx context.Context, tracks []ScannedTrackInput) error
 	PruneMissingTracks(ctx context.Context, paths []string) (int64, error)
 	PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error)
+	PruneTracksOutsideRoots(ctx context.Context, roots []string) (int64, error)
 	ListTracks(ctx context.Context) ([]LibraryTrackRow, error)
 	ListRecentTracks(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error)
