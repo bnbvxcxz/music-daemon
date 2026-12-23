@@ -138,7 +138,9 @@ func openSlowStubStore(t *testing.T, delay time.Duration) (*store.Store, *atomic
 
 func TestPageLoadLatencyUnderSlowDB(t *testing.T) {
 	const perQueryDelay = 50 * time.Millisecond
-	const pageBudget = 400 * time.Millisecond
+	// Cold /maintenance/health also probes external binaries (including Python-based
+	// yt-dlp) in parallel with DB queries, so allow headroom for process startup and -race.
+	const pageBudget = 550 * time.Millisecond
 
 	st, qCount := openSlowStubStore(t, perQueryDelay)
 	sb := app.NewStoreBackend(context.Background(), st, nil, nil, nil)
