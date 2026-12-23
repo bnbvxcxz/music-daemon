@@ -4,8 +4,11 @@ import (
 	"context"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -31,7 +34,11 @@ func (b *StoreBackend) PopulateLibraryFolders(
 	albumMap map[string]*LibraryAlbumRow,
 ) {
 	roots := b.collectLibraryFolderRoots(ctx, allTracks)
-	targetDir, breadcrumbs := resolveFolderTargetAndBreadcrumbs(roots, q.FolderPath)
+	reqFolder := strings.TrimSpace(q.FolderPath)
+	if reqFolder != "" {
+		reqFolder = filepath.Clean(reqFolder)
+	}
+	targetDir, breadcrumbs := resolveFolderTargetAndBreadcrumbs(roots, reqFolder)
 	view.Query.FolderPath = targetDir
 	view.FolderBreadcrumbs = breadcrumbs
 
@@ -39,6 +46,7 @@ func (b *StoreBackend) PopulateLibraryFolders(
 	folders := make([]LibraryFolderRow, 0, len(childMap))
 	for _, f := range childMap {
 		if matchesQueryFold(q.Query, f.Name) {
+			f.SampleCoverURL = "" // Keep Folders view lightweight without cover art.
 			folders = append(folders, *f)
 		}
 	}
@@ -58,6 +66,129 @@ func (b *StoreBackend) PopulateLibraryFolders(
 		directAlbums, view.Pagination = PaginateSlice(directAlbums, q.Page, q.Limit, 48)
 	}
 	view.Albums = directAlbums
+}
+
+func (b *StoreBackend) populateLibraryFoldersSQL(ctx, qCtx context.Context, q LibraryQuery, view *LibraryView) error {
+	roots := b.collectLibraryFolderRoots(ctx, nil)
+	reqFolder := strings.TrimSpace(q.FolderPath)
+	if reqFolder != "" {
+		reqFolder = filepath.Clean(reqFolder)
+	}
+	targetDir, _ := resolveFolderTargetAndBreadcrumbs(roots, reqFolder)
+	dirs, err := b.st.Tracks().ListFolderDirCounts(qCtx, targetDir)
+	if err != nil {
+		return err
+	}
+	b.PopulateLibraryFoldersFromDirCounts(ctx, view, q, dirs)
+	return nil
+}
+
+// PopulateLibraryFoldersFromDirCounts derives the folder tree and direct albums from grouped DB directory counts.
+func (b *StoreBackend) PopulateLibraryFoldersFromDirCounts(ctx context.Context, view *LibraryView, q LibraryQuery, dirs []store.FolderDirCount) {
+	roots := b.collectLibraryFolderRoots(ctx, nil)
+	if len(roots) == 0 {
+		for _, d := range dirs {
+			if d.Dir != "" {
+				roots = append(roots, filepath.Clean(d.Dir))
+				break
+			}
+		}
+	}
+	reqFolder := strings.TrimSpace(q.FolderPath)
+	if reqFolder != "" {
+		reqFolder = filepath.Clean(reqFolder)
+	}
+	targetDir, breadcrumbs := resolveFolderTargetAndBreadcrumbs(roots, reqFolder)
+	view.Query.FolderPath = targetDir
+	view.FolderBreadcrumbs = breadcrumbs
+
+	var childMap map[string]*LibraryFolderRow
+	var directAlbums []LibraryAlbumRow
+	if targetDir == "" {
+		childMap = collectRootFoldersFromDirCounts(roots, dirs)
+	} else {
+		childMap, directAlbums = collectNestedFoldersFromDirCounts(targetDir, q.Query, dirs)
+	}
+
+	folders := make([]LibraryFolderRow, 0, len(childMap))
+	for _, f := range childMap {
+		if matchesQueryFold(q.Query, f.Name) {
+			folders = append(folders, *f)
+		}
+	}
+	sort.Slice(folders, func(i, j int) bool {
+		return cmpFold(folders[i].Name, folders[j].Name) < 0
+	})
+	if len(folders) > 0 {
+		folders, view.Pagination = PaginateSlice(folders, q.Page, q.Limit, 100)
+	}
+	view.Folders = folders
+
+	SortLibraryAlbums(directAlbums, q.Sort, q.Dir)
+	if len(directAlbums) > 0 && len(folders) == 0 {
+		directAlbums, view.Pagination = PaginateSlice(directAlbums, q.Page, q.Limit, 100)
+	}
+	view.Albums = directAlbums
+}
+
+func collectRootFoldersFromDirCounts(roots []string, dirs []store.FolderDirCount) map[string]*LibraryFolderRow {
+	childMap := make(map[string]*LibraryFolderRow, len(roots))
+	for _, r := range roots {
+		name := filepath.Base(r)
+		if name == "." || name == string(filepath.Separator) || name == "" {
+			name = r
+		}
+		childMap[r] = &LibraryFolderRow{Name: name, Path: r}
+	}
+	for _, d := range dirs {
+		cleanDir := filepath.Clean(d.Dir)
+		for _, r := range roots {
+			if pathIsWithinRoot(cleanDir, r) {
+				f := childMap[r]
+				f.TrackCount += d.TrackCount
+				f.AlbumCount++
+			}
+		}
+	}
+	return childMap
+}
+
+func collectNestedFoldersFromDirCounts(targetDir, query string, dirs []store.FolderDirCount) (map[string]*LibraryFolderRow, []LibraryAlbumRow) {
+	childMap := make(map[string]*LibraryFolderRow)
+	var directAlbums []LibraryAlbumRow
+	for _, d := range dirs {
+		cleanDir := filepath.Clean(d.Dir)
+		if !pathIsWithinRoot(cleanDir, targetDir) {
+			continue
+		}
+		if cleanDir == targetDir {
+			title := domain.FirstNonEmpty(d.SampleAlbum, filepath.Base(cleanDir))
+			artist := domain.FirstNonEmpty(d.SampleArtist, "Unknown Artist")
+			if matchesQueryFold(query, title, artist) {
+				directAlbums = append(directAlbums, LibraryAlbumRow{
+					FirstTrackID: d.FirstTrackID,
+					DetailURL:    "/albums/local/" + strconv.FormatInt(d.FirstTrackID, 10),
+					AlbumArtist:  artist,
+					Title:        title,
+					TrackCount:   d.TrackCount,
+				})
+			}
+			continue
+		}
+		childName := firstChildDirName(targetDir, cleanDir)
+		if childName == "" {
+			continue
+		}
+		childPath := filepath.Join(targetDir, childName)
+		f, ok := childMap[childPath]
+		if !ok {
+			f = &LibraryFolderRow{Name: childName, Path: childPath}
+			childMap[childPath] = f
+		}
+		f.TrackCount += d.TrackCount
+		f.AlbumCount++
+	}
+	return childMap, directAlbums
 }
 
 func (b *StoreBackend) collectLibraryFolderRoots(ctx context.Context, allTracks []LibraryTrackRow) []string {

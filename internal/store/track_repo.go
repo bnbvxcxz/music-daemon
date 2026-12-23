@@ -253,6 +253,15 @@ type LibraryStatsSummary struct {
 	GenreCount  int
 }
 
+// FolderDirCount summarizes indexed tracks grouped by their parent directory.
+type FolderDirCount struct {
+	Dir          string
+	TrackCount   int
+	FirstTrackID int64
+	SampleAlbum  string
+	SampleArtist string
+}
+
 // TrackRepo represents TrackRepo data.
 type TrackRepo interface {
 	CountTracks(ctx context.Context) (int, error)
@@ -292,6 +301,7 @@ type TrackRepo interface {
 	HasTrackByRecordingOrName(ctx context.Context, recMBID, artist, title string) (bool, error)
 	ClearReleaseMBID(ctx context.Context, releaseMBID string) error
 	SetTrackCutoffLock(ctx context.Context, id int64, locked bool) error
+	UpdateTrackDuration(ctx context.Context, id int64, durationMS int) error
 	SetTrackStarred(ctx context.Context, id int64, starred bool) error
 	ReplaceStarredTracks(ctx context.Context, starredIDs []int64) error
 	MatchStarredTrackIDs(ctx context.Context, paths, basenames, artistTitlePairs []string) ([]int64, error)
@@ -320,6 +330,7 @@ type TrackRepo interface {
 	ListDistinctOwnedReleaseGroupMBIDs(ctx context.Context) (map[string]bool, error)
 	ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error)
 	ListRootCounts(ctx context.Context, roots []string) (map[string]int, error)
+	ListFolderDirCounts(ctx context.Context, pathPrefix string) ([]FolderDirCount, error)
 	ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	CountTracksWithMissingTags(ctx context.Context) (int, error)
 	ListTracksWithMissingTagsPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
@@ -1160,6 +1171,54 @@ func (r *pgTrackRepo) ListRootCounts(ctx context.Context, roots []string) (map[s
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate root counts: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListFolderDirCounts(ctx context.Context, pathPrefix string) ([]FolderDirCount, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	var rows *sql.Rows
+	var err error
+	prefix := strings.TrimSpace(pathPrefix)
+	if prefix == "" {
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT regexp_replace(lt.path, '/[^/]+$', '') AS dir,
+			       COUNT(*) AS track_count,
+			       MIN(lt.id) AS first_track_id,
+			       COALESCE(MAX(lt.album_title), '') AS sample_album,
+			       COALESCE(MAX(lt.artist_credit), '') AS sample_artist
+			FROM library_tracks lt
+			GROUP BY 1`)
+	} else {
+		clean := filepath.Clean(prefix)
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		likePat := esc.Replace(clean) + "/%"
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT regexp_replace(lt.path, '/[^/]+$', '') AS dir,
+			       COUNT(*) AS track_count,
+			       MIN(lt.id) AS first_track_id,
+			       COALESCE(MAX(lt.album_title), '') AS sample_album,
+			       COALESCE(MAX(lt.artist_credit), '') AS sample_artist
+			FROM library_tracks lt
+			WHERE lt.path LIKE $1 ESCAPE '\'
+			GROUP BY 1`, likePat)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ListFolderDirCounts: %w", err)
+	}
+	defer rows.Close()
+	var out []FolderDirCount
+	for rows.Next() {
+		var row FolderDirCount
+		if sErr := rows.Scan(&row.Dir, &row.TrackCount, &row.FirstTrackID, &row.SampleAlbum, &row.SampleArtist); sErr != nil {
+			return nil, fmt.Errorf("scan ListFolderDirCounts: %w", sErr)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate ListFolderDirCounts: %w", err)
 	}
 	return out, nil
 }

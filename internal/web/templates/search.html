@@ -1,13 +1,13 @@
 {{define "content"}}
-<div class="page-header page-header-card">
+<div class="page-header page-header-card" data-search-page-scope="{{.Search.Scope}}">
   <div class="page-header-text">
     <h2>Search &amp; Request</h2>
     <p class="page-subtitle">Search your indexed library, MusicBrainz catalog, or paste a MusicBrainz ID (UUID).</p>
   </div>
   <div class="actions page-header-actions">
     <div class="btn-group view-toggle" role="group" aria-label="Search scope">
-      <a href="/search?scope=unified&q={{urlquery .Search.Query}}"><button type="button" {{if ne .Search.Scope "local"}}class="active"{{end}}>Unified Search (Ctrl+/)</button></a>
-      <a href="/search?scope=local&q={{urlquery .Search.Query}}"><button type="button" {{if eq .Search.Scope "local"}}class="active"{{end}}>Local Only (/)</button></a>
+      <a href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified"><button type="button" {{if ne .Search.Scope "local"}}class="active"{{end}}>Unified Search (Ctrl+/)</button></a>
+      <a href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local"><button type="button" {{if eq .Search.Scope "local"}}class="active"{{end}}>Local Only (/)</button></a>
     </div>
   </div>
 </div>

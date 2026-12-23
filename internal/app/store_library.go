@@ -337,7 +337,9 @@ func (b *StoreBackend) getLibraryDBView(ctx context.Context, q LibraryQuery, sca
 		return b.getLibraryTracksPageSQL(ctx, q, scan)
 	case "overview", "albums", "artists", "genres":
 		return b.getLibraryAggPageSQL(ctx, q, scan)
-	default: // "folders", "search"
+	case "search":
+		return b.getLibrarySearchPageSQL(ctx, q, scan)
+	default: // "folders"
 		if q.Query != "" {
 			if view, ok, err := b.getLibraryTracksPageSQL(ctx, q, scan); ok || err != nil {
 				return view, ok, err
@@ -623,8 +625,56 @@ func (b *StoreBackend) getLibraryAggPageSQL(ctx context.Context, q LibraryQuery,
 		if err := b.populateLibraryGenresSQL(qCtx, q, &view); err != nil {
 			return LibraryView{}, false, err
 		}
+	case "folders":
+		if err := b.populateLibraryFoldersSQL(ctx, qCtx, q, &view); err != nil {
+			return LibraryView{}, false, err
+		}
+	case "search":
+		var aErr, albErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); aErr = b.populateLibraryArtistsSQL(ctx, qCtx, q, &view) }()
+		go func() { defer wg.Done(); albErr = b.populateLibraryAlbumsSQL(ctx, qCtx, q, &view) }()
+		wg.Wait()
+		if aErr != nil {
+			return LibraryView{}, false, aErr
+		}
+		if albErr != nil {
+			return LibraryView{}, false, albErr
+		}
 	}
 	return view, true, nil
+}
+
+func (b *StoreBackend) getLibrarySearchPageSQL(ctx context.Context, q LibraryQuery, scan LibraryScanStatus) (LibraryView, bool, error) {
+	var aggView, trView LibraryView
+	var aggOK, trOK bool
+	var aggErr, trErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		aggView, aggOK, aggErr = b.getLibraryAggPageSQL(ctx, q, scan)
+	}()
+	go func() {
+		defer wg.Done()
+		trView, trOK, trErr = b.getLibraryTracksPageSQL(ctx, q, scan)
+	}()
+	wg.Wait()
+	if aggErr != nil {
+		return LibraryView{}, false, aggErr
+	}
+	if trErr != nil {
+		return LibraryView{}, false, trErr
+	}
+	if !aggOK && !trOK {
+		return LibraryView{}, false, nil
+	}
+	if !aggOK {
+		return trView, true, nil
+	}
+	aggView.Tracks = trView.Tracks
+	return aggView, true, nil
 }
 
 func clampLibraryPageLimit(raw, def int) (int, int) {

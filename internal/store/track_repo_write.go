@@ -1065,3 +1065,16 @@ func nullableUUIDVal(raw string) sql.NullString {
 	}
 	return sql.NullString{String: n, Valid: true}
 }
+
+func (r *pgTrackRepo) UpdateTrackDuration(ctx context.Context, id int64, durationMS int) error {
+	if r.db == nil {
+		return fmt.Errorf("store is nil")
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE library_tracks
+		SET duration_ms = $2, updated_at = NOW()
+		WHERE id = $1`, id, durationMS); err != nil {
+		return fmt.Errorf("update track duration %d: %w", id, err)
+	}
+	return nil
+}

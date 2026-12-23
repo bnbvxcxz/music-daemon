@@ -50,8 +50,9 @@
     </div>
     <div class="actions">
       <form id="global-search-form" method="get" action="/search" class="inline">
-        <input id="global-search-scope" type="hidden" name="scope" value="{{if .TopbarSearchScope}}{{.TopbarSearchScope}}{{else if eq .SearchScope "remote"}}remote{{else}}local{{end}}">
-        <button type="button" id="global-search-mode" data-ui-action="toggle-search-scope" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">Local</button>
+        {{$tbScope := "local"}}{{if or (eq .SearchScope "remote") (eq .SearchScope "unified")}}{{$tbScope = "remote"}}{{else if eq .SearchScope "local"}}{{$tbScope = "local"}}{{else if .TopbarSearchScope}}{{$tbScope = .TopbarSearchScope}}{{end}}
+        <input id="global-search-scope" type="hidden" name="scope" value="{{$tbScope}}">
+        <button type="button" id="global-search-mode" {{if eq $tbScope "remote"}}class="active" {{end}}data-ui-action="toggle-search-scope" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">{{if eq $tbScope "remote"}}MB{{else}}Local{{end}}</button>
         <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="Search library or MBID... (/)" size="24">
         <button type="submit">Search</button>
       </form>

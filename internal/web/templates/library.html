@@ -295,44 +295,36 @@
     <a href="/library?tab=folders{{if $bc.Path}}&folder={{urlquery $bc.Path}}{{end}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}" class="badge">{{$bc.Name}}</a>
   {{end}}
 </div>
-{{if .Library.Folders}}
-<div class="grid" style="margin-bottom:1rem;">
-  {{range .Library.Folders}}
-  <a href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}" class="grid-card" style="text-decoration:none;color:inherit;display:block;">
-    {{if .SampleCoverURL}}
-    <img class="thumb" src="{{thumbURL .SampleCoverURL}}" alt="" loading="lazy">
-    {{else}}
-    <div class="thumb" style="display:flex;align-items:center;justify-content:center;font-size:2rem;color:var(--muted);background:var(--surface-2,rgba(255,255,255,0.04));">📁</div>
+{{if or .Library.Folders .Library.Albums (gt (len .Library.FolderBreadcrumbs) 1)}}
+<div class="table-wrap" style="margin-bottom:1rem;"><table>
+  <thead><tr><th>Name</th><th>Items</th><th class="col-actions">Actions</th></tr></thead>
+  <tbody>
+    {{if gt (len .Library.FolderBreadcrumbs) 1}}
+    {{$parentIdx := sub (len .Library.FolderBreadcrumbs) 2}}
+    {{$parent := index .Library.FolderBreadcrumbs $parentIdx}}
+    <tr>
+      <td><strong><a href="/library?tab=folders{{if $parent.Path}}&folder={{urlquery $parent.Path}}{{end}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}">📁 ..</a></strong></td>
+      <td class="muted">Parent directory</td>
+      <td class="col-actions"><a href="/library?tab=folders{{if $parent.Path}}&folder={{urlquery $parent.Path}}{{end}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}"><button type="button">Up</button></a></td>
+    </tr>
     {{end}}
-    <div><strong>📁 {{.Name}}</strong></div>
-    <div class="actions" style="margin-top:0.35rem;">
-      <span class="badge">{{.AlbumCount}} albums</span>
-      <span class="badge">{{.TrackCount}} tracks</span>
-    </div>
-  </a>
-  {{end}}
-</div>
-{{end}}
-{{if .Library.Albums}}
-<div class="grid">
-  {{range .Library.Albums}}
-  <div class="grid-card album-card" data-local-view="1" data-ctx-type="album" data-ctx-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.AlbumArtist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.AlbumArtist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ReleaseMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
-    <button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>
-    <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
-    <img class="thumb" src="{{thumbURL .CoverURL}}" alt="" loading="lazy">
-    <div><strong><a href="{{.DetailURL}}">{{.Title}}</a></strong></div>
-    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
-    <div class="actions">
-      <span class="badge">{{.TrackCount}} tracks</span>
-      {{if gt .DiscCount 1}}<span class="badge">{{.DiscCount}} discs</span>{{end}}
-      {{if .Quality}}<span class="badge">{{.Quality}}</span>{{end}}
-      {{if .ReadOnly}}<span class="badge">read-only</span>{{end}}
-    </div>
-  </div>
-  {{end}}
-</div>
-{{end}}
-{{if and (not .Library.Folders) (not .Library.Albums)}}
+    {{range .Library.Folders}}
+    <tr>
+      <td><strong><a href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}">📁 {{.Name}}</a></strong></td>
+      <td><span class="badge">{{.AlbumCount}} albums</span> <span class="badge">{{.TrackCount}} tracks</span></td>
+      <td class="col-actions"><a href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}"><button type="button">Open</button></a></td>
+    </tr>
+    {{end}}
+    {{range .Library.Albums}}
+    <tr>
+      <td><strong><a href="{{.DetailURL}}">💿 {{.Title}}</a></strong> <span class="muted">· {{.AlbumArtist}}</span></td>
+      <td><span class="badge">{{.TrackCount}} tracks</span></td>
+      <td class="col-actions"><a href="{{.DetailURL}}"><button type="button">Open Album</button></a></td>
+    </tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{else}}
 <div class="card"><span class="muted">No folders or albums found in this directory.</span></div>
 {{end}}
 {{end}}
