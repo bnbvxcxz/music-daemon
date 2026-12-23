@@ -240,9 +240,7 @@ func applySavedDirConfig(ctx context.Context, cfg appConfig, st *store.Store) ap
 			cfg.QuarantineDir = filepath.Join(sr, "quarantine")
 		}
 	}
-	if len(savedDirs.ReadOnlyRoots) > 0 {
-		cfg.ReadOnlyRoots = append([]string(nil), savedDirs.ReadOnlyRoots...)
-	}
+	cfg.ReadOnlyRoots = append([]string(nil), savedDirs.ReadOnlyRoots...)
 	return cfg
 }
 
@@ -505,6 +503,9 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 		Roots: rt.scanRoots, IgnoreDirs: []string{domain.FirstNonEmpty(rt.stagingRoot, cfg.StagingRoot)},
 	}, func(wctx context.Context) {
 		_, _ = rt.queue.EnqueueIdempotent(wctx, worker.JobKindLibraryScan, map[string]any{"source": "fsnotify"}, "source", "fsnotify", time.Now().UTC())
+	})
+	rt.wrk.SetOnHygieneWrite(func() {
+		watcher.SuppressFor(5 * time.Second)
 	})
 	wg.Add(1)
 	go func() {

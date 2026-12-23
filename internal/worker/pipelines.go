@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
@@ -202,6 +204,7 @@ type Worker struct {
 	albumLocks            map[string]*sync.Mutex
 	active                *ActiveDownloadRegistry
 	wakeCh                chan struct{}
+	lastBreakerWarnUnix   atomic.Int64
 }
 
 // CancelWanted cancels an in-flight acquisition job for wantedID and cleans up its remote transfers.
@@ -376,17 +379,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	stopLease()
 	dur := time.Since(start).Round(time.Millisecond)
 	if dispatchErr != nil {
-		if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
-			log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
-		}
-		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-		if errors.Is(dispatchErr, ErrRootsNotWritable) {
-			w.markWantedDeferred(failCtx, job, dispatchErr.Error())
-		} else if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
-			w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
-		}
+		w.handleDispatchError(ctx, job, dur, dispatchErr)
 		return true, dispatchErr
 	}
 	completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -397,6 +390,60 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	}
 	log.Printf("worker completed job_id=%d kind=%s dur=%s", job.ID, job.Kind, dur)
 	return true, nil
+}
+
+func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Duration, dispatchErr error) {
+	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if job.Kind == JobKindArtistMonitor || job.Kind == JobKindArtistSync || job.Kind == JobKindReleaseAcquire || job.Kind == JobKindRecordingAcquire {
+		if runAt, ok := musicBrainzBreakerDeferUntil(dispatchErr, time.Now().UTC()); ok {
+			if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+				_ = deferrer.Defer(failCtx, job.ID, runAt, dispatchErr.Error())
+			} else {
+				_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
+			}
+			w.logBreakerDeferral(job.ID, runAt, dispatchErr)
+			return
+		}
+	}
+	if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
+		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
+	}
+	_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
+	if errors.Is(dispatchErr, ErrRootsNotWritable) {
+		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
+	} else if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
+		w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
+	}
+}
+
+func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
+	if err == nil {
+		return time.Time{}, false
+	}
+	var circErr *httpclient.CircuitOpenError
+	if errors.As(err, &circErr) {
+		until := circErr.Until
+		if until.Before(now) {
+			until = now.Add(30 * time.Second)
+		}
+		return until.Add(2 * time.Second), true
+	}
+	if errors.Is(err, mb.ErrUpstreamPaused) || strings.Contains(err.Error(), "in cooldown until") {
+		return now.Add(35 * time.Second), true
+	}
+	return time.Time{}, false
+}
+
+func (w *Worker) logBreakerDeferral(jobID int64, runAt time.Time, err error) {
+	nowUnix := time.Now().Unix()
+	prev := w.lastBreakerWarnUnix.Load()
+	if nowUnix-prev >= 30 && w.lastBreakerWarnUnix.CompareAndSwap(prev, nowUnix) {
+		log.Printf("WARN artist_monitor deferred until %s due to MusicBrainz cooldown/circuit breaker (job_id=%d): %v",
+			runAt.UTC().Format(time.RFC3339), jobID, err)
+		return
+	}
+	domain.Debugf("artist_monitor deferred until %s (job_id=%d): %v", runAt.UTC().Format(time.RFC3339), jobID, err)
 }
 
 func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) func() {
@@ -486,6 +533,12 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 			return fmt.Errorf("decode artist_monitor payload: %w", err)
 		}
 		return w.handleArtistMonitor(ctx, p)
+	case JobKindArtistSync:
+		var p ArtistSyncPayload
+		if len(job.Payload) > 0 {
+			_ = json.Unmarshal(job.Payload, &p)
+		}
+		return w.handleArtistSync(ctx, p)
 	case JobKindReleaseAcquire:
 		var p ReleaseAcquirePayload
 		if err := json.Unmarshal(job.Payload, &p); err != nil {

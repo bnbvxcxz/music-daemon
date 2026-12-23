@@ -18,6 +18,7 @@ const slskdBanCooldown = 30 * time.Minute
 const (
 	// JobKindArtistMonitor defines the JobKindArtistMonitor constant.
 	JobKindArtistMonitor    = "artist_monitor"
+	JobKindArtistSync       = "artist_sync"
 	JobKindReleaseAcquire   = "release_acquire"
 	JobKindRecordingAcquire = "recording_acquire"
 	JobKindLibraryScan      = "library_scan"
@@ -57,6 +58,11 @@ type JobQueue interface {
 // LeaseExtender is optionally implemented by JobQueue backends that support extending active job leases.
 type LeaseExtender interface {
 	ExtendLease(ctx context.Context, jobID int64, leaseDuration time.Duration) error
+}
+
+// JobDeferrer is optionally implemented by JobQueue backends to reschedule a job past an upstream cooldown without burning an attempt.
+type JobDeferrer interface {
+	Defer(ctx context.Context, jobID int64, runAt time.Time, reason string) error
 }
 
 // PostgresQueue represents PostgresQueue data.
@@ -227,6 +233,14 @@ func (q *PostgresQueue) Complete(ctx context.Context, jobID int64) error {
 		return fmt.Errorf("store is nil")
 	}
 	return q.st.Jobs().Complete(ctx, jobID)
+}
+
+// Defer reschedules a job for runAt without counting the interruption as a failed attempt.
+func (q *PostgresQueue) Defer(ctx context.Context, jobID int64, runAt time.Time, reason string) error {
+	if q.st == nil {
+		return fmt.Errorf("store is nil")
+	}
+	return q.st.Jobs().Defer(ctx, jobID, runAt, reason)
 }
 
 // Fail records a job error and either schedules an exponential-backoff retry or marks it failed.

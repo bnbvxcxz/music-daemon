@@ -34,6 +34,8 @@ type cadenceTracker struct {
 	lastCleanupAt    time.Time
 	lastImportSyncAt time.Time
 	lastUpgradeAt    time.Time
+	lastArtistSyncAt time.Time
+	LastArtistSyncAt time.Time `json:"last_artist_sync_at"`
 }
 
 const cadenceStateKey = "cadence_tracker"
@@ -44,29 +46,30 @@ func (w *Worker) loadCadenceTracker(ctx context.Context, now time.Time) cadenceT
 		lastMissingAt:    now,
 		lastCleanupAt:    now,
 		lastImportSyncAt: now,
+		lastArtistSyncAt: now,
 	}
 	if w.st == nil || !w.st.HasDB() {
 		return st
 	}
 	var saved cadenceTracker
 	if ok, _ := w.st.State().GetJSON(ctx, cadenceStateKey, &saved); ok {
-		if !saved.LastScanAt.IsZero() {
-			st.lastScanAt = saved.LastScanAt
-		}
-		if !saved.LastMissingAt.IsZero() {
-			st.lastMissingAt = saved.LastMissingAt
-		}
-		if !saved.LastCleanupAt.IsZero() {
-			st.lastCleanupAt = saved.LastCleanupAt
-		}
-		if !saved.LastImportSyncAt.IsZero() {
-			st.lastImportSyncAt = saved.LastImportSyncAt
-		}
-		if !saved.LastUpgradeAt.IsZero() {
-			st.lastUpgradeAt = saved.LastUpgradeAt
-		}
+		mergeSavedCadence(&st, saved)
 	}
 	return st
+}
+
+func mergeSavedCadence(dst *cadenceTracker, saved cadenceTracker) {
+	setIfNonZero := func(target *time.Time, val time.Time) {
+		if !val.IsZero() {
+			*target = val
+		}
+	}
+	setIfNonZero(&dst.lastScanAt, saved.LastScanAt)
+	setIfNonZero(&dst.lastMissingAt, saved.LastMissingAt)
+	setIfNonZero(&dst.lastCleanupAt, saved.LastCleanupAt)
+	setIfNonZero(&dst.lastImportSyncAt, saved.LastImportSyncAt)
+	setIfNonZero(&dst.lastUpgradeAt, saved.LastUpgradeAt)
+	setIfNonZero(&dst.lastArtistSyncAt, saved.LastArtistSyncAt)
 }
 
 func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
@@ -78,6 +81,7 @@ func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
 	st.LastCleanupAt = st.lastCleanupAt
 	st.LastImportSyncAt = st.lastImportSyncAt
 	st.LastUpgradeAt = st.lastUpgradeAt
+	st.LastArtistSyncAt = st.lastArtistSyncAt
 	_ = w.st.State().SetJSON(ctx, cadenceStateKey, st)
 }
 
@@ -90,7 +94,7 @@ func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cade
 	}
 	cfg := sched.Config()
 	if cfg.ScanMinutes > 0 && now.Sub(st.lastScanAt) >= time.Duration(cfg.ScanMinutes)*time.Minute {
-		_, _ = w.queue.Enqueue(ctx, JobKindLibraryScan, map[string]any{"source": "cadence"}, now)
+		_, _ = w.queue.EnqueueIdempotent(ctx, JobKindLibraryScan, map[string]any{"source": "cadence"}, "source", "cadence", now)
 		st.lastScanAt = now
 	}
 	if !sched.ShouldRunHeavyJob(now, false) {
@@ -103,6 +107,10 @@ func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cade
 	if cfg.MissingHours > 0 && now.Sub(st.lastImportSyncAt) >= time.Duration(cfg.MissingHours)*time.Hour {
 		_ = w.SyncAllImportLists(ctx)
 		st.lastImportSyncAt = now
+	}
+	if !st.lastArtistSyncAt.IsZero() && now.Sub(st.lastArtistSyncAt) >= time.Hour {
+		_, _ = w.queue.EnqueueIdempotent(ctx, JobKindArtistSync, ArtistSyncPayload{Limit: 5}, "source", "cadence", now)
+		st.lastArtistSyncAt = now
 	}
 	if w.isUpgradePolicyEnabled(ctx) {
 		interval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
@@ -339,6 +347,59 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 	return nil
 }
 
+const (
+	// ArtistSyncTTL defines the ~6-month cache window for background artist metadata enrichment.
+	ArtistSyncTTL     = 180 * 24 * time.Hour
+	artistSyncSpacing = 2 * time.Second
+)
+
+// ArtistSyncPayload configures a gentle background artist metadata caching batch.
+type ArtistSyncPayload struct {
+	Limit int `json:"limit"`
+}
+
+func (w *Worker) handleArtistSync(ctx context.Context, p ArtistSyncPayload) error {
+	if w.mb == nil || w.st == nil || !w.st.HasDB() {
+		return nil
+	}
+	limit := p.Limit
+	if limit <= 0 || limit > 10 {
+		limit = 5
+	}
+	mbids, err := w.st.Artists().ListLibraryArtistMBIDsNeedingSync(ctx, ArtistSyncTTL, limit)
+	if err != nil {
+		return err
+	}
+	for i, mbid := range mbids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if i > 0 {
+			t := time.NewTimer(artistSyncSpacing)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return ctx.Err()
+			case <-t.C:
+			}
+		}
+		rgs, err := w.mb.ListArtistReleaseGroups(ctx, mbid)
+		if err != nil {
+			if _, isBreaker := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); isBreaker {
+				return err
+			}
+			domain.Debugf("artist_sync: mbid=%s err=%v", mbid, err)
+			continue
+		}
+		_ = store.PutEntityCacheJSON(ctx, w.st, "artist", mbid, map[string]any{
+			"mbid":           mbid,
+			"release_groups": rgs,
+		})
+		domain.Debugf("artist_sync: cached mbid=%s release_groups=%d", mbid, len(rgs))
+	}
+	return nil
+}
+
 // NeedsCanonicalTracklist reports whether rel is a pseudo-release or has
 // missing/unindexed track metadata that should be hydrated from an official pressing.
 func NeedsCanonicalTracklist(rel domain.Release) bool {
@@ -470,7 +531,11 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	if w.scanner == nil {
 		return fmt.Errorf("scanner is nil")
 	}
-	log.Printf("worker library_scan started (full=%v)", full)
+	if full {
+		log.Printf("worker library_scan started (full=true)")
+	} else {
+		domain.Debugf("worker library_scan started (full=false)")
+	}
 	w.cleanupOrphanedTempRoots(ctx, 10*time.Minute)
 	w.scanner.LockScan()
 	defer w.scanner.UnlockScan()
@@ -490,18 +555,33 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 			log.Printf("WARN scan file %s: %v", se.Path, se.Err)
 		}
 	}
-	if w.st.HasDB() {
-		if err := w.persistWorkerScanResult(ctx, res); err != nil {
-			return err
+	changed := 0
+	for _, tr := range res.Tracks {
+		if !tr.FromSnapshot {
+			changed++
 		}
 	}
-	log.Printf("worker library_scan indexed %d tracks (%d duplicates, %d file errors)", len(res.Tracks), len(res.Duplicates), len(res.Errors))
+	var pruned int64
+	var reconciled int64
+	if w.st.HasDB() {
+		var pErr error
+		pruned, reconciled, pErr = w.persistWorkerScanResult(ctx, res)
+		if pErr != nil {
+			return pErr
+		}
+	}
+	if full || changed > 0 || pruned > 0 || len(res.Errors) > 0 || reconciled > 0 {
+		log.Printf("worker library_scan indexed %d tracks (%d changed, %d pruned, %d duplicates, %d file errors)",
+			len(res.Tracks), changed, pruned, len(res.Duplicates), len(res.Errors))
+	} else {
+		domain.Debugf("worker library_scan idle: %d tracks unchanged (%d duplicates)", len(res.Tracks), len(res.Duplicates))
+	}
 	return nil
 }
 
-func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult) error {
+func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult) (int64, int64, error) {
 	if err := scanner.PersistTracks(ctx, w.st, res.Tracks); err != nil {
-		return err
+		return 0, 0, err
 	}
 	rc := w.scanner.Roots()
 	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
@@ -537,13 +617,14 @@ func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanRe
 			log.Printf("WARN analyze library tables: %v", aErr)
 		}
 	}
-	if reconciled, rErr := w.st.Wanted().ReconcileWantedWithLibrary(ctx); rErr != nil {
+	reconciled, rErr := w.st.Wanted().ReconcileWantedWithLibrary(ctx)
+	if rErr != nil {
 		log.Printf("WARN reconcile wanted items: %v", rErr)
 	} else if reconciled > 0 {
 		log.Printf("worker library_scan reconciled %d wanted item(s) to imported", reconciled)
 	}
 	w.precomputeHealthCountsCache(ctx)
-	return nil
+	return pruned, reconciled, nil
 }
 
 func (w *Worker) precomputeHealthCountsCache(ctx context.Context) {

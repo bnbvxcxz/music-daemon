@@ -32,6 +32,7 @@ type JobRepo interface {
 	Complete(ctx context.Context, jobID int64) error
 	Fail(ctx context.Context, jobID int64, errMsg string, retryAt time.Time) error
 	FailWithBackoff(ctx context.Context, jobID int64, errMsg string, computeRetry func(attempts int) time.Time) error
+	Defer(ctx context.Context, jobID int64, runAt time.Time, errMsg string) error
 	SweepExpiredLeases(ctx context.Context, now time.Time) (int64, error)
 	SweepExpiredLeasesWithDelay(ctx context.Context, now time.Time, retryDelay time.Duration) (int64, error)
 	CountPending(ctx context.Context) (int, error)
@@ -43,6 +44,7 @@ type JobRepo interface {
 	CountFailedOrStale(ctx context.Context) (int, error)
 	ListFailedOrStalePage(ctx context.Context, limit, offset int) ([]JobRow, error)
 	ClearCompletedAndFailed(ctx context.Context) (int64, error)
+	RetryFailedOrStale(ctx context.Context) (int64, error)
 	ClearFailedOrStale(ctx context.Context) (int64, error)
 	RetryFailed(ctx context.Context) (int64, error)
 	RetryJob(ctx context.Context, jobID int64) error
@@ -267,6 +269,24 @@ func (r *pgJobRepo) FailWithBackoff(ctx context.Context, jobID int64, errMsg str
 	})
 }
 
+func (r *pgJobRepo) Defer(ctx context.Context, jobID int64, runAt time.Time, errMsg string) error {
+	if r.db == nil {
+		return fmt.Errorf("store is nil")
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET status = 'pending',
+		    attempts = GREATEST(0, attempts - 1),
+		    lease_expires_at = NULL,
+		    run_at = $1,
+		    last_error = $2,
+		    updated_at = NOW()
+		WHERE id = $3`, runAt.UTC(), errMsg, jobID); err != nil {
+		return fmt.Errorf("defer job %d: %w", jobID, err)
+	}
+	return nil
+}
+
 func (r *pgJobRepo) SweepExpiredLeasesWithDelay(ctx context.Context, now time.Time, retryDelay time.Duration) (int64, error) {
 	if r.db == nil {
 		return 0, fmt.Errorf("store is nil")
@@ -364,6 +384,27 @@ func (r *pgJobRepo) RetryFailed(ctx context.Context) (int64, error) {
 		WHERE status = 'failed'`)
 	if err != nil {
 		return 0, fmt.Errorf("fail stuck jobs: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (r *pgJobRepo) RetryFailedOrStale(ctx context.Context) (int64, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET status = 'pending',
+		    attempts = 0,
+		    lease_expires_at = NULL,
+		    run_at = NOW(),
+		    last_error = NULL,
+		    updated_at = NOW()
+		WHERE status = 'failed'
+		   OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())`)
+	if err != nil {
+		return 0, fmt.Errorf("retry failed or stale jobs: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n, nil

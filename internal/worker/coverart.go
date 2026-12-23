@@ -108,7 +108,12 @@ func (w *Worker) ensureAlbumCoverBytes(ctx context.Context, rel domain.Release, 
 	fetched, ext, fErr := w.fetchCoverArt(ctx, rel)
 	if fErr != nil || len(fetched) == 0 {
 		if fErr != nil {
-			log.Printf("WARN cover art fetch failed for %s: %v", rel.MBID, fErr)
+			var se *httpclient.HTTPStatusError
+			if errors.As(fErr, &se) && se.StatusCode == http.StatusNotFound {
+				domain.Debugf("coverart: not found for %s (%s)", rel.MBID, se.Error())
+			} else {
+				log.Printf("WARN cover art fetch failed for %s: %v", rel.MBID, fErr)
+			}
 		}
 		return nil, ""
 	}

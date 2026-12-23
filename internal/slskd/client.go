@@ -746,13 +746,13 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		}
 
 		if search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed") {
-			if c.searchCache != nil {
+			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(searchText, search)
 			}
 			return search, nil
 		}
 		if time.Now().After(deadline) || time.Since(lastActivity) >= idleTTL {
-			if c.searchCache != nil {
+			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(searchText, search)
 			}
 			return search, nil

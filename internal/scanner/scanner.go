@@ -681,7 +681,7 @@ func isRegularEntry(entryPath string, d fs.DirEntry) bool {
 }
 
 func isRegularAudioTarget(entryPath string, d fs.DirEntry) bool {
-	if strings.HasPrefix(d.Name(), ".__mdtmp_") {
+	if strings.HasPrefix(d.Name(), ".") {
 		return false
 	}
 	return isRegularEntry(entryPath, d) && matcher.IsAudioFile(entryPath)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,5 +100,33 @@ func TestSearchCacheHitExpiryEvictionAndBypass(t *testing.T) {
 	// "artist album" should have been evicted when "third query" was inserted.
 	if _, ok := cli.searchCache.Get("artist album"); ok {
 		t.Fatalf("expected oldest entry 'artist album' to be evicted at capacity=2")
+	}
+
+	// 6. Empty responses (responses=0) must NOT be cached so retries query slskd fresh.
+	var emptyCalls atomic.Int32
+	emptySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v0/searches":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "empty-1"})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v0/searches/"):
+			n := emptyCalls.Add(1)
+			var resps []map[string]any
+			if n >= 2 {
+				resps = []map[string]any{{"username": "peer2", "fileCount": 1, "files": []map[string]any{{"filename": "01.flac", "size": 1000}}}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "empty-1", "isComplete": true, "responses": resps})
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer emptySrv.Close()
+	emptyCli := NewClient(emptySrv.URL, WithHTTPClient(emptySrv.Client()), WithPollInterval(time.Millisecond), WithSearchCache(time.Minute, 10))
+	rEmpty, err := emptyCli.SearchAndPoll(context.Background(), "rare query", SearchOptions{})
+	if err != nil || len(rEmpty.Responses) != 0 {
+		t.Fatalf("expected 0 responses on first call, got %+v err=%v", rEmpty, err)
+	}
+	rRetry, err := emptyCli.SearchAndPoll(context.Background(), "rare query", SearchOptions{})
+	if err != nil || len(rRetry.Responses) != 1 {
+		t.Fatalf("expected retry not to hit empty cache and get 1 response, got %+v err=%v", rRetry, err)
 	}
 }
