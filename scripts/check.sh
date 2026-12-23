@@ -8,6 +8,7 @@ RUN_LINT=true
 RUN_BUILD_VET=true
 RUN_TESTS=true
 RUN_RACE=true
+NO_CACHE=false
 RUN_DRIFT=false
 DRIFT_EXPLICIT=false
 PKGS=()
@@ -20,6 +21,7 @@ Usage: $0 [options]
   --unit           Run go test only (skip gofmt, build, vet, lint, drift)
   --pkg <path...>  Target specific Go package(s) for go test
   --no-race        Run go test without -race
+  --no-cache       Disable Go test cache (passes -count=1; automatic when CI=true)
   --drift          Run scripts/drift_check.sh (enabled by default in full mode)
   -h, --help       Show this help
 EOF
@@ -55,6 +57,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-race)
       RUN_RACE=false
+      shift
+      ;;
+    --no-cache)
+      NO_CACHE=true
       shift
       ;;
     --drift)
@@ -101,14 +107,35 @@ if [[ "${RUN_BUILD_VET}" == "true" ]]; then
   fi
 
   if command -v node >/dev/null 2>&1; then
+    js_files=()
     for js in internal/web/static/*.js; do
       [[ "$(basename "$js")" == "htmx.min.js" ]] && continue
-      run_step "node --check $(basename "$js")" node --check "$js"
+      js_files+=("$js")
     done
+    if [[ ${#js_files[@]} -gt 0 ]]; then
+      js_pids=()
+      js_err=0
+      for js in "${js_files[@]}"; do
+        node --check "$js" &
+        js_pids+=($!)
+      done
+      for i in "${!js_pids[@]}"; do
+        if ! wait "${js_pids[$i]}"; then
+          printf 'FAIL [node --check %s]\n' "$(basename "${js_files[$i]}")" >&2
+          js_err=1
+        fi
+      done
+      if [[ $js_err -ne 0 ]]; then
+        exit 1
+      fi
+    fi
   fi
 
   run_step "go build" go build -buildvcs=false ./...
-  run_step "go vet" go vet ./...
+  # golangci-lint runs govet; only run standalone go vet when linting is skipped.
+  if [[ "${RUN_LINT}" != "true" ]]; then
+    run_step "go vet" go vet ./...
+  fi
 fi
 
 if [[ "${RUN_LINT}" == "true" ]]; then
@@ -116,11 +143,14 @@ if [[ "${RUN_LINT}" == "true" ]]; then
 fi
 
 if [[ "${RUN_TESTS}" == "true" ]]; then
-  TEST_FLAGS=(-count=1)
-  if [[ "${RUN_RACE}" == "true" ]]; then
-    TEST_FLAGS=(-race "${TEST_FLAGS[@]}")
+  TEST_FLAGS=()
+  if [[ "${NO_CACHE}" == "true" || "${CI:-}" == "true" ]]; then
+    TEST_FLAGS+=(-count=1)
   fi
-  run_step "go test" go test "${TEST_FLAGS[@]}" "${PKGS[@]}"
+  if [[ "${RUN_RACE}" == "true" ]]; then
+    TEST_FLAGS=(-race ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"})
+  fi
+  run_step "go test" go test ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} "${PKGS[@]}"
 fi
 
 if [[ "${RUN_DRIFT}" == "true" ]]; then

@@ -88,36 +88,6 @@ if [[ ${#PKGS[@]} -gt 0 ]]; then
   PG_PKGS=("${PKGS[@]}")
 fi
 
-if [[ "${RUN_UNIT}" == "true" ]]; then
-  echo "==> Running go build"
-  "${GO_BIN}" build -buildvcs=false ./...
-
-  echo "==> Running go vet"
-  "${GO_BIN}" vet ./...
-
-  echo "==> Running go test -race -count=1"
-  "${GO_BIN}" test -race -count=1 "${UNIT_PKGS[@]}"
-fi
-
-if [[ "${RUN_LINT}" == "true" ]] && command -v golangci-lint >/dev/null 2>&1; then
-  echo "==> Running golangci-lint"
-  golangci-lint run --max-issues-per-linter=0 --max-same-issues=0 ./...
-fi
-
-if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && [[ -x "${ROOT_DIR}/scripts/drift_check.sh" ]]; then
-  echo "==> Running drift_check.sh"
-  "${ROOT_DIR}/scripts/drift_check.sh"
-fi
-
-if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && command -v docker >/dev/null 2>&1; then
-  for compose_file in "${ROOT_DIR}/compose.yml"; do
-    if [[ -f "${compose_file}" ]]; then
-      echo "==> Validating ${compose_file#${ROOT_DIR}/} syntax"
-      docker compose -f "${compose_file}" config -q
-    fi
-  done
-fi
-
 start_ephemeral_pg() {
   if [[ -n "${PG_TEST_DSN:-}" ]]; then
     return 0
@@ -147,7 +117,41 @@ start_ephemeral_pg() {
   exit 1
 }
 
-if [[ "${RUN_PG}" == "true" ]]; then
+if [[ "${RUN_UNIT}" == "true" ]]; then
+  if [[ "${RUN_PG}" == "true" ]]; then
+    # Start ephemeral Postgres before the unit pass so internal/store runs once with PG_TEST_DSN.
+    start_ephemeral_pg
+  fi
+  echo "==> Running go build"
+  "${GO_BIN}" build -buildvcs=false ./...
+
+  echo "==> Running go vet"
+  "${GO_BIN}" vet ./...
+
+  echo "==> Running go test -race -count=1"
+  "${GO_BIN}" test -race -count=1 "${UNIT_PKGS[@]}"
+fi
+
+if [[ "${RUN_LINT}" == "true" ]] && command -v golangci-lint >/dev/null 2>&1; then
+  echo "==> Running golangci-lint"
+  golangci-lint run --max-issues-per-linter=0 --max-same-issues=0 ./...
+fi
+
+if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && [[ -x "${ROOT_DIR}/scripts/drift_check.sh" ]]; then
+  echo "==> Running drift_check.sh"
+  "${ROOT_DIR}/scripts/drift_check.sh"
+fi
+
+if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && command -v docker >/dev/null 2>&1; then
+  for compose_file in "${ROOT_DIR}/compose.yml"; do
+    if [[ -f "${compose_file}" ]]; then
+      echo "==> Validating ${compose_file#${ROOT_DIR}/} syntax"
+      docker compose -f "${compose_file}" config -q
+    fi
+  done
+fi
+
+if [[ "${RUN_PG}" == "true" && "${RUN_UNIT}" != "true" ]]; then
   start_ephemeral_pg
   echo "==> Running PostgreSQL integration tests"
   PG_TEST_DSN="${PG_TEST_DSN}" "${GO_BIN}" test -race -count=1 "${PG_PKGS[@]}"
