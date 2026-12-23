@@ -804,41 +804,10 @@ func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time
 		return nil
 	}
 	_, stagingRoot, _ := w.dirs()
-	if strings.TrimSpace(stagingRoot) == "" {
+	if !isExistingDir(stagingRoot) {
 		return nil
 	}
-	if st, err := os.Stat(stagingRoot); err != nil || !st.IsDir() {
-		return nil
-	}
-	artists, _ := w.st.Artists().ListArtists(ctx, "")
-	type backupArtist struct {
-		store.ArtistRow
-		Rule json.RawMessage `json:"rule,omitempty"`
-	}
-	artistPayloads := make([]backupArtist, 0, len(artists))
-	for _, a := range artists {
-		ba := backupArtist{ArtistRow: a}
-		if rawRule, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+domain.NormalizeMBID(a.MBID)); err == nil && ok && strings.TrimSpace(rawRule) != "" {
-			ba.Rule = json.RawMessage(rawRule)
-		}
-		artistPayloads = append(artistPayloads, ba)
-	}
-	wanted, _ := w.st.Wanted().ListWanted(ctx, "")
-	snap := map[string]any{
-		"version":      1,
-		"exported_at":  now.Format(time.RFC3339),
-		"artists":      artistPayloads,
-		"wanted_items": wanted,
-	}
-	if rawDef, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(rawDef) != "" {
-		snap["default_monitoring_rule"] = json.RawMessage(rawDef)
-	}
-	if rawRules, _, ok, err := w.st.State().Get(ctx, "path_rules"); err == nil && ok && strings.TrimSpace(rawRules) != "" {
-		snap["path_rules"] = json.RawMessage(rawRules)
-	}
-	if rawPaused, _, ok, err := w.st.State().Get(ctx, "queue_paused"); err == nil && ok && strings.TrimSpace(rawPaused) != "" {
-		snap["queue_paused"] = strings.EqualFold(strings.TrimSpace(rawPaused), "true")
-	}
+	snap := w.buildDailyBackupSnapshot(ctx, now)
 	rawJSON, err := json.Marshal(snap)
 	if err != nil {
 		return fmt.Errorf("marshal daily backup: %w", err)
@@ -873,6 +842,47 @@ func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time
 	}
 	domain.Debugf("worker: wrote daily compressed backup %s (retain=%d)", dst, retain)
 	return nil
+}
+
+func isExistingDir(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	st, err := os.Stat(dir)
+	return err == nil && st.IsDir()
+}
+
+func (w *Worker) buildDailyBackupSnapshot(ctx context.Context, now time.Time) map[string]any {
+	artists, _ := w.st.Artists().ListArtists(ctx, "")
+	type backupArtist struct {
+		store.ArtistRow
+		Rule json.RawMessage `json:"rule,omitempty"`
+	}
+	artistPayloads := make([]backupArtist, 0, len(artists))
+	for _, a := range artists {
+		ba := backupArtist{ArtistRow: a}
+		if rawRule, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+domain.NormalizeMBID(a.MBID)); err == nil && ok && strings.TrimSpace(rawRule) != "" {
+			ba.Rule = json.RawMessage(rawRule)
+		}
+		artistPayloads = append(artistPayloads, ba)
+	}
+	wanted, _ := w.st.Wanted().ListWanted(ctx, "")
+	snap := map[string]any{
+		"version":      1,
+		"exported_at":  now.Format(time.RFC3339),
+		"artists":      artistPayloads,
+		"wanted_items": wanted,
+	}
+	if rawDef, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(rawDef) != "" {
+		snap["default_monitoring_rule"] = json.RawMessage(rawDef)
+	}
+	if rawRules, _, ok, err := w.st.State().Get(ctx, "path_rules"); err == nil && ok && strings.TrimSpace(rawRules) != "" {
+		snap["path_rules"] = json.RawMessage(rawRules)
+	}
+	if rawPaused, _, ok, err := w.st.State().Get(ctx, "queue_paused"); err == nil && ok && strings.TrimSpace(rawPaused) != "" {
+		snap["queue_paused"] = strings.EqualFold(strings.TrimSpace(rawPaused), "true")
+	}
+	return snap
 }
 
 func pruneBackupDir(dir string, retain int) {

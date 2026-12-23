@@ -68,42 +68,6 @@ func sanitizeUserPreferences(in UserPreferences) UserPreferences {
 	return out
 }
 
-func mergeUserPreferences(base, patch UserPreferences) UserPreferences {
-	out := base
-	if patch.ThemeMode != "" {
-		out.ThemeMode = patch.ThemeMode
-	}
-	if patch.ThemePreset != "" {
-		out.ThemePreset = patch.ThemePreset
-	}
-	if len(patch.ThemeCustom) > 0 {
-		out.ThemeCustom = patch.ThemeCustom
-	}
-	if patch.Density != "" {
-		out.Density = patch.Density
-	}
-	if patch.LibraryView != "" {
-		out.LibraryView = patch.LibraryView
-	}
-	if patch.LibraryDir != "" {
-		out.LibraryDir = patch.LibraryDir
-	}
-	if patch.LibraryTab != "" {
-		out.LibraryTab = patch.LibraryTab
-	}
-	if patch.LibrarySort != "" {
-		out.LibrarySort = patch.LibrarySort
-	}
-	if patch.SearchScope != "" {
-		out.SearchScope = patch.SearchScope
-	}
-	return out
-}
-
-func (s *Server) activeAuthUsername(_ *http.Request) string {
-	return ""
-}
-
 func (s *Server) hydrateUserPreferences(_ *http.Request, _ map[string]any) {
 }
 

@@ -25,14 +25,15 @@ func (d *appStubDriver) Open(string) (driver.Conn, error) { return &appStubConn{
 type appStubConn struct{ st *appStubState }
 
 func (c *appStubConn) Prepare(string) (driver.Stmt, error) { return nil, nil }
-func (c *appStubConn) Close() error                      { return nil }
-func (c *appStubConn) Begin() (driver.Tx, error)         { return &appStubTx{}, nil }
+func (c *appStubConn) Close() error                        { return nil }
+func (c *appStubConn) Begin() (driver.Tx, error)           { return &appStubTx{}, nil }
 func (c *appStubConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
 	c.st.mu.Lock()
 	c.st.execs = append(c.st.execs, q)
 	c.st.mu.Unlock()
 	return driver.RowsAffected(1), nil
 }
+
 func (c *appStubConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	if c.st.onQuery != nil {
 		cols, rows := c.st.onQuery(q)

@@ -318,11 +318,11 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		return nil, fmt.Errorf("parse import_sessions_rows template: %w", err)
 	}
 	authTmpls := make(map[string]*template.Template, 1)
-	if t, err := template.New("setup_layout").Funcs(funcs).ParseFS(templateFS, "templates/setup.html"); err != nil {
+	t, err := template.New("setup_layout").Funcs(funcs).ParseFS(templateFS, "templates/setup.html")
+	if err != nil {
 		return nil, fmt.Errorf("parse setup template: %w", err)
-	} else {
-		authTmpls["setup"] = t
 	}
+	authTmpls["setup"] = t
 	assets, assetVer := loadStaticAssets()
 	return &Server{
 		backend:            backend,

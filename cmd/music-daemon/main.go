@@ -455,7 +455,7 @@ func configureWebBackend(wb *app.StoreBackend, cfg appConfig, readOnlyRoots []st
 	})
 }
 
-func buildWebServer(ctx context.Context, cfg appConfig, wb *app.StoreBackend, guard *tagger.PathGuard) (*web.Server, error) {
+func buildWebServer(_ context.Context, cfg appConfig, wb *app.StoreBackend, guard *tagger.PathGuard) (*web.Server, error) {
 	webSrv, err := web.NewServer(wb, guard)
 	if err != nil {
 		return nil, fmt.Errorf("init web server: %w", err)

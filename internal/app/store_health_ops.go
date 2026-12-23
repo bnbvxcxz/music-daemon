@@ -402,7 +402,7 @@ func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page
 	var wg sync.WaitGroup
 	var dbErr error
 	if snap := b.peekLibrarySnapshot(); snap != nil {
-		b.collectHealthFromSnapshotTab(ctx, snap, tab, page, limit, offset, &out)
+		b.collectHealthFromSnapshotTab(ctx, snap, tab, page, limit, &out)
 	} else if b.st != nil && b.st.HasDB() {
 		wg.Add(1)
 		go func() {
@@ -478,7 +478,7 @@ func (b *StoreBackend) loadPersistedHealthCounts(ctx context.Context, seq uint64
 	}, true
 }
 
-func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *librarySnapshot, tab string, page, limit, offset int, out *LibraryHealthView) {
+func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *librarySnapshot, tab string, page, limit int, out *LibraryHealthView) {
 	var corruptAll, missingTagsAll, missingMBIDsAll []LibraryTrackRow
 	var dirRep map[string]LibraryTrackRow
 	var dirCounts map[string]int
@@ -526,7 +526,7 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 		out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(missingMBIDsAll)
 		out.MissingMBIDs = missingMBIDsAll
 	case "missing_covers":
-		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversPage(ctx, dirs, dirRep, dirCounts, page, limit)
+		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversAll(ctx, dirs, dirRep, dirCounts)
 	}
 }
 
@@ -761,44 +761,18 @@ func (b *StoreBackend) DeleteAllCorruptTracks(ctx context.Context) (deleted int,
 		}
 		progressed := false
 		for _, tr := range rows {
-			if _, statErr := os.Stat(tr.Path); os.IsNotExist(statErr) {
-				if dErr := b.st.Tracks().DeleteTracksByPaths(ctx, []string{tr.Path}); dErr != nil {
-					if err == nil {
-						err = dErr
-					}
-					offset++
-					continue
-				}
+			del, ro, dErr := b.deleteCorruptTrackRow(ctx, tr)
+			if del {
 				deleted++
 				progressed = true
 				continue
 			}
-			targetPath := tr.Path
-			if b.guard != nil {
-				resolved, gErr := b.guard.AssertWritablePath(tr.Path)
-				if gErr != nil {
-					if errors.Is(gErr, tagger.ErrReadOnlyPath) {
-						skippedRO++
-						offset++
-						continue
-					}
-					if err == nil {
-						err = gErr
-					}
-					offset++
-					continue
-				}
-				targetPath = resolved
+			if ro {
+				skippedRO++
+			} else if dErr != nil && err == nil {
+				err = dErr
 			}
-			if dErr := b.deleteTrackFileWithAudit(ctx, tr.ID, targetPath, "delete_corrupt_track", "deleted corrupt track"); dErr != nil {
-				if err == nil {
-					err = dErr
-				}
-				offset++
-				continue
-			}
-			deleted++
-			progressed = true
+			offset++
 		}
 		if !progressed && len(rows) < 500 {
 			break
@@ -812,6 +786,30 @@ func (b *StoreBackend) DeleteAllCorruptTracks(ctx context.Context) (deleted int,
 		b.triggerSubsonicScan(ctx)
 	}
 	return deleted, skippedRO, err
+}
+
+func (b *StoreBackend) deleteCorruptTrackRow(ctx context.Context, tr store.LibraryTrackRow) (deleted, skippedRO bool, err error) {
+	if _, statErr := os.Stat(tr.Path); os.IsNotExist(statErr) {
+		if dErr := b.st.Tracks().DeleteTracksByPaths(ctx, []string{tr.Path}); dErr != nil {
+			return false, false, dErr
+		}
+		return true, false, nil
+	}
+	targetPath := tr.Path
+	if b.guard != nil {
+		resolved, gErr := b.guard.AssertWritablePath(tr.Path)
+		if gErr != nil {
+			if errors.Is(gErr, tagger.ErrReadOnlyPath) {
+				return false, true, nil
+			}
+			return false, false, gErr
+		}
+		targetPath = resolved
+	}
+	if dErr := b.deleteTrackFileWithAudit(ctx, tr.ID, targetPath, "delete_corrupt_track", "deleted corrupt track"); dErr != nil {
+		return false, false, dErr
+	}
+	return true, false, nil
 }
 
 func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _, limit, offset int, out *LibraryHealthView) error {
@@ -1031,7 +1029,7 @@ func (b *StoreBackend) HasCachedRemoteCoverForIDs(ctx context.Context, relMBID, 
 	return false
 }
 
-func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int, page, limit int) ([]LibraryAlbumRow, int) {
+func (b *StoreBackend) collectMissingCoversAll(ctx context.Context, dirs []string, dirRep map[string]LibraryTrackRow, dirCounts map[string]int) ([]LibraryAlbumRow, int) {
 	hasCover := b.checkCoverSidecarsBatch(ctx, dirs)
 	var allMissing []LibraryAlbumRow
 	for _, dir := range dirs {

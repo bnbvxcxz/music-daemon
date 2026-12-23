@@ -1013,13 +1013,45 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		"missing_covers": max(hv.MissingCoversTotal, len(hv.MissingCovers)),
 		"missing_mbids":  max(hv.MissingMBIDsTotal, len(hv.MissingMBIDs)),
 	}
-	var pg PageMeta
+	pg := paginateHealthTabView(&hv, tab, view, page, limit, counts)
+	baseURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
+	if tab == "missing_mbids" && view != "" {
+		baseURL += "&view=" + url.QueryEscape(view)
+	}
+	if tab == "missing_covers" && coverFilter != "" {
+		baseURL += "&cover_filter=" + url.QueryEscape(coverFilter)
+	}
+	retURL := baseURL
+	if tab != "overview" {
+		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
+	}
+	pageData := map[string]any{
+		"Title":             "Library Health",
+		"Nav":               "health",
+		"Health":            hv,
+		"HealthTab":         tab,
+		"HealthView":        view,
+		"CoverFilter":       coverFilter,
+		"HealthCounts":      counts,
+		"HealthReturnURL":   retURL,
+		"PaginationBaseURL": baseURL,
+		"Pagination":        pg,
+		"Message":           strings.TrimSpace(r.URL.Query().Get("msg")),
+	}
+	if hasShell {
+		pageData["Footer"] = footer
+	}
+	s.renderPage(w, r, "health", pageData)
+}
+
+func paginateHealthTabView(hv *LibraryHealthView, tab, view string, page, limit int, counts map[string]int) PageMeta {
 	paginateHealth := func(sliceLen, total int) PageMeta {
 		if sliceLen > limit {
 			return BuildPageMeta(page, limit, sliceLen)
 		}
 		return BuildPageMeta(page, limit, total)
 	}
+	var pg PageMeta
 	switch tab {
 	case "jobs":
 		if len(hv.Jobs) > limit {
@@ -1056,34 +1088,7 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 			hv.MissingMBIDAlbums, pg = PaginateSlice(hv.MissingMBIDAlbums, page, limit, 50)
 		}
 	}
-	baseURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
-	if tab == "missing_mbids" && view != "" {
-		baseURL += "&view=" + url.QueryEscape(view)
-	}
-	if tab == "missing_covers" && coverFilter != "" {
-		baseURL += "&cover_filter=" + url.QueryEscape(coverFilter)
-	}
-	retURL := baseURL
-	if tab != "overview" {
-		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
-	}
-	pageData := map[string]any{
-		"Title":             "Library Health",
-		"Nav":               "health",
-		"Health":            hv,
-		"HealthTab":         tab,
-		"HealthView":        view,
-		"CoverFilter":       coverFilter,
-		"HealthCounts":      counts,
-		"HealthReturnURL":   retURL,
-		"PaginationBaseURL": baseURL,
-		"Pagination":        pg,
-		"Message":           strings.TrimSpace(r.URL.Query().Get("msg")),
-	}
-	if hasShell {
-		pageData["Footer"] = footer
-	}
-	s.renderPage(w, r, "health", pageData)
+	return pg
 }
 
 func (s *Server) handleDeleteAllCorruptTracks(w http.ResponseWriter, r *http.Request) {
