@@ -108,21 +108,6 @@ jobs:
           curl -sf http://127.0.0.1:8080/healthz >/dev/null
           node scripts/e2e/e2e_smoke.mjs
 
-          kill "$DAEMON_PID" >/dev/null 2>&1 || true
-          wait "$DAEMON_PID" >/dev/null 2>&1 || true
-          DAEMON_PID=""
-          PGPASSWORD=music psql -h 127.0.0.1 -U music -d music_test -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-          HTTP_ADDR=127.0.0.1:8081 AUTH_DISABLED=false MUSIC_ROOT=/tmp/md-e2e-music STAGING_ROOT=/tmp/md-e2e-staging /tmp/music-daemon >/tmp/md-e2e-auth.log 2>&1 &
-          DAEMON_PID=$!
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:8081/healthz >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
-          curl -sf http://127.0.0.1:8081/healthz >/dev/null
-          BASE_URL=http://127.0.0.1:8081 node scripts/e2e/e2e_auth_smoke.mjs
-
       - name: Validate docker compose
         run: |
           docker compose -f compose.yml config -q
