@@ -786,6 +786,7 @@ func (b *StoreBackend) ToggleSleepMode(ctx context.Context, manualSleep bool) er
 		b.scheduler.SetManualSleep(manualSleep)
 		_ = b.setStateJSON(ctx, "sleep_config", b.scheduler.Config())
 	}
+	b.invalidateSettingsCache()
 	_, _ = b.audit.Record(ctx, "sleep_toggle", "scheduler", fmt.Sprintf("manual_sleep=%t", manualSleep), "", nil)
 	return nil
 }
@@ -1088,12 +1089,6 @@ func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloade
 	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, "coverart_config", &stored); ok {
 		b.decryptCoverArtConfig(&stored)
 		cfg = coverart.NormalizeConfig(stored)
-		if cfg.FanartTVAPIKey == "" {
-			cfg.FanartTVAPIKey = base.FanartTVAPIKey
-		}
-		if cfg.DeezerARL == "" {
-			cfg.DeezerARL = base.DeezerARL
-		}
 	}
 	b.settingsMu.Lock()
 	b.coverArtCached = cfg

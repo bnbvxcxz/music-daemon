@@ -32,6 +32,7 @@ func (b *StoreBackend) secretKeyBytes() []byte {
 func (b *StoreBackend) SetDownloaderConfig(cfg DownloaderConfig) {
 	b.mu.Lock()
 	b.downloaderCfg = cfg
+	b.invalidateSettingsCache()
 	b.mu.Unlock()
 }
 
@@ -106,45 +107,7 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 			saved.SubsonicPass = dec
 		}
 	}
-	if saved.SlskdURL != "" {
-		cfg.SlskdURL = saved.SlskdURL
-	}
-	if saved.SlskdAPIKey != "" {
-		cfg.SlskdAPIKey = saved.SlskdAPIKey
-	}
-	if saved.SlskdDownloadRoot != "" {
-		cfg.SlskdDownloadRoot = saved.SlskdDownloadRoot
-	}
-	if saved.SlskdLocalDownloadRoot != "" {
-		cfg.SlskdLocalDownloadRoot = saved.SlskdLocalDownloadRoot
-	}
-	if saved.YtdlpBin != "" {
-		cfg.YtdlpBin = saved.YtdlpBin
-	}
-	if saved.YtdlpCookies != "" {
-		cfg.YtdlpCookies = saved.YtdlpCookies
-	}
-	if saved.SubsonicURL != "" {
-		cfg.SubsonicURL = saved.SubsonicURL
-	}
-	if saved.SubsonicUser != "" {
-		cfg.SubsonicUser = saved.SubsonicUser
-	}
-	if saved.SubsonicPass != "" {
-		cfg.SubsonicPass = saved.SubsonicPass
-	}
-	if saved.AcoustIDAPIKey != "" {
-		cfg.AcoustIDAPIKey = saved.AcoustIDAPIKey
-	}
-	if saved.ListenBrainzURL != "" {
-		cfg.ListenBrainzURL = saved.ListenBrainzURL
-	}
-	if len(saved.EnabledSources) > 0 {
-		cfg.EnabledSources = saved.EnabledSources
-	}
-	if len(saved.Priority) > 0 {
-		cfg.Priority = saved.Priority
-	}
+	cfg = saved
 	norm := NormalizeDownloaderConfig(cfg)
 	if b.st != nil && b.st.HasDB() {
 		b.settingsMu.Lock()
@@ -208,16 +171,15 @@ func (b *StoreBackend) loadDirectoryConfigWithStates(ctx context.Context, preloa
 	cfg := b.directoryCfg
 	b.mu.RUnlock()
 	var saved DirectoryConfig
-	if ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyDirectoryConfig, &saved); ok {
+	ok, _ := b.decodeStateFromMapOrDB(ctx, preloaded, store.StateKeyDirectoryConfig, &saved)
+	if ok {
 		if strings.TrimSpace(saved.MusicRoot) != "" {
 			cfg.MusicRoot = saved.MusicRoot
 		}
 		if strings.TrimSpace(saved.StagingRoot) != "" {
 			cfg.StagingRoot = saved.StagingRoot
 		}
-		if len(saved.ReadOnlyRoots) > 0 {
-			cfg.ReadOnlyRoots = saved.ReadOnlyRoots
-		}
+		cfg.ReadOnlyRoots = append([]string(nil), saved.ReadOnlyRoots...)
 	}
 	if b.guard != nil {
 		wRoots, rRoots := b.guard.Roots()
@@ -227,7 +189,7 @@ func (b *StoreBackend) loadDirectoryConfigWithStates(ctx context.Context, preloa
 		if cfg.StagingRoot == "" && len(wRoots) > 1 {
 			cfg.StagingRoot = wRoots[1]
 		}
-		if len(cfg.ReadOnlyRoots) == 0 && len(rRoots) > 0 {
+		if !ok && len(cfg.ReadOnlyRoots) == 0 && len(rRoots) > 0 {
 			cfg.ReadOnlyRoots = append([]string(nil), rRoots...)
 		}
 	}
