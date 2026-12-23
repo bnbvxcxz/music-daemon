@@ -224,6 +224,17 @@ func containsFoldTrim(items []string, target string) bool {
 	return false
 }
 
+// ErrRootsNotWritable indicates that music_root or staging_root is missing, unmounted, or not writable.
+var ErrRootsNotWritable = errors.New("roots not writable")
+
+func (w *Worker) acquisitionRootsWritable() (bool, string) {
+	musicRoot, stagingRoot, _ := w.dirs()
+	if strings.TrimSpace(musicRoot) == "" || strings.TrimSpace(stagingRoot) == "" {
+		return false, "music_root and staging_root must be configured"
+	}
+	return w.checkWritableRootList([]string{musicRoot, stagingRoot})
+}
+
 func (w *Worker) rootsWritable() (bool, string) {
 	var roots []string
 	if w.guard != nil {
@@ -236,14 +247,29 @@ func (w *Worker) rootsWritable() (bool, string) {
 		}
 		roots = []string{musicRoot, stagingRoot}
 	}
+	return w.checkWritableRootList(roots)
+}
+
+func (w *Worker) checkWritableRootList(roots []string) (bool, string) {
+	seen := make(map[string]bool, len(roots))
 	for _, r := range roots {
-		info, err := os.Stat(r)
-		if err != nil || !info.IsDir() {
-			return false, fmt.Sprintf("root %q is missing or not a directory", r)
+		clean := filepath.Clean(strings.TrimSpace(r))
+		if seen[clean] {
+			continue
 		}
-		f, err := os.CreateTemp(r, ".md-perm-*")
+		seen[clean] = true
+		if w.guard != nil {
+			if ro, _ := w.guard.IsReadOnlyPath(clean); ro {
+				return false, fmt.Sprintf("root %q is configured as read-only", clean)
+			}
+		}
+		info, err := os.Stat(clean)
+		if err != nil || !info.IsDir() {
+			return false, fmt.Sprintf("root %q is missing or not a directory", clean)
+		}
+		f, err := os.CreateTemp(clean, ".md-perm-*")
 		if err != nil {
-			return false, fmt.Sprintf("root %q is not writable: %v", r, err)
+			return false, fmt.Sprintf("root %q is not writable: %v", clean, err)
 		}
 		name := f.Name()
 		_ = f.Close()

@@ -382,7 +382,9 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-		if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
+		if errors.Is(dispatchErr, ErrRootsNotWritable) {
+			w.markWantedDeferred(failCtx, job, dispatchErr.Error())
+		} else if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
 			w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
 		}
 		return true, dispatchErr
@@ -453,6 +455,26 @@ func (w *Worker) markExhaustedWantedFailed(ctx context.Context, job *Job, jobErr
 	default:
 		w.markWantedFailed(ctx, payload.WantedID, "", jobErr)
 	}
+}
+
+func (w *Worker) markWantedDeferred(ctx context.Context, job *Job, reason string) {
+	if job == nil || !w.st.HasDB() {
+		return
+	}
+	var payload struct {
+		WantedID int64 `json:"wanted_id"`
+	}
+	if json.Unmarshal(job.Payload, &payload) != nil || payload.WantedID <= 0 {
+		return
+	}
+	row, ok, err := w.st.Wanted().GetWanted(ctx, payload.WantedID)
+	if err != nil || !ok {
+		return
+	}
+	if row.Status == string(domain.WantedStatusImported) || row.Status == string(domain.WantedStatusFailed) {
+		return
+	}
+	_ = w.st.Wanted().UpdateWantedStatus(ctx, payload.WantedID, string(domain.WantedStatusPending), "paused: "+reason)
 }
 
 // Dispatch implements Dispatch.

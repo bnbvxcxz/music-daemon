@@ -558,6 +558,9 @@ func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID i
 }
 
 func (w *Worker) ensureStagedCopy(src string) (string, bool, error) {
+	if ok, reason := w.acquisitionRootsWritable(); !ok {
+		return "", false, fmt.Errorf("%w: %s", ErrRootsNotWritable, reason)
+	}
 	_, stagingRoot, _ := w.dirs()
 	if strings.TrimSpace(stagingRoot) == "" {
 		return src, false, nil

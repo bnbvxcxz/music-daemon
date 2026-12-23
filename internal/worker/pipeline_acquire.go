@@ -24,8 +24,8 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 	if w.active != nil && w.active.IsCanceled(p.WantedID, 0) {
 		return context.Canceled
 	}
-	if ok, reason := w.rootsWritable(); !ok {
-		return fmt.Errorf("worker paused: %s", reason)
+	if ok, reason := w.acquisitionRootsWritable(); !ok {
+		return fmt.Errorf("%w: %s", ErrRootsNotWritable, reason)
 	}
 	_, stagingRoot, _ := w.dirs()
 	if err := checkStagingFreeSpace(stagingRoot, 256<<20); err != nil {
