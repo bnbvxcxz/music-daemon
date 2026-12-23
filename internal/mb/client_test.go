@@ -356,4 +356,15 @@ func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("expected 2 calls for interactive 503 retry, got %d", calls.Load())
 	}
+
+	// Interactive requests also bypass an open background outage pause.
+	cli.outageMu.Lock()
+	cli.pausedUntil = time.Now().Add(time.Minute)
+	cli.outageMu.Unlock()
+	if err := cli.getJSON(context.Background(), "/artist/bg-blocked", nil, &out); !errors.Is(err, ErrUpstreamPaused) {
+		t.Fatalf("expected background request to hit ErrUpstreamPaused, got %v", err)
+	}
+	if err := cli.getJSON(intCtx, "/artist/int-bypass", nil, &out); err != nil {
+		t.Fatalf("expected interactive request to bypass outage pause, got %v", err)
+	}
 }

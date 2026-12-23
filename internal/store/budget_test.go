@@ -210,21 +210,35 @@ func TestProviderBudget429_503_403CooldownAndRecovery(t *testing.T) {
 		t.Fatal("expected Wait to fail fast on 45s cooldown")
 	}
 
-	// 2. Repeated 503s without Retry-After escalate exponentially (5s -> 10s -> 20s).
+	// 2. Transient 503 with Retry-After: 1 only sets 1s cooldown and does not escalate consec_503.
 	now = now.Add(50 * time.Second)
+	pb.RecordResponse(ctx, prov, http.StatusServiceUnavailable, "1", time.Second)
+	u0, _ := pb.CheckCooldown(ctx, prov)
+	if u0.Sub(now) != time.Second {
+		t.Fatalf("transient 503 Retry-After:1 cooldown = %s, want 1s", u0.Sub(now))
+	}
+	tmu.Lock()
+	if row := table[prov]; row != nil && row.consec503 != 0 {
+		tmu.Unlock()
+		t.Fatalf("expected transient Retry-After:1 503 not to increment consec503, got %d", row.consec503)
+	}
+	tmu.Unlock()
+
+	// 3. Repeated 503s without Retry-After escalate exponentially (2s -> 4s -> ... capped at 30s).
+	now = now.Add(5 * time.Second)
 	pb.RecordResponse(ctx, prov, http.StatusServiceUnavailable, "", time.Second)
 	u1, _ := pb.CheckCooldown(ctx, prov)
 	d1 := u1.Sub(now)
-	if d1 < 5*time.Second || d1 > 7*time.Second {
-		t.Fatalf("1st 503 backoff = %s, want [5s, 7s]", d1)
+	if d1 < 2*time.Second || d1 > 3*time.Second {
+		t.Fatalf("1st 503 backoff = %s, want [2s, 3s]", d1)
 	}
 
 	now = now.Add(d1 + time.Second)
 	pb.RecordResponse(ctx, prov, http.StatusServiceUnavailable, "", time.Second)
 	u2, _ := pb.CheckCooldown(ctx, prov)
 	d2 := u2.Sub(now)
-	if d2 < 10*time.Second || d2 > 13*time.Second {
-		t.Fatalf("2nd 503 backoff = %s, want [10s, 13s]", d2)
+	if d2 < 4*time.Second || d2 > 5*time.Second {
+		t.Fatalf("2nd 503 backoff = %s, want [4s, 5s]", d2)
 	}
 
 	// 3. HTTP 403 persists 15m forbidden_until.

@@ -1,0 +1,25 @@
+{
+  "created": "2026-12-23T19:00:00Z",
+  "count": 1,
+  "offset": 0,
+  "artists": [
+    {
+      "id": "e4d5b0c0-3b2a-4c1d-9e8f-111111111111",
+      "type": "Group",
+      "score": 100,
+      "name": "ハイスイノナサ",
+      "sort-name": "Haisuinonasa",
+      "country": "JP",
+      "disambiguation": "Japanese math rock band",
+      "aliases": [
+        {
+          "sort-name": "haisuinonasa",
+          "name": "haisuinonasa",
+          "locale": null,
+          "type": "Search hint",
+          "primary": null
+        }
+      ]
+    }
+  ]
+}

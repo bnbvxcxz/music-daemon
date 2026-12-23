@@ -202,8 +202,10 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := c.checkOutage(); err != nil {
-		return err
+	if !httpclient.IsInteractivePriority(ctx) {
+		if err := c.checkOutage(); err != nil {
+			return err
+		}
 	}
 
 	sfKey := path + "?" + params.Encode()

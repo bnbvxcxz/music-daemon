@@ -420,7 +420,8 @@ func (s *Server) handleSearchRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.FormValue("q"))
-	if err := s.backend.RefreshSearch(r.Context(), q); err != nil {
+	ctx := httpclient.WithInteractivePriority(r.Context())
+	if err := s.backend.RefreshSearch(ctx, q); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -712,7 +713,8 @@ func (s *Server) handleArtistLookup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/search", http.StatusSeeOther)
 		return
 	}
-	if artists, err := s.backend.ListArtists(r.Context()); err == nil {
+	ctx := httpclient.WithInteractivePriority(r.Context())
+	if artists, err := s.backend.ListArtists(ctx); err == nil {
 		for _, a := range artists {
 			if strings.EqualFold(strings.TrimSpace(a.Name), q) && domain.IsValidMBID(a.MBID) {
 				http.Redirect(w, r, "/artists/mbz/"+a.MBID, http.StatusSeeOther)
@@ -720,7 +722,7 @@ func (s *Server) handleArtistLookup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if view, err := s.backend.GetSearch(r.Context(), q); err == nil {
+	if view, err := s.backend.GetSearch(ctx, q); err == nil {
 		for _, a := range view.Result.Artists {
 			if strings.EqualFold(strings.TrimSpace(a.Name), q) && domain.IsValidMBID(a.MBID) {
 				http.Redirect(w, r, "/artists/mbz/"+a.MBID, http.StatusSeeOther)
@@ -739,7 +741,7 @@ func (s *Server) handleArtistLookup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if view.Status == "idle" {
-			_ = s.backend.RefreshSearch(r.Context(), q)
+			_ = s.backend.RefreshSearch(ctx, q)
 		}
 	}
 	http.Redirect(w, r, "/search?scope=remote&q="+url.QueryEscape(q), http.StatusSeeOther)
@@ -789,7 +791,7 @@ func (s *Server) handleArtistRefresh(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.backend.RefreshArtistDetail(r.Context(), mbid); err != nil {
+	if err := s.backend.RefreshArtistDetail(httpclient.WithInteractivePriority(r.Context()), mbid); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}

@@ -17,8 +17,8 @@ import (
 const (
 	defaultRateLimitCooldown = 30 * time.Second
 	defaultForbiddenCooldown = 15 * time.Minute
-	base503Backoff           = 5 * time.Second
-	max503Backoff            = 3 * time.Minute
+	base503Backoff           = 2 * time.Second
+	max503Backoff            = 30 * time.Second
 	maxBudgetInlineWait      = 15 * time.Second
 )
 
@@ -187,12 +187,16 @@ func (b *ProviderBudget) RecordResponse(ctx context.Context, provider string, st
 			nextAt = t
 		}
 	case status == http.StatusServiceUnavailable:
-		var prev503 int
-		_ = b.db.QueryRowContext(ctx, `SELECT consec_503 FROM metadata_provider_budget WHERE provider = $1`, prov).Scan(&prev503)
-		consec503 = prev503 + 1
 		d, ok := httpclient.ParseRetryAfter(retryAfterHeader, now)
 		if !ok || d <= 0 {
+			var prev503 int
+			_ = b.db.QueryRowContext(ctx, `SELECT consec_503 FROM metadata_provider_budget WHERE provider = $1`, prov).Scan(&prev503)
+			consec503 = prev503 + 1
 			d = compute503Backoff(consec503)
+		} else if d > 5*time.Second {
+			var prev503 int
+			_ = b.db.QueryRowContext(ctx, `SELECT consec_503 FROM metadata_provider_budget WHERE provider = $1`, prov).Scan(&prev503)
+			consec503 = prev503 + 1
 		}
 		t := now.Add(d)
 		rateUntil = sql.NullTime{Time: t, Valid: true}

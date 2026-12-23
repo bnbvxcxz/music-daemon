@@ -510,7 +510,11 @@ func (e *HTTPStatusError) Error() string {
 		return fmt.Sprintf("http %d", e.StatusCode)
 	}
 	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "<html") {
+	ct := ""
+	if e.Header != nil {
+		ct = strings.ToLower(e.Header.Get("Content-Type"))
+	}
+	if strings.Contains(ct, "text/html") || strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "<html") || strings.HasPrefix(lower, "<") {
 		return fmt.Sprintf("http %d: (html error body omitted)", e.StatusCode)
 	}
 	if len(msg) > 256 {
@@ -625,6 +629,19 @@ func waitForProviderSlot(ctx context.Context, budget ProviderBudget, provider st
 			return nil
 		}
 		wait := until.Sub(now)
+		if IsInteractivePriority(ctx) && wait > 5*time.Second {
+			// Interactive searches bypass long background cooldowns while still honoring host spacing.
+			if spacing > 0 {
+				t := time.NewTimer(spacing)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return ctx.Err()
+				case <-t.C:
+				}
+			}
+			return nil
+		}
 		if wait > maxInlineWait {
 			return fmt.Errorf("provider %s in cooldown until %s", provider, until.Format(time.RFC3339))
 		}
@@ -647,8 +664,10 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 		return nil, err
 	}
 	host := strings.ToLower(req.URL.Host)
-	if err := defaultCircuits.allow(host, time.Now()); err != nil {
-		return nil, err
+	if !IsInteractivePriority(ctx) {
+		if err := defaultCircuits.allow(host, time.Now()); err != nil {
+			return nil, err
+		}
 	}
 	if client == nil {
 		client = NewClient(15 * time.Second)
@@ -682,7 +701,10 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 		return nil, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode >= 500 {
-		defaultCircuits.recordFailure(host, time.Now())
+		ra, hasRA := ParseRetryAfter(retryAfter, time.Now())
+		if resp.StatusCode != http.StatusServiceUnavailable || !hasRA || ra <= 0 || ra > 5*time.Second {
+			defaultCircuits.recordFailure(host, time.Now())
+		}
 	} else {
 		defaultCircuits.recordSuccess(host)
 	}
