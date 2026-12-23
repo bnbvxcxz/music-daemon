@@ -68,8 +68,11 @@ type appConfig struct {
 	DeezerARL              string
 	SettingsEncryptionKey  string
 	LogLevel               string
+	LogDedupeWindow        time.Duration
 	MonitorInterval        time.Duration
 	ScanConcurrency        int
+	DBStatementTimeout     time.Duration
+	MinFreeDiskMB          int
 	Healthcheck            bool
 }
 
@@ -104,8 +107,11 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		DeezerARL:              envOr("DEEZER_ARL", ""),
 		SettingsEncryptionKey:  envOr("SETTINGS_ENCRYPTION_KEY", ""),
 		LogLevel:               envOr("LOG_LEVEL", "info"),
+		LogDedupeWindow:        app.DefaultLogDedupeWindow,
 		MonitorInterval:        6 * time.Hour,
 		ScanConcurrency:        scanner.DefaultScanConcurrency,
+		DBStatementTimeout:     store.DefaultStatementTimeout,
+		MinFreeDiskMB:          int(tagger.DefaultMinFreeDiskBytes >> 20),
 	}
 	if cfg.SettingsEncryptionKey == "" {
 		if kf := envOr("SETTINGS_ENCRYPTION_KEY_FILE", ""); kf != "" {
@@ -114,16 +120,7 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 			}
 		}
 	}
-	if raw := strings.TrimSpace(getenv("SCAN_CONCURRENCY")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			cfg.ScanConcurrency = n
-		}
-	}
-	if raw := strings.TrimSpace(getenv("MONITOR_INTERVAL")); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-			cfg.MonitorInterval = d
-		}
-	}
+	parseEnvOverrides(&cfg, getenv)
 
 	fs := flag.NewFlagSet("music-daemon", flag.ContinueOnError)
 	fs.StringVar(&cfg.DatabaseURL, "database-url", cfg.DatabaseURL, "PostgreSQL DSN")
@@ -149,7 +146,10 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 	fs.BoolVar(&cfg.EmbedCoverArt, "embed-cover-art", cfg.EmbedCoverArt, "embed cover art into acquired tracks if missing")
 	fs.DurationVar(&cfg.MonitorInterval, "monitor-interval", cfg.MonitorInterval, "artist monitoring interval")
 	fs.IntVar(&cfg.ScanConcurrency, "scan-concurrency", cfg.ScanConcurrency, "scanner ffprobe worker concurrency")
+	fs.DurationVar(&cfg.DBStatementTimeout, "db-statement-timeout", cfg.DBStatementTimeout, "PostgreSQL statement_timeout ceiling (0 disables)")
+	fs.IntVar(&cfg.MinFreeDiskMB, "min-free-disk-mb", cfg.MinFreeDiskMB, "minimum free disk space in MiB before downloads/staging (0 disables)")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log verbosity (debug, info, warn, error)")
+	fs.DurationVar(&cfg.LogDedupeWindow, "log-dedupe-window", cfg.LogDedupeWindow, "deduplication window for repeated WARN/ERROR log lines (0 disables)")
 	fs.BoolVar(&cfg.Healthcheck, "healthcheck", false, "probe local /healthz endpoint and exit 0 if healthy, 1 otherwise")
 	if err := fs.Parse(args); err != nil {
 		return appConfig{}, fmt.Errorf("parse flags: %w", err)
@@ -171,6 +171,34 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		cfg.Subcommand = strings.ToLower(strings.TrimSpace(fs.Arg(0)))
 	}
 	return cfg, nil
+}
+
+func parseEnvOverrides(cfg *appConfig, getenv func(string) string) {
+	if raw := strings.TrimSpace(getenv("SCAN_CONCURRENCY")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			cfg.ScanConcurrency = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("LOG_DEDUPE_WINDOW")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+			cfg.LogDedupeWindow = d
+		}
+	}
+	if raw := strings.TrimSpace(getenv("MONITOR_INTERVAL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			cfg.MonitorInterval = d
+		}
+	}
+	if raw := strings.TrimSpace(getenv("DB_STATEMENT_TIMEOUT")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+			cfg.DBStatementTimeout = d
+		}
+	}
+	if raw := strings.TrimSpace(getenv("MIN_FREE_DISK_MB")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			cfg.MinFreeDiskMB = n
+		}
+	}
 }
 
 func initStore(ctx context.Context, cfg appConfig, db *sql.DB) (*store.Store, error) {
@@ -333,15 +361,20 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	hygDefaults.FetchCoverArt = cfg.FetchCoverArt
 	hygDefaults.EmbedCoverArt = cfg.EmbedCoverArt
 
+	minFreeBytes := int64(-1)
+	if cfg.MinFreeDiskMB > 0 {
+		minFreeBytes = int64(cfg.MinFreeDiskMB) << 20
+	}
 	wrk := worker.NewWorker(
 		worker.Config{
-			MusicRoot:       cfg.MusicRoot,
-			StagingRoot:     cfg.StagingRoot,
-			QuarantineDir:   cfg.QuarantineDir,
-			ReadOnlyRoots:   readOnlyRoots,
-			PathRules:       pathRules,
-			HygieneDefaults: &hygDefaults,
-			AcoustIDAPIKey:  cfg.AcoustIDAPIKey,
+			MusicRoot:        cfg.MusicRoot,
+			StagingRoot:      cfg.StagingRoot,
+			QuarantineDir:    cfg.QuarantineDir,
+			ReadOnlyRoots:    readOnlyRoots,
+			PathRules:        pathRules,
+			HygieneDefaults:  &hygDefaults,
+			AcoustIDAPIKey:   cfg.AcoustIDAPIKey,
+			MinFreeDiskBytes: minFreeBytes,
 		},
 		st, queue, worker.NewMBAdapter(mbClient, "", ""), slskdClient, ytdlpClient, tgr, guard, scn, lyricsSvc, subInterface,
 	)
@@ -478,15 +511,25 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	prots.SetHTTP1(true)
 	prots.SetUnencryptedHTTP2(true)
 	httpSrv := &http.Server{
-		Handler: rt.webSrv.Handler(), ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
-		Protocols: prots,
+		Handler:           rt.webSrv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+		Protocols:         prots,
 	}
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				domain.RecoverPanic("http server", r)
+				errCh <- fmt.Errorf("http server panic: %v", r)
+			}
+		}()
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", err)
 		}
@@ -494,11 +537,17 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				domain.RecoverPanic("worker loop", r)
+				errCh <- fmt.Errorf("worker loop panic: %v", r)
+			}
+		}()
 		if err := rt.wrk.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			errCh <- fmt.Errorf("worker loop: %w", err)
 		}
 	}()
-	go maybeEnqueueInitialScan(ctx, st, rt.queue, rt.scanRoots)
+	domain.GoSafe("initial scan", func() { maybeEnqueueInitialScan(ctx, st, rt.queue, rt.scanRoots) })
 	watcher := scanner.NewWatcher(scanner.WatcherConfig{
 		Roots: rt.scanRoots, IgnoreDirs: []string{domain.FirstNonEmpty(rt.stagingRoot, cfg.StagingRoot)},
 	}, func(wctx context.Context) {
@@ -510,13 +559,13 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = watcher.Run(ctx)
+		domain.RunSafe("fsnotify watcher", func() { _ = watcher.Run(ctx) })
 	}()
 	if cfg.MonitorInterval > 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runMonitorTicker(ctx, cfg.MonitorInterval, st, rt.queue)
+			domain.RunSafe("monitor ticker", func() { runMonitorTicker(ctx, cfg.MonitorInterval, st, rt.queue) })
 		}()
 	}
 	var runErr error
@@ -667,11 +716,13 @@ func setupProcessLogging(cfg appConfig) func() {
 			writers = append(writers, rw)
 		}
 	}
-	log.SetOutput(io.MultiWriter(writers...))
+	deduper := app.NewDeduplicatingWriter(io.MultiWriter(writers...), cfg.LogDedupeWindow)
+	log.SetOutput(deduper)
 	v, c := resolveBuildMeta()
 	httpclient.SetUserAgentVersion(v)
 	log.Printf("[STARTUP] version=%s git_commit=%s pid=%d log_level=%s", v, c, os.Getpid(), stderrLvl.String())
 	return func() {
+		deduper.Flush()
 		log.Printf("[SHUTDOWN] pid=%d", os.Getpid())
 		if rot != nil {
 			_ = rot.Close()
@@ -719,7 +770,8 @@ func main() {
 }
 
 func execute(cfg appConfig) error {
-	db, err := sql.Open("postgres", cfg.DatabaseURL)
+	dsn := store.WithDSNStatementTimeout(cfg.DatabaseURL, cfg.DBStatementTimeout)
+	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}

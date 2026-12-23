@@ -10,9 +10,24 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
+
+// clearWriteDeadline disables the server's default WriteTimeout on long-lived
+// streaming, download, and SSE responses so active transfers are not killed mid-stream.
+func clearWriteDeadline(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+}
+
+// extendUploadDeadlines extends read/write deadlines for large chunked uploads.
+func extendUploadDeadlines(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(10 * time.Minute)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
 
 func isIdempotentNotFoundErr(err error) bool {
 	if err == nil {

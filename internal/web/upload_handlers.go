@@ -145,6 +145,7 @@ func (s *Server) handleGetUploadSession(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
+	extendUploadDeadlines(w)
 	id := r.PathValue("id")
 	if !IsValidUploadSessionID(id) {
 		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")

@@ -21,6 +21,10 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 	if ok, reason := w.acquisitionRootsWritable(); !ok {
 		return fmt.Errorf("%w: %s", ErrRootsNotWritable, reason)
 	}
+	musicRoot, stagingRoot, _ := w.dirs()
+	if err := w.checkAcquisitionDiskSpace(stagingRoot, musicRoot); err != nil {
+		return err
+	}
 	if w.tagger == nil {
 		return fmt.Errorf("tagger is nil")
 	}

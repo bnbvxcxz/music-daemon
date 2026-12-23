@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"path"
 	"sort"
 	"strconv"
@@ -91,6 +92,32 @@ func (s *Store) BumpLibrarySeq() {
 	if s != nil && s.librarySeq != nil {
 		s.librarySeq.Add(1)
 	}
+}
+
+// DefaultStatementTimeout is the default PostgreSQL statement_timeout applied to connections.
+const DefaultStatementTimeout = 60 * time.Second
+
+// WithDSNStatementTimeout injects statement_timeout (in milliseconds) into a PostgreSQL
+// URL or key=value DSN unless statement_timeout is already specified.
+func WithDSNStatementTimeout(dsn string, timeout time.Duration) string {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" || timeout <= 0 {
+		return dsn
+	}
+	if strings.Contains(strings.ToLower(trimmed), "statement_timeout") {
+		return dsn
+	}
+	ms := strconv.FormatInt(timeout.Milliseconds(), 10)
+	if strings.HasPrefix(trimmed, "postgres://") || strings.HasPrefix(trimmed, "postgresql://") {
+		u, err := url.Parse(trimmed)
+		if err == nil {
+			q := u.Query()
+			q.Set("statement_timeout", ms)
+			u.RawQuery = q.Encode()
+			return u.String()
+		}
+	}
+	return trimmed + " statement_timeout=" + ms
 }
 
 // WithStatementTimeout bounds a database query context so slow searches cannot stall handlers.

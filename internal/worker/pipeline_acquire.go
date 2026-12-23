@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -27,8 +26,8 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 	if ok, reason := w.acquisitionRootsWritable(); !ok {
 		return fmt.Errorf("%w: %s", ErrRootsNotWritable, reason)
 	}
-	_, stagingRoot, _ := w.dirs()
-	if err := checkStagingFreeSpace(stagingRoot, 256<<20); err != nil {
+	musicRoot, stagingRoot, _ := w.dirs()
+	if err := w.checkAcquisitionDiskSpace(stagingRoot, musicRoot); err != nil {
 		return err
 	}
 	slskdCli, _, _ := w.liveClients()
@@ -389,20 +388,6 @@ func (w *Worker) sweepSlskdStageDir(slskdStageDir string, cutoff time.Time, acti
 		}
 	}
 	return removed
-}
-
-func checkStagingFreeSpace(dir string, minBytes uint64) error {
-	if strings.TrimSpace(dir) == "" {
-		return nil
-	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err == nil {
-		avail := st.Bavail * uint64(st.Bsize)
-		if avail < minBytes {
-			return fmt.Errorf("insufficient free disk space in staging root %s (%d MiB free, need %d MiB)", dir, avail>>20, minBytes>>20)
-		}
-	}
-	return nil
 }
 
 func isTransientSlskdErr(err error) bool {

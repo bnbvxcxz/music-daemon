@@ -127,6 +127,7 @@ func (s *Server) handleLogsRows(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
 	lb := s.logBuf
 	if lb == nil {
 		lb = DefaultLogBuffer()

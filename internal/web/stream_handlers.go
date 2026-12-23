@@ -648,6 +648,7 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sendTrackDownload(w http.ResponseWriter, r *http.Request, localPath string) {
+	clearWriteDeadline(w)
 	resolved := localPath
 	if s.guard != nil {
 		var gErr error
@@ -741,6 +742,7 @@ func (s *Server) handleStreamQuarantine(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDownloadAlbumZIP(w http.ResponseWriter, r *http.Request) {
+	clearWriteDeadline(w)
 	rawID := strings.TrimSpace(r.URL.Query().Get("album_id"))
 	if rawID == "" {
 		rawID = strings.TrimSpace(r.URL.Query().Get("id"))
@@ -873,6 +875,7 @@ func needsBrowserTranscode(path string) bool {
 }
 
 func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
+	clearWriteDeadline(w)
 	if !needsBrowserTranscode(path) && r.URL.Query().Get("transcode") != "1" {
 		f, err := os.Open(path)
 		if err != nil {

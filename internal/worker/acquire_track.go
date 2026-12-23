@@ -246,6 +246,9 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 		return "", false, err
 	}
 	musicRoot, stagingRoot, quarantineDir := w.dirs()
+	if err := w.checkAcquisitionDiskSpace(stagingRoot, musicRoot); err != nil {
+		return "", false, err
+	}
 	if staged, copied, err := w.ensureStagedCopy(localSrc); err != nil {
 		return "", false, err
 	} else if copied {

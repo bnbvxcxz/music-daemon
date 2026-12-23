@@ -156,19 +156,20 @@ type LyricsBackfillPayload struct {
 
 // Config represents Config data.
 type Config struct {
-	MusicRoot       string
-	StagingRoot     string
-	QuarantineDir   string
-	ReadOnlyRoots   []string
-	CoverArtBaseURL string
-	PollInterval    time.Duration
-	SweepInterval   time.Duration
-	LeaseDuration   time.Duration
-	QualityProfile  judge.QualityProfile
-	PathRules       tagger.PathRulesConfig
-	HygieneDefaults *HygieneConfig
-	AcoustIDAPIKey  string
-	FpcalcBin       string
+	MusicRoot        string
+	StagingRoot      string
+	QuarantineDir    string
+	ReadOnlyRoots    []string
+	CoverArtBaseURL  string
+	PollInterval     time.Duration
+	SweepInterval    time.Duration
+	LeaseDuration    time.Duration
+	QualityProfile   judge.QualityProfile
+	PathRules        tagger.PathRulesConfig
+	HygieneDefaults  *HygieneConfig
+	AcoustIDAPIKey   string
+	FpcalcBin        string
+	MinFreeDiskBytes int64 // 0 = DefaultMinFreeDiskBytes (2 GiB); <0 = disabled
 }
 
 // Worker represents Worker data.
@@ -319,17 +320,17 @@ func (w *Worker) Start(ctx context.Context) error {
 	bgWG.Add(1)
 	go func() {
 		defer bgWG.Done()
-		w.probeServices(ctx)
+		domain.RunSafe("worker probeServices", func() { w.probeServices(ctx) })
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-sweepTicker.C:
-				_, _ = w.queue.SweepExpiredLeases(ctx)
+				domain.RunSafe("worker sweepExpiredLeases", func() { _, _ = w.queue.SweepExpiredLeases(ctx) })
 			case <-healthTicker.C:
-				w.probeServices(ctx)
+				domain.RunSafe("worker probeServices", func() { w.probeServices(ctx) })
 			case t := <-cadenceTicker.C:
-				w.runPeriodicCadence(ctx, t, &cadenceState)
+				domain.RunSafe("worker runPeriodicCadence", func() { w.runPeriodicCadence(ctx, t, &cadenceState) })
 			}
 		}
 	}()
@@ -375,7 +376,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	log.Printf("worker claimed job_id=%d kind=%s attempt=%d", job.ID, job.Kind, job.Attempts)
 	start := time.Now()
 	stopLease := w.startLeaseHeartbeat(ctx, job.ID)
-	dispatchErr := w.Dispatch(ctx, job)
+	dispatchErr := w.dispatchSafe(ctx, job)
 	stopLease()
 	dur := time.Since(start).Round(time.Millisecond)
 	if dispatchErr != nil {
@@ -390,6 +391,16 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	}
 	log.Printf("worker completed job_id=%d kind=%s dur=%s", job.ID, job.Kind, dur)
 	return true, nil
+}
+
+func (w *Worker) dispatchSafe(ctx context.Context, job *Job) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			domain.RecoverPanic(fmt.Sprintf("worker job_id=%d kind=%s", job.ID, job.Kind), r)
+			err = fmt.Errorf("worker panic (%s): %v", job.Kind, r)
+		}
+	}()
+	return w.Dispatch(ctx, job)
 }
 
 func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Duration, dispatchErr error) {
@@ -410,11 +421,48 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
 	_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-	if errors.Is(dispatchErr, ErrRootsNotWritable) {
+	if errors.Is(dispatchErr, ErrRootsNotWritable) || errors.Is(dispatchErr, tagger.ErrInsufficientDiskSpace) {
+		if errors.Is(dispatchErr, tagger.ErrInsufficientDiskSpace) {
+			if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+				_ = deferrer.Defer(failCtx, job.ID, time.Now().UTC().Add(5*time.Minute), dispatchErr.Error())
+			}
+		}
 		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
 	} else if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
 		w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
 	}
+}
+
+func (w *Worker) minFreeDiskBytes() uint64 {
+	w.mu.RLock()
+	v := w.cfg.MinFreeDiskBytes
+	w.mu.RUnlock()
+	if v < 0 {
+		return 0
+	}
+	if v == 0 {
+		return tagger.DefaultMinFreeDiskBytes
+	}
+	return uint64(v)
+}
+
+func (w *Worker) checkAcquisitionDiskSpace(dirs ...string) error {
+	minBytes := w.minFreeDiskBytes()
+	if minBytes == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		clean := strings.TrimSpace(d)
+		if clean == "" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		if err := tagger.CheckMinFreeSpace(clean, minBytes); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {

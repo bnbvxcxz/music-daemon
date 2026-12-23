@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -122,6 +123,15 @@ func (w *Watcher) runOnce(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					domain.RecoverPanic("fsnotify watcher", r)
+					changeMu.Lock()
+					changeRunning = false
+					changePending = false
+					changeMu.Unlock()
+				}
+			}()
 			for {
 				w.onChange(ctx)
 				changeMu.Lock()

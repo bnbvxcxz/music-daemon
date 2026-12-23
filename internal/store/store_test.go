@@ -459,3 +459,45 @@ func (r *fnRows) Next(dest []driver.Value) error {
 	r.idx++
 	return nil
 }
+
+func TestWithDSNStatementTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		dsn     string
+		timeout time.Duration
+		want    string
+	}{
+		{
+			name:    "postgres URL without timeout",
+			dsn:     "postgres://user:pass@localhost:5432/music?sslmode=disable",
+			timeout: 45 * time.Second,
+			want:    "postgres://user:pass@localhost:5432/music?sslmode=disable&statement_timeout=45000",
+		},
+		{
+			name:    "key-value DSN without timeout",
+			dsn:     "host=localhost dbname=music sslmode=disable",
+			timeout: 60 * time.Second,
+			want:    "host=localhost dbname=music sslmode=disable statement_timeout=60000",
+		},
+		{
+			name:    "existing statement_timeout preserved",
+			dsn:     "postgres://user:pass@localhost:5432/music?statement_timeout=15000",
+			timeout: 60 * time.Second,
+			want:    "postgres://user:pass@localhost:5432/music?statement_timeout=15000",
+		},
+		{
+			name:    "zero timeout leaves DSN unchanged",
+			dsn:     "postgres://user:pass@localhost:5432/music?sslmode=disable",
+			timeout: 0,
+			want:    "postgres://user:pass@localhost:5432/music?sslmode=disable",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := WithDSNStatementTimeout(tc.dsn, tc.timeout)
+			if got != tc.want {
+				t.Fatalf("WithDSNStatementTimeout(%q, %v) = %q, want %q", tc.dsn, tc.timeout, got, tc.want)
+			}
+		})
+	}
+}
