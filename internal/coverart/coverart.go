@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
@@ -664,6 +665,7 @@ func (p *CAAProvider) fetchEndpoint(ctx context.Context, endpoint, label string)
 	}, &parsed); err != nil {
 		var se *httpclient.HTTPStatusError
 		if errors.As(err, &se) && se.StatusCode == http.StatusNotFound {
+			domain.Debugf("coverart: caa 404 for %s", endpoint)
 			return nil, nil
 		}
 		return nil, err

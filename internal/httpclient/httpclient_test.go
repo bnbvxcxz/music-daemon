@@ -295,3 +295,35 @@ func TestNormalizeBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTP503DemotedAndHTMLErrorSanitized(t *testing.T) {
+	seHTML := &HTTPStatusError{
+		StatusCode: http.StatusNotFound,
+		Body:       []byte("<!doctype html><html><body>Not Found</body></html>"),
+	}
+	if strings.Contains(seHTML.Error(), "<!doctype html>") {
+		t.Fatalf("expected HTML body to be omitted from error string, got %q", seHTML.Error())
+	}
+
+	origOut := log.Writer()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	host := "503-demote-test.example:8080"
+	recordHost503(host, http.StatusOK) // reset
+	logRequestOutcome(http.MethodGet, host, "https://"+host+"/1", http.StatusServiceUnavailable, "", 10*time.Millisecond)
+	logRequestOutcome(http.MethodGet, host, "https://"+host+"/2", http.StatusServiceUnavailable, "", 10*time.Millisecond)
+	logRequestOutcome(http.MethodGet, host, "https://"+host+"/3", http.StatusServiceUnavailable, "", 10*time.Millisecond)
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 log lines, got %d: %q", len(lines), buf.String())
+	}
+	if !strings.Contains(lines[0], "DEBUG httpclient status=503") || !strings.Contains(lines[1], "DEBUG httpclient status=503") {
+		t.Fatalf("expected first two 503s at DEBUG level, got %v", lines[:2])
+	}
+	if !strings.Contains(lines[2], "WARN httpclient status=503") {
+		t.Fatalf("expected 3rd consecutive 503 to escalate to WARN, got %q", lines[2])
+	}
+}

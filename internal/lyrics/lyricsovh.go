@@ -16,7 +16,10 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
-const defaultLyricsOVHBaseURL = "https://api.lyrics.ovh"
+const (
+	defaultLyricsOVHBaseURL = "https://api.lyrics.ovh"
+	ovhHTTPTimeout          = 2500 * time.Millisecond
+)
 
 // OVHClient fetches plain lyrics from api.lyrics.ovh as a fallback provider.
 type OVHClient struct {
@@ -64,7 +67,7 @@ func NewOVHClient(opts ...OVHOption) *OVHClient {
 	c := &OVHClient{
 		baseURL:    defaultLyricsOVHBaseURL,
 		userAgent:  defaultUserAgent,
-		httpClient: httpclient.NewClient(defaultHTTPTimeout),
+		httpClient: httpclient.NewClient(ovhHTTPTimeout),
 		limiter:    rate.NewLimiter(rate.Every(750*time.Millisecond), 1),
 		now:        time.Now,
 	}

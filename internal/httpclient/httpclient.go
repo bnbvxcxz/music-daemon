@@ -247,6 +247,7 @@ func (r *hostCircuitRegistry) snapshot(now time.Time) []CircuitStatus {
 // ProviderBudget persists upstream rate limits and Retry-After cooldowns across packages.
 type ProviderBudget interface {
 	Wait(ctx context.Context, provider string) error
+	ReserveSlot(ctx context.Context, provider string, spacing time.Duration) (bool, time.Time, error)
 	RecordResponse(ctx context.Context, provider string, status int, retryAfterHeader string, minSpacing time.Duration)
 }
 
@@ -508,6 +509,13 @@ func (e *HTTPStatusError) Error() string {
 	if msg == "" {
 		return fmt.Sprintf("http %d", e.StatusCode)
 	}
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "<html") {
+		return fmt.Sprintf("http %d: (html error body omitted)", e.StatusCode)
+	}
+	if len(msg) > 256 {
+		msg = msg[:256] + "..."
+	}
 	return fmt.Sprintf("http %d: %s", e.StatusCode, msg)
 }
 
@@ -596,11 +604,43 @@ func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultA
 	}
 }
 
-func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, error) {
-	if cfg.Budget != nil && cfg.Provider != "" {
-		if err := cfg.Budget.Wait(ctx, cfg.Provider); err != nil {
-			return nil, err
+func waitForProviderSlot(ctx context.Context, budget ProviderBudget, provider string, spacing time.Duration) error {
+	if budget == nil || provider == "" {
+		return nil
+	}
+	if spacing <= 0 {
+		return budget.Wait(ctx, provider)
+	}
+	const maxInlineWait = 15 * time.Second
+	for {
+		reserved, until, err := budget.ReserveSlot(ctx, provider, spacing)
+		if err != nil {
+			return err
 		}
+		if reserved {
+			return nil
+		}
+		now := time.Now().UTC()
+		if !until.After(now) {
+			return nil
+		}
+		wait := until.Sub(now)
+		if wait > maxInlineWait {
+			return fmt.Errorf("provider %s in cooldown until %s", provider, until.Format(time.RFC3339))
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, error) {
+	if err := waitForProviderSlot(ctx, cfg.Budget, cfg.Provider, cfg.Spacing); err != nil {
+		return nil, err
 	}
 	req, err := buildRequest(ctx, cfg, defaultAcceptJSON)
 	if err != nil {
@@ -646,7 +686,7 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 	} else {
 		defaultCircuits.recordSuccess(host)
 	}
-	logRequestOutcome(req.Method, target, resp.StatusCode, retryAfter, dur)
+	logRequestOutcome(req.Method, host, target, resp.StatusCode, retryAfter, dur)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &HTTPStatusError{
 			StatusCode: resp.StatusCode,
@@ -657,8 +697,39 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 	return body, nil
 }
 
-func logRequestOutcome(method, target string, status int, retryAfter string, dur time.Duration) {
+var (
+	consec503Mu sync.Mutex
+	consec503   = make(map[string]int)
+)
+
+const consec503WarnThreshold = 3
+
+func recordHost503(host string, status int) int {
+	consec503Mu.Lock()
+	defer consec503Mu.Unlock()
+	if status == http.StatusServiceUnavailable {
+		consec503[host]++
+		return consec503[host]
+	}
+	delete(consec503, host)
+	return 0
+}
+
+func logRequestOutcome(method, host, target string, status int, retryAfter string, dur time.Duration) {
 	rounded := dur.Round(time.Millisecond)
+	consec := recordHost503(host, status)
+	if status == http.StatusServiceUnavailable {
+		level := "DEBUG"
+		if consec >= consec503WarnThreshold {
+			level = "WARN"
+		}
+		if ra := strings.TrimSpace(retryAfter); ra != "" {
+			log.Printf("%s httpclient status=%d method=%s url=%s dur=%s consecutive=%d retry_after=%s", level, status, method, target, rounded, consec, ra)
+			return
+		}
+		log.Printf("%s httpclient status=%d method=%s url=%s dur=%s consecutive=%d", level, status, method, target, rounded, consec)
+		return
+	}
 	if status == http.StatusForbidden || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
 		if ra := strings.TrimSpace(retryAfter); ra != "" {
 			log.Printf("WARN httpclient status=%d method=%s url=%s dur=%s retry_after=%s", status, method, target, rounded, ra)

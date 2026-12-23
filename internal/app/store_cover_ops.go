@@ -419,6 +419,9 @@ func fetchCAACoverURL(ctx context.Context, cli *http.Client, budget httpclient.P
 	if err != nil {
 		var se *httpclient.HTTPStatusError
 		if errors.As(err, &se) {
+			if se.StatusCode == http.StatusNotFound {
+				domain.Debugf("coverart: caa 404 for %s", targetURL)
+			}
 			return nil, "", se.StatusCode, nil
 		}
 		return nil, "", 0, err

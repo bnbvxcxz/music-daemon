@@ -302,11 +302,6 @@ func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([
 			}
 		}
 	}
-	if c.budget != nil {
-		if err := c.budget.Wait(ctx, "musicbrainz"); err != nil {
-			return nil, err
-		}
-	}
 	if err := c.limiter.Wait(ctx); err != nil {
 		return nil, fmt.Errorf("musicbrainz rate limiter: %w", err)
 	}
