@@ -48,10 +48,19 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		missingCount = b.countActivityMissingItems(ctx, fl)
 	}
 	var cutoffUnmet []LibraryTrackRow
+	var cutoffAlbums []CutoffAlbumGroup
 	cutoffCount := 0
 	if tab == "cutoff" {
 		cutoffUnmet = b.loadActivityCutoffUnmet(ctx, fl)
-		cutoffCount = len(cutoffUnmet)
+		cutoffAlbums = b.groupCutoffTracksByAlbum(cutoffUnmet)
+		if fl == "" {
+			cutoffCount = b.cachedBelowCutoffCount(ctx)
+			if cutoffCount == 0 && len(cutoffUnmet) > 0 {
+				cutoffCount = len(cutoffUnmet)
+			}
+		} else {
+			cutoffCount = len(cutoffUnmet)
+		}
 	} else {
 		cutoffCount = b.cachedBelowCutoffCount(ctx)
 	}
@@ -68,6 +77,7 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		MBZSyncCount: len(mbzSync),
 		Missing:      missing,
 		CutoffUnmet:  cutoffUnmet,
+		CutoffAlbums: cutoffAlbums,
 		MBZSync:      mbzSync,
 	}
 	if tab == "history" {
@@ -261,7 +271,7 @@ func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) [
 		excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
 		qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if dbRows, err := b.st.Tracks().ListTracksCandidateCutoffPage(qCtx, fl, excludeLossless, 200, 0); err == nil {
+		if dbRows, err := b.st.Tracks().ListTracksCandidateCutoffPage(qCtx, fl, excludeLossless, 0, 0); err == nil {
 			tracks = mapStoreTracksToWeb(ctx, dbRows, prof)
 		}
 	}
@@ -270,12 +280,82 @@ func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) [
 		if !tr.NeedsUpgrade {
 			continue
 		}
-		if fl != "" && !strings.Contains(strings.ToLower(tr.Title), fl) && !strings.Contains(strings.ToLower(tr.ArtistCredit), fl) && !strings.Contains(strings.ToLower(tr.AlbumTitle), fl) {
+		if fl != "" && !strings.Contains(strings.ToLower(tr.Title), fl) && !strings.Contains(strings.ToLower(tr.ArtistCredit), fl) && !strings.Contains(strings.ToLower(domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle)), fl) {
 			continue
 		}
 		cutoffUnmet = append(cutoffUnmet, tr)
 	}
 	return cutoffUnmet
+}
+
+func (b *StoreBackend) groupCutoffTracksByAlbum(tracks []LibraryTrackRow) []CutoffAlbumGroup {
+	if len(tracks) == 0 {
+		return nil
+	}
+	b.mu.RLock()
+	defRule := b.defaultRule
+	b.mu.RUnlock()
+	prof := QualityProfileForRule(defRule)
+
+	byKey := make(map[string]int, len(tracks))
+	groups := make([]CutoffAlbumGroup, 0, len(tracks))
+	for _, tr := range tracks {
+		relMBID := domain.NormalizeMBID(tr.ReleaseMBID)
+		artist := domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit, "Unknown Artist")
+		album := domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle, "Unknown Album")
+		key := relMBID
+		if key == "" {
+			key = strings.ToLower(strings.TrimSpace(artist)) + "||" + strings.ToLower(strings.TrimSpace(album))
+		}
+		tier := judge.ClassifyAdvertisedQuality(tr.Path+" "+tr.QualityLabel, 0, 0, 0)
+		rank := judge.RankTier(tier, prof)
+		qLabel := domain.FirstNonEmpty(tr.QualityLabel, string(tier), "Unknown")
+
+		idx, exists := byKey[key]
+		if !exists {
+			detailURL := ""
+			if tr.ID > 0 {
+				detailURL = fmt.Sprintf("/albums/local/%d", tr.ID)
+			} else if relMBID != "" {
+				detailURL = "/releases/mbz/" + relMBID
+			}
+			groups = append(groups, CutoffAlbumGroup{
+				Key:              key,
+				ArtistName:       artist,
+				ArtistMBID:       domain.NormalizeMBID(tr.ArtistMBID),
+				AlbumTitle:       album,
+				ReleaseMBID:      relMBID,
+				ReleaseGroupMBID: domain.NormalizeMBID(tr.ReleaseGroupMBID),
+				FirstTrackID:     tr.ID,
+				DetailURL:        detailURL,
+				TrackCount:       1,
+				LowestQuality:    qLabel,
+				LowestRank:       rank,
+				Tracks:           []LibraryTrackRow{tr},
+				TrackIDs:         []int64{tr.ID},
+			})
+			byKey[key] = len(groups) - 1
+			continue
+		}
+		g := &groups[idx]
+		g.TrackCount++
+		g.Tracks = append(g.Tracks, tr)
+		g.TrackIDs = append(g.TrackIDs, tr.ID)
+		if rank > g.LowestRank {
+			g.LowestRank = rank
+			g.LowestQuality = qLabel
+		}
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].TrackCount != groups[j].TrackCount {
+			return groups[i].TrackCount > groups[j].TrackCount
+		}
+		if c := cmpFold(groups[i].ArtistName, groups[j].ArtistName); c != 0 {
+			return c < 0
+		}
+		return cmpFold(groups[i].AlbumTitle, groups[j].AlbumTitle) < 0
+	})
+	return groups
 }
 
 // GetDuplicatesView implements GetDuplicatesView.

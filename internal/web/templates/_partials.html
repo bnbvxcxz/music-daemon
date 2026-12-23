@@ -107,3 +107,19 @@
   {{end}}
 </tr>
 {{end}}
+
+{{define "pagination"}}
+{{- $label := .Label -}}
+{{- if not $label}}{{$label = "items"}}{{end -}}
+{{if or (gt .Pagination.TotalPages 1) (gt .Pagination.Total 0)}}
+<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
+  <span class="muted">{{if gt .Pagination.Total 0}}{{.Pagination.Start}}–{{.Pagination.End}} of {{.Pagination.Total}} {{$label}} · {{end}}Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} {{$label}})</span>
+  {{if gt .Pagination.TotalPages 1}}
+  <div class="actions">
+    {{if .Pagination.HasPrev}}<a href="{{.BaseURL}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
+    {{if .Pagination.HasNext}}<a href="{{.BaseURL}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

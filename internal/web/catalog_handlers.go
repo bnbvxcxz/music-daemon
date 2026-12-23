@@ -25,23 +25,44 @@ func (s *Server) handleQueuePage(w http.ResponseWriter, r *http.Request) {
 	}
 	page, limit := parsePageParams(r, 50)
 	var pg PageMeta
+	pgLabel := "items"
 	switch act.Tab {
 	case "missing":
 		act.Missing, pg = PaginateSlice(act.Missing, page, limit, 50)
 	case "cutoff":
-		act.CutoffUnmet, pg = PaginateSlice(act.CutoffUnmet, page, limit, 50)
+		view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+		if view != "tracks" {
+			view = "albums"
+		}
+		act.CutoffView = view
+		if view == "tracks" {
+			act.CutoffUnmet, pg = PaginateSlice(act.CutoffUnmet, page, limit, 50)
+			pgLabel = "tracks"
+		} else {
+			act.CutoffAlbums, pg = PaginateSlice(act.CutoffAlbums, page, limit, 50)
+			pgLabel = "albums"
+		}
 	case "mbz_sync":
 		act.MBZSync, pg = PaginateSlice(act.MBZSync, page, limit, 50)
 	default:
 		act.Items, pg = PaginateSlice(act.Items, page, limit, 50)
 	}
+	baseURL := "/activity?tab=" + url.QueryEscape(act.Tab)
+	if act.Filter != "" {
+		baseURL += "&filter=" + url.QueryEscape(act.Filter)
+	}
+	if act.Tab == "cutoff" && act.CutoffView != "" {
+		baseURL += "&view=" + url.QueryEscape(act.CutoffView)
+	}
 	s.renderPage(w, r, "queue", map[string]any{
-		"Title":      "Activity",
-		"Nav":        "queue",
-		"Activity":   act,
-		"Items":      act.Items,
-		"Paused":     act.Paused,
-		"Pagination": pg,
+		"Title":             "Activity",
+		"Nav":               "queue",
+		"Activity":          act,
+		"Items":             act.Items,
+		"Paused":            act.Paused,
+		"Pagination":        pg,
+		"PaginationBaseURL": baseURL,
+		"PaginationLabel":   pgLabel,
 	})
 }
 

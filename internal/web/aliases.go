@@ -250,3 +250,8 @@ func PaginateSlice[T any](items []T, page, limit, defaultLimit int) ([]T, PageMe
 func BuildPageMeta(page, limit, total int) PageMeta {
 	return app.BuildPageMeta(page, limit, total)
 }
+
+// ClampPageLimit delegates to app.ClampPageLimit.
+func ClampPageLimit(page, limit, defaultLimit, maxLimit int) (int, int) {
+	return app.ClampPageLimit(page, limit, defaultLimit, maxLimit)
+}

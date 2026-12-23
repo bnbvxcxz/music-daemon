@@ -34,6 +34,8 @@ type PageMeta struct {
 	Limit      int
 	Total      int
 	TotalPages int
+	Start      int
+	End        int
 	HasPrev    bool
 	HasNext    bool
 	PrevPage   int
@@ -175,10 +177,28 @@ type MBZSyncRow struct {
 	UpdatedAt string
 }
 
+// CutoffAlbumGroup groups below-cutoff tracks by album for Activity -> Cutoff Unmet.
+type CutoffAlbumGroup struct {
+	Key              string
+	ArtistName       string
+	ArtistMBID       string
+	AlbumTitle       string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	FirstTrackID     int64
+	DetailURL        string
+	TrackCount       int
+	LowestQuality    string
+	LowestRank       int
+	Tracks           []LibraryTrackRow
+	TrackIDs         []int64
+}
+
 // ActivityView represents ActivityView data.
 type ActivityView struct {
 	Tab          string // queue | history | missing | cutoff | mbz_sync
 	Filter       string
+	CutoffView   string // albums | tracks
 	Paused       bool
 	QueueCount   int
 	HistoryCount int
@@ -188,6 +208,7 @@ type ActivityView struct {
 	Items        []WantedRow
 	Missing      []MissingItemRow
 	CutoffUnmet  []LibraryTrackRow
+	CutoffAlbums []CutoffAlbumGroup
 	MBZSync      []MBZSyncRow
 }
 

@@ -1415,9 +1415,6 @@ func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string)
 }
 
 func (b *StoreBackend) cachedBelowCutoffCount(ctx context.Context) int {
-	if b.st == nil || !b.st.HasDB() {
-		return 0
-	}
 	const cutoffCountTTL = 30 * time.Second
 	b.belowCutoffMu.Lock()
 	if time.Since(b.belowCutoffCachedAt) < cutoffCountTTL {
@@ -1426,6 +1423,9 @@ func (b *StoreBackend) cachedBelowCutoffCount(ctx context.Context) int {
 		return c
 	}
 	b.belowCutoffMu.Unlock()
+	if b.st == nil || !b.st.HasDB() {
+		return 0
+	}
 
 	cnt := 0
 	b.mu.RLock()

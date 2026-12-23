@@ -478,14 +478,6 @@ func (b *StoreBackend) loadPersistedHealthCounts(ctx context.Context, seq uint64
 	}, true
 }
 
-func paginateHealthSlice[T any](items []T, offset, limit int) []T {
-	if offset >= len(items) {
-		return nil
-	}
-	end := min(offset+limit, len(items))
-	return append([]T(nil), items[offset:end]...)
-}
-
 func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *librarySnapshot, tab string, page, limit, offset int, out *LibraryHealthView) {
 	var corruptAll, missingTagsAll, missingMBIDsAll []LibraryTrackRow
 	var dirRep map[string]LibraryTrackRow
@@ -527,11 +519,11 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 
 	switch tab {
 	case "corrupt":
-		out.CorruptTracks = paginateHealthSlice(corruptAll, offset, limit)
+		out.CorruptTracks, _ = PaginateSlice(corruptAll, page, limit, 50)
 	case "missing_tags":
-		out.MissingTags = paginateHealthSlice(missingTagsAll, offset, limit)
+		out.MissingTags, _ = PaginateSlice(missingTagsAll, page, limit, 50)
 	case "missing_mbids":
-		out.MissingMBIDs = paginateHealthSlice(missingMBIDsAll, offset, limit)
+		out.MissingMBIDs, _ = PaginateSlice(missingMBIDsAll, page, limit, 50)
 	case "missing_covers":
 		out.MissingCovers, out.MissingCoversTotal = b.collectMissingCoversPage(ctx, dirs, dirRep, dirCounts, page, limit)
 	}
@@ -913,12 +905,6 @@ func (b *StoreBackend) collectMissingCoversPage(ctx context.Context, dirs []stri
 	b.missingCoversHasTotal = true
 	b.sidecarMu.Unlock()
 
-	if page < 1 {
-		page = 1
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	offset := (page - 1) * limit
-	return paginateHealthSlice(allMissing, offset, limit), total
+	paged, _ := PaginateSlice(allMissing, page, limit, 50)
+	return paged, total
 }

@@ -115,16 +115,26 @@
 
 {{else if eq .Activity.Tab "cutoff"}}
 <div class="card">
-  <div class="muted">Indexed tracks below the configured quality cutoff.</div>
-  <div class="actions">
-    <a href="/stats?smart=below_cutoff"><button type="button">Inspect in Stats</button></a>
-    <a hx-boost="false" href="/export/playlist.m3u?view=below_cutoff"><button type="button">Export M3U</button></a>
-    <form method="post" action="/stats/queue-upgrades" class="inline">
-      <input type="hidden" name="redirect" value="/activity?tab=cutoff">
-      <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>
-    </form>
+  <div class="muted">
+    Indexed tracks below the configured quality cutoff ({{.Activity.CutoffCount}} total{{if .Activity.Filter}} matching filter{{end}}).
+    “Queue All Upgrades” enqueues up to 25 monitored releases per pass (respecting cooldowns).
+  </div>
+  <div class="actions" style="justify-content:space-between;flex-wrap:wrap;">
+    <div class="actions">
+      <a href="/activity?tab=cutoff&view=albums{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}" class="btn{{if ne .Activity.CutoffView "tracks"}} btn-primary{{end}}">Albums</a>
+      <a href="/activity?tab=cutoff&view=tracks{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}" class="btn{{if eq .Activity.CutoffView "tracks"}} btn-primary{{end}}">Tracks</a>
+    </div>
+    <div class="actions">
+      <a href="/stats?smart=below_cutoff"><button type="button">Inspect in Stats</button></a>
+      <a hx-boost="false" href="/export/playlist.m3u?view=below_cutoff"><button type="button">Export M3U</button></a>
+      <form method="post" action="/stats/queue-upgrades" class="inline">
+        <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
+        <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>
+      </form>
+    </div>
   </div>
 </div>
+{{if eq .Activity.CutoffView "tracks"}}
 <div class="table-wrap"><table>
   <thead>
     <tr><th>Track</th><th>Artist</th><th>Album</th><th>Current Quality</th><th>Reason</th><th class="col-actions">Actions</th></tr>
@@ -138,7 +148,7 @@
       <td><span class="badge badge-warn">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
       <td class="muted">Below quality cutoff</td>
       <td class="col-actions">
-        <button type="button" hx-post="/tracks/{{.ID}}/toggle-cutoff-lock" hx-vals='{"redirect":"/activity?tab=cutoff"}'>Keep as-is</button>
+        <button type="button" hx-post="/tracks/{{.ID}}/toggle-cutoff-lock" hx-vals='{"redirect":"{{$.PaginationBaseURL}}"}'>Keep as-is</button>
       </td>
     </tr>
     {{else}}
@@ -146,6 +156,51 @@
     {{end}}
   </tbody>
 </table></div>
+{{else}}
+<div class="table-wrap"><table>
+  <thead>
+    <tr><th>Album</th><th>Artist</th><th>Below Cutoff</th><th>Lowest Quality</th><th class="col-actions">Actions</th></tr>
+  </thead>
+  <tbody>
+    {{range .Activity.CutoffAlbums}}
+    <tr>
+      <td>
+        {{if .DetailURL}}<a href="{{.DetailURL}}"><strong>{{.AlbumTitle}}</strong></a>{{else}}<strong>{{.AlbumTitle}}</strong>{{end}}
+        <details style="margin-top:0.25rem;">
+          <summary class="muted" style="cursor:pointer;font-size:0.84rem;">Tracks ({{.TrackCount}})</summary>
+          <ul style="margin:0.35rem 0 0 1.1rem;padding:0;font-size:0.84rem;">
+            {{range .Tracks}}
+            <li>
+              <a href="/albums/local/{{.ID}}">{{.Title}}</a>
+              <span class="badge badge-warn">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}
+            </li>
+            {{end}}
+          </ul>
+        </details>
+      </td>
+      <td class="muted">{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}}</td>
+      <td><span class="badge badge-warn">{{.TrackCount}} track(s)</span></td>
+      <td><span class="badge badge-warn">{{.LowestQuality}}</span></td>
+      <td class="col-actions">
+        <div class="actions">
+          {{if .ReleaseMBID}}
+          <button type="button" hx-post="/wanted" hx-vals='{"kind":"release","mbid":"{{.ReleaseMBID}}","artist_name":{{printf "%q" .ArtistName}},"title":{{printf "%q" .AlbumTitle}},"mode":"grab_now","redirect":"{{$.PaginationBaseURL}}"}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue Upgrade</button>
+          {{end}}
+          <form method="post" action="/library/tracks/batch" class="inline">
+            {{range .TrackIDs}}<input type="hidden" name="track_ids" value="{{.}}">{{end}}
+            <input type="hidden" name="action" value="ignore_cutoff">
+            <input type="hidden" name="redirect" value="{{$.PaginationBaseURL}}">
+            <button type="submit">Keep as-is</button>
+          </form>
+        </div>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="5" class="muted">All probed tracks meet your quality cutoff.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{end}}
 
 {{else if eq .Activity.Tab "mbz_sync"}}
 <div class="card">
@@ -181,14 +236,6 @@
   </tbody>
 </table></div>
 {{end}}
-{{if gt .Pagination.TotalPages 1}}
-<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
-  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} items)</span>
-  <div class="actions">
-    {{if .Pagination.HasPrev}}<a href="/activity?tab={{.Activity.Tab}}{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-    {{if .Pagination.HasNext}}<a href="/activity?tab={{.Activity.Tab}}{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
-  </div>
-</div>
-{{end}}
+{{template "pagination" (dict "Pagination" .Pagination "BaseURL" .PaginationBaseURL "Label" .PaginationLabel)}}
 </div>
 {{end}}

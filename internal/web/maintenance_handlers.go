@@ -1000,36 +1000,42 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		"missing_mbids":  max(hv.MissingMBIDsTotal, len(hv.MissingMBIDs)),
 	}
 	var pg PageMeta
+	paginateHealth := func(sliceLen, total int) PageMeta {
+		if sliceLen > limit {
+			return BuildPageMeta(page, limit, sliceLen)
+		}
+		return BuildPageMeta(page, limit, total)
+	}
 	switch tab {
 	case "jobs":
 		if len(hv.Jobs) > limit {
 			hv.Jobs, pg = PaginateSlice(hv.Jobs, page, limit, 50)
 		} else {
-			pg = BuildPageMeta(page, limit, counts["jobs"])
+			pg = paginateHealth(len(hv.Jobs), counts["jobs"])
 		}
 	case "corrupt":
 		if len(hv.CorruptTracks) > limit {
 			hv.CorruptTracks, pg = PaginateSlice(hv.CorruptTracks, page, limit, 50)
 		} else {
-			pg = BuildPageMeta(page, limit, counts["corrupt"])
+			pg = paginateHealth(len(hv.CorruptTracks), counts["corrupt"])
 		}
 	case "missing_tags":
 		if len(hv.MissingTags) > limit {
 			hv.MissingTags, pg = PaginateSlice(hv.MissingTags, page, limit, 50)
 		} else {
-			pg = BuildPageMeta(page, limit, counts["missing_tags"])
+			pg = paginateHealth(len(hv.MissingTags), counts["missing_tags"])
 		}
 	case "missing_covers":
 		if len(hv.MissingCovers) > limit {
 			hv.MissingCovers, pg = PaginateSlice(hv.MissingCovers, page, limit, 50)
 		} else {
-			pg = BuildPageMeta(page, limit, counts["missing_covers"])
+			pg = paginateHealth(len(hv.MissingCovers), counts["missing_covers"])
 		}
 	case "missing_mbids":
 		if len(hv.MissingMBIDs) > limit {
 			hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
 		} else {
-			pg = BuildPageMeta(page, limit, counts["missing_mbids"])
+			pg = paginateHealth(len(hv.MissingMBIDs), counts["missing_mbids"])
 		}
 	}
 	retURL := "/maintenance/health?tab=" + url.QueryEscape(tab)

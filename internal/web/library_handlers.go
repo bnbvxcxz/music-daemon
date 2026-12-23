@@ -295,17 +295,8 @@ func (s *Server) handleTriggerSubsonicScan(w http.ResponseWriter, r *http.Reques
 
 func parsePageParams(r *http.Request, defaultLimit int) (int, int) {
 	page, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("page")))
-	if page < 1 {
-		page = 1
-	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-	if limit <= 0 {
-		limit = defaultLimit
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	return page, limit
+	return ClampPageLimit(page, limit, defaultLimit, 200)
 }
 
 func (s *Server) handleSyncSubsonicStarred(w http.ResponseWriter, r *http.Request) {
