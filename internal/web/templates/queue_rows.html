@@ -2,7 +2,8 @@
 {{range .}}
 <tr id="wanted-{{.ID}}">
   <td>
-    <strong>{{.ArtistName}}</strong> — {{.Title}}
+    <a href="/artists/local?name={{urlquery .ArtistName}}"><strong>{{.ArtistName}}</strong></a> —
+    {{if and (eq .Kind "release") .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if and (eq .Kind "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
     {{if .StagedPath}}<div class="muted"><code>{{.StagedPath}}</code></div>{{end}}
   </td>
   <td>
@@ -37,7 +38,7 @@
   </td>
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
-      {{if or (eq .Status "imported") (eq .Status "failed") (eq .Status "canceled") (eq .Status "rejected")}}
+      {{if or (eq .Status "imported") (eq .Status "failed") (eq .Status "canceled") (eq .Status "skipped")}}
         {{if eq .Status "failed"}}
           {{if .SlskdUsername}}
           <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>

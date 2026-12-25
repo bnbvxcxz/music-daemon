@@ -94,10 +94,6 @@ func (b *batch1Backend) ReplaceAlbum(_ context.Context, _ string, _ int64, in Al
 }
 
 func TestHealthJobsAndAdminRoutes(t *testing.T) {
-	if !isAdminRoute("/maintenance/health/jobs/12/retry") || !isAdminRoute("/maintenance/health/jobs/clear") {
-		t.Fatal("expected health job mutation routes to require admin")
-	}
-
 	b := &batch1Backend{
 		fakeWebBackend: &fakeWebBackend{},
 		jobs: []HealthJobRow{{

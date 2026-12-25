@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -330,30 +331,30 @@ func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
 }
 
 func extractUploadArchives(rawDir, extDir string) error {
-	var extractErr error
+	var errs []error
 	_ = filepath.WalkDir(rawDir, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr == nil && !d.IsDir() {
 			low := strings.ToLower(p)
 			switch {
 			case strings.HasSuffix(low, ".zip"):
 				if e := extractZipSafe(p, extDir); e != nil {
-					extractErr = e
+					errs = append(errs, e)
 				}
 			case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
 				if e := ExtractTarSafe(p, extDir, true); e != nil {
-					extractErr = e
+					errs = append(errs, e)
 				}
 			case strings.HasSuffix(low, ".tar"):
 				if e := ExtractTarSafe(p, extDir, false); e != nil {
-					extractErr = e
+					errs = append(errs, e)
 				}
 			case strings.HasSuffix(low, ".rar") || strings.HasSuffix(low, ".7z"):
-				extractErr = fmt.Errorf("unsupported archive %s: .rar and .7z are not supported directly; please extract locally or re-pack as .zip, .tar, or .tar.gz", filepath.Base(p))
+				errs = append(errs, fmt.Errorf("unsupported archive %s: .rar and .7z are not supported directly; please extract locally or re-pack as .zip, .tar, or .tar.gz", filepath.Base(p)))
 			}
 		}
 		return nil
 	})
-	return extractErr
+	return errors.Join(errs...)
 }
 
 var (

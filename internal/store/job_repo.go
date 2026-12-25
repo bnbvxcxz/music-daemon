@@ -79,23 +79,44 @@ func (r *pgJobRepo) EnqueueIdempotent(ctx context.Context, kind string, payload 
 	if r.db == nil {
 		return 0, fmt.Errorf("store is nil")
 	}
-	if entityField != "" && entityMBID != "" {
+	if entityField == "" || entityMBID == "" {
+		return r.Enqueue(ctx, kind, payload, runAt)
+	}
+	if len(payload) == 0 {
+		payload = []byte("{}")
+	}
+	if runAt.IsZero() {
+		runAt = time.Now().UTC()
+	}
+	var id int64
+	err := withTx(ctx, r.db, "enqueue idempotent "+kind, func(tx *sql.Tx) error {
+		if _, lErr := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, kind, entityField+":"+entityMBID); lErr != nil {
+			return fmt.Errorf("advisory lock: %w", lErr)
+		}
 		var existingID int64
-		err := r.db.QueryRowContext(ctx, `
+		qErr := tx.QueryRowContext(ctx, `
 			SELECT id FROM jobs
 			WHERE kind = $1
 			  AND status IN ('pending', 'running')
 			  AND payload->>$2 = $3
 			ORDER BY id ASC
 			LIMIT 1`, kind, entityField, entityMBID).Scan(&existingID)
-		if err == nil {
-			return existingID, nil
+		if qErr == nil {
+			id = existingID
+			return nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("check existing job %s: %w", kind, err)
+		if !errors.Is(qErr, sql.ErrNoRows) {
+			return fmt.Errorf("check existing job %s: %w", kind, qErr)
 		}
+		return tx.QueryRowContext(ctx, `
+			INSERT INTO jobs (kind, payload, status, run_at)
+			VALUES ($1, $2::jsonb, 'pending', $3)
+			RETURNING id`, kind, string(payload), runAt).Scan(&id)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("enqueue idempotent %s: %w", kind, err)
 	}
-	return r.Enqueue(ctx, kind, payload, runAt)
+	return id, nil
 }
 
 func (r *pgJobRepo) ClaimNext(ctx context.Context, now time.Time, leaseDuration time.Duration) (JobRow, bool, error) {

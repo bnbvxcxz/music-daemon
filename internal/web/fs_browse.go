@@ -59,9 +59,8 @@ func detectMountQuickJumps(extraRoots []string) []fsQuickJump {
 			label = clean
 		}
 		out = append(out, fsQuickJump{
-			Label:    label,
-			Path:     clean,
-			Writable: isDirWritable(clean),
+			Label: label,
+			Path:  clean,
 		})
 	}
 
@@ -101,12 +100,21 @@ func detectMountQuickJumps(extraRoots []string) []fsQuickJump {
 	return out
 }
 
+func hasDotDotSegment(raw string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(raw), "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.URL.Query().Get("path"))
 	if raw == "" {
 		raw = "/"
 	}
-	if strings.Contains(raw, "..") {
+	if hasDotDotSegment(raw) {
 		http.Error(w, "invalid path traversal", http.StatusBadRequest)
 		return
 	}
@@ -155,9 +163,8 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 			seenReal[realFull] = true
 		}
 		entries = append(entries, fsBrowseEntry{
-			Name:     de.Name(),
-			Path:     full,
-			Writable: isDirWritable(full),
+			Name: de.Name(),
+			Path: full,
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool {

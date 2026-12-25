@@ -63,19 +63,24 @@ type UsageScheduler struct {
 	httpClient   *http.Client
 }
 
-// NewUsageScheduler performs NewUsageScheduler.
-func NewUsageScheduler(cfg SleepConfig, now time.Time) *UsageScheduler {
-	if cfg.WindowStart == "" {
-		cfg.WindowStart = "22:00"
+func normalizeSleepConfig(cfg SleepConfig) SleepConfig {
+	def := DefaultSleepConfig()
+	if strings.TrimSpace(cfg.WindowStart) == "" {
+		cfg.WindowStart = def.WindowStart
 	}
-	if cfg.WindowEnd == "" {
-		cfg.WindowEnd = "06:00"
+	if strings.TrimSpace(cfg.WindowEnd) == "" {
+		cfg.WindowEnd = def.WindowEnd
 	}
 	if cfg.IdleGraceMinutes <= 0 {
-		cfg.IdleGraceMinutes = 15
+		cfg.IdleGraceMinutes = def.IdleGraceMinutes
 	}
+	return cfg
+}
+
+// NewUsageScheduler performs NewUsageScheduler.
+func NewUsageScheduler(cfg SleepConfig, now time.Time) *UsageScheduler {
 	return &UsageScheduler{
-		cfg:          cfg,
+		cfg:          normalizeSleepConfig(cfg),
 		lastActivity: now,
 		httpClient:   httpclient.NewClient(4 * time.Second),
 	}
@@ -83,15 +88,7 @@ func NewUsageScheduler(cfg SleepConfig, now time.Time) *UsageScheduler {
 
 // UpdateConfig implements UpdateConfig.
 func (s *UsageScheduler) UpdateConfig(cfg SleepConfig) {
-	if cfg.WindowStart == "" {
-		cfg.WindowStart = "23:00"
-	}
-	if cfg.WindowEnd == "" {
-		cfg.WindowEnd = "07:00"
-	}
-	if cfg.IdleGraceMinutes <= 0 {
-		cfg.IdleGraceMinutes = 15
-	}
+	cfg = normalizeSleepConfig(cfg)
 	s.mu.Lock()
 	s.cfg = cfg
 	s.mu.Unlock()

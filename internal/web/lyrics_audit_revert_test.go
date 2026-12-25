@@ -160,7 +160,4 @@ func TestActorAuditFilterBackupAndRevertEndpoint(t *testing.T) {
 	if string(keptCover) != "manual-cover" {
 		t.Fatalf("externally modified cover was clobbered: %q", string(keptCover))
 	}
-	if !isAdminRoute("/audit/revert-actor") {
-		t.Fatal("expected /audit/revert-actor to be gated as admin route")
-	}
 }

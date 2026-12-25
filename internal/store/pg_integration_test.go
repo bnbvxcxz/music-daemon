@@ -1317,3 +1317,76 @@ func TestPostgresUpdateTrackReleaseAndGroupMBIDByPath(t *testing.T) {
 		t.Fatalf("expected (%s, %s), got (%s, %s)", relMBID2, rgMBID, gotRel, gotRG)
 	}
 }
+
+func TestPostgresWantedTerminalStatusesAndAtomicEnqueue(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	// 1. Skipped wanted items are terminal (not counted active) and pruned by PruneCompletedHistory.
+	idSkipped, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind:       "release",
+		ArtistName: "Artist",
+		Title:      "Skipped Single",
+		Status:     "skipped",
+	})
+	if err != nil {
+		t.Fatalf("InsertWanted skipped: %v", err)
+	}
+	if _, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind:       "release",
+		ArtistName: "Artist",
+		Title:      "Pending Album",
+		Status:     "pending",
+	}); err != nil {
+		t.Fatalf("InsertWanted pending: %v", err)
+	}
+	activeCnt, err := st.Wanted().CountActiveWanted(ctx)
+	if err != nil || activeCnt != 1 {
+		t.Fatalf("CountActiveWanted = (%d, %v), want (1, nil)", activeCnt, err)
+	}
+	qCnt, hCnt, err := st.Wanted().CountWantedActivity(ctx, "")
+	if err != nil || qCnt != 1 || hCnt != 1 {
+		t.Fatalf("CountWantedActivity = (%d, %d, %v), want (1, 1, nil)", qCnt, hCnt, err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `UPDATE wanted_items SET updated_at = NOW() - INTERVAL '40 days' WHERE id = $1`, idSkipped); err != nil {
+		t.Fatalf("age skipped item: %v", err)
+	}
+	pruned, err := st.Wanted().PruneCompletedHistory(ctx, 7*24*time.Hour, 0)
+	if err != nil || pruned != 1 {
+		t.Fatalf("PruneCompletedHistory = (%d, %v), want (1, nil)", pruned, err)
+	}
+
+	// 2. Concurrent EnqueueIdempotent returns the exact same job ID with 1 row inserted.
+	const workers = 6
+	ids := make(chan int64, workers)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, e := st.Jobs().EnqueueIdempotent(ctx, "release_acquire", []byte(`{"release_group_mbid":"55555555-5555-4555-8555-555555555555"}`), "release_group_mbid", "55555555-5555-4555-8555-555555555555", time.Now().UTC())
+			ids <- id
+			errs <- e
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	close(errs)
+	for e := range errs {
+		if e != nil {
+			t.Fatalf("concurrent EnqueueIdempotent err: %v", e)
+		}
+	}
+	var firstID int64
+	for id := range ids {
+		if firstID == 0 {
+			firstID = id
+		} else if id != firstID {
+			t.Fatalf("concurrent EnqueueIdempotent returned different IDs: %d vs %d", firstID, id)
+		}
+	}
+}

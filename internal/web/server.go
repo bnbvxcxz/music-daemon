@@ -419,7 +419,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /library", s.handleLibraryPage)
 	mux.HandleFunc("POST /library/scan", s.requireScannable(s.handleLibraryScan))
 	mux.HandleFunc("GET /library/merge/preview", s.handleMergePreview)
-	mux.HandleFunc("POST /library/merge", s.handleMergeAlbums)
+	mux.HandleFunc("POST /library/merge", s.requireWritable(s.handleMergeAlbums))
 	mux.HandleFunc("POST /library/tracks/split", s.handleSplitTracks)
 	mux.HandleFunc("POST /library/albums/batch", s.handleBatchAlbums)
 	mux.HandleFunc("POST /library/tracks/batch", s.handleBatchTracks)
@@ -464,12 +464,12 @@ func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /releases/{mbid}", s.handleLegacyReleaseRedirect)
 	mux.HandleFunc("POST /releases/{mbid}/refresh", s.handleRefreshRelease)
 	mux.HandleFunc("GET /albums/local/{id}", s.handleLocalAlbumDetailPage)
-	mux.HandleFunc("POST /albums/local/{id}/tags", s.handleUpdateLocalAlbumTags)
+	mux.HandleFunc("POST /albums/local/{id}/tags", s.requireWritable(s.handleUpdateLocalAlbumTags))
 	mux.HandleFunc("POST /albums/local/{id}/cover", s.handleUpdateLocalAlbumCover)
 	mux.HandleFunc("POST /albums/local/{id}/match", s.handleMatchLocalAlbum)
 	mux.HandleFunc("GET /albums/local/{id}/replace/candidates", s.handleReplaceLocalAlbumCandidates)
 	mux.HandleFunc("POST /albums/local/{id}/replace", s.requireWritable(s.handleReplaceLocalAlbum))
-	mux.HandleFunc("POST /releases/mbz/{mbid}/tags", s.handleUpdateAlbumTags)
+	mux.HandleFunc("POST /releases/mbz/{mbid}/tags", s.requireWritable(s.handleUpdateAlbumTags))
 	mux.HandleFunc("POST /releases/mbz/{mbid}/cover", s.handleUpdateAlbumCover)
 	mux.HandleFunc("POST /releases/mbz/{mbid}/match", s.handleMatchAlbum)
 	mux.HandleFunc("GET /releases/mbz/{mbid}/replace/candidates", s.handleReplaceAlbumCandidates)
@@ -479,7 +479,7 @@ func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /releases/mbz/{mbid}/switch-edition", s.handleSwitchEdition)
 	mux.HandleFunc("POST /releases/mbz/{mbid}/grab-missing", s.requireWritable(s.handleGrabMissingReleaseTracks))
 	mux.HandleFunc("POST /releases/mbz/{mbid}/reassign", s.requireWritable(s.handleReassignReleaseTracks))
-	mux.HandleFunc("POST /releases/{mbid}/tags", s.handleUpdateAlbumTags)
+	mux.HandleFunc("POST /releases/{mbid}/tags", s.requireWritable(s.handleUpdateAlbumTags))
 	mux.HandleFunc("POST /releases/{mbid}/cover", s.handleUpdateAlbumCover)
 	mux.HandleFunc("POST /releases/{mbid}/match", s.handleMatchAlbum)
 	mux.HandleFunc("GET /releases/{mbid}/replace/candidates", s.handleReplaceAlbumCandidates)
@@ -500,14 +500,14 @@ func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /tracks/{id}/toggle-cutoff-lock", s.handleToggleTrackCutoffLock)
 	mux.HandleFunc("POST /tracks/{id}/toggle-ignore-mb", s.handleToggleTrackIgnoreMBMatching)
 	mux.HandleFunc("POST /albums/local/{id}/toggle-ignore-mb", s.handleToggleLocalAlbumIgnoreMBMatching)
-	mux.HandleFunc("POST /tracks/{id}/delete", s.handleDeleteTrack)
+	mux.HandleFunc("POST /tracks/{id}/delete", s.requireWritable(s.handleDeleteTrack))
 	mux.HandleFunc("GET /match/search", s.handleMatchSearch)
 
 	// Duplicates & Review
 	mux.HandleFunc("GET /duplicates", s.handleDuplicatesPage)
 	mux.HandleFunc("POST /duplicates/rescan", s.handleRescanDuplicates)
-	mux.HandleFunc("POST /duplicates/delete", s.handleDeleteDuplicate)
-	mux.HandleFunc("POST /duplicates/bulk-delete", s.handleBulkDeleteDuplicates)
+	mux.HandleFunc("POST /duplicates/delete", s.requireWritable(s.handleDeleteDuplicate))
+	mux.HandleFunc("POST /duplicates/bulk-delete", s.requireWritable(s.handleBulkDeleteDuplicates))
 	mux.HandleFunc("GET /review", s.handleReviewPage)
 	mux.HandleFunc("POST /quarantine/fingerprint", s.handleFingerprintQuarantine)
 
@@ -535,6 +535,7 @@ func (s *Server) registerArtistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /artists/merge", s.handleMergeArtists)
 	mux.HandleFunc("POST /artists", s.requireWritable(s.handleAddArtist))
 	mux.HandleFunc("POST /artists/import-file", s.requireWritable(s.handleImportArtistList))
+	mux.HandleFunc("GET /artists/export", s.handleExportArtistList)
 	mux.HandleFunc("POST /artists/bulk-monitoring", s.handleBulkMonitoring)
 	mux.HandleFunc("GET /artists/mbz/{mbid}", s.handleArtistDetailPage)
 	mux.HandleFunc("POST /artists/mbz/{mbid}/cover", s.requireWritable(s.handleUploadArtistCover))
@@ -622,7 +623,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /releases/{mbid}/delete", s.handleDeleteRelease)
 	mux.HandleFunc("POST /releases/{mbid}/lyrics", s.handleBackfillReleaseLyrics)
 	mux.HandleFunc("GET /quarantine", s.handleQuarantinePage)
-	mux.HandleFunc("POST /quarantine/purge", s.handlePurgeQuarantine)
+	mux.HandleFunc("POST /quarantine/purge", s.requireWritable(s.handlePurgeQuarantine))
 	mux.HandleFunc("POST /quarantine/retry", s.requireWritable(s.handleRetryQuarantine))
 	mux.HandleFunc("POST /quarantine/force-import", s.requireWritable(s.handleForceImportQuarantine))
 	mux.HandleFunc("POST /stats/queue-upgrades", s.requireWritable(s.handleQueueUpgrades))
@@ -818,7 +819,7 @@ func shouldCapRequestBody(r *http.Request, p string) bool {
 	default:
 		return false
 	}
-	if strings.HasPrefix(p, "/upload") || strings.HasPrefix(p, "/settings/backup/import") {
+	if strings.HasPrefix(p, "/upload") || strings.HasPrefix(p, "/settings/restore") {
 		return false
 	}
 	return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data")
@@ -1228,10 +1229,16 @@ func (s *Server) rootsSignature() string {
 	return strings.Join(w, "|") + "::" + strings.Join(r, "|")
 }
 
+const rootsNegativeCacheTTL = 8 * time.Second
+
 func (s *Server) refreshRootsCache(ctx context.Context) (writable bool, reason string, readable bool) {
 	sig := s.rootsSignature()
 	s.rootsMu.Lock()
-	if !s.rootsCheckedAt.IsZero() && s.rootsSig == sig && time.Since(s.rootsCheckedAt) < rootsCacheTTL {
+	ttl := rootsCacheTTL
+	if !s.rootsWritableOK {
+		ttl = rootsNegativeCacheTTL
+	}
+	if !s.rootsCheckedAt.IsZero() && s.rootsSig == sig && time.Since(s.rootsCheckedAt) < ttl {
 		w, rsn, rd := s.rootsWritableOK, s.rootsWritableReason, s.rootsReadableOK
 		s.rootsMu.Unlock()
 		return w, rsn, rd
@@ -1246,11 +1253,7 @@ func (s *Server) refreshRootsCache(ctx context.Context) (writable bool, reason s
 	s.rootsWritableOK = w
 	s.rootsWritableReason = rsn
 	s.rootsReadableOK = rd
-	if w {
-		s.rootsCheckedAt = time.Now()
-	} else {
-		s.rootsCheckedAt = time.Time{}
-	}
+	s.rootsCheckedAt = time.Now()
 	s.rootsMu.Unlock()
 	return w, rsn, rd
 }
@@ -1473,6 +1476,13 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 		data["RootsReadOnlyReason"] = reason
 		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots(r.Context())
 	}
+	if _, ok := data["NoDownloaderConfigured"]; !ok {
+		if ft, hasFt := data["Footer"].(FooterStatus); hasFt {
+			data["NoDownloaderConfigured"] = ft.NoDownloaderConfigured
+		} else if page == "queue" || page == "health" || page == "home" || page == "settings" {
+			data["NoDownloaderConfigured"] = s.backend.FooterStatus(r.Context()).NoDownloaderConfigured
+		}
+	}
 	if _, ok := data["ScanDisabled"]; !ok {
 		okRoots, _ := s.rootsWritable(r.Context())
 		data["ScanDisabled"] = !okRoots && !s.hasReadableRoots(r.Context())
@@ -1522,46 +1532,6 @@ func (s *Server) matchesRequestHost(originHost string, r *http.Request) bool {
 func isSafeRedirect(target string) bool {
 	t := strings.TrimSpace(target)
 	return strings.HasPrefix(t, "/") && !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "/\\")
-}
-
-func isAdminRoute(path string) bool {
-	if path == "/settings" || strings.HasPrefix(path, "/settings/") {
-		return true
-	}
-	switch path {
-	case "/logs/clear", "/logs/debug", "/api/fs/browse", "/library/albums/batch", "/library/tracks/batch",
-		"/library/merge", "/library/tracks/split",
-		"/quarantine/purge", "/quarantine/force-import", "/quarantine/retry":
-		return true
-	}
-	if strings.HasPrefix(path, "/duplicates/") && strings.Contains(path, "delete") {
-		return true
-	}
-	if path == "/audit/revert-actor" || (strings.HasPrefix(path, "/audit/") && strings.HasSuffix(path, "/undo")) {
-		return true
-	}
-	if strings.HasPrefix(path, "/maintenance/health/jobs/") {
-		return true
-	}
-	if strings.HasPrefix(path, "/upload/session/") && (strings.HasSuffix(path, "/import") || strings.HasSuffix(path, "/delete") || strings.HasSuffix(path, "/remove-album")) {
-		return true
-	}
-	if hasAdminMutationSuffix(path) {
-		return true
-	}
-	return false
-}
-
-func hasAdminMutationSuffix(path string) bool {
-	for _, sfx := range []string{"/delete", "/tags", "/cover", "/match", "/unmatch", "/switch-edition", "/reassign", "/replace", "/lyrics"} {
-		if !strings.HasSuffix(path, sfx) {
-			continue
-		}
-		if strings.HasPrefix(path, "/releases/") || strings.HasPrefix(path, "/tracks/") || strings.HasPrefix(path, "/albums/local/") || strings.HasPrefix(path, "/artists/") {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) recordSlowRequest(method, path string, dur time.Duration) {

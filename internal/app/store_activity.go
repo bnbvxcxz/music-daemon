@@ -102,7 +102,7 @@ func splitActivityWantedItems(allWanted []WantedRow, fl string) (queueItems, his
 			continue
 		}
 		switch item.Status {
-		case domain.WantedStatusImported, domain.WantedStatusFailed, domain.WantedStatus("canceled"), domain.WantedStatus("rejected"):
+		case domain.WantedStatusImported, domain.WantedStatusFailed, domain.WantedStatus("canceled"), domain.WantedStatus("skipped"):
 			historyItems = append(historyItems, item)
 		default:
 			queueItems = append(queueItems, item)

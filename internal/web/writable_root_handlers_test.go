@@ -67,6 +67,7 @@ func TestHandlersRequireWritableRootsAndDispatch(t *testing.T) {
 
 	// 2. Allowed when roots are writable
 	b.rootsOK = true
+	srv.invalidateRootsCache()
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/releases/11111111-1111-1111-1111-111111111111/grab-missing", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

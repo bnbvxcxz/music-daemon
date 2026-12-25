@@ -502,12 +502,14 @@ func (r *pgWantedRepo) CountStagedWanted(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+const wantedTerminalStatusesSQL = "('imported','failed','canceled','skipped')"
+
 func (r *pgWantedRepo) CountActiveWanted(ctx context.Context) (int, error) {
 	if r.db == nil {
 		return 0, nil
 	}
 	var n int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE status NOT IN ('imported','failed','canceled','rejected')`).Scan(&n)
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE status NOT IN `+wantedTerminalStatusesSQL).Scan(&n)
 	if err != nil {
 		return n, fmt.Errorf("CountActiveWanted: %w", err)
 	}
@@ -522,16 +524,16 @@ func (r *pgWantedRepo) CountWantedActivity(ctx context.Context, filter string) (
 	if fl == "" {
 		err = r.db.QueryRowContext(ctx, `
 			SELECT
-				COUNT(*) FILTER (WHERE status NOT IN ('imported','failed','canceled','rejected')),
-				COUNT(*) FILTER (WHERE status IN ('imported','failed','canceled','rejected'))
+				COUNT(*) FILTER (WHERE status NOT IN `+wantedTerminalStatusesSQL+`),
+				COUNT(*) FILTER (WHERE status IN `+wantedTerminalStatusesSQL+`)
 			FROM wanted_items`).Scan(&queueCount, &historyCount)
 	} else {
 		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 		pat := "%" + esc.Replace(fl) + "%"
 		err = r.db.QueryRowContext(ctx, `
 			SELECT
-				COUNT(*) FILTER (WHERE status NOT IN ('imported','failed','canceled','rejected')),
-				COUNT(*) FILTER (WHERE status IN ('imported','failed','canceled','rejected'))
+				COUNT(*) FILTER (WHERE status NOT IN `+wantedTerminalStatusesSQL+`),
+				COUNT(*) FILTER (WHERE status IN `+wantedTerminalStatusesSQL+`)
 			FROM wanted_items
 			WHERE LOWER(COALESCE(artist_name, '')) LIKE $1 ESCAPE '\'
 			   OR LOWER(COALESCE(title, '')) LIKE $1 ESCAPE '\'
@@ -1171,7 +1173,7 @@ func (r *pgWantedRepo) PruneCompletedHistory(ctx context.Context, maxAge time.Du
 	cutoff := time.Now().UTC().Add(-maxAge)
 	res, err := r.db.ExecContext(ctx, `
 		DELETE FROM wanted_items
-		WHERE status IN ('imported', 'completed', 'cancelled', 'skipped')
+		WHERE status IN ('imported', 'canceled', 'skipped')
 		  AND updated_at < $1
 		  AND id NOT IN (SELECT id FROM wanted_items ORDER BY updated_at DESC LIMIT $2)`,
 		cutoff, keepMin)
