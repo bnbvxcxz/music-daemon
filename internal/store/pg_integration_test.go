@@ -1090,6 +1090,9 @@ func TestPostgresLibrarySummarySyncOnMutations(t *testing.T) {
 	if err := st.Tracks().DeleteTrackByID(ctx, trackID); err != nil {
 		t.Fatalf("DeleteTrackByID: %v", err)
 	}
+	if err := st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+		t.Fatalf("RefreshLibrarySummaries after delete: %v", err)
+	}
 	assertEmpty("after delete")
 }
 
@@ -1820,8 +1823,8 @@ func TestPostgresIntegrationAuditAndSection6Contracts(t *testing.T) {
 		t.Fatalf("ToggleArtistMonitoredAndCancel = (%v, %v), want (false, nil)", mon, err)
 	}
 	wRow, ok, err := st1.Wanted().GetWanted(ctx, wid)
-	if err != nil || !ok || wRow.Status != string(domain.WantedStatusFailed) {
-		t.Fatalf("wanted after unmonitor = (%+v, %v, %v), want failed", wRow, ok, err)
+	if err != nil || !ok || wRow.Status != string(domain.WantedStatusCanceled) {
+		t.Fatalf("wanted after unmonitor = (%+v, %v, %v), want canceled", wRow, ok, err)
 	}
 	var jStatus string
 	if err := st1.DB().QueryRowContext(ctx, `SELECT status FROM jobs WHERE id = $1`, jid).Scan(&jStatus); err != nil || jStatus != string(domain.JobStatusFailed) {

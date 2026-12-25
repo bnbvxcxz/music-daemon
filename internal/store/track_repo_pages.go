@@ -69,21 +69,21 @@ func trackPageOrderBy(sortCol, dir string) string {
 	}
 	switch sortCol {
 	case "title":
-		return fmt.Sprintf("ORDER BY LOWER(COALESCE(lt.track_title, '')) %s, lt.id %s", d, d)
+		return fmt.Sprintf("ORDER BY LOWER(lt.track_title) %s, lt.id %s", d, d)
 	case "artist":
-		return fmt.Sprintf("ORDER BY LOWER(COALESCE(lt.artist_credit, '')) %s, lt.id %s", d, d)
+		return fmt.Sprintf("ORDER BY LOWER(lt.artist_credit) %s, lt.id %s", d, d)
 	case "album":
-		return fmt.Sprintf("ORDER BY LOWER(COALESCE(lt.album_title, '')) %s, lt.id %s", d, d)
+		return fmt.Sprintf("ORDER BY LOWER(lt.album_title) %s, lt.id %s", d, d)
 	case "year":
-		return fmt.Sprintf("ORDER BY COALESCE(m.year, 0) %s, LOWER(COALESCE(lt.album_title, '')) ASC, lt.track_number ASC, lt.id ASC", d)
+		return fmt.Sprintf("ORDER BY COALESCE(m.year, 0) %s, LOWER(lt.album_title) ASC, lt.track_number ASC, lt.id ASC", d)
 	case "quality":
-		return fmt.Sprintf("ORDER BY COALESCE(m.bit_depth, 0) %s, COALESCE(m.sample_rate, 0) %s, COALESCE(m.bitrate_kbps, 0) %s, LOWER(COALESCE(lt.track_title, '')) ASC, lt.id ASC", d, d, d)
+		return fmt.Sprintf("ORDER BY COALESCE(m.bit_depth, 0) %s, COALESCE(m.sample_rate, 0) %s, COALESCE(m.bitrate_kbps, 0) %s, LOWER(lt.track_title) ASC, lt.id ASC", d, d, d)
 	case "ctime":
 		return fmt.Sprintf("ORDER BY COALESCE(m.ctime, lt.created_at) %s, lt.id %s", d, d)
 	case "last_added":
 		return fmt.Sprintf("ORDER BY lt.created_at %s, lt.id %s", d, d)
 	default:
-		return fmt.Sprintf("ORDER BY LOWER(COALESCE(lt.track_title, '')) %s, lt.id %s", d, d)
+		return fmt.Sprintf("ORDER BY LOWER(lt.track_title) %s, lt.id %s", d, d)
 	}
 }
 
@@ -126,9 +126,9 @@ func trackKeysetInfo(sortCol, dir string, cursor string) (colExpr string, op str
 	}
 	switch sortCol {
 	case "artist":
-		return "LOWER(COALESCE(lt.artist_credit, ''))", op, parts[0], id, true
+		return "LOWER(lt.artist_credit)", op, parts[0], id, true
 	case "album":
-		return "LOWER(COALESCE(lt.album_title, ''))", op, parts[0], id, true
+		return "LOWER(lt.album_title)", op, parts[0], id, true
 	case "last_added":
 		t, tErr := time.Parse(time.RFC3339Nano, parts[0])
 		if tErr != nil {
@@ -136,7 +136,7 @@ func trackKeysetInfo(sortCol, dir string, cursor string) (colExpr string, op str
 		}
 		return "lt.created_at", op, t, id, true
 	case "", "title":
-		return "LOWER(COALESCE(lt.track_title, ''))", op, parts[0], id, true
+		return "LOWER(lt.track_title)", op, parts[0], id, true
 	default:
 		return "", "", nil, 0, false
 	}
