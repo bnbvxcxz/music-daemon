@@ -249,7 +249,7 @@ func TestCircuitBreakerTripsAndHalfOpenRecovers(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		reg.recordFailure("api.example.org", now)
 	}
-	err := reg.allow("api.example.org", now.Add(5*time.Second))
+	_, err := reg.allow("api.example.org", now.Add(5*time.Second))
 	var ce *CircuitOpenError
 	if !errors.As(err, &ce) {
 		t.Fatalf("expected CircuitOpenError after 5 failures, got %v", err)
@@ -258,14 +258,20 @@ func TestCircuitBreakerTripsAndHalfOpenRecovers(t *testing.T) {
 		t.Fatalf("unexpected circuit snapshot: %+v", got)
 	}
 	// After cooldown expires, allow 1 half-open probe and recover on success.
-	if err := reg.allow("api.example.org", now.Add(65*time.Second)); err != nil {
-		t.Fatalf("expected half-open probe to be allowed, got %v", err)
+	halfOpen, err := reg.allow("api.example.org", now.Add(65*time.Second))
+	if err != nil || !halfOpen {
+		t.Fatalf("expected half-open probe to be allowed, got (%v, %v)", halfOpen, err)
 	}
-	if err := reg.allow("api.example.org", now.Add(65*time.Second)); err == nil {
+	if _, err := reg.allow("api.example.org", now.Add(65*time.Second)); err == nil {
 		t.Fatal("expected second concurrent request during half-open to be rejected")
 	}
+	// If the half-open lease expires without completion, a new probe is allowed.
+	halfOpen2, err := reg.allow("api.example.org", now.Add(65*time.Second+halfOpenLeaseDuration+time.Second))
+	if err != nil || !halfOpen2 {
+		t.Fatalf("expected expired half-open lease to allow new probe, got (%v, %v)", halfOpen2, err)
+	}
 	reg.recordSuccess("api.example.org")
-	if err := reg.allow("api.example.org", now.Add(66*time.Second)); err != nil {
+	if _, err := reg.allow("api.example.org", now.Add(66*time.Second)); err != nil {
 		t.Fatalf("expected closed circuit after success, got %v", err)
 	}
 }
@@ -325,5 +331,53 @@ func TestHTTP503DemotedAndHTMLErrorSanitized(t *testing.T) {
 	}
 	if !strings.Contains(lines[2], "WARN httpclient status=503") {
 		t.Fatalf("expected 3rd consecutive 503 to escalate to WARN, got %q", lines[2])
+	}
+}
+
+func TestDoJSONEmpty200Vs204And429Circuit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/empty-200":
+			w.WriteHeader(http.StatusOK)
+		case "/empty-204":
+			w.WriteHeader(http.StatusNoContent)
+		case "/429":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/403":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	var dst map[string]any
+	if err := DoJSON(t.Context(), srv.Client(), JSONRequest{URL: srv.URL + "/empty-200"}, &dst); err == nil {
+		t.Fatal("expected DoJSON to reject empty 200 OK body")
+	}
+	if err := DoJSON(t.Context(), srv.Client(), JSONRequest{URL: srv.URL + "/empty-204"}, &dst); err != nil {
+		t.Fatalf("expected DoJSON to allow empty 204 No Content, got %v", err)
+	}
+
+	// Verify 429 trips circuit breaker (5x 429 -> open).
+	for i := 0; i < 5; i++ {
+		_ = DoJSON(t.Context(), srv.Client(), JSONRequest{URL: srv.URL + "/429"}, &dst)
+	}
+	err := DoJSON(t.Context(), srv.Client(), JSONRequest{URL: srv.URL + "/ok"}, &dst)
+	var ce *CircuitOpenError
+	if !errors.As(err, &ce) {
+		t.Fatalf("expected CircuitOpenError after 5x 429, got %v", err)
+	}
+}
+
+func TestIsBlockedIPAdditionalRanges(t *testing.T) {
+	for _, raw := range []string{"0.0.0.1", "240.0.0.1", "255.255.255.254", "64:ff9b::1.2.3.4"} {
+		ip := net.ParseIP(raw)
+		if !IsBlockedIP(ip) {
+			t.Fatalf("expected IsBlockedIP(%s) = true", raw)
+		}
+	}
+	if IsBlockedIP(net.ParseIP("8.8.8.8")) {
+		t.Fatal("expected 8.8.8.8 to be allowed")
 	}
 }

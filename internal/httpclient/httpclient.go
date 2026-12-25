@@ -146,10 +146,11 @@ func (e *CircuitOpenError) Error() string {
 }
 
 type hostCircuit struct {
-	failures  int
-	state     string // "closed", "open", "half-open"
-	openUntil time.Time
-	cooldown  time.Duration
+	failures      int
+	state         string // "closed", "open", "half-open"
+	openUntil     time.Time
+	halfOpenUntil time.Time
+	cooldown      time.Duration
 }
 
 type hostCircuitRegistry struct {
@@ -166,25 +167,32 @@ func OpenCircuits() []CircuitStatus {
 	return defaultCircuits.snapshot(time.Now())
 }
 
-func (r *hostCircuitRegistry) allow(host string, now time.Time) error {
+const halfOpenLeaseDuration = 30 * time.Second
+
+func (r *hostCircuitRegistry) allow(host string, now time.Time) (bool, error) {
 	if host == "" {
-		return nil
+		return false, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	hc, ok := r.hosts[host]
 	if !ok || hc.state == "closed" {
-		return nil
+		return false, nil
 	}
 	if hc.state == "open" {
 		if now.Before(hc.openUntil) {
-			return &CircuitOpenError{Host: host, Until: hc.openUntil}
+			return false, &CircuitOpenError{Host: host, Until: hc.openUntil}
 		}
 		hc.state = "half-open"
-		return nil
+		hc.halfOpenUntil = now.Add(halfOpenLeaseDuration)
+		return true, nil
 	}
-	// In half-open state, allow a single probe; additional concurrent callers wait/fail fast.
-	return &CircuitOpenError{Host: host, Until: now.Add(5 * time.Second)}
+	// In half-open state, allow a single probe until halfOpenUntil expires.
+	if now.Before(hc.halfOpenUntil) {
+		return false, &CircuitOpenError{Host: host, Until: hc.halfOpenUntil}
+	}
+	hc.halfOpenUntil = now.Add(halfOpenLeaseDuration)
+	return true, nil
 }
 
 func (r *hostCircuitRegistry) recordSuccess(host string) {
@@ -220,6 +228,7 @@ func (r *hostCircuitRegistry) recordFailure(host string, now time.Time) {
 		}
 		hc.state = "open"
 		hc.openUntil = now.Add(hc.cooldown)
+		hc.halfOpenUntil = time.Time{}
 	}
 }
 
@@ -340,16 +349,26 @@ func NewClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// IsBlockedIP reports whether ip is loopback, private, link-local, multicast, unspecified, CGNAT, or benchmarking.
+var nat64CIDR = func() *net.IPNet {
+	_, n, _ := net.ParseCIDR("64:ff9b::/96")
+	return n
+}()
+
+// IsBlockedIP reports whether ip is loopback, private, link-local, multicast, unspecified, CGNAT, benchmarking, or NAT64.
 func IsBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
 	if ip4 := ip.To4(); ip4 != nil {
-		// 100.64.0.0/10 (CGNAT) and 198.18.0.0/15 (benchmarking).
-		if (ip4[0] == 100 && ip4[1]&0xc0 == 64) || (ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19)) {
+		// 0.0.0.0/8 ("this" network), 100.64.0.0/10 (CGNAT), 198.18.0.0/15 (benchmarking), and 240.0.0.0/4 (reserved).
+		if ip4[0] == 0 ||
+			(ip4[0] == 100 && ip4[1]&0xc0 == 64) ||
+			(ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19)) ||
+			ip4[0]&0xf0 == 240 {
 			return true
 		}
+	} else if nat64CIDR != nil && nat64CIDR.Contains(ip) {
+		return true
 	}
 	return ip.IsLoopback() ||
 		ip.IsPrivate() ||
@@ -567,17 +586,24 @@ type JSONRequest struct {
 // DoBytes executes an outbound HTTP request, enforces 2xx status, closes resp.Body,
 // and returns the bounded response body. Non-2xx responses return *HTTPStatusError.
 func DoBytes(ctx context.Context, client *http.Client, cfg JSONRequest) ([]byte, error) {
-	return doBytes(ctx, client, cfg, false)
+	body, _, err := doBytes(ctx, client, cfg, false)
+	return body, err
 }
 
 // DoJSON executes an outbound HTTP request, enforces 2xx status, closes resp.Body,
 // and unmarshals a non-empty JSON response into dst. Non-2xx responses return *HTTPStatusError.
 func DoJSON(ctx context.Context, client *http.Client, cfg JSONRequest, dst any) error {
-	body, err := doBytes(ctx, client, cfg, true)
+	body, statusCode, err := doBytes(ctx, client, cfg, true)
 	if err != nil {
 		return err
 	}
-	if dst != nil && len(bytes.TrimSpace(body)) > 0 {
+	if dst != nil {
+		if len(bytes.TrimSpace(body)) == 0 {
+			if statusCode == http.StatusNoContent {
+				return nil
+			}
+			return fmt.Errorf("decode json: empty response body (HTTP %d)", statusCode)
+		}
 		if err := json.Unmarshal(body, dst); err != nil {
 			return fmt.Errorf("decode json: %w", err)
 		}
@@ -585,26 +611,35 @@ func DoJSON(ctx context.Context, client *http.Client, cfg JSONRequest, dst any) 
 	return nil
 }
 
-func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, error) {
+type doBytesResult struct {
+	body       []byte
+	statusCode int
+}
+
+func doBytes(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, int, error) {
 	isGet := (strings.TrimSpace(cfg.Method) == "" || strings.EqualFold(cfg.Method, http.MethodGet)) && cfg.Body == nil && len(cfg.Headers) == 0
 	if !isGet {
 		return doBytesOnce(ctx, client, cfg, defaultAcceptJSON)
 	}
-	sfKey := fmt.Sprintf("%s|%t|%d|%s", cfg.Provider, defaultAcceptJSON, cfg.MaxBytes, cfg.URL)
+	sfKey := fmt.Sprintf("%s|%t|%t|%d|%s", cfg.Provider, IsInteractivePriority(ctx), defaultAcceptJSON, cfg.MaxBytes, cfg.URL)
 	ch := getFlight.DoChan(sfKey, func() (any, error) {
 		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer cancel()
-		return doBytesOnce(sfCtx, client, cfg, defaultAcceptJSON)
+		b, code, err := doBytesOnce(sfCtx, client, cfg, defaultAcceptJSON)
+		if err != nil {
+			return nil, err
+		}
+		return doBytesResult{body: b, statusCode: code}, nil
 	})
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, 0, ctx.Err()
 	case res := <-ch:
 		if res.Err != nil {
-			return nil, res.Err
+			return nil, 0, res.Err
 		}
-		b, _ := res.Val.([]byte)
-		return b, nil
+		r, _ := res.Val.(doBytesResult)
+		return r.body, r.statusCode, nil
 	}
 }
 
@@ -655,19 +690,18 @@ func waitForProviderSlot(ctx context.Context, budget ProviderBudget, provider st
 	}
 }
 
-func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, error) {
+func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defaultAcceptJSON bool) ([]byte, int, error) {
 	if err := waitForProviderSlot(ctx, cfg.Budget, cfg.Provider, cfg.Spacing); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req, err := buildRequest(ctx, cfg, defaultAcceptJSON)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	host := strings.ToLower(req.URL.Host)
-	if !IsInteractivePriority(ctx) {
-		if err := defaultCircuits.allow(host, time.Now()); err != nil {
-			return nil, err
-		}
+	isHalfOpen, circErr := defaultCircuits.allow(host, time.Now())
+	if circErr != nil {
+		return nil, 0, circErr
 	}
 	if client == nil {
 		client = NewClient(15 * time.Second)
@@ -677,11 +711,11 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 	resp, err := client.Do(req)
 	if err != nil {
 		dur := time.Since(start)
-		if !errors.Is(err, context.Canceled) {
+		if isHalfOpen || !errors.Is(err, context.Canceled) {
 			defaultCircuits.recordFailure(host, time.Now())
 			log.Printf("WARN httpclient error method=%s url=%s dur=%s err=%v", req.Method, target, dur.Round(time.Millisecond), err)
 		}
-		return nil, fmt.Errorf("do request: %w", err)
+		return nil, 0, fmt.Errorf("do request: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -698,11 +732,15 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 	if err != nil {
 		defaultCircuits.recordFailure(host, time.Now())
 		log.Printf("WARN httpclient read_error method=%s url=%s status=%d dur=%s err=%v", req.Method, target, resp.StatusCode, dur.Round(time.Millisecond), err)
-		return nil, fmt.Errorf("read response: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
-	if resp.StatusCode >= 500 {
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 		ra, hasRA := ParseRetryAfter(retryAfter, time.Now())
-		if resp.StatusCode != http.StatusServiceUnavailable || !hasRA || ra <= 0 || ra > 5*time.Second {
+		if isHalfOpen || resp.StatusCode != http.StatusServiceUnavailable || !hasRA || ra <= 0 || ra > 5*time.Second {
+			defaultCircuits.recordFailure(host, time.Now())
+		}
+	} else if resp.StatusCode == http.StatusForbidden {
+		if isHalfOpen {
 			defaultCircuits.recordFailure(host, time.Now())
 		}
 	} else {
@@ -710,13 +748,13 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 	}
 	logRequestOutcome(req.Method, host, target, resp.StatusCode, retryAfter, dur)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &HTTPStatusError{
+		return nil, resp.StatusCode, &HTTPStatusError{
 			StatusCode: resp.StatusCode,
 			Header:     resp.Header.Clone(),
 			Body:       body,
 		}
 	}
-	return body, nil
+	return body, resp.StatusCode, nil
 }
 
 var (

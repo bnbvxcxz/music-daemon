@@ -209,7 +209,7 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 	}
 
 	maxRetries := maxBusyRetriesFromContext(ctx, 2)
-	sfKey := fmt.Sprintf("%s?%s#r=%d", path, params.Encode(), maxRetries)
+	sfKey := fmt.Sprintf("%s?%s#r=%d#i=%t", path, params.Encode(), maxRetries, httpclient.IsInteractivePriority(ctx))
 	ch := c.sf.DoChan(sfKey, func() (any, error) {
 		sfTimeout := defaultTimeout * 3
 		if c.httpClient != nil && c.httpClient.Timeout > 0 {
