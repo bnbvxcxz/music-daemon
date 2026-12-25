@@ -179,13 +179,16 @@ func MeetsQualityCutoff(existing judge.QualityTier, profile judge.QualityProfile
 
 // ArtistRow represents ArtistRow data.
 type ArtistRow struct {
-	MBID          string
-	Name          string
-	Monitored     bool
-	LastCheckedAt string
-	Rule          MonitoringRule
-	AlbumCount    int
-	TrackCount    int
+	MBID           string
+	Name           string
+	Monitored      bool
+	LastCheckedAt  string
+	RuleMode       string `json:"rule_mode,omitempty"`
+	RulePresetID   int64  `json:"rule_preset_id,omitempty"`
+	RulePresetName string `json:"rule_preset_name,omitempty"`
+	Rule           MonitoringRule
+	AlbumCount     int
+	TrackCount     int
 }
 
 // ReleaseCalendarItem represents ReleaseCalendarItem data.
@@ -540,6 +543,7 @@ type SettingsView struct {
 	LyricsConfig         lyrics.Config
 	PathRules            tagger.PathRulesConfig
 	DefaultRule          MonitoringRule
+	MonitoringPresets    []domain.MonitoringPreset
 	OrganizePlan         *tagger.OrganizePlan
 	Health               []HealthCheckItem
 	WritableRoots        []string

@@ -146,24 +146,40 @@ func IsDefaultMonitoredReleaseGroup(rg domain.ReleaseGroup) bool {
 	return (strings.EqualFold(pt, "Album") || strings.EqualFold(pt, "EP")) && len(rg.SecondaryTypes) == 0
 }
 
+func (w *Worker) lookupDirectArtistRule(ctx context.Context, normArtist string) (*domain.MonitoringRule, bool) {
+	if !domain.IsValidMBID(normArtist) {
+		return nil, false
+	}
+	if a, ok, err := w.st.Artists().GetArtistRuleAssignment(ctx, normArtist); err == nil && ok {
+		switch strings.ToLower(strings.TrimSpace(a.Mode)) {
+		case domain.RuleModeDefault:
+			return nil, true
+		case domain.RuleModePreset, domain.RuleModeCustom:
+			if strings.TrimSpace(a.Rule.Scope) != "" {
+				r := a.Rule
+				return &r, false
+			}
+		}
+		return nil, false
+	}
+	if r, ok, err := w.st.Artists().GetArtistRule(ctx, normArtist); err == nil && ok {
+		return &r, false
+	}
+	var legacy domain.MonitoringRule
+	if raw, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+normArtist); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &legacy) == nil {
+		return &legacy, false
+	}
+	return nil, false
+}
+
 func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (domain.MonitoringRule, bool) {
 	if !w.st.HasDB() {
 		return domain.MonitoringRule{}, false
 	}
 	normArtist := domain.NormalizeMBID(artistMBID)
-	var directRule *domain.MonitoringRule
-	if domain.IsValidMBID(normArtist) {
-		if r, ok, err := w.st.Artists().GetArtistRule(ctx, normArtist); err == nil && ok {
-			directRule = &r
-		} else {
-			var legacy domain.MonitoringRule
-			if raw, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+normArtist); err == nil && ok && raw != "" && json.Unmarshal([]byte(raw), &legacy) == nil {
-				directRule = &legacy
-			}
-		}
-	}
+	directRule, explicitDefault := w.lookupDirectArtistRule(ctx, normArtist)
 	var rules map[string]domain.MonitoringRule
-	if directRule == nil {
+	if directRule == nil && !explicitDefault {
 		if raw, _, ok, err := w.st.State().Get(ctx, store.StateKeyArtistRules); err == nil && ok && raw != "" {
 			_ = json.Unmarshal([]byte(raw), &rules)
 		}
@@ -175,7 +191,7 @@ func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (d
 			defRule = &dr
 		}
 	}
-	if directRule == nil && len(rules) == 0 && defRule == nil {
+	if directRule == nil && len(rules) == 0 && defRule == nil && !explicitDefault {
 		return domain.MonitoringRule{}, false
 	}
 	return domain.ResolveArtistRule(normArtist, directRule, rules, defRule), true
@@ -892,14 +908,29 @@ func isExistingDir(dir string) bool {
 
 func (w *Worker) buildDailyBackupSnapshot(ctx context.Context, now time.Time) map[string]any {
 	artists, _ := w.st.Artists().ListArtists(ctx, "")
+	assignments, _ := w.st.Artists().ListArtistRuleAssignments(ctx)
+	presets, _ := w.st.Artists().ListMonitoringPresets(ctx)
 	type backupArtist struct {
 		store.ArtistRow
-		Rule json.RawMessage `json:"rule,omitempty"`
+		RuleMode       string          `json:"rule_mode,omitempty"`
+		RulePresetID   int64           `json:"rule_preset_id,omitempty"`
+		RulePresetName string          `json:"rule_preset_name,omitempty"`
+		Rule           json.RawMessage `json:"rule,omitempty"`
 	}
 	artistPayloads := make([]backupArtist, 0, len(artists))
 	for _, a := range artists {
 		ba := backupArtist{ArtistRow: a}
-		if rawRule, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+domain.NormalizeMBID(a.MBID)); err == nil && ok && strings.TrimSpace(rawRule) != "" {
+		norm := domain.NormalizeMBID(a.MBID)
+		if asgn, ok := assignments[norm]; ok {
+			ba.RuleMode = asgn.Mode
+			ba.RulePresetID = asgn.PresetID
+			ba.RulePresetName = asgn.PresetName
+			if asgn.Mode == domain.RuleModeCustom && strings.TrimSpace(asgn.Rule.Scope) != "" {
+				if raw, err := json.Marshal(asgn.Rule); err == nil {
+					ba.Rule = json.RawMessage(raw)
+				}
+			}
+		} else if rawRule, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+norm); err == nil && ok && strings.TrimSpace(rawRule) != "" {
 			ba.Rule = json.RawMessage(rawRule)
 		}
 		artistPayloads = append(artistPayloads, ba)
@@ -910,6 +941,9 @@ func (w *Worker) buildDailyBackupSnapshot(ctx context.Context, now time.Time) ma
 		"exported_at":  now.Format(time.RFC3339),
 		"artists":      artistPayloads,
 		"wanted_items": wanted,
+	}
+	if len(presets) > 0 {
+		snap["monitoring_presets"] = presets
 	}
 	if rawDef, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(rawDef) != "" {
 		snap["default_monitoring_rule"] = json.RawMessage(rawDef)

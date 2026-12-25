@@ -56,10 +56,13 @@ type CatalogBackend interface {
 	ListArtists(ctx context.Context) ([]ArtistRow, error)
 	AddArtist(ctx context.Context, mbid, name string) error
 	AddArtistWithRule(ctx context.Context, mbid, name string, rule MonitoringRule) error
+	AddArtistWithAssignment(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error
 	ImportArtistList(ctx context.Context, entries []ArtistListEntry, rule MonitoringRule) (ArtistListImportResult, error)
 	ToggleArtist(ctx context.Context, mbid string) error
 	UpdateArtistRule(ctx context.Context, mbid string, rule MonitoringRule) error
+	UpdateArtistRuleAssignment(ctx context.Context, mbid string, assignment domain.ArtistRuleAssignment) error
 	BulkUpdateArtistRules(ctx context.Context, mbids []string, rule MonitoringRule) error
+	BulkUpdateArtistRuleAssignments(ctx context.Context, mbids []string, assignment domain.ArtistRuleAssignment) error
 	TriggerArtistCheck(ctx context.Context, mbid string) error
 	GetArtistDetail(ctx context.Context, mbid string) (ArtistDetailView, error)
 	GetLocalArtistDetail(ctx context.Context, name string, triggerRemote bool) (ArtistDetailView, error)
@@ -104,6 +107,9 @@ type LibraryBackend interface {
 type SettingsBackend interface {
 	GetSettings(ctx context.Context) (SettingsView, error)
 	SavePathRules(ctx context.Context, rules tagger.PathRulesConfig, defaultRule MonitoringRule) error
+	ListMonitoringPresets(ctx context.Context) ([]domain.MonitoringPreset, error)
+	SaveMonitoringPreset(ctx context.Context, preset domain.MonitoringPreset) (domain.MonitoringPreset, error)
+	DeleteMonitoringPreset(ctx context.Context, id int64) error
 	PreviewOrganize(ctx context.Context) (tagger.OrganizePlan, error)
 	ExecuteOrganize(ctx context.Context) (int, error)
 	ExportBackup(ctx context.Context) (BackupSnapshot, error)

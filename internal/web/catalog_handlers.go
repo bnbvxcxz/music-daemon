@@ -472,16 +472,18 @@ func (s *Server) handleArtistsPage(w http.ResponseWriter, r *http.Request) {
 			importNotice = fmt.Sprintf("Artist list processed: %d added immediately, %d queued for MusicBrainz lookup, %d skipped.", imp, que, skip)
 		}
 	}
+	presets, _ := s.backend.ListMonitoringPresets(r.Context())
 	s.renderPage(w, r, "artists", map[string]any{
-		"Title":          "Artists",
-		"Nav":            "artists",
-		"View":           viewMode,
-		"Artists":        paged,
-		"Pagination":     pg,
-		"Query":          q,
-		"ImportNotice":   importNotice,
-		"PrimaryTypes":   domain.PrimaryReleaseTypes,
-		"SecondaryTypes": domain.SecondaryReleaseTypes,
+		"Title":             "Artists",
+		"Nav":               "artists",
+		"View":              viewMode,
+		"Artists":           paged,
+		"Pagination":        pg,
+		"Query":             q,
+		"ImportNotice":      importNotice,
+		"MonitoringPresets": presets,
+		"PrimaryTypes":      domain.PrimaryReleaseTypes,
+		"SecondaryTypes":    domain.SecondaryReleaseTypes,
 	})
 }
 
@@ -499,9 +501,9 @@ func (s *Server) handleAddArtist(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
-	if r.FormValue("scope") != "" || r.FormValue("quality_profile") != "" || len(r.Form["primary_types"]) > 0 || len(r.Form["secondary_types"]) > 0 {
-		rule := parseMonitoringRuleFromForm(r)
-		if err := s.backend.AddArtistWithRule(r.Context(), mbid, name, rule); err != nil {
+	if r.FormValue("rule_mode") != "" || r.FormValue("scope") != "" || r.FormValue("quality_profile") != "" || len(r.Form["primary_types"]) > 0 || len(r.Form["secondary_types"]) > 0 {
+		asgn := parseArtistRuleAssignmentFromForm(r)
+		if err := s.backend.AddArtistWithAssignment(r.Context(), mbid, name, asgn); err != nil {
 			writeUserError(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -569,8 +571,8 @@ func (s *Server) handleBulkMonitoring(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(mbids) > 0 {
-		rule := parseMonitoringRuleFromForm(r)
-		if err := s.backend.BulkUpdateArtistRules(r.Context(), mbids, rule); err != nil {
+		asgn := parseArtistRuleAssignmentFromForm(r)
+		if err := s.backend.BulkUpdateArtistRuleAssignments(r.Context(), mbids, asgn); err != nil {
 			writeUserError(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -641,14 +643,16 @@ func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) 
 	if r.URL.Query().Get("from") == "monitored" {
 		nav = "artists"
 	}
+	presets, _ := s.backend.ListMonitoringPresets(r.Context())
 	s.renderPage(w, r, "artist_detail", map[string]any{
-		"Title":          title,
-		"Nav":            nav,
-		"View":           viewMode,
-		"Detail":         detail,
-		"Filter":         filter,
-		"PrimaryTypes":   domain.PrimaryReleaseTypes,
-		"SecondaryTypes": domain.SecondaryReleaseTypes,
+		"Title":             title,
+		"Nav":               nav,
+		"View":              viewMode,
+		"Detail":            detail,
+		"Filter":            filter,
+		"MonitoringPresets": presets,
+		"PrimaryTypes":      domain.PrimaryReleaseTypes,
+		"SecondaryTypes":    domain.SecondaryReleaseTypes,
 	})
 }
 
@@ -807,8 +811,8 @@ func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	rule := parseMonitoringRuleFromForm(r)
-	if err := s.backend.UpdateArtistRule(r.Context(), mbid, rule); err != nil {
+	asgn := parseArtistRuleAssignmentFromForm(r)
+	if err := s.backend.UpdateArtistRuleAssignment(r.Context(), mbid, asgn); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}

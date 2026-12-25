@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -42,23 +43,25 @@ type StoreBackend struct {
 	tagBackend tagger.TagBackend
 	catalog    CatalogFetcher
 
-	mu            sync.RWMutex
-	searchCache   *mb.Cache[string, SearchView]
-	searchState   map[string]SearchView
-	artistCache   *mb.Cache[string, ArtistDetailView]
-	artistState   map[string]ArtistDetailView
-	labelState    map[string]LabelView
-	labelSF       singleflight.Group
-	budget        *store.ProviderBudget
-	pathRules     tagger.PathRulesConfig
-	defaultRule   MonitoringRule
-	artistRules   map[string]MonitoringRule
-	audit         *worker.AuditStore
-	scheduler     *worker.UsageScheduler
-	hygiene       worker.HygieneConfig
-	releasePrefs  worker.ReleasePreferences
-	quarantineDir string
-	loadingAt     map[string]time.Time
+	mu                sync.RWMutex
+	searchCache       *mb.Cache[string, SearchView]
+	searchState       map[string]SearchView
+	artistCache       *mb.Cache[string, ArtistDetailView]
+	artistState       map[string]ArtistDetailView
+	labelState        map[string]LabelView
+	labelSF           singleflight.Group
+	budget            *store.ProviderBudget
+	pathRules         tagger.PathRulesConfig
+	defaultRule       MonitoringRule
+	defaultRuleLoaded bool
+	artistRules       map[string]MonitoringRule
+	artistAssignments map[string]domain.ArtistRuleAssignment
+	audit             *worker.AuditStore
+	scheduler         *worker.UsageScheduler
+	hygiene           worker.HygieneConfig
+	releasePrefs      worker.ReleasePreferences
+	quarantineDir     string
+	loadingAt         map[string]time.Time
 
 	dupMu          sync.RWMutex
 	dupCached      []scanner.DuplicateGroup
@@ -170,25 +173,26 @@ type cachedMatchSearch struct {
 func NewStoreBackend(ctx context.Context, st *store.Store, queue worker.JobQueue, scn *scanner.Scanner, guard *tagger.PathGuard) *StoreBackend {
 	bgCtx, bgCancel := context.WithCancel(ctx)
 	b := &StoreBackend{
-		st:           st,
-		queue:        queue,
-		scanner:      scn,
-		guard:        guard,
-		bgCtx:        bgCtx,
-		bgCancel:     bgCancel,
-		searchCache:  mb.NewCache[string, SearchView](remoteCacheTTL, remoteCacheCapacity, time.Now),
-		searchState:  make(map[string]SearchView),
-		artistCache:  mb.NewCache[string, ArtistDetailView](remoteCacheTTL, remoteCacheCapacity, time.Now),
-		artistState:  make(map[string]ArtistDetailView),
-		labelState:   make(map[string]LabelView),
-		pathRules:    tagger.DefaultPathRulesConfig(),
-		defaultRule:  DefaultMonitoringRule(),
-		artistRules:  make(map[string]MonitoringRule),
-		audit:        worker.NewAuditStore(st),
-		scheduler:    worker.NewUsageScheduler(worker.DefaultSleepConfig(), time.Now()),
-		hygiene:      worker.DefaultHygieneConfig(),
-		releasePrefs: worker.ReleasePreferences{PreferredCountries: []string{"US", "GB", "JP"}, PreferredMedia: []string{"Digital Media", "CD"}},
-		loadingAt:    make(map[string]time.Time),
+		st:                st,
+		queue:             queue,
+		scanner:           scn,
+		guard:             guard,
+		bgCtx:             bgCtx,
+		bgCancel:          bgCancel,
+		searchCache:       mb.NewCache[string, SearchView](remoteCacheTTL, remoteCacheCapacity, time.Now),
+		searchState:       make(map[string]SearchView),
+		artistCache:       mb.NewCache[string, ArtistDetailView](remoteCacheTTL, remoteCacheCapacity, time.Now),
+		artistState:       make(map[string]ArtistDetailView),
+		labelState:        make(map[string]LabelView),
+		pathRules:         tagger.DefaultPathRulesConfig(),
+		defaultRule:       DefaultMonitoringRule(),
+		artistRules:       make(map[string]MonitoringRule),
+		artistAssignments: make(map[string]domain.ArtistRuleAssignment),
+		audit:             worker.NewAuditStore(st),
+		scheduler:         worker.NewUsageScheduler(worker.DefaultSleepConfig(), time.Now()),
+		hygiene:           worker.DefaultHygieneConfig(),
+		releasePrefs:      worker.ReleasePreferences{PreferredCountries: []string{"US", "GB", "JP"}, PreferredMedia: []string{"Digital Media", "CD"}},
+		loadingAt:         make(map[string]time.Time),
 	}
 	b.applySavedDirectoryConfig(ctx)
 	return b
@@ -756,6 +760,11 @@ func (b *StoreBackend) ListArtists(ctx context.Context) ([]ArtistRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	def := b.getDefaultRule(ctx)
+	var dbAssignments map[string]domain.ArtistRuleAssignment
+	if m, aErr := b.st.Artists().ListArtistRuleAssignments(ctx); aErr == nil && len(m) > 0 {
+		dbAssignments = m
+	}
 	out := make([]ArtistRow, 0, len(rows))
 	for _, ar := range rows {
 		a := ArtistRow{
@@ -766,36 +775,107 @@ func (b *StoreBackend) ListArtists(ctx context.Context) ([]ArtistRow, error) {
 		if ar.LastCheckedAt != nil {
 			a.LastCheckedAt = ar.LastCheckedAt.UTC().Format(time.RFC3339)
 		}
-		a.Rule = b.getArtistRule(ctx, a.MBID)
+		norm := domain.NormalizeMBID(a.MBID)
+		if asgn, ok := dbAssignments[norm]; ok {
+			a.Rule, a.RuleMode, a.RulePresetID, a.RulePresetName = resolveFromAssignment(asgn, def)
+		} else {
+			a.Rule, a.RuleMode, a.RulePresetID, a.RulePresetName = b.resolveArtistRuleDetails(ctx, a.MBID)
+		}
 		out = append(out, a)
 	}
 	return out, nil
 }
 
-func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) MonitoringRule {
+func (b *StoreBackend) getDefaultRule(ctx context.Context) MonitoringRule {
 	b.mu.RLock()
-	r, ok := b.artistRules[mbid]
 	def := b.defaultRule
+	loaded := b.defaultRuleLoaded
 	b.mu.RUnlock()
-	if ok {
-		return r
-	}
-	if b.st.HasDB() {
-		if stored, found, err := b.st.Artists().GetArtistRule(ctx, mbid); err == nil && found {
-			b.mu.Lock()
-			b.artistRules[mbid] = stored
-			b.mu.Unlock()
-			return stored
+	if !loaded && b.st != nil && b.st.HasDB() {
+		if raw, _, ok, err := b.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(raw) != "" {
+			var dr MonitoringRule
+			if json.Unmarshal([]byte(raw), &dr) == nil && strings.TrimSpace(dr.Scope) != "" {
+				b.mu.Lock()
+				b.defaultRule = dr
+				b.defaultRuleLoaded = true
+				b.mu.Unlock()
+				return dr
+			}
 		}
-	}
-	var stored MonitoringRule
-	if found, err := b.getStateJSON(ctx, "artist_rule:"+mbid, &stored); err == nil && found {
 		b.mu.Lock()
-		b.artistRules[mbid] = stored
+		b.defaultRuleLoaded = true
 		b.mu.Unlock()
-		return stored
 	}
 	return def
+}
+
+func resolveFromAssignment(asgn domain.ArtistRuleAssignment, def MonitoringRule) (MonitoringRule, string, int64, string) {
+	mode := strings.ToLower(strings.TrimSpace(asgn.Mode))
+	switch mode {
+	case domain.RuleModeDefault, "":
+		if mode == "" && strings.TrimSpace(asgn.Rule.Scope) != "" {
+			return asgn.Rule, domain.RuleModeCustom, 0, ""
+		}
+		return def, domain.RuleModeDefault, 0, ""
+	case domain.RuleModePreset:
+		if strings.TrimSpace(asgn.Rule.Scope) != "" {
+			return asgn.Rule, domain.RuleModePreset, asgn.PresetID, asgn.PresetName
+		}
+		return def, domain.RuleModePreset, asgn.PresetID, asgn.PresetName
+	case domain.RuleModeCustom:
+		if strings.TrimSpace(asgn.Rule.Scope) != "" {
+			return asgn.Rule, domain.RuleModeCustom, 0, ""
+		}
+		return def, domain.RuleModeDefault, 0, ""
+	default:
+		return def, domain.RuleModeDefault, 0, ""
+	}
+}
+
+func (b *StoreBackend) resolveArtistRuleDetails(ctx context.Context, mbid string) (MonitoringRule, string, int64, string) {
+	norm := domain.NormalizeMBID(mbid)
+	def := b.getDefaultRule(ctx)
+	b.mu.RLock()
+	asgn, hasAsgn := b.artistAssignments[norm]
+	legacyRule, hasLegacy := b.artistRules[norm]
+	b.mu.RUnlock()
+	if hasAsgn {
+		return resolveFromAssignment(asgn, def)
+	}
+	if b.st != nil && b.st.HasDB() {
+		if storedAsgn, found, err := b.st.Artists().GetArtistRuleAssignment(ctx, norm); err == nil && found {
+			b.mu.Lock()
+			b.artistAssignments[norm] = storedAsgn
+			b.mu.Unlock()
+			return resolveFromAssignment(storedAsgn, def)
+		}
+		if stored, found, err := b.st.Artists().GetArtistRule(ctx, norm); err == nil && found {
+			custom := domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: stored}
+			b.mu.Lock()
+			b.artistAssignments[norm] = custom
+			b.artistRules[norm] = stored
+			b.mu.Unlock()
+			return stored, domain.RuleModeCustom, 0, ""
+		}
+	}
+	if hasLegacy {
+		return legacyRule, domain.RuleModeCustom, 0, ""
+	}
+	var stored MonitoringRule
+	if found, err := b.getStateJSON(ctx, "artist_rule:"+norm, &stored); err == nil && found {
+		custom := domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: stored}
+		b.mu.Lock()
+		b.artistAssignments[norm] = custom
+		b.artistRules[norm] = stored
+		b.mu.Unlock()
+		return stored, domain.RuleModeCustom, 0, ""
+	}
+	return def, domain.RuleModeDefault, 0, ""
+}
+
+func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) MonitoringRule {
+	rule, _, _, _ := b.resolveArtistRuleDetails(ctx, mbid)
+	return rule
 }
 
 // DeleteArtist implements DeleteArtist.
@@ -811,6 +891,7 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	}
 	b.mu.Lock()
 	delete(b.artistRules, mbid)
+	delete(b.artistAssignments, mbid)
 	delete(b.artistState, mbid)
 	b.mu.Unlock()
 	if b.audit != nil {
@@ -821,21 +902,34 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 
 // AddArtist implements AddArtist.
 func (b *StoreBackend) AddArtist(ctx context.Context, mbid, name string) error {
-	b.mu.RLock()
-	def := b.defaultRule
-	b.mu.RUnlock()
-	return b.AddArtistWithRule(ctx, mbid, name, def)
+	return b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault})
 }
 
 // AddArtistWithRule implements AddArtistWithRule.
 func (b *StoreBackend) AddArtistWithRule(ctx context.Context, mbid, name string, rule MonitoringRule) error {
-	monitored := !strings.EqualFold(rule.Scope, "none") && !strings.EqualFold(rule.Scope, "unmonitored")
+	return b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{
+		Mode: domain.RuleModeCustom,
+		Rule: rule,
+	})
+}
+
+// AddArtistWithAssignment adds or updates an artist with an explicit monitoring assignment (default, preset, or custom).
+func (b *StoreBackend) AddArtistWithAssignment(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error {
+	effRule, _, _, _ := resolveFromAssignment(assignment, b.getDefaultRule(ctx))
+	if assignment.Mode == domain.RuleModePreset && assignment.PresetID > 0 && b.st != nil && b.st.HasDB() {
+		if p, ok, err := b.st.Artists().GetMonitoringPreset(ctx, assignment.PresetID); err == nil && ok {
+			effRule = p.Rule
+			assignment.PresetName = p.Name
+			assignment.Rule = p.Rule
+		}
+	}
+	monitored := !strings.EqualFold(effRule.Scope, "none") && !strings.EqualFold(effRule.Scope, "unmonitored")
 	if b.st.HasDB() {
 		if err := b.st.Artists().UpsertArtist(ctx, mbid, name, monitored); err != nil {
 			return err
 		}
 	}
-	if err := b.UpdateArtistRule(ctx, mbid, rule); err != nil {
+	if err := b.UpdateArtistRuleAssignment(ctx, mbid, assignment); err != nil {
 		return err
 	}
 	if monitored && b.queue != nil {
@@ -849,17 +943,47 @@ func (b *StoreBackend) AddArtistWithRule(ctx context.Context, mbid, name string,
 
 // UpdateArtistRule implements UpdateArtistRule.
 func (b *StoreBackend) UpdateArtistRule(ctx context.Context, mbid string, rule MonitoringRule) error {
+	return b.UpdateArtistRuleAssignment(ctx, mbid, domain.ArtistRuleAssignment{
+		Mode: domain.RuleModeCustom,
+		Rule: rule,
+	})
+}
+
+// UpdateArtistRuleAssignment updates an artist's monitoring assignment (default, preset, or custom).
+func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid string, assignment domain.ArtistRuleAssignment) error {
+	norm := domain.NormalizeMBID(mbid)
+	mode := strings.ToLower(strings.TrimSpace(assignment.Mode))
+	switch mode {
+	case domain.RuleModeDefault, domain.RuleModePreset, domain.RuleModeCustom:
+	default:
+		mode = domain.RuleModeCustom
+	}
+	assignment.Mode = mode
+	if mode == domain.RuleModePreset && assignment.PresetID > 0 && b.st != nil && b.st.HasDB() {
+		if p, ok, err := b.st.Artists().GetMonitoringPreset(ctx, assignment.PresetID); err == nil && ok {
+			assignment.PresetName = p.Name
+			assignment.Rule = p.Rule
+		}
+	}
+	effRule, _, _, _ := resolveFromAssignment(assignment, b.getDefaultRule(ctx))
+
 	b.mu.Lock()
-	b.artistRules[mbid] = rule
+	b.artistAssignments[norm] = assignment
+	if mode == domain.RuleModeCustom {
+		b.artistRules[norm] = assignment.Rule
+	} else {
+		delete(b.artistRules, norm)
+	}
 	b.mu.Unlock()
+
 	if b.st.HasDB() {
-		if err := b.st.Artists().UpsertArtistRule(ctx, mbid, rule); err != nil {
+		if err := b.st.Artists().UpsertArtistRuleAssignment(ctx, norm, assignment); err != nil {
 			return err
 		}
-		monitored := !strings.EqualFold(rule.Scope, "none") && !strings.EqualFold(rule.Scope, "unmonitored")
-		_ = b.st.Artists().SetArtistMonitored(ctx, mbid, monitored)
+		monitored := !strings.EqualFold(effRule.Scope, "none") && !strings.EqualFold(effRule.Scope, "unmonitored")
+		_ = b.st.Artists().SetArtistMonitored(ctx, norm, monitored)
 		if !monitored {
-			_ = b.st.Artists().CancelUnstartedForArtist(ctx, mbid)
+			_ = b.st.Artists().CancelUnstartedForArtist(ctx, norm)
 		}
 	}
 	return nil
@@ -867,11 +991,58 @@ func (b *StoreBackend) UpdateArtistRule(ctx context.Context, mbid string, rule M
 
 // BulkUpdateArtistRules implements BulkUpdateArtistRules.
 func (b *StoreBackend) BulkUpdateArtistRules(ctx context.Context, mbids []string, rule MonitoringRule) error {
+	return b.BulkUpdateArtistRuleAssignments(ctx, mbids, domain.ArtistRuleAssignment{
+		Mode: domain.RuleModeCustom,
+		Rule: rule,
+	})
+}
+
+// BulkUpdateArtistRuleAssignments updates multiple artists to the given monitoring assignment.
+func (b *StoreBackend) BulkUpdateArtistRuleAssignments(ctx context.Context, mbids []string, assignment domain.ArtistRuleAssignment) error {
 	for _, mbid := range mbids {
-		if err := b.UpdateArtistRule(ctx, mbid, rule); err != nil {
+		if err := b.UpdateArtistRuleAssignment(ctx, mbid, assignment); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// ListMonitoringPresets returns all configured monitoring presets.
+func (b *StoreBackend) ListMonitoringPresets(ctx context.Context) ([]domain.MonitoringPreset, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return nil, nil
+	}
+	return b.st.Artists().ListMonitoringPresets(ctx)
+}
+
+// SaveMonitoringPreset creates or updates a monitoring preset and invalidates cached artist assignments.
+func (b *StoreBackend) SaveMonitoringPreset(ctx context.Context, preset domain.MonitoringPreset) (domain.MonitoringPreset, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return preset, nil
+	}
+	saved, err := b.st.Artists().UpsertMonitoringPreset(ctx, preset)
+	if err != nil {
+		return domain.MonitoringPreset{}, err
+	}
+	b.mu.Lock()
+	b.artistAssignments = make(map[string]domain.ArtistRuleAssignment)
+	b.mu.Unlock()
+	b.invalidateSettingsCache()
+	return saved, nil
+}
+
+// DeleteMonitoringPreset deletes a monitoring preset and reverts assigned artists to default mode.
+func (b *StoreBackend) DeleteMonitoringPreset(ctx context.Context, id int64) error {
+	if b.st == nil || !b.st.HasDB() {
+		return nil
+	}
+	if err := b.st.Artists().DeleteMonitoringPreset(ctx, id); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.artistAssignments = make(map[string]domain.ArtistRuleAssignment)
+	b.mu.Unlock()
+	b.invalidateSettingsCache()
 	return nil
 }
 

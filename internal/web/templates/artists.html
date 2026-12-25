@@ -50,6 +50,13 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
   <form method="post" action="/artists" class="inline">
     <input type="text" name="mbid" placeholder="Artist MusicBrainz UUID" required size="36">
     <input type="text" name="name" placeholder="Artist Name" required>
+    <select name="rule_mode" title="Monitoring Mode">
+      <option value="default" selected>Default (Global)</option>
+      {{range .MonitoringPresets}}
+        <option value="preset:{{.ID}}">Preset: {{.Name}}</option>
+      {{end}}
+      <option value="custom">Custom</option>
+    </select>
     <select name="scope" title="Monitoring Scope">
       <option value="selected">Selected Categories</option>
       <option value="all">All Releases</option>
@@ -109,7 +116,7 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
   {{range .Artists}}
   <div class="grid-card artist-card" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="/artists/mbz/{{.MBID}}?from=monitored">
     <label><input type="checkbox" class="artist-check" name="mbids" value="{{.MBID}}"> <strong>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "From" "monitored")}}</strong></label>
-    <div>{{if .Monitored}}<span class="badge badge-ok">Monitored</span>{{else}}<span class="badge">Paused</span>{{end}} <span class="badge">{{.Rule.Scope}}</span></div>
+    <div>{{if .Monitored}}<span class="badge badge-ok">Monitored</span>{{else}}<span class="badge">Paused</span>{{end}} <span class="badge">{{if eq .RuleMode "preset"}}{{.RulePresetName}}{{else if eq .RuleMode "custom"}}Custom{{else}}Default{{end}}</span> <span class="badge">{{.Rule.Scope}}</span></div>
     <div class="muted">Profile: {{.Rule.QualityProfile}}</div>
     <div class="actions">
       <a href="/artists/mbz/{{.MBID}}?from=monitored"><button type="button">Profile</button></a>
@@ -140,7 +147,7 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
         <strong>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "From" "monitored")}}</strong>
         <div class="muted"><code>{{.MBID}}</code> <a href="https://musicbrainz.org/artist/{{.MBID}}" target="_blank" rel="noopener">MB</a></div>
       </td>
-      <td><span class="badge">{{.Rule.Scope}}</span> <span class="badge">{{.Rule.QualityProfile}}</span></td>
+      <td><span class="badge">{{if eq .RuleMode "preset"}}{{.RulePresetName}}{{else if eq .RuleMode "custom"}}Custom{{else}}Default{{end}}</span> <span class="badge">{{.Rule.Scope}}</span> <span class="badge">{{.Rule.QualityProfile}}</span></td>
       <td>{{if .Monitored}}<span class="badge badge-ok">Yes</span>{{else}}<span class="badge">No</span>{{end}}</td>
       <td class="muted">{{if .LastCheckedAt}}{{.LastCheckedAt}}{{else}}Never{{end}}</td>
       <td class="col-actions">
@@ -167,6 +174,13 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
 <div class="bulk-toolbar">
   <span id="artist-selected-count" class="muted">0 selected</span>
   <div class="actions">
+    <select name="rule_mode" title="Monitoring Mode">
+      <option value="default">Default (Global)</option>
+      {{range .MonitoringPresets}}
+        <option value="preset:{{.ID}}">Preset: {{.Name}}</option>
+      {{end}}
+      <option value="custom">Custom</option>
+    </select>
     <select name="scope">
       <option value="selected">Selected Categories</option>
       <option value="all">All Releases</option>

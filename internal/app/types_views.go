@@ -231,6 +231,7 @@ type BackupSnapshot struct {
 	Wanted        []WantedRow                `json:"wanted_items"`
 	PathRules     tagger.PathRulesConfig     `json:"path_rules"`
 	DefaultRule   MonitoringRule             `json:"default_monitoring_rule"`
+	Presets       []domain.MonitoringPreset  `json:"monitoring_presets,omitempty"`
 	QueuePaused   bool                       `json:"queue_paused"`
 	Directories   *DirectoryConfig           `json:"directories,omitempty"`
 	SleepConfig   *worker.SleepConfig        `json:"sleep_config,omitempty"`

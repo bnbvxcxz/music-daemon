@@ -105,7 +105,7 @@ func (b *StoreBackend) enrichArtistDetailFromDB(ctx context.Context, view Artist
 		mbid = view.Profile.MBID
 	}
 	view.Artist.MBID = mbid
-	view.Artist.Rule = b.getArtistRule(ctx, mbid)
+	view.Artist.Rule, view.Artist.RuleMode, view.Artist.RulePresetID, view.Artist.RulePresetName = b.resolveArtistRuleDetails(ctx, mbid)
 
 	if b.st != nil && b.st.HasDB() {
 		if a, ok, err := b.st.Artists().GetArtist(ctx, mbid); err == nil && ok {

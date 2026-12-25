@@ -150,33 +150,57 @@
   <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/monitoring" class="inline">
     <input type="hidden" name="monitoring_submitted" value="1">
     <strong>Monitoring Rules:</strong>
-    <select name="scope">
-      <option value="selected" {{if eq .Detail.Artist.Rule.Scope "selected"}}selected{{end}}>Selected Categories</option>
-      <option value="all" {{if eq .Detail.Artist.Rule.Scope "all"}}selected{{end}}>All Releases</option>
-      <option value="future" {{if eq .Detail.Artist.Rule.Scope "future"}}selected{{end}}>Future Releases Only</option>
-      <option value="albums" {{if eq .Detail.Artist.Rule.Scope "albums"}}selected{{end}}>Albums Only</option>
-      <option value="none" {{if eq .Detail.Artist.Rule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
-    </select>
-    <select name="quality_profile">
-      <option value="lossless_preferred" {{if eq .Detail.Artist.Rule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
-      <option value="flac_only" {{if eq .Detail.Artist.Rule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
-      <option value="320_or_better" {{if eq .Detail.Artist.Rule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
-      <option value="any_acceptable" {{if eq .Detail.Artist.Rule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
-    </select>
-    {{$pt := .Detail.Artist.Rule.PrimaryTypes}}
-    {{$st := .Detail.Artist.Rule.SecondaryTypes}}
-    {{$isDefaultTypes := and (eq (len $st) 0) (hasItem $pt "Album") (hasItem $pt "EP") (le (len $pt) 2)}}
-    <label><input type="checkbox" name="use_default_types" value="1" {{if $isDefaultTypes}}checked{{end}} onchange="toggleArtistCustomTypes(this)"> Default (Albums &amp; EPs)</label>
-    <div id="artist-custom-types" style="display:{{if $isDefaultTypes}}none{{else}}flex{{end}};flex-wrap:wrap;gap:0.5rem;width:100%;">
-      {{range .PrimaryTypes}}
-        <label><input type="checkbox" name="primary_types" value="{{.}}" {{if hasItem $pt .}}checked{{end}}> {{.}}</label>
+    {{$mode := .Detail.Artist.RuleMode}}
+    {{$pid := .Detail.Artist.RulePresetID}}
+    {{if eq $mode "preset"}}
+      <span class="badge badge-ok">Preset: {{.Detail.Artist.RulePresetName}}</span>
+    {{else if eq $mode "custom"}}
+      <span class="badge">Custom</span>
+    {{else}}
+      <span class="badge badge-ok">Default</span>
+    {{end}}
+    <select name="rule_mode" id="artist-rule-mode" onchange="toggleArtistRuleMode(this.value)">
+      <option value="default" {{if and (ne $mode "preset") (ne $mode "custom")}}selected{{end}}>Default (Follow Global Default)</option>
+      {{range .MonitoringPresets}}
+        <option value="preset:{{.ID}}" {{if and (eq $mode "preset") (eq $pid .ID)}}selected{{end}}>Preset: {{.Name}}</option>
       {{end}}
-      {{range .SecondaryTypes}}
-        <label><input type="checkbox" name="secondary_types" value="{{.}}" {{if hasItem $st .}}checked{{end}}> {{.}}</label>
-      {{end}}
+      <option value="custom" {{if eq $mode "custom"}}selected{{end}}>Custom Rule</option>
+    </select>
+    <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
+      <select name="scope">
+        <option value="selected" {{if eq .Detail.Artist.Rule.Scope "selected"}}selected{{end}}>Selected Categories</option>
+        <option value="all" {{if eq .Detail.Artist.Rule.Scope "all"}}selected{{end}}>All Releases</option>
+        <option value="future" {{if eq .Detail.Artist.Rule.Scope "future"}}selected{{end}}>Future Releases Only</option>
+        <option value="albums" {{if eq .Detail.Artist.Rule.Scope "albums"}}selected{{end}}>Albums Only</option>
+        <option value="none" {{if eq .Detail.Artist.Rule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
+      </select>
+      <select name="quality_profile">
+        <option value="lossless_preferred" {{if eq .Detail.Artist.Rule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
+        <option value="flac_only" {{if eq .Detail.Artist.Rule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
+        <option value="320_or_better" {{if eq .Detail.Artist.Rule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
+        <option value="any_acceptable" {{if eq .Detail.Artist.Rule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
+      </select>
+      {{$pt := .Detail.Artist.Rule.PrimaryTypes}}
+      {{$st := .Detail.Artist.Rule.SecondaryTypes}}
+      {{$isDefaultTypes := and (eq (len $st) 0) (hasItem $pt "Album") (hasItem $pt "EP") (le (len $pt) 2)}}
+      <label><input type="checkbox" name="use_default_types" value="1" {{if $isDefaultTypes}}checked{{end}} onchange="toggleArtistCustomTypes(this)"> Default (Albums &amp; EPs)</label>
+      <div id="artist-custom-types" style="display:{{if $isDefaultTypes}}none{{else}}flex{{end}};flex-wrap:wrap;gap:0.5rem;width:100%;">
+        {{range .PrimaryTypes}}
+          <label><input type="checkbox" name="primary_types" value="{{.}}" {{if hasItem $pt .}}checked{{end}}> {{.}}</label>
+        {{end}}
+        {{range .SecondaryTypes}}
+          <label><input type="checkbox" name="secondary_types" value="{{.}}" {{if hasItem $st .}}checked{{end}}> {{.}}</label>
+        {{end}}
+      </div>
     </div>
     <button type="submit">Save Rules</button>
   </form>
+  <script>
+  function toggleArtistRuleMode(val) {
+    var box = document.getElementById('artist-custom-rule-fields');
+    if (box) { box.style.display = (val === 'custom') ? 'flex' : 'none'; }
+  }
+  </script>
 </div>
 
 {{template "artist_discography" .}}

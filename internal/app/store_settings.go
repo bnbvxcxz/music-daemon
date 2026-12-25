@@ -104,6 +104,7 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	if dr, found, err := stateGet[MonitoringRule](ctx, b, states, "default_monitoring_rule"); err == nil && found {
 		b.mu.Lock()
 		b.defaultRule = dr
+		b.defaultRuleLoaded = true
 		b.mu.Unlock()
 	}
 	if savedSleep, found, err := stateGet[worker.SleepConfig](ctx, b, states, store.StateKeySleepConfig); err == nil && found && b.scheduler != nil {
@@ -165,28 +166,30 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 	if dailyBackup.RetainCount <= 0 {
 		dailyBackup.RetainCount = 7
 	}
+	presets, _ := b.ListMonitoringPresets(ctx)
 	sv := SettingsView{
-		CoverArt:         coverCfg,
-		LyricsConfig:     lyricsCfg,
-		PathRules:        rules,
-		SleepConfig:      b.scheduler.Config(),
-		ScheduleMode:     string(b.scheduler.Mode(time.Now())),
-		HygieneConfig:    hyg,
-		ReleasePrefs:     prefs,
-		DefaultRule:      defRule,
-		Health:           health,
-		WritableRoots:    writable,
-		ReadOnlyRoots:    readOnly,
-		PreviewStandard:  tagger.FormatPathTemplate("/library", rules.StandardTemplate, sample, ".flac"),
-		PreviewComp:      tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
-		PreviewSingle:    tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
-		Downloaders:      dlCfg,
-		Directories:      b.loadDirectoryConfigWithStates(ctx, states),
-		UpgradePolicy:    b.loadUpgradePolicyWithStates(ctx, states),
-		BelowCutoffCount: belowCutoff,
-		RootStatuses:     rootStatuses,
-		DailyBackup:      dailyBackup,
-		ImportLists:      importLists,
+		CoverArt:          coverCfg,
+		LyricsConfig:      lyricsCfg,
+		PathRules:         rules,
+		SleepConfig:       b.scheduler.Config(),
+		ScheduleMode:      string(b.scheduler.Mode(time.Now())),
+		HygieneConfig:     hyg,
+		ReleasePrefs:      prefs,
+		DefaultRule:       defRule,
+		MonitoringPresets: presets,
+		Health:            health,
+		WritableRoots:     writable,
+		ReadOnlyRoots:     readOnly,
+		PreviewStandard:   tagger.FormatPathTemplate("/library", rules.StandardTemplate, sample, ".flac"),
+		PreviewComp:       tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
+		PreviewSingle:     tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
+		Downloaders:       dlCfg,
+		Directories:       b.loadDirectoryConfigWithStates(ctx, states),
+		UpgradePolicy:     b.loadUpgradePolicyWithStates(ctx, states),
+		BelowCutoffCount:  belowCutoff,
+		RootStatuses:      rootStatuses,
+		DailyBackup:       dailyBackup,
+		ImportLists:       importLists,
 	}
 	b.populateSlskdHealthFields(&sv)
 	b.settingsMu.Lock()
@@ -205,6 +208,8 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 	b.mu.Lock()
 	b.pathRules = rules
 	b.defaultRule = defaultRule
+	b.defaultRuleLoaded = true
+	b.artistAssignments = make(map[string]domain.ArtistRuleAssignment)
 	b.mu.Unlock()
 	b.invalidateSettingsCache()
 	if err := stateSet(ctx, b, store.StateKeyPathRules, rules); err != nil {
@@ -341,6 +346,7 @@ func (b *StoreBackend) ExportBackup(ctx context.Context) (BackupSnapshot, error)
 		Wanted:        wanted,
 		PathRules:     sv.PathRules,
 		DefaultRule:   sv.DefaultRule,
+		Presets:       sv.MonitoringPresets,
 		QueuePaused:   paused,
 		Directories:   dirsPtr,
 		SleepConfig:   &sleepCfg,
@@ -359,19 +365,21 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 	if err := b.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
 		return err
 	}
+	presetIDByName, presetIDByOldID, err := b.importBackupPresets(ctx, snap.Presets)
+	if err != nil {
+		return err
+	}
 	for _, a := range snap.Artists {
-		if domain.IsValidMBID(a.MBID) && a.Name != "" {
-			rule := a.Rule
-			if rule.Scope == "" {
-				rule = snap.DefaultRule
-			}
-			if err := b.AddArtistWithRule(ctx, a.MBID, a.Name, rule); err != nil {
+		if !domain.IsValidMBID(a.MBID) || a.Name == "" {
+			continue
+		}
+		asgn := assignmentForBackupArtist(a, presetIDByName, presetIDByOldID)
+		if err := b.AddArtistWithAssignment(ctx, a.MBID, a.Name, asgn); err != nil {
+			return err
+		}
+		if !a.Monitored && b.st != nil && b.st.HasDB() {
+			if err := b.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
 				return err
-			}
-			if !a.Monitored && b.st != nil && b.st.HasDB() {
-				if err := b.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
-					return err
-				}
 			}
 		}
 	}
@@ -381,6 +389,62 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 		}
 	}
 	return nil
+}
+
+func (b *StoreBackend) importBackupPresets(ctx context.Context, presets []domain.MonitoringPreset) (map[string]int64, map[int64]int64, error) {
+	byName := make(map[string]int64, len(presets))
+	byOldID := make(map[int64]int64, len(presets))
+	for _, p := range presets {
+		if strings.TrimSpace(p.Name) == "" {
+			continue
+		}
+		oldID := p.ID
+		p.ID = 0 // upsert by unique name on import
+		saved, err := b.SaveMonitoringPreset(ctx, p)
+		if err != nil {
+			return nil, nil, err
+		}
+		byName[strings.ToLower(strings.TrimSpace(saved.Name))] = saved.ID
+		if oldID > 0 {
+			byOldID[oldID] = saved.ID
+		}
+	}
+	if existing, err := b.ListMonitoringPresets(ctx); err == nil {
+		for _, p := range existing {
+			key := strings.ToLower(strings.TrimSpace(p.Name))
+			if _, ok := byName[key]; !ok {
+				byName[key] = p.ID
+			}
+		}
+	}
+	return byName, byOldID, nil
+}
+
+func assignmentForBackupArtist(a ArtistRow, byName map[string]int64, byOldID map[int64]int64) domain.ArtistRuleAssignment {
+	switch strings.ToLower(strings.TrimSpace(a.RuleMode)) {
+	case domain.RuleModeDefault:
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	case domain.RuleModePreset:
+		pid := byName[strings.ToLower(strings.TrimSpace(a.RulePresetName))]
+		if pid == 0 && a.RulePresetID > 0 {
+			pid = byOldID[a.RulePresetID]
+		}
+		if pid > 0 {
+			return domain.ArtistRuleAssignment{
+				Mode:       domain.RuleModePreset,
+				PresetID:   pid,
+				PresetName: a.RulePresetName,
+			}
+		}
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	case domain.RuleModeCustom:
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: a.Rule}
+	default:
+		if strings.TrimSpace(a.Rule.Scope) != "" {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: a.Rule}
+		}
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	}
 }
 
 func (b *StoreBackend) importBackupSettings(ctx context.Context, snap BackupSnapshot) error {

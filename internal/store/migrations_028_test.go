@@ -17,10 +17,19 @@ func TestMigration028LoadedAndReposUsePromotedTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadMigrations: %v", err)
 	}
-	if len(migs) == 0 || migs[len(migs)-1].Version != 28 {
-		t.Fatalf("expected latest migration version 28, got %d migrations", len(migs))
+	if len(migs) == 0 || migs[len(migs)-1].Version < 28 {
+		t.Fatalf("expected latest migration version >= 28, got %d migrations", len(migs))
 	}
-	m28 := migs[len(migs)-1].SQL
+	var m28 string
+	for _, m := range migs {
+		if m.Version == 28 {
+			m28 = m.SQL
+			break
+		}
+	}
+	if m28 == "" {
+		t.Fatal("migration 028 not found")
+	}
 	for _, want := range []string{
 		"DROP TABLE IF EXISTS users",
 		"CREATE TABLE IF NOT EXISTS artist_monitoring_rules",

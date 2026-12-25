@@ -163,6 +163,59 @@
   </form>
 </div>
 
+<div class="card" style="flex-direction:column;align-items:stretch;">
+  <h3 style="margin:0 0 0.5rem 0;">Monitoring Presets</h3>
+  <div class="muted" style="margin-bottom:0.65rem;">Reusable monitoring presets stored in PostgreSQL. Editing a preset updates all artists assigned to it.</div>
+  {{range .Settings.MonitoringPresets}}
+  <form method="post" action="/settings/presets" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;padding:0.5rem 0;border-bottom:1px solid var(--border);">
+    <input type="hidden" name="preset_id" value="{{.ID}}">
+    <input type="hidden" name="monitoring_submitted" value="1">
+    <input type="text" name="preset_name" value="{{.Name}}" required style="min-width:160px;">
+    <select name="scope">
+      <option value="selected" {{if eq .Rule.Scope "selected"}}selected{{end}}>Selected Categories</option>
+      <option value="all" {{if eq .Rule.Scope "all"}}selected{{end}}>All Releases</option>
+      <option value="future" {{if eq .Rule.Scope "future"}}selected{{end}}>Future Releases Only</option>
+      <option value="albums" {{if eq .Rule.Scope "albums"}}selected{{end}}>Albums Only</option>
+      <option value="none" {{if eq .Rule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
+    </select>
+    <select name="quality_profile">
+      <option value="lossless_preferred" {{if eq .Rule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
+      <option value="flac_only" {{if eq .Rule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
+      <option value="320_or_better" {{if eq .Rule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
+      <option value="any_acceptable" {{if eq .Rule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
+    </select>
+    <label><input type="checkbox" name="primary_types" value="Album" {{if containsFold .Rule.PrimaryTypes "Album"}}checked{{end}}> Album</label>
+    <label><input type="checkbox" name="primary_types" value="EP" {{if containsFold .Rule.PrimaryTypes "EP"}}checked{{end}}> EP</label>
+    <label><input type="checkbox" name="primary_types" value="Single" {{if containsFold .Rule.PrimaryTypes "Single"}}checked{{end}}> Single</label>
+    <label><input type="checkbox" name="primary_types" value="Other" {{if containsFold .Rule.PrimaryTypes "Other"}}checked{{end}}> Other</label>
+    <button type="submit">Save</button>
+    <button type="submit" formaction="/settings/presets/{{.ID}}/delete" formmethod="post">Delete</button>
+  </form>
+  {{end}}
+  <form method="post" action="/settings/presets" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;padding-top:0.65rem;">
+    <input type="hidden" name="monitoring_submitted" value="1">
+    <input type="text" name="preset_name" placeholder="New preset name..." required style="min-width:160px;">
+    <select name="scope">
+      <option value="selected" selected>Selected Categories</option>
+      <option value="all">All Releases</option>
+      <option value="future">Future Releases Only</option>
+      <option value="albums">Albums Only</option>
+      <option value="none">Unmonitored / Catalog Only</option>
+    </select>
+    <select name="quality_profile">
+      <option value="lossless_preferred" selected>Lossless Preferred</option>
+      <option value="flac_only">FLAC Only</option>
+      <option value="320_or_better">320kbps or Better</option>
+      <option value="any_acceptable">Any Acceptable</option>
+    </select>
+    <label><input type="checkbox" name="primary_types" value="Album" checked> Album</label>
+    <label><input type="checkbox" name="primary_types" value="EP" checked> EP</label>
+    <label><input type="checkbox" name="primary_types" value="Single"> Single</label>
+    <label><input type="checkbox" name="primary_types" value="Other"> Other</label>
+    <button type="submit">Add Preset</button>
+  </form>
+</div>
+
 <div class="card">
   <div>
     <h3 style="margin:0 0 0.35rem;">Retroactive Organize (Writable Roots Only)</h3>

@@ -214,6 +214,45 @@ func (s *Server) handleSavePathRules(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, "/settings?tab=roots", "Settings saved")
 }
 
+func (s *Server) handleSaveMonitoringPreset(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	var id int64
+	if rawID := strings.TrimSpace(r.FormValue("preset_id")); rawID != "" {
+		id, _ = strconv.ParseInt(rawID, 10, 64)
+	}
+	name := strings.TrimSpace(r.FormValue("preset_name"))
+	if name == "" {
+		redirectWithFlash(w, r, "/settings?tab=roots", "Preset name is required")
+		return
+	}
+	rule := parseMonitoringRuleFromForm(r)
+	if _, err := s.backend.SaveMonitoringPreset(r.Context(), domain.MonitoringPreset{
+		ID:   id,
+		Name: name,
+		Rule: rule,
+	}); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, "/settings?tab=roots", "Saved monitoring preset "+name)
+}
+
+func (s *Server) handleDeleteMonitoringPreset(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid preset id", http.StatusBadRequest)
+		return
+	}
+	if err := s.backend.DeleteMonitoringPreset(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, "/settings?tab=roots", "Deleted monitoring preset")
+}
+
 func (s *Server) handlePathPreview(w http.ResponseWriter, r *http.Request) {
 	tmpl := strings.TrimSpace(r.URL.Query().Get("template"))
 	rendered := tagger.FormatPathTemplate("/library", tmpl, tagger.PathTemplateData{

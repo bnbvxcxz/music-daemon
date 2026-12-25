@@ -589,6 +589,8 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/import-lists", s.handleAddImportList)
 	mux.HandleFunc("POST /settings/import-lists/{id}/delete", s.handleDeleteImportList)
 	mux.HandleFunc("POST /settings/import-lists/{id}/sync", s.requireWritable(s.handleSyncImportList))
+	mux.HandleFunc("POST /settings/presets", s.handleSaveMonitoringPreset)
+	mux.HandleFunc("POST /settings/presets/{id}/delete", s.handleDeleteMonitoringPreset)
 	mux.HandleFunc("GET /api/preferences", s.handleGetUserPreferences)
 	mux.HandleFunc("POST /api/preferences", s.handleSaveUserPreferences)
 	mux.HandleFunc("PUT /api/preferences", s.handleSaveUserPreferences)
@@ -1147,8 +1149,13 @@ func resolveViewMode(w http.ResponseWriter, r *http.Request) string {
 
 func parseMonitoringRuleFromForm(r *http.Request) MonitoringRule {
 	rule := DefaultMonitoringRule()
-	if sc := strings.TrimSpace(r.FormValue("scope")); sc != "" {
-		rule.Scope = sc
+	if sc := strings.ToLower(strings.TrimSpace(r.FormValue("scope"))); sc != "" {
+		switch sc {
+		case "selected", "all", "future", "albums", "none", "unmonitored":
+			rule.Scope = sc
+		default:
+			rule.Scope = "selected"
+		}
 	}
 	switch {
 	case r.FormValue("use_default_types") == "1":
@@ -1174,6 +1181,32 @@ func parseMonitoringRuleFromForm(r *http.Request) MonitoringRule {
 	rule.MaxTier = strings.TrimSpace(r.FormValue("max_tier"))
 	rule.TierOrder = strings.TrimSpace(r.FormValue("tier_order"))
 	return rule
+}
+
+func parseArtistRuleAssignmentFromForm(r *http.Request) domain.ArtistRuleAssignment {
+	mode := strings.ToLower(strings.TrimSpace(r.FormValue("rule_mode")))
+	if strings.HasPrefix(mode, "preset:") {
+		if id, err := strconv.ParseInt(strings.TrimPrefix(mode, "preset:"), 10, 64); err == nil && id > 0 {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModePreset, PresetID: id}
+		}
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	}
+	switch mode {
+	case domain.RuleModeDefault:
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	case domain.RuleModePreset:
+		if id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("preset_id")), 10, 64); err == nil && id > 0 {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModePreset, PresetID: id}
+		}
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	case domain.RuleModeCustom:
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: parseMonitoringRuleFromForm(r)}
+	default:
+		if r.FormValue("scope") != "" || r.FormValue("quality_profile") != "" || len(r.Form["primary_types"]) > 0 || len(r.Form["secondary_types"]) > 0 {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: parseMonitoringRuleFromForm(r)}
+		}
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	}
 }
 
 func (s *Server) invalidateRootsCache() {

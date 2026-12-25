@@ -362,6 +362,10 @@ func (f *fakeWebBackend) AddArtistWithRule(context.Context, string, string, Moni
 	return nil
 }
 
+func (f *fakeWebBackend) AddArtistWithAssignment(context.Context, string, string, domain.ArtistRuleAssignment) error {
+	return nil
+}
+
 func (f *fakeWebBackend) ImportArtistList(_ context.Context, entries []ArtistListEntry, _ MonitoringRule) (ArtistListImportResult, error) {
 	return ArtistListImportResult{Added: len(entries)}, nil
 }
@@ -370,7 +374,15 @@ func (f *fakeWebBackend) ToggleArtist(context.Context, string) error { return ni
 
 func (f *fakeWebBackend) UpdateArtistRule(context.Context, string, MonitoringRule) error { return nil }
 
+func (f *fakeWebBackend) UpdateArtistRuleAssignment(context.Context, string, domain.ArtistRuleAssignment) error {
+	return nil
+}
+
 func (f *fakeWebBackend) BulkUpdateArtistRules(context.Context, []string, MonitoringRule) error {
+	return nil
+}
+
+func (f *fakeWebBackend) BulkUpdateArtistRuleAssignments(context.Context, []string, domain.ArtistRuleAssignment) error {
 	return nil
 }
 func (f *fakeWebBackend) TriggerArtistCheck(context.Context, string) error { return nil }
@@ -506,6 +518,16 @@ func (f *fakeWebBackend) GetSettings(context.Context) (SettingsView, error) {
 func (f *fakeWebBackend) SavePathRules(context.Context, tagger.PathRulesConfig, MonitoringRule) error {
 	return nil
 }
+
+func (f *fakeWebBackend) ListMonitoringPresets(context.Context) ([]domain.MonitoringPreset, error) {
+	return nil, nil
+}
+
+func (f *fakeWebBackend) SaveMonitoringPreset(_ context.Context, p domain.MonitoringPreset) (domain.MonitoringPreset, error) {
+	return p, nil
+}
+
+func (f *fakeWebBackend) DeleteMonitoringPreset(context.Context, int64) error { return nil }
 
 func (f *fakeWebBackend) PreviewOrganize(context.Context) (tagger.OrganizePlan, error) {
 	return tagger.OrganizePlan{}, nil
