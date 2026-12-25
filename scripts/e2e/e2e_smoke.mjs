@@ -209,7 +209,7 @@ async function runForBrowser(browserName) {
     if (!localViewText.includes("Local Artist Profile")) {
       failures.push(`[${browserName}] /artists/local expected 'Local Artist Profile'`);
     }
-    const remoteBtn = page.locator('a[href*="/artists/local"][href*="show_mb=1"] button, a[href^="/artists/mbz/"] button').first();
+    const remoteBtn = page.locator('a[href*="/artists/local"][href*="show_mb=1"].btn, a[href^="/artists/mbz/"].btn').first();
     await remoteBtn.waitFor({ state: "visible", timeout: 10000 });
     await Promise.all([
       page.waitForLoadState("networkidle").catch(() => {}),
@@ -220,7 +220,7 @@ async function runForBrowser(browserName) {
     if (!page.url().includes("show_mb=1") && !page.url().includes("/artists/mbz/")) {
       failures.push(`[${browserName}] expected remote toggle URL, got ${page.url()}`);
     }
-    const localBtn = page.locator('a[href="/artists/local?name=E2EArtist"] button').first();
+    const localBtn = page.locator('a[href="/artists/local?name=E2EArtist"].btn').first();
     await localBtn.waitFor({ state: "visible", timeout: 10000 });
     await Promise.all([
       page.waitForLoadState("networkidle").catch(() => {}),
