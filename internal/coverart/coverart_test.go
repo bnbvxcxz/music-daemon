@@ -77,8 +77,8 @@ func TestRegistryPriorityAndMocks(t *testing.T) {
 	if cands[0].Provider != "caa" || cands[1].Provider != "itunes" || cands[2].Provider != "local" {
 		t.Fatalf("unexpected priority order: %+v", cands)
 	}
-	if cands[1].URL != "https://itunes.test/1200x1200bb.jpg" || cands[1].Width != 1200 {
-		t.Fatalf("expected upgraded itunes 1200x1200 URL, got %+v", cands[1])
+	if cands[1].URL != "https://itunes.test/1200x1200bb.jpg" || cands[1].Width != 0 {
+		t.Fatalf("expected upgraded itunes 1200x1200 URL with 0 unprobed width, got %+v", cands[1])
 	}
 
 	// Enable fanart + deezer with custom priority.
@@ -297,4 +297,43 @@ func TestRegistrySearchHedgedAndDegradedOrder(t *testing.T) {
 		t.Fatalf("expected degraded p1 to sort after healthy p2, got %v", ordered)
 	}
 	_ = secondCanceled.Load()
+}
+
+func TestCoverArtThirdPartyVerificationAndNonFrontFilter(t *testing.T) {
+	// FilterPrimaryAlbumCovers must not drop iTunes/Deezer albums titled "Back in Black" or "Sticker".
+	cands := []Candidate{
+		{Provider: "itunes", Label: "Back in Black", URL: "https://ex/1.jpg"},
+		{Provider: "deezer", Label: "Sticker", URL: "https://ex/2.jpg"},
+		{Provider: "caa", Label: "Booklet", URL: "https://ex/3.jpg"},
+		{Provider: "caa", Label: "Front", URL: "https://ex/4.jpg"},
+	}
+	filtered := FilterPrimaryAlbumCovers(cands)
+	if len(filtered) != 3 {
+		t.Fatalf("FilterPrimaryAlbumCovers = %+v, want 3 items (only CAA Booklet dropped)", filtered)
+	}
+
+	// iTunes/Deezer mismatch rejection and zero unknown dimensions.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			_, _ = w.Write([]byte(`{"results":[{"artistName":"Wrong Artist","collectionName":"Wrong Album","artworkUrl100":"https://ex/100x100bb.jpg"},{"artistName":"Boris","collectionName":"Pink","artworkUrl100":"https://ex/ok/100x100bb.jpg"}]}`))
+		case "/search/album":
+			_, _ = w.Write([]byte(`{"data":[{"title":"Pink","cover_xl":"https://ex/dz.jpg","artist":{"name":"Boris"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	it := &ITunesProvider{Client: srv.Client(), BaseURL: srv.URL}
+	itCands, err := it.Search(context.Background(), Query{Artist: "Boris", Album: "Pink"}, DefaultConfig())
+	if err != nil || len(itCands) != 1 || itCands[0].Width != 0 || itCands[0].Height != 0 {
+		t.Fatalf("ITunesProvider.Search = (%+v, %v), want 1 verified match with 0x0 dims", itCands, err)
+	}
+
+	dz := &DeezerProvider{Client: srv.Client(), BaseURL: srv.URL}
+	dzCands, err := dz.Search(context.Background(), Query{Artist: "Boris", Album: "Pink"}, DefaultConfig())
+	if err != nil || len(dzCands) != 1 || dzCands[0].Width != 0 || dzCands[0].Height != 0 {
+		t.Fatalf("DeezerProvider.Search = (%+v, %v), want 1 verified match with 0x0 dims", dzCands, err)
+	}
 }

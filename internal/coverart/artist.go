@@ -173,6 +173,9 @@ func fetchDeezerArtistPhoto(ctx context.Context, client *http.Client, budget htt
 		return nil, ""
 	}
 	for _, a := range doc.Data {
+		if !coverMatchArtistAlbum(artistName, "", a.Name, "") {
+			continue
+		}
 		pic := domain.FirstNonEmpty(a.PictureXL, a.PictureBig)
 		if pic == "" || strings.Contains(pic, "/artist//") {
 			continue

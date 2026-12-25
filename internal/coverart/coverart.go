@@ -20,6 +20,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 )
 
 // Query describes the album or track being searched for cover artwork.
@@ -309,11 +310,19 @@ func (r *Registry) recordProviderError(ctx context.Context, id string, err error
 	r.mu.Unlock()
 }
 
+func (r *Registry) nowTime() time.Time {
+	if r != nil && r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
 func (r *Registry) lookupCache(cacheKey string) ([]Candidate, bool) {
+	now := r.nowTime()
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	ent, ok := r.cache[cacheKey]
-	if !ok || !time.Now().Before(ent.expiresAt) {
+	if !ok || !now.Before(ent.expiresAt) {
 		return nil, false
 	}
 	return ent.items, true
@@ -522,7 +531,7 @@ func resetHedgeTimer(timer *time.Timer, more bool, delay time.Duration) <-chan t
 }
 
 func (r *Registry) storeCache(cacheKey string, out []Candidate) {
-	now := time.Now()
+	now := r.nowTime()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.cache) >= 256 {
@@ -631,14 +640,25 @@ func (p *CAAProvider) Search(ctx context.Context, q Query, _ Config) ([]Candidat
 			label string
 		}{base + "/release-group/" + url.PathEscape(rgID), "CAA Release Group"})
 	}
+	var firstErr error
 	for _, ep := range endpoints {
 		cands, err := p.fetchEndpoint(ctx, ep.url, ep.label)
 		if err != nil {
-			return nil, err
+			var se *httpclient.HTTPStatusError
+			if errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited()) {
+				return nil, err
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if len(cands) > 0 {
 			return cands, nil
 		}
+	}
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return nil, nil
 }
@@ -725,6 +745,26 @@ func (p *ITunesProvider) Enabled(cfg Config) bool {
 }
 
 // Search implements Search.
+func coverMatchArtistAlbum(qArtist, qAlbum, gotArtist, gotAlbum string) bool {
+	if qa := strings.TrimSpace(qArtist); qa != "" && strings.TrimSpace(gotArtist) != "" {
+		if !matcher.MatchEquivalent(gotArtist, qa) {
+			na, nb := matcher.NormalizeText(gotArtist), matcher.NormalizeText(qa)
+			if na == "" || nb == "" || (!strings.Contains(" "+na+" ", " "+nb+" ") && !strings.Contains(" "+nb+" ", " "+na+" ")) {
+				return false
+			}
+		}
+	}
+	if qal := strings.TrimSpace(qAlbum); qal != "" && strings.TrimSpace(gotAlbum) != "" {
+		if !matcher.MatchEquivalent(gotAlbum, qal) {
+			na, nb := matcher.NormalizeText(gotAlbum), matcher.NormalizeText(qal)
+			if na == "" || nb == "" || (!strings.Contains(" "+na+" ", " "+nb+" ") && !strings.Contains(" "+nb+" ", " "+na+" ")) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (p *ITunesProvider) Search(ctx context.Context, q Query, _ Config) ([]Candidate, error) {
 	term := strings.TrimSpace(strings.TrimSpace(q.Artist) + " " + strings.TrimSpace(q.Album))
 	if term == "" {
@@ -750,6 +790,9 @@ func (p *ITunesProvider) Search(ctx context.Context, q Query, _ Config) ([]Candi
 		if res.ArtworkURL100 == "" {
 			continue
 		}
+		if !coverMatchArtistAlbum(q.Artist, q.Album, res.ArtistName, res.CollectionName) {
+			continue
+		}
 		hi := strings.Replace(res.ArtworkURL100, "100x100bb", "1200x1200bb", 1)
 		thumb := strings.Replace(res.ArtworkURL100, "100x100bb", "300x300bb", 1)
 		out = append(out, Candidate{
@@ -757,8 +800,6 @@ func (p *ITunesProvider) Search(ctx context.Context, q Query, _ Config) ([]Candi
 			Thumb:    thumb,
 			Source:   "iTunes",
 			Label:    res.CollectionName,
-			Width:    1200,
-			Height:   1200,
 			Provider: "itunes",
 		})
 	}
@@ -814,8 +855,6 @@ func (p *FanartProvider) Search(ctx context.Context, q Query, cfg Config) ([]Can
 				Thumb:    c.URL,
 				Source:   "Fanart.tv",
 				Label:    "Album Cover",
-				Width:    1000,
-				Height:   1000,
 				Provider: "fanart",
 			})
 		}
@@ -857,6 +896,9 @@ func (p *DeezerProvider) Search(ctx context.Context, q Query, cfg Config) ([]Can
 			CoverXL     string `json:"cover_xl"`
 			CoverBig    string `json:"cover_big"`
 			CoverMedium string `json:"cover_medium"`
+			Artist      struct {
+				Name string `json:"name"`
+			} `json:"artist"`
 		} `json:"data"`
 	}
 	cookie := ""
@@ -868,6 +910,9 @@ func (p *DeezerProvider) Search(ctx context.Context, q Query, cfg Config) ([]Can
 	}
 	var out []Candidate
 	for _, d := range parsed.Data {
+		if !coverMatchArtistAlbum(q.Artist, q.Album, d.Artist.Name, d.Title) {
+			continue
+		}
 		hi := d.CoverXL
 		if hi == "" {
 			hi = d.CoverBig
@@ -879,17 +924,11 @@ func (p *DeezerProvider) Search(ctx context.Context, q Query, cfg Config) ([]Can
 		if thumb == "" {
 			thumb = hi
 		}
-		w := 1000
-		if d.CoverXL == "" {
-			w = 500
-		}
 		out = append(out, Candidate{
 			URL:      hi,
 			Thumb:    thumb,
 			Source:   "Deezer",
 			Label:    d.Title,
-			Width:    w,
-			Height:   w,
 			Provider: "deezer",
 		})
 	}
@@ -989,11 +1028,11 @@ func IsNonFrontAlbumPart(types []string, front bool, label string) bool {
 	return false
 }
 
-// FilterPrimaryAlbumCovers drops candidates labeled as non-front album parts.
+// FilterPrimaryAlbumCovers drops CAA candidates labeled as non-front album parts.
 func FilterPrimaryAlbumCovers(cands []Candidate) []Candidate {
 	out := make([]Candidate, 0, len(cands))
 	for _, c := range cands {
-		if IsNonFrontAlbumPart(nil, false, c.Label) {
+		if (c.Provider == "" || c.Provider == "caa") && IsNonFrontAlbumPart(nil, false, c.Label) {
 			continue
 		}
 		out = append(out, c)

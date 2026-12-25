@@ -138,6 +138,7 @@ func (c *NetEaseClient) GetLyrics(ctx context.Context, req LookupRequest) (Looku
 }
 
 func pickNetEaseSong(songs []netEaseSong, req LookupRequest) int64 {
+	var fallbackID int64
 	for _, song := range songs {
 		if song.ID <= 0 {
 			continue
@@ -147,15 +148,17 @@ func pickNetEaseSong(songs []netEaseSong, req LookupRequest) int64 {
 				continue
 			}
 		}
-		if song.Name != "" && !matcher.MatchEquivalent(song.Name, req.Title) && !containsFoldText(song.Name, req.Title) {
-			continue
-		}
 		if len(song.Artists) > 0 && !netEaseArtistMatches(song.Artists, req.Artist) {
 			continue
 		}
-		return song.ID
+		if song.Name == "" || matcher.MatchEquivalent(song.Name, req.Title) {
+			return song.ID
+		}
+		if fallbackID == 0 && containsWordBoundaryText(song.Name, req.Title) {
+			fallbackID = song.ID
+		}
 	}
-	return 0
+	return fallbackID
 }
 
 func netEaseArtistMatches(artists []struct {
@@ -166,17 +169,20 @@ func netEaseArtistMatches(artists []struct {
 		if strings.TrimSpace(a.Name) == "" {
 			continue
 		}
-		if matcher.MatchEquivalent(a.Name, want) || containsFoldText(a.Name, want) || containsFoldText(want, a.Name) {
+		if matcher.MatchEquivalent(a.Name, want) || containsWordBoundaryText(a.Name, want) || containsWordBoundaryText(want, a.Name) {
 			return true
 		}
 	}
 	return false
 }
 
-func containsFoldText(haystack, needle string) bool {
+func containsWordBoundaryText(haystack, needle string) bool {
 	nh := matcher.NormalizeText(haystack)
 	nn := matcher.NormalizeText(needle)
-	return nn != "" && strings.Contains(nh, nn)
+	if nh == "" || nn == "" {
+		return false
+	}
+	return nh == nn || strings.Contains(" "+nh+" ", " "+nn+" ")
 }
 
 func classifyNetEaseLyric(lr netEaseLyricResp) LookupResult {

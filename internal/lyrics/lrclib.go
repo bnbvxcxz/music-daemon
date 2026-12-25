@@ -16,9 +16,11 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 
+	"golang.org/x/text/unicode/norm"
 	"golang.org/x/time/rate"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 )
 
 const (
@@ -144,6 +146,8 @@ func NewClient(opts ...Option) *Client {
 }
 
 type lrclibTrack struct {
+	TrackName    string  `json:"trackName"`
+	ArtistName   string  `json:"artistName"`
 	Instrumental bool    `json:"instrumental"`
 	Duration     float64 `json:"duration"`
 	PlainLyrics  string  `json:"plainLyrics"`
@@ -170,7 +174,12 @@ func (c *Client) GetLyrics(ctx context.Context, req LookupRequest) (LookupResult
 		nowFn = time.Now
 	}
 	now := nowFn()
-	cacheKey := fmt.Sprintf("%s|%s|%s|%d", strings.ToLower(artist), strings.ToLower(title), strings.ToLower(album), durSec)
+	cacheKey := fmt.Sprintf("%s|%s|%s|%d",
+		strings.ToLower(norm.NFC.String(artist)),
+		strings.ToLower(norm.NFC.String(title)),
+		strings.ToLower(norm.NFC.String(album)),
+		durSec,
+	)
 	c.mu.Lock()
 	if cached, ok := c.cache[cacheKey]; ok {
 		if now.Before(cached.expiresAt) {
@@ -263,6 +272,12 @@ func (c *Client) fetchSearch(ctx context.Context, artist, title, album string, d
 	var bestInstrumental *LookupResult
 	for _, cand := range candidates {
 		if durSec > 0 && cand.Duration > 0 && math.Abs(cand.Duration-float64(durSec)) > searchDurationTolSec {
+			continue
+		}
+		if cand.TrackName != "" && !matcher.MatchEquivalent(cand.TrackName, title) {
+			continue
+		}
+		if cand.ArtistName != "" && !matcher.MatchEquivalent(cand.ArtistName, artist) {
 			continue
 		}
 		res := classifyLRCLIBTrack(cand)

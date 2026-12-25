@@ -269,3 +269,39 @@ func TestTieredLyricsUpgradeNoDowngradeAndTimeoutSkip(t *testing.T) {
 		t.Fatalf("expected timed-out provider to be skipped after 2 consecutive timeouts, got %d calls", timeoutP.calls)
 	}
 }
+
+func TestLyricsValidationAndWordBoundaries(t *testing.T) {
+	// 1. LRCLIB search validates artistName/trackName.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			_, _ = w.Write([]byte(`[{"trackName":"Wrong Track","artistName":"Wrong Artist","plainLyrics":"wrong"},{"trackName":"Pink","artistName":"Boris","plainLyrics":"right"}]`))
+		case "/v1/AC%2FDC/Thunderstruck":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	lrc := NewClient(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
+	res, err := lrc.fetchSearch(context.Background(), "Boris", "Pink", "", 0)
+	if err != nil || res.PlainLyrics != "right" {
+		t.Fatalf("fetchSearch = (%+v, %v), want 'right'", res, err)
+	}
+
+	// 2. NetEase word-boundary matching: "Ai" must not match "Rain".
+	if netEaseArtistMatches([]struct {
+		Name string `json:"name"`
+	}{{Name: "Rain"}}, "Ai") {
+		t.Fatal("expected 'Rain' not to match artist 'Ai'")
+	}
+
+	// 3. lyrics.ovh 400 on artist with '/' returns NotFound without error/cooldown.
+	ovh := NewOVHClient(WithOVHBaseURL(srv.URL))
+	ovh.httpClient = srv.Client()
+	ovhRes, ovhErr := ovh.GetLyrics(context.Background(), LookupRequest{Artist: "AC/DC", Title: "Thunderstruck"})
+	if ovhErr != nil || ovhRes.Status != domain.LyricStatusNotFound {
+		t.Fatalf("lyricsovh AC/DC = (%+v, %v), want NotFound without error", ovhRes, ovhErr)
+	}
+}

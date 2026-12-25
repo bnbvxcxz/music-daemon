@@ -121,7 +121,7 @@ func (c *OVHClient) GetLyrics(ctx context.Context, req LookupRequest) (LookupRes
 	if err != nil {
 		var se *httpclient.HTTPStatusError
 		if errors.As(err, &se) {
-			if se.StatusCode == http.StatusNotFound {
+			if se.StatusCode == http.StatusNotFound || (strings.Contains(artist, "/") && se.StatusCode == http.StatusBadRequest) {
 				return LookupResult{Status: domain.LyricStatusNotFound}, nil
 			}
 			if se.IsForbidden() || se.IsRateLimited() || se.StatusCode == http.StatusServiceUnavailable {
