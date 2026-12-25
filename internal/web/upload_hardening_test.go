@@ -396,3 +396,79 @@ func TestStoreBackendShutdownWaitsForTrackedUpload(t *testing.T) {
 		t.Fatalf("Shutdown returned error: %v", err)
 	}
 }
+
+func TestUploadChunkRejectsMissingSessionWrongStatusUndeclaredRelAndBadOffset(t *testing.T) {
+	tmp := t.TempDir()
+	musicRoot := filepath.Join(tmp, "music")
+	stagingRoot := filepath.Join(tmp, "staging")
+	for _, d := range []string{musicRoot, stagingRoot} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
+	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
+	srv, err := NewServer(sb, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// 1. Non-existent session must 404 without creating directories.
+	missingID := "deadbeef99"
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+missingID+"/chunk?relpath=01.flac&offset=0&total=4", strings.NewReader("test"))
+	req.Host = "localhost:8095"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing session status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if _, statErr := os.Stat(filepath.Join(sb.UploadRoot(context.Background()), missingID)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no session dir created for missing session, got statErr=%v", statErr)
+	}
+
+	// 2. Valid session with declared file.
+	sessID := "deadbeef88"
+	if err := sb.SaveUploadSession(context.Background(), &UploadSession{
+		ID:     sessID,
+		Status: "uploading",
+		Files:  []UploadFileEntry{{RelPath: "01.flac", Size: 4}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2a. Undeclared relpath must 400.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+sessID+"/chunk?relpath=other.flac&offset=0&total=4", strings.NewReader("test"))
+	req.Host = "localhost:8095"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("undeclared relpath status = %d, want 400", rec.Code)
+	}
+
+	// 2b. Offset beyond file size must 400.
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=10&total=10", strings.NewReader("test"))
+	req.Host = "localhost:8095"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized offset status = %d, want 400", rec.Code)
+	}
+
+	// 3. Non-uploading status must 409.
+	if err := sb.SaveUploadSession(context.Background(), &UploadSession{
+		ID:     sessID,
+		Status: "done",
+		Files:  []UploadFileEntry{{RelPath: "01.flac", Size: 4}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+sessID+"/chunk?relpath=01.flac&offset=0&total=4", strings.NewReader("test"))
+	req.Host = "localhost:8095"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("non-uploading status = %d, want 409", rec.Code)
+	}
+}

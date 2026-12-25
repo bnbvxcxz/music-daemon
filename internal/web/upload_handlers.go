@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -99,21 +101,34 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 		Message:   "Upload session created",
 		CreatedAt: app.UploadNowFn(),
 	}
+	const (
+		maxUploadFileBytes    = 4 << 30  // 4 GiB per file
+		maxUploadSessionBytes = 16 << 30 // 16 GiB per session
+	)
 	for _, f := range req.Files {
 		clean, err := SanitizeUploadRelPath(f.RelPath)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		sess.Files = append(sess.Files, UploadFileEntry{RelPath: clean, Size: max(int64(0), f.Size)})
-		sess.TotalBytes += max(int64(0), f.Size)
+		sz := max(int64(0), f.Size)
+		if sz > maxUploadFileBytes {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "file exceeds maximum allowed size")
+			return
+		}
+		sess.Files = append(sess.Files, UploadFileEntry{RelPath: clean, Size: sz})
+		sess.TotalBytes += sz
+		if sess.TotalBytes > maxUploadSessionBytes {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload session exceeds maximum allowed size")
+			return
+		}
 	}
 	needSpace := uint64(64 << 20)
 	if sess.TotalBytes > 0 {
 		needSpace += uint64(sess.TotalBytes)
 	}
 	if err := CheckFreeDiskSpace(s.backend.UploadRoot(r.Context()), needSpace); err != nil {
-		writeJSONError(w, http.StatusInsufficientStorage, err.Error())
+		writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
 		return
 	}
 	UploadMu.Lock()
@@ -121,7 +136,8 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 	err := s.backend.SaveUploadSession(r.Context(), sess)
 	UploadMu.Unlock()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("ERROR upload[%s] save session: %v", sess.ID, err)
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
 		return
 	}
 	domain.Debugf("upload[%s] stage=created files=%d bytes=%d", sess.ID, len(sess.Files), sess.TotalBytes)
@@ -144,6 +160,24 @@ func (s *Server) handleGetUploadSession(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, sess)
 }
 
+const (
+	maxUploadChunkBytes   = 32 << 20
+	maxUploadFileBytes    = 4 << 30
+	maxUploadSessionBytes = 16 << 30
+)
+
+func findUploadSessionFile(sess *UploadSession, rel string) (UploadFileEntry, bool) {
+	if sess == nil {
+		return UploadFileEntry{}, false
+	}
+	for _, f := range sess.Files {
+		if f.RelPath == rel {
+			return f, true
+		}
+	}
+	return UploadFileEntry{}, false
+}
+
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	extendUploadDeadlines(w)
 	id := r.PathValue("id")
@@ -157,7 +191,7 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	offset, offErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("offset")), 10, 64)
-	if offErr != nil || offset < 0 {
+	if offErr != nil || offset < 0 || offset > maxUploadFileBytes {
 		writeJSONError(w, http.StatusBadRequest, "invalid chunk offset")
 		return
 	}
@@ -165,7 +199,7 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	if rawTotal := strings.TrimSpace(r.URL.Query().Get("total")); rawTotal != "" {
 		var totErr error
 		total, totErr = strconv.ParseInt(rawTotal, 10, 64)
-		if totErr != nil || total < 0 {
+		if totErr != nil || total < 0 || total > maxUploadFileBytes {
 			writeJSONError(w, http.StatusBadRequest, "invalid chunk total")
 			return
 		}
@@ -175,37 +209,74 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const maxUploadChunkBytes = 32 << 20
 	if r.ContentLength > maxUploadChunkBytes {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds 32 MiB limit")
 		return
 	}
+
+	UploadMu.Lock()
+	sess, sessErr := s.backend.LoadUploadSession(r.Context(), id)
+	UploadMu.Unlock()
+	if sessErr != nil || sess == nil {
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if sess.Status != "uploading" {
+		writeJSONError(w, http.StatusConflict, "upload session is not accepting chunks")
+		return
+	}
+	fileEntry, ok := findUploadSessionFile(sess, rel)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "file is not part of this upload session")
+		return
+	}
+	if fileEntry.Size > 0 && offset > fileEntry.Size {
+		writeJSONError(w, http.StatusBadRequest, "chunk offset exceeds file size")
+		return
+	}
+	if total > 0 && fileEntry.Size == 0 {
+		if sess.TotalBytes+total > maxUploadSessionBytes {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload session exceeds maximum allowed size")
+			return
+		}
+		needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
+		if err := CheckFreeDiskSpace(s.backend.UploadRoot(r.Context()), needSpace); err != nil {
+			writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
+			return
+		}
+	}
+
 	rawRoot := filepath.Join(s.backend.UploadRoot(r.Context()), id, "raw")
 	dst := filepath.Join(rawRoot, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("ERROR upload[%s] mkdir %s: %v", id, filepath.Dir(dst), err)
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
 		return
 	}
 
 	limited := io.LimitReader(r.Body, maxUploadChunkBytes+1)
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("ERROR upload[%s] open %s: %v", id, dst, err)
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
 		return
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		_ = f.Close()
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("ERROR upload[%s] seek %s: %v", id, dst, err)
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
 		return
 	}
 	n, copyErr := io.Copy(f, limited)
 	closeErr := f.Close()
-	if n > maxUploadChunkBytes {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds 32 MiB limit")
+	if n > maxUploadChunkBytes || offset+n > maxUploadFileBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds size limit")
 		return
 	}
 	if copyErr != nil || closeErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("write chunk failed: %v %v", copyErr, closeErr))
+		writeErr := errors.Join(copyErr, closeErr)
+		log.Printf("ERROR upload[%s] write chunk %s: %v", id, dst, writeErr)
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(writeErr))
 		return
 	}
 
@@ -221,8 +292,11 @@ func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, 
 	UploadMu.Lock()
 	defer UploadMu.Unlock()
 	sess, err := s.backend.LoadUploadSession(ctx, id)
-	if err != nil {
+	if err != nil || sess == nil {
 		return 0, http.StatusNotFound, "session not found"
+	}
+	if sess.Status != "uploading" {
+		return 0, http.StatusConflict, "upload session is not accepting chunks"
 	}
 	var sumRecv int64
 	found := false
@@ -230,6 +304,13 @@ func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, 
 		if sess.Files[i].RelPath == rel {
 			found = true
 			if total > 0 && sess.Files[i].Size == 0 {
+				if sess.TotalBytes+total > maxUploadSessionBytes {
+					return 0, http.StatusRequestEntityTooLarge, "upload session exceeds maximum allowed size"
+				}
+				needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
+				if spaceErr := CheckFreeDiskSpace(s.backend.UploadRoot(ctx), needSpace); spaceErr != nil {
+					return 0, http.StatusInsufficientStorage, FormatUserError(spaceErr)
+				}
 				sess.Files[i].Size = total
 				sess.TotalBytes += total
 			}
@@ -242,15 +323,12 @@ func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, 
 		sumRecv += sess.Files[i].ReceivedBytes
 	}
 	if !found {
-		merged, covered := MergeUploadByteRange(nil, offset, newEnd)
-		done := total == 0 || (len(merged) == 1 && merged[0].Start == 0 && merged[0].End >= total)
-		sess.Files = append(sess.Files, UploadFileEntry{RelPath: rel, Size: total, ReceivedBytes: covered, Ranges: merged, Done: done})
-		sumRecv += covered
-		sess.TotalBytes += total
+		return 0, http.StatusBadRequest, "file is not part of this upload session"
 	}
 	sess.ReceivedBytes = sumRecv
 	if err := s.backend.SaveUploadSession(ctx, sess); err != nil {
-		return 0, http.StatusInternalServerError, err.Error()
+		log.Printf("ERROR upload[%s] save chunk progress: %v", id, err)
+		return 0, http.StatusInternalServerError, FormatUserError(err)
 	}
 	return sumRecv, 0, ""
 }
