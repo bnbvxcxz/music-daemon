@@ -257,14 +257,9 @@ type FolderDirCount struct {
 	SampleArtist string
 }
 
-// TrackRepo represents TrackRepo data.
-type TrackRepo interface {
+// TrackReader provides read-only track, path, and ownership lookups.
+type TrackReader interface {
 	CountTracks(ctx context.Context) (int, error)
-	PersistScannedTracks(ctx context.Context, tracks []ScannedTrackInput) error
-	PersistScannedTrackMeta(ctx context.Context, tracks []ScannedTrackInput) error
-	PruneMissingTracks(ctx context.Context, paths []string) (int64, error)
-	PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error)
-	PruneTracksOutsideRoots(ctx context.Context, roots []string) (int64, error)
 	ListRecentTracks(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error)
 	ListTracksByArtistNames(ctx context.Context, names []string) ([]LibraryTrackRow, error)
@@ -272,18 +267,33 @@ type TrackRepo interface {
 	ListTracksByReleaseMBID(ctx context.Context, releaseMBID string) ([]LibraryTrackRow, error)
 	ListTracksByReleaseMBIDs(ctx context.Context, releaseMBIDs []string) ([]LibraryTrackRow, error)
 	HasTrackByMBID(ctx context.Context, kind, mbid string) (bool, error)
+	HasTrackByRecordingOrName(ctx context.Context, recMBID, artist, title string) (bool, error)
 	ListTracksByIDs(ctx context.Context, ids []int64) ([]LibraryTrackRow, error)
 	ListTracksByPaths(ctx context.Context, paths []string) ([]LibraryTrackRow, error)
 	ListTrackQualityByRecording(ctx context.Context, recordingMBID string) ([]TrackQualityRow, error)
 	GetTrackByID(ctx context.Context, id int64) (LibraryTrackRow, bool, error)
 	GetTrackByPath(ctx context.Context, path string) (LibraryTrackRow, bool, error)
 	GetTrackPathByID(ctx context.Context, id int64) (string, error)
+	GetTrackIDByPath(ctx context.Context, path string) (int64, error)
 	ListPathsByReleaseMBID(ctx context.Context, releaseMBID string) ([]string, error)
 	ListPathsByReleaseGroupMBID(ctx context.Context, releaseGroupMBID string) ([]string, error)
 	ListPathsByRecordingMBID(ctx context.Context, recordingMBID string) ([]string, error)
 	ListAllOwnedReleaseMBIDs(ctx context.Context) ([]string, error)
 	FindOwnedByRecording(ctx context.Context, recordingMBID string) (LibraryTrackRow, bool, error)
+	ListDistinctOwnedReleaseGroupMBIDs(ctx context.Context) (map[string]bool, error)
+	ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error)
+	GetArtistMBIDForTrackPaths(ctx context.Context, paths []string) (string, error)
+	ListTrackFileSnapshots(ctx context.Context) (map[string]TrackFileSnapshot, error)
+	GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (gainDB, peak string, ok bool)
+}
 
+// TrackWriter provides track, metadata, tag, and starred mutations.
+type TrackWriter interface {
+	PersistScannedTracks(ctx context.Context, tracks []ScannedTrackInput) error
+	PersistScannedTrackMeta(ctx context.Context, tracks []ScannedTrackInput) error
+	PruneMissingTracks(ctx context.Context, paths []string) (int64, error)
+	PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error)
+	PruneTracksOutsideRoots(ctx context.Context, roots []string) (int64, error)
 	UpdateTrackPath(ctx context.Context, id int64, newPath string) error
 	UpdateTrackPathByOldPath(ctx context.Context, oldPath, newPath string) error
 	UpdateTrackMetadata(ctx context.Context, id int64, artist, album, title string, disc, track int, releaseMBID, recordingMBID, searchNorm string) error
@@ -292,42 +302,60 @@ type TrackRepo interface {
 	MatchTrackMBIDs(ctx context.Context, trackID int64, recordingMBID, releaseMBID string) error
 	UpdateTrackReleaseMBIDByPath(ctx context.Context, path, releaseMBID string) error
 	UpdateTrackReleaseAndGroupMBIDByPath(ctx context.Context, path, releaseMBID, releaseGroupMBID string) error
-	HasTrackByRecordingOrName(ctx context.Context, recMBID, artist, title string) (bool, error)
 	ClearReleaseMBID(ctx context.Context, releaseMBID string) error
+	ClearTrackReleaseMBID(ctx context.Context, id int64) error
 	SetTrackCutoffLock(ctx context.Context, id int64, locked bool) error
+	ToggleTrackCutoffLock(ctx context.Context, id int64) (bool, error)
+	ToggleTrackIgnoreMBMatching(ctx context.Context, id int64) (bool, error)
+	SetTracksIgnoreMBMatching(ctx context.Context, ids []int64, ignore bool) error
 	UpdateTrackDuration(ctx context.Context, id int64, durationMS int) error
 	SetTrackStarred(ctx context.Context, id int64, starred bool) error
 	ReplaceStarredTracks(ctx context.Context, starredIDs []int64) error
 	MatchStarredTrackIDs(ctx context.Context, paths, basenames, artistTitlePairs []string) ([]int64, error)
-	ListWritableTracksMissingLoudness(ctx context.Context) ([]LibraryTrackRow, error)
 	UpdateTrackLyrics(ctx context.Context, path, status string, checkedAt time.Time) error
-	ListTracksNeedingLyrics(ctx context.Context, retryAfter time.Duration, limit int) ([]LibraryTrackRow, error)
 	UpsertTrackLyricsMeta(ctx context.Context, path, lyricTier, provider string, attemptAt *time.Time) error
-	ListTracksForLyricsUpgrade(ctx context.Context, cooldown time.Duration, limit int) ([]LibraryTrackRow, error)
-	UpdateTrackHealthMeta(ctx context.Context, path string, hasCover *bool, coverCheckedAt *time.Time, probeStatus string, probeCheckedAt *time.Time) error
-
 	DeleteTrackByID(ctx context.Context, id int64) error
 	DeleteTrackByPath(ctx context.Context, path string) error
 	DeleteTracksByPaths(ctx context.Context, paths []string) error
 	DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID string) error
-
 	UpsertTrackMeta(ctx context.Context, meta TrackMetaRow) error
 	UpdateTrackMetaPath(ctx context.Context, oldPath, newPath string) error
 	DeleteTrackMetaByPaths(ctx context.Context, paths []string) error
 	DeleteTrackMetaByReleaseMBID(ctx context.Context, releaseMBID string) error
+	UpdateTrackAlbumTitleByPath(ctx context.Context, path, albumTitle string) error
+	UpdateTrackDiscNumberByPath(ctx context.Context, path string, discNumber int) error
+	UpsertTrackAlbumArtist(ctx context.Context, path, albumArtist string) error
+	UpsertTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error
+	UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error
+	UpsertTrackMetaAudio(ctx context.Context, path string, bps, depth, sr int) error
+	UpsertTrackReleaseTrackMBID(ctx context.Context, path, releaseTrackMBID string) error
+	UpdateTrackBatchEdit(ctx context.Context, id int64, title, artist, album, releaseMBID string) error
+	UpdateTrackReplaced(ctx context.Context, id int64, newPath string, durationMS int) error
+	ReassignTrackByID(ctx context.Context, id int64, disc, track int, title, recMBID string) error
+	UpsertReassignedTrack(ctx context.Context, path, releaseMBID, recMBID, title string, disc, track int) error
+	PutLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64, gainDB, peak string) error
+}
 
+// TrackPaginator provides paginated and keyset-cursor library queries.
+type TrackPaginator interface {
+	ListTracksPage(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, error)
+	ListTracksPageWithCursor(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, string, error)
+	ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, error)
+	ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, string, error)
+	ListRecentAlbums(ctx context.Context, limit int) ([]AlbumPageRow, error)
+	ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, error)
+	ListArtistsPageWithCursor(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, string, error)
+	ListGenresPage(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, error)
+	ListGenresPageWithCursor(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, string, error)
+}
+
+// TrackHealthRepo provides library health, cutoff, cover, and lyrics-upgrade queries.
+type TrackHealthRepo interface {
 	CountMissingMBID(ctx context.Context) (int, error)
-	GetStatsSummary(ctx context.Context) (StatsSummaryRow, error)
-	ListGenreCounts(ctx context.Context) (map[string]int, error)
-	ListFormatCounts(ctx context.Context) (map[string]int, error)
-	ListQualityCounts(ctx context.Context) ([]QualityCountRow, error)
-	ListUpgradeableQualityCounts(ctx context.Context) ([]QualityCountRow, error)
-	CountSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool) (int, error)
-	ListSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
-	ListDistinctOwnedReleaseGroupMBIDs(ctx context.Context) (map[string]bool, error)
-	ListOwnedAlbumTitlesByArtist(ctx context.Context, artistName string) (map[string]bool, error)
-	ListRootCounts(ctx context.Context, roots []string) (map[string]int, error)
-	ListFolderDirCounts(ctx context.Context, pathPrefix string) ([]FolderDirCount, error)
+	ListWritableTracksMissingLoudness(ctx context.Context) ([]LibraryTrackRow, error)
+	ListTracksNeedingLyrics(ctx context.Context, retryAfter time.Duration, limit int) ([]LibraryTrackRow, error)
+	ListTracksForLyricsUpgrade(ctx context.Context, cooldown time.Duration, limit int) ([]LibraryTrackRow, error)
+	UpdateTrackHealthMeta(ctx context.Context, path string, hasCover *bool, coverCheckedAt *time.Time, probeStatus string, probeCheckedAt *time.Time) error
 	ListTracksWithMissingTags(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	CountTracksWithMissingTags(ctx context.Context) (int, error)
 	ListTracksWithMissingTagsPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error)
@@ -343,40 +371,36 @@ type TrackRepo interface {
 	SetAlbumCoverPresenceByDirs(ctx context.Context, dirsWithCover []string) error
 	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
 	ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
+}
 
-	GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (gainDB, peak string, ok bool)
-	PutLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64, gainDB, peak string) error
-
-	GetTrackIDByPath(ctx context.Context, path string) (int64, error)
-	UpdateTrackAlbumTitleByPath(ctx context.Context, path, albumTitle string) error
-	UpdateTrackDiscNumberByPath(ctx context.Context, path string, discNumber int) error
-	UpsertTrackAlbumArtist(ctx context.Context, path, albumArtist string) error
-	UpsertTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error
-	GetArtistMBIDForTrackPaths(ctx context.Context, paths []string) (string, error)
-	UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error
-	UpsertTrackMetaAudio(ctx context.Context, path string, bps, depth, sr int) error
-	UpsertTrackReleaseTrackMBID(ctx context.Context, path, releaseTrackMBID string) error
-	UpdateTrackBatchEdit(ctx context.Context, id int64, title, artist, album, releaseMBID string) error
-	ClearTrackReleaseMBID(ctx context.Context, id int64) error
-	ToggleTrackCutoffLock(ctx context.Context, id int64) (bool, error)
-	ToggleTrackIgnoreMBMatching(ctx context.Context, id int64) (bool, error)
-	SetTracksIgnoreMBMatching(ctx context.Context, ids []int64, ignore bool) error
-	UpdateTrackReplaced(ctx context.Context, id int64, newPath string, durationMS int) error
-	ReassignTrackByID(ctx context.Context, id int64, disc, track int, title, recMBID string) error
-	UpsertReassignedTrack(ctx context.Context, path, releaseMBID, recMBID, title string, disc, track int) error
-	ListTrackFileSnapshots(ctx context.Context) (map[string]TrackFileSnapshot, error)
-	ListTracksPage(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, error)
-	ListTracksPageWithCursor(ctx context.Context, q TrackPageQuery) ([]LibraryTrackRow, int, string, error)
-	ListAlbumsPage(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, error)
-	ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQuery) ([]AlbumPageRow, int, string, error)
-	ListRecentAlbums(ctx context.Context, limit int) ([]AlbumPageRow, error)
-	ListArtistsPage(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, error)
-	ListArtistsPageWithCursor(ctx context.Context, q ArtistPageQuery) ([]ArtistPageRow, int, string, error)
-	ListGenresPage(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, error)
-	ListGenresPageWithCursor(ctx context.Context, q GenrePageQuery) ([]GenrePageRow, int, string, error)
+// TrackSummaryRepo provides library aggregate statistics, smart views, and summary maintenance.
+type TrackSummaryRepo interface {
+	GetStatsSummary(ctx context.Context) (StatsSummaryRow, error)
+	ListGenreCounts(ctx context.Context) (map[string]int, error)
+	ListFormatCounts(ctx context.Context) (map[string]int, error)
+	ListQualityCounts(ctx context.Context) ([]QualityCountRow, error)
+	ListUpgradeableQualityCounts(ctx context.Context) ([]QualityCountRow, error)
+	CountSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool) (int, error)
+	ListSmartViewTracks(ctx context.Context, smartView string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
 	GetLibraryStatsSummary(ctx context.Context) (LibraryStatsSummary, error)
 	RefreshLibrarySummaries(ctx context.Context) error
 	AnalyzeLibraryTables(ctx context.Context) error
+}
+
+// TrackFolderRepo provides root and folder-level track counts.
+type TrackFolderRepo interface {
+	ListRootCounts(ctx context.Context, roots []string) (map[string]int, error)
+	ListFolderDirCounts(ctx context.Context, pathPrefix string) ([]FolderDirCount, error)
+}
+
+// TrackRepo composes all track-related repository capabilities.
+type TrackRepo interface {
+	TrackReader
+	TrackWriter
+	TrackPaginator
+	TrackHealthRepo
+	TrackSummaryRepo
+	TrackFolderRepo
 }
 
 type pgTrackRepo struct {
