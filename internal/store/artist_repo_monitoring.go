@@ -76,7 +76,7 @@ func (r *pgArtistRepo) UpsertArtistRule(ctx context.Context, mbid string, rule d
 	if !domain.IsValidMBID(norm) {
 		return fmt.Errorf("invalid artist MBID %q", mbid)
 	}
-	if strings.TrimSpace(rule.Scope) == "" {
+	if strings.TrimSpace(string(rule.Scope)) == "" {
 		rule.Scope = domain.DefaultMonitoringRule().Scope
 	}
 	prim := rule.PrimaryTypes
@@ -215,18 +215,20 @@ func (r *pgArtistRepo) UpsertArtistRuleAssignment(ctx context.Context, mbid stri
 	if !domain.IsValidMBID(norm) {
 		return fmt.Errorf("invalid artist MBID %q", mbid)
 	}
-	mode := strings.ToLower(strings.TrimSpace(assignment.Mode))
-	switch mode {
-	case domain.RuleModeDefault, domain.RuleModePreset, domain.RuleModeCustom:
-	default:
+	mode := domain.RuleMode(strings.ToLower(strings.TrimSpace(string(assignment.Mode))))
+	if mode == "" {
 		mode = domain.RuleModeCustom
+	}
+	assignment.Mode = mode
+	if err := assignment.Validate(); err != nil {
+		return err
 	}
 	var presetID any
 	if mode == domain.RuleModePreset && assignment.PresetID > 0 {
 		presetID = assignment.PresetID
 	}
 	rule := assignment.Rule
-	if strings.TrimSpace(rule.Scope) == "" {
+	if strings.TrimSpace(string(rule.Scope)) == "" {
 		rule = domain.DefaultMonitoringRule()
 	}
 	prim, sec := normalizeRuleArrays(rule)
@@ -246,8 +248,8 @@ func (r *pgArtistRepo) UpsertArtistRuleAssignment(ctx context.Context, mbid stri
 			max_tier = EXCLUDED.max_tier,
 			tier_order = EXCLUDED.tier_order,
 			updated_at = NOW()`,
-		norm, mode, presetID, rule.Scope, pq.Array(prim), pq.Array(sec),
-		rule.QualityProfile, rule.CutoffTier, rule.MaxTier, rule.TierOrder,
+		norm, string(mode), presetID, string(rule.Scope), pq.Array(prim), pq.Array(sec),
+		string(rule.QualityProfile), rule.CutoffTier, rule.MaxTier, rule.TierOrder,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert artist rule assignment %s: %w", norm, err)
@@ -324,7 +326,7 @@ func (r *pgArtistRepo) UpsertMonitoringPreset(ctx context.Context, preset domain
 		return domain.MonitoringPreset{}, fmt.Errorf("preset name is required")
 	}
 	rule := preset.Rule
-	if strings.TrimSpace(rule.Scope) == "" {
+	if strings.TrimSpace(string(rule.Scope)) == "" {
 		rule = domain.DefaultMonitoringRule()
 	}
 	prim, sec := normalizeRuleArrays(rule)
@@ -336,8 +338,8 @@ func (r *pgArtistRepo) UpsertMonitoringPreset(ctx context.Context, preset domain
 			    quality_profile = $6, cutoff_tier = $7, max_tier = $8, tier_order = $9, updated_at = NOW()
 			WHERE id = $1
 			RETURNING id, updated_at`,
-			preset.ID, name, rule.Scope, pq.Array(prim), pq.Array(sec),
-			rule.QualityProfile, rule.CutoffTier, rule.MaxTier, rule.TierOrder,
+			preset.ID, name, string(rule.Scope), pq.Array(prim), pq.Array(sec),
+			string(rule.QualityProfile), rule.CutoffTier, rule.MaxTier, rule.TierOrder,
 		).Scan(&preset.ID, &updatedAt)
 		if err != nil {
 			return domain.MonitoringPreset{}, fmt.Errorf("update monitoring preset %d: %w", preset.ID, err)

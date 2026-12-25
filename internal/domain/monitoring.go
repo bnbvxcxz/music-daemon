@@ -1,33 +1,72 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
 
-// Rule mode constants for artist monitoring assignments.
+// MonitoringScope controls which release groups are monitored for an artist.
+type MonitoringScope string
+
+// MonitoringScope constants.
 const (
-	RuleModeDefault = "default"
-	RuleModePreset  = "preset"
-	RuleModeCustom  = "custom"
+	ScopeAll         MonitoringScope = "all"
+	ScopeFuture      MonitoringScope = "future"
+	ScopeAlbums      MonitoringScope = "albums"
+	ScopeSelected    MonitoringScope = "selected"
+	ScopeNone        MonitoringScope = "none"
+	ScopeUnmonitored MonitoringScope = "unmonitored"
+)
+
+// QualityProfile selects the quality preference ordering for an artist or rule.
+type QualityProfile string
+
+// QualityProfile constants.
+const (
+	QualityLosslessPreferred QualityProfile = "lossless_preferred"
+	QualityFLACOnly          QualityProfile = "flac_only"
+	Quality320OrBetter       QualityProfile = "320_or_better"
+	QualityAnyAcceptable     QualityProfile = "any_acceptable"
+)
+
+// RuleMode specifies how an artist's monitoring rule is resolved.
+type RuleMode string
+
+// RuleMode constants for artist monitoring assignments.
+const (
+	RuleModeDefault RuleMode = "default"
+	RuleModePreset  RuleMode = "preset"
+	RuleModeCustom  RuleMode = "custom"
 )
 
 // AllRuleModes enumerates all valid artist_monitoring_rules.mode values matching schema CHECK.
 var AllRuleModes = []string{
-	RuleModeDefault,
-	RuleModePreset,
-	RuleModeCustom,
+	string(RuleModeDefault),
+	string(RuleModePreset),
+	string(RuleModeCustom),
 }
 
 // MonitoringRule defines which release groups are monitored and quality targets for an artist.
 type MonitoringRule struct {
-	Scope          string   `json:"scope"` // all | future | albums | selected | none
-	PrimaryTypes   []string `json:"primary_types"`
-	SecondaryTypes []string `json:"secondary_types"`
-	QualityProfile string   `json:"quality_profile"` // lossless_preferred | flac_only | 320_or_better | any_acceptable
-	CutoffTier     string   `json:"cutoff_tier"`
-	MaxTier        string   `json:"max_tier"`   // "" (uncapped) | flac-standard (16-bit max) | opus | mp3-320
-	TierOrder      string   `json:"tier_order"` // optional comma-separated ordered preference list
+	Scope          MonitoringScope `json:"scope"` // all | future | albums | selected | none
+	PrimaryTypes   []string        `json:"primary_types"`
+	SecondaryTypes []string        `json:"secondary_types"`
+	QualityProfile QualityProfile  `json:"quality_profile"` // lossless_preferred | flac_only | 320_or_better | any_acceptable
+	CutoffTier     string          `json:"cutoff_tier"`
+	MaxTier        string          `json:"max_tier"`   // "" (uncapped) | flac-standard (16-bit max) | opus | mp3-320
+	TierOrder      string          `json:"tier_order"` // optional comma-separated ordered preference list
+}
+
+// IsZero reports whether all fields on MonitoringRule are empty.
+func (r MonitoringRule) IsZero() bool {
+	return strings.TrimSpace(string(r.Scope)) == "" &&
+		len(r.PrimaryTypes) == 0 &&
+		len(r.SecondaryTypes) == 0 &&
+		strings.TrimSpace(string(r.QualityProfile)) == "" &&
+		strings.TrimSpace(r.CutoffTier) == "" &&
+		strings.TrimSpace(r.MaxTier) == "" &&
+		strings.TrimSpace(r.TierOrder) == ""
 }
 
 // MonitoringPreset represents a reusable named monitoring rule stored in PostgreSQL.
@@ -40,10 +79,40 @@ type MonitoringPreset struct {
 
 // ArtistRuleAssignment stores an artist's monitoring mode and optional preset/custom rule.
 type ArtistRuleAssignment struct {
-	Mode       string         `json:"mode"`                  // default | preset | custom
+	Mode       RuleMode       `json:"mode"`                  // default | preset | custom
 	PresetID   int64          `json:"preset_id,omitempty"`   // set when mode == "preset"
 	PresetName string         `json:"preset_name,omitempty"` // human/export name when mode == "preset"
 	Rule       MonitoringRule `json:"rule,omitempty"`        // set when mode == "custom"
+}
+
+// Validate checks that Mode and its mode-specific fields form a valid combination.
+func (a ArtistRuleAssignment) Validate() error {
+	mode := RuleMode(strings.ToLower(strings.TrimSpace(string(a.Mode))))
+	switch mode {
+	case RuleModeDefault:
+		if a.PresetID != 0 || strings.TrimSpace(a.PresetName) != "" {
+			return fmt.Errorf("default mode cannot specify preset_id or preset_name")
+		}
+		if !a.Rule.IsZero() {
+			return fmt.Errorf("default mode cannot carry a custom rule")
+		}
+		return nil
+	case RuleModePreset:
+		if a.PresetID <= 0 && strings.TrimSpace(a.PresetName) == "" {
+			return fmt.Errorf("preset mode requires a positive preset_id or preset_name")
+		}
+		return nil
+	case RuleModeCustom:
+		if a.PresetID != 0 || strings.TrimSpace(a.PresetName) != "" {
+			return fmt.Errorf("custom mode cannot specify preset_id or preset_name")
+		}
+		if strings.TrimSpace(string(a.Rule.Scope)) == "" {
+			return fmt.Errorf("custom mode requires a non-empty rule scope")
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid monitoring rule mode %q", a.Mode)
+	}
 }
 
 // DefaultMonitoringRule returns the default artist monitoring rule (Album + EP, lossless preferred).
@@ -84,32 +153,32 @@ func ResolveArtistAssignment(
 	defaultRule *MonitoringRule,
 ) MonitoringRule {
 	def := DefaultMonitoringRule()
-	if defaultRule != nil && strings.TrimSpace(defaultRule.Scope) != "" {
+	if defaultRule != nil && strings.TrimSpace(string(defaultRule.Scope)) != "" {
 		def = *defaultRule
 	}
 	if assignment == nil {
 		return def
 	}
-	switch strings.ToLower(strings.TrimSpace(assignment.Mode)) {
+	switch RuleMode(strings.ToLower(strings.TrimSpace(string(assignment.Mode)))) {
 	case RuleModeDefault, "":
-		if strings.TrimSpace(assignment.Mode) == "" && strings.TrimSpace(assignment.Rule.Scope) != "" {
+		if strings.TrimSpace(string(assignment.Mode)) == "" && strings.TrimSpace(string(assignment.Rule.Scope)) != "" {
 			return assignment.Rule
 		}
 		return def
 	case RuleModePreset:
 		if assignment.PresetID > 0 && len(presetsByID) > 0 {
-			if p, ok := presetsByID[assignment.PresetID]; ok && strings.TrimSpace(p.Rule.Scope) != "" {
+			if p, ok := presetsByID[assignment.PresetID]; ok && strings.TrimSpace(string(p.Rule.Scope)) != "" {
 				return p.Rule
 			}
 		}
 		if name := strings.ToLower(strings.TrimSpace(assignment.PresetName)); name != "" && len(presetsByName) > 0 {
-			if p, ok := presetsByName[name]; ok && strings.TrimSpace(p.Rule.Scope) != "" {
+			if p, ok := presetsByName[name]; ok && strings.TrimSpace(string(p.Rule.Scope)) != "" {
 				return p.Rule
 			}
 		}
 		return def
 	case RuleModeCustom:
-		if strings.TrimSpace(assignment.Rule.Scope) != "" {
+		if strings.TrimSpace(string(assignment.Rule.Scope)) != "" {
 			return assignment.Rule
 		}
 		return def
@@ -123,7 +192,7 @@ func ResolveArtistAssignment(
 // all release groups. Under "future" scope, PrimaryTypes (when non-empty; legacy
 // empty PrimaryTypes allows any primary type) and SecondaryTypes are both enforced.
 func ShouldMonitorReleaseGroup(rule MonitoringRule, rg ReleaseGroup, now time.Time) bool {
-	switch strings.ToLower(strings.TrimSpace(rule.Scope)) {
+	switch strings.ToLower(strings.TrimSpace(string(rule.Scope))) {
 	case "none", "unmonitored":
 		return false
 	case "all":

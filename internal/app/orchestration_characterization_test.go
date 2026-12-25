@@ -165,26 +165,39 @@ func TestResolveArtistRuleDetails_Characterization(t *testing.T) {
 
 	// 1. Direct assignment in memory
 	r, mode, pid, pname := b.resolveArtistRuleDetails(ctx, mbid1)
-	if mode != domain.RuleModeCustom || pid != 0 || pname != "" || len(r.PrimaryTypes) != 1 || r.PrimaryTypes[0] != "Single" {
+	if mode != string(domain.RuleModeCustom) || pid != 0 || pname != "" || len(r.PrimaryTypes) != 1 || r.PrimaryTypes[0] != "Single" {
 		t.Fatalf("mbid1 got (%+v, %q, %d, %q)", r, mode, pid, pname)
 	}
 
 	// 2. Preset assignment from DB
 	r, mode, pid, pname = b.resolveArtistRuleDetails(ctx, mbid2)
-	if mode != domain.RuleModePreset || pid != 7 || pname != "Albums Only" || r.QualityProfile != "lossless_only" {
+	if mode != string(domain.RuleModePreset) || pid != 7 || pname != "Albums Only" || r.QualityProfile != "lossless_only" {
 		t.Fatalf("mbid2 got (%+v, %q, %d, %q)", r, mode, pid, pname)
 	}
 
 	// 3. Custom assignment from DB
 	r, mode, pid, _ = b.resolveArtistRuleDetails(ctx, mbid3)
-	if mode != domain.RuleModeCustom || pid != 0 || len(r.PrimaryTypes) != 1 || r.PrimaryTypes[0] != "EP" {
+	if mode != string(domain.RuleModeCustom) || pid != 0 || len(r.PrimaryTypes) != 1 || r.PrimaryTypes[0] != "EP" {
 		t.Fatalf("mbid3 got (%+v, %q, %d)", r, mode, pid)
 	}
 
 	// 4. Legacy daemon_state artist_rule:<mbid> is no longer consulted; falls back to default
 	r, mode, pid, pname = b.resolveArtistRuleDetails(ctx, mbid5)
-	if mode != domain.RuleModeDefault || pid != 0 || pname != "" || r.Scope == "" {
+	if mode != string(domain.RuleModeDefault) || pid != 0 || pname != "" || r.Scope == "" {
 		t.Fatalf("mbid5 should fall back to default, got (%+v, %q, %d, %q)", r, mode, pid, pname)
+	}
+
+	// 5. Validation at save boundary rejects illegal combinations
+	if err := b.UpdateArtistRuleAssignment(ctx, mbid1, domain.ArtistRuleAssignment{
+		Mode:     domain.RuleModeDefault,
+		PresetID: 5,
+	}); err == nil {
+		t.Fatal("expected validation error for default mode with PresetID")
+	}
+	if err := b.AddArtistWithAssignment(ctx, mbid1, "Test", domain.ArtistRuleAssignment{
+		Mode: domain.RuleModePreset,
+	}); err == nil {
+		t.Fatal("expected validation error for preset mode without PresetID/PresetName")
 	}
 }
 

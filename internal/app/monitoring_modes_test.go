@@ -93,8 +93,10 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 					if strings.Contains(q, "UPDATE monitoring_presets") {
 						p.id, _ = args[0].Value.(int64)
 						p.name, _ = args[1].Value.(string)
-						p.rule.Scope, _ = args[2].Value.(string)
-						p.rule.QualityProfile, _ = args[5].Value.(string)
+						sc, _ := args[2].Value.(string)
+						qp, _ := args[5].Value.(string)
+						p.rule.Scope = domain.MonitoringScope(sc)
+						p.rule.QualityProfile = domain.QualityProfile(qp)
 						cutoff, _ := args[6].Value.(string)
 						maxTier, _ := args[7].Value.(string)
 						tierOrder, _ := args[8].Value.(string)
@@ -120,10 +122,10 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 						id:   foundID,
 						name: name,
 						rule: domain.MonitoringRule{
-							Scope:          args[1].Value.(string),
+							Scope:          domain.MonitoringScope(args[1].Value.(string)),
 							PrimaryTypes:   parsePGArrayArg(args[2].Value),
 							SecondaryTypes: parsePGArrayArg(args[3].Value),
-							QualityProfile: args[4].Value.(string),
+							QualityProfile: domain.QualityProfile(args[4].Value.(string)),
 							CutoffTier:     cutoff,
 							MaxTier:        maxTier,
 							TierOrder:      tierOrder,
@@ -134,7 +136,7 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 					buildRow := func(mbid string, a asgnRec) []driver.Value {
 						var pname string
 						eff := a.rule
-						if a.mode == domain.RuleModePreset && a.presetID > 0 {
+						if a.mode == string(domain.RuleModePreset) && a.presetID > 0 {
 							if p, ok := presetsMap[a.presetID]; ok {
 								pname = p.name
 								eff = p.rule
@@ -142,7 +144,7 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 						}
 						prim, _ := pq.Array(eff.PrimaryTypes).Value()
 						sec, _ := pq.Array(eff.SecondaryTypes).Value()
-						return []driver.Value{mbid, a.mode, a.presetID, pname, eff.Scope, prim, sec, eff.QualityProfile, eff.CutoffTier, eff.MaxTier, eff.TierOrder}
+						return []driver.Value{mbid, a.mode, a.presetID, pname, string(eff.Scope), prim, sec, string(eff.QualityProfile), eff.CutoffTier, eff.MaxTier, eff.TierOrder}
 					}
 					if strings.Contains(q, "WHERE amr.artist_mbid") && len(args) == 1 {
 						mbid, _ := args[0].Value.(string)
@@ -191,10 +193,10 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 						mode:     mode,
 						presetID: pid,
 						rule: domain.MonitoringRule{
-							Scope:          args[3].Value.(string),
+							Scope:          domain.MonitoringScope(args[3].Value.(string)),
 							PrimaryTypes:   parsePGArrayArg(args[4].Value),
 							SecondaryTypes: parsePGArrayArg(args[5].Value),
-							QualityProfile: args[6].Value.(string),
+							QualityProfile: domain.QualityProfile(args[6].Value.(string)),
 						},
 					}
 				}
@@ -255,13 +257,13 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	for _, r := range rows {
 		byMBID[r.MBID] = r
 	}
-	if byMBID[defMBID].RuleMode != domain.RuleModeDefault || byMBID[defMBID].Rule.Scope != "future" {
+	if byMBID[defMBID].RuleMode != string(domain.RuleModeDefault) || byMBID[defMBID].Rule.Scope != "future" {
 		t.Fatalf("expected Default Artist to follow updated default rule, got %+v", byMBID[defMBID])
 	}
-	if byMBID[presetMBID].RuleMode != domain.RuleModePreset || byMBID[presetMBID].Rule.QualityProfile != "flac_only" || len(byMBID[presetMBID].Rule.PrimaryTypes) != len(domain.PrimaryReleaseTypes) || len(byMBID[presetMBID].Rule.SecondaryTypes) != len(domain.SecondaryReleaseTypes) || byMBID[presetMBID].Rule.CutoffTier != "flac-hires" || byMBID[presetMBID].Rule.MaxTier != "flac-standard" || byMBID[presetMBID].Rule.TierOrder != "flac-standard,opus,mp3-320" {
+	if byMBID[presetMBID].RuleMode != string(domain.RuleModePreset) || byMBID[presetMBID].Rule.QualityProfile != "flac_only" || len(byMBID[presetMBID].Rule.PrimaryTypes) != len(domain.PrimaryReleaseTypes) || len(byMBID[presetMBID].Rule.SecondaryTypes) != len(domain.SecondaryReleaseTypes) || byMBID[presetMBID].Rule.CutoffTier != "flac-hires" || byMBID[presetMBID].Rule.MaxTier != "flac-standard" || byMBID[presetMBID].Rule.TierOrder != "flac-standard,opus,mp3-320" {
 		t.Fatalf("expected Preset Artist to follow updated preset with all fields, got %+v", byMBID[presetMBID])
 	}
-	if byMBID[customMBID].RuleMode != domain.RuleModeCustom || byMBID[customMBID].Rule.Scope != "albums" {
+	if byMBID[customMBID].RuleMode != string(domain.RuleModeCustom) || byMBID[customMBID].Rule.Scope != "albums" {
 		t.Fatalf("expected Custom Artist to keep custom rule, got %+v", byMBID[customMBID])
 	}
 
@@ -301,13 +303,13 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 			t.Fatalf("artist %s unexpectedly widened to scope=all: %+v", r.MBID, r)
 		}
 	}
-	if byMBID2[defMBID].RuleMode != domain.RuleModeDefault {
+	if byMBID2[defMBID].RuleMode != string(domain.RuleModeDefault) {
 		t.Fatalf("expected Default Artist mode preserved, got %+v", byMBID2[defMBID])
 	}
-	if byMBID2[presetMBID].RuleMode != domain.RuleModePreset || byMBID2[presetMBID].RulePresetName != "Album Only" || len(byMBID2[presetMBID].Rule.PrimaryTypes) != len(domain.PrimaryReleaseTypes) || len(byMBID2[presetMBID].Rule.SecondaryTypes) != len(domain.SecondaryReleaseTypes) || byMBID2[presetMBID].Rule.MaxTier != "flac-standard" || byMBID2[presetMBID].Rule.TierOrder != "flac-standard,opus,mp3-320" {
+	if byMBID2[presetMBID].RuleMode != string(domain.RuleModePreset) || byMBID2[presetMBID].RulePresetName != "Album Only" || len(byMBID2[presetMBID].Rule.PrimaryTypes) != len(domain.PrimaryReleaseTypes) || len(byMBID2[presetMBID].Rule.SecondaryTypes) != len(domain.SecondaryReleaseTypes) || byMBID2[presetMBID].Rule.MaxTier != "flac-standard" || byMBID2[presetMBID].Rule.TierOrder != "flac-standard,opus,mp3-320" {
 		t.Fatalf("expected Preset Artist mode, name & all rule fields preserved after backup/restore, got %+v", byMBID2[presetMBID])
 	}
-	if byMBID2[customMBID].RuleMode != domain.RuleModeCustom || byMBID2[customMBID].Rule.Scope != "albums" {
+	if byMBID2[customMBID].RuleMode != string(domain.RuleModeCustom) || byMBID2[customMBID].Rule.Scope != "albums" {
 		t.Fatalf("expected Custom Artist mode & rule preserved, got %+v", byMBID2[customMBID])
 	}
 	_ = sql.ErrNoRows

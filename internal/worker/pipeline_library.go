@@ -568,10 +568,10 @@ func BuildBackupSnapshotMap(ctx context.Context, st *store.Store, now time.Time)
 		ba := backupArtist{ArtistRow: a}
 		norm := domain.NormalizeMBID(a.MBID)
 		if asgn, ok := assignments[norm]; ok {
-			ba.RuleMode = asgn.Mode
+			ba.RuleMode = string(asgn.Mode)
 			ba.RulePresetID = asgn.PresetID
 			ba.RulePresetName = asgn.PresetName
-			if asgn.Mode == domain.RuleModeCustom && strings.TrimSpace(asgn.Rule.Scope) != "" {
+			if asgn.Mode == domain.RuleModeCustom && strings.TrimSpace(string(asgn.Rule.Scope)) != "" {
 				if raw, err := json.Marshal(asgn.Rule); err == nil {
 					ba.Rule = json.RawMessage(raw)
 				}

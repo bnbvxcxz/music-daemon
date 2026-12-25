@@ -431,7 +431,7 @@ func parseMonitoringRuleFromForm(r *http.Request) MonitoringRule {
 	if sc := strings.ToLower(strings.TrimSpace(r.FormValue("scope"))); sc != "" {
 		switch sc {
 		case "selected", "all", "future", "albums", "none", "unmonitored":
-			rule.Scope = sc
+			rule.Scope = domain.MonitoringScope(sc)
 		default:
 			rule.Scope = "selected"
 		}
@@ -452,7 +452,7 @@ func parseMonitoringRuleFromForm(r *http.Request) MonitoringRule {
 		}
 	}
 	if qp := strings.TrimSpace(r.FormValue("quality_profile")); qp != "" {
-		rule.QualityProfile = qp
+		rule.QualityProfile = domain.QualityProfile(qp)
 	}
 	if ct := strings.TrimSpace(r.FormValue("cutoff_tier")); ct != "" {
 		rule.CutoffTier = ct
@@ -470,7 +470,7 @@ func parseArtistRuleAssignmentFromForm(r *http.Request) domain.ArtistRuleAssignm
 		}
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
 	}
-	switch mode {
+	switch domain.RuleMode(mode) {
 	case domain.RuleModeDefault:
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
 	case domain.RuleModePreset:

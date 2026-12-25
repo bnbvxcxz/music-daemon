@@ -156,7 +156,7 @@ func ShouldMonitorReleaseGroup(rule domain.MonitoringRule, rg domain.ReleaseGrou
 // QualityProfileForRule performs QualityProfileForRule.
 func QualityProfileForRule(rule domain.MonitoringRule) judge.QualityProfile {
 	var p judge.QualityProfile
-	switch strings.ToLower(strings.TrimSpace(rule.QualityProfile)) {
+	switch strings.ToLower(strings.TrimSpace(string(rule.QualityProfile))) {
 	case "flac_only":
 		p = judge.LosslessOnlyProfile()
 	case "320_or_better":

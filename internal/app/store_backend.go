@@ -843,7 +843,7 @@ func (b *StoreBackend) getDefaultRule(ctx context.Context) domain.MonitoringRule
 	if !loaded && b.st != nil && b.st.HasDB() {
 		if raw, _, ok, err := b.st.State().Get(ctx, store.StateKeyDefaultRule); err == nil && ok && strings.TrimSpace(raw) != "" {
 			var dr domain.MonitoringRule
-			if json.Unmarshal([]byte(raw), &dr) == nil && strings.TrimSpace(dr.Scope) != "" {
+			if json.Unmarshal([]byte(raw), &dr) == nil && strings.TrimSpace(string(dr.Scope)) != "" {
 				b.mu.Lock()
 				b.defaultRule = dr
 				b.defaultRuleLoaded = true
@@ -859,25 +859,25 @@ func (b *StoreBackend) getDefaultRule(ctx context.Context) domain.MonitoringRule
 }
 
 func resolveFromAssignment(asgn domain.ArtistRuleAssignment, def domain.MonitoringRule) (domain.MonitoringRule, string, int64, string) {
-	mode := strings.ToLower(strings.TrimSpace(asgn.Mode))
+	mode := domain.RuleMode(strings.ToLower(strings.TrimSpace(string(asgn.Mode))))
 	switch mode {
 	case domain.RuleModeDefault, "":
-		if mode == "" && strings.TrimSpace(asgn.Rule.Scope) != "" {
-			return asgn.Rule, domain.RuleModeCustom, 0, ""
+		if mode == "" && strings.TrimSpace(string(asgn.Rule.Scope)) != "" {
+			return asgn.Rule, string(domain.RuleModeCustom), 0, ""
 		}
-		return def, domain.RuleModeDefault, 0, ""
+		return def, string(domain.RuleModeDefault), 0, ""
 	case domain.RuleModePreset:
-		if strings.TrimSpace(asgn.Rule.Scope) != "" {
-			return asgn.Rule, domain.RuleModePreset, asgn.PresetID, asgn.PresetName
+		if strings.TrimSpace(string(asgn.Rule.Scope)) != "" {
+			return asgn.Rule, string(domain.RuleModePreset), asgn.PresetID, asgn.PresetName
 		}
-		return def, domain.RuleModePreset, asgn.PresetID, asgn.PresetName
+		return def, string(domain.RuleModePreset), asgn.PresetID, asgn.PresetName
 	case domain.RuleModeCustom:
-		if strings.TrimSpace(asgn.Rule.Scope) != "" {
-			return asgn.Rule, domain.RuleModeCustom, 0, ""
+		if strings.TrimSpace(string(asgn.Rule.Scope)) != "" {
+			return asgn.Rule, string(domain.RuleModeCustom), 0, ""
 		}
-		return def, domain.RuleModeDefault, 0, ""
+		return def, string(domain.RuleModeDefault), 0, ""
 	default:
-		return def, domain.RuleModeDefault, 0, ""
+		return def, string(domain.RuleModeDefault), 0, ""
 	}
 }
 
@@ -898,7 +898,7 @@ func (b *StoreBackend) resolveArtistRuleDetails(ctx context.Context, mbid string
 			return resolveFromAssignment(storedAsgn, def)
 		}
 	}
-	return def, domain.RuleModeDefault, 0, ""
+	return def, string(domain.RuleModeDefault), 0, ""
 }
 
 func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) domain.MonitoringRule {
@@ -934,6 +934,9 @@ func (b *StoreBackend) AddArtist(ctx context.Context, mbid, name string) error {
 
 // AddArtistWithAssignment adds or updates an artist with an explicit monitoring assignment (default, preset, or custom).
 func (b *StoreBackend) AddArtistWithAssignment(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error {
+	if err := assignment.Validate(); err != nil {
+		return err
+	}
 	effRule, _, _, _ := resolveFromAssignment(assignment, b.getDefaultRule(ctx))
 	if assignment.Mode == domain.RuleModePreset && assignment.PresetID > 0 && b.st != nil && b.st.HasDB() {
 		if p, ok, err := b.st.Artists().GetMonitoringPreset(ctx, assignment.PresetID); err == nil && ok {
@@ -942,7 +945,7 @@ func (b *StoreBackend) AddArtistWithAssignment(ctx context.Context, mbid, name s
 			assignment.Rule = p.Rule
 		}
 	}
-	monitored := !strings.EqualFold(effRule.Scope, "none") && !strings.EqualFold(effRule.Scope, "unmonitored")
+	monitored := !strings.EqualFold(string(effRule.Scope), string(domain.ScopeNone)) && !strings.EqualFold(string(effRule.Scope), string(domain.ScopeUnmonitored))
 	if b.st.HasDB() {
 		if err := b.st.Artists().UpsertArtist(ctx, mbid, name, monitored); err != nil {
 			return err
@@ -963,13 +966,14 @@ func (b *StoreBackend) AddArtistWithAssignment(ctx context.Context, mbid, name s
 // UpdateArtistRuleAssignment updates an artist's monitoring assignment (default, preset, or custom).
 func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid string, assignment domain.ArtistRuleAssignment) error {
 	norm := domain.NormalizeMBID(mbid)
-	mode := strings.ToLower(strings.TrimSpace(assignment.Mode))
-	switch mode {
-	case domain.RuleModeDefault, domain.RuleModePreset, domain.RuleModeCustom:
-	default:
+	mode := domain.RuleMode(strings.ToLower(strings.TrimSpace(string(assignment.Mode))))
+	if mode == "" {
 		mode = domain.RuleModeCustom
 	}
 	assignment.Mode = mode
+	if err := assignment.Validate(); err != nil {
+		return err
+	}
 	if mode == domain.RuleModePreset && assignment.PresetID > 0 && b.st != nil && b.st.HasDB() {
 		if p, ok, err := b.st.Artists().GetMonitoringPreset(ctx, assignment.PresetID); err == nil && ok {
 			assignment.PresetName = p.Name
@@ -986,7 +990,7 @@ func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid stri
 		if err := b.st.Artists().UpsertArtistRuleAssignment(ctx, norm, assignment); err != nil {
 			return err
 		}
-		monitored := !strings.EqualFold(effRule.Scope, "none") && !strings.EqualFold(effRule.Scope, "unmonitored")
+		monitored := !strings.EqualFold(string(effRule.Scope), string(domain.ScopeNone)) && !strings.EqualFold(string(effRule.Scope), string(domain.ScopeUnmonitored))
 		if err := b.st.Artists().SetArtistMonitored(ctx, norm, monitored); err != nil {
 			return err
 		}

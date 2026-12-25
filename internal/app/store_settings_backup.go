@@ -238,7 +238,7 @@ func (b *StoreBackend) importBackupPresets(ctx context.Context, presets []domain
 }
 
 func assignmentForBackupArtist(a ArtistRow, byName map[string]int64, byOldID map[int64]int64) domain.ArtistRuleAssignment {
-	switch strings.ToLower(strings.TrimSpace(a.RuleMode)) {
+	switch domain.RuleMode(strings.ToLower(strings.TrimSpace(a.RuleMode))) {
 	case domain.RuleModeDefault:
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
 	case domain.RuleModePreset:
@@ -257,7 +257,7 @@ func assignmentForBackupArtist(a ArtistRow, byName map[string]int64, byOldID map
 	case domain.RuleModeCustom:
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: a.Rule}
 	default:
-		if strings.TrimSpace(a.Rule.Scope) != "" {
+		if strings.TrimSpace(string(a.Rule.Scope)) != "" {
 			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: a.Rule}
 		}
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}

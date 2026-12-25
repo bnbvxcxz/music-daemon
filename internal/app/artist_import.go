@@ -148,7 +148,7 @@ func parseDetailedArtistCSVCols(cols []string, name, mbid string) ArtistListEntr
 	if len(cols) <= 5 || cols[5] == "" {
 		return entry
 	}
-	r := domain.MonitoringRule{Scope: strings.ToLower(strings.TrimSpace(cols[5]))}
+	r := domain.MonitoringRule{Scope: domain.MonitoringScope(strings.ToLower(strings.TrimSpace(cols[5])))}
 	if len(cols) > 6 {
 		r.PrimaryTypes = splitPipeOrSemi(cols[6])
 	}
@@ -156,7 +156,7 @@ func parseDetailedArtistCSVCols(cols []string, name, mbid string) ArtistListEntr
 		r.SecondaryTypes = splitPipeOrSemi(cols[7])
 	}
 	if len(cols) > 8 {
-		r.QualityProfile = strings.TrimSpace(cols[8])
+		r.QualityProfile = domain.QualityProfile(strings.TrimSpace(cols[8]))
 	}
 	if len(cols) > 9 {
 		r.CutoffTier = strings.TrimSpace(cols[9])
@@ -247,26 +247,26 @@ func DedupeArtistEntries(in []ArtistListEntry) []ArtistListEntry {
 }
 
 func resolveImportedArtistAssignment(e ArtistListEntry, fallbackRule domain.MonitoringRule, presetByName map[string]int64) domain.ArtistRuleAssignment {
-	switch strings.ToLower(strings.TrimSpace(e.RuleMode)) {
+	switch domain.RuleMode(strings.ToLower(strings.TrimSpace(e.RuleMode))) {
 	case domain.RuleModeDefault:
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
 	case domain.RuleModePreset:
 		if id, ok := presetByName[strings.ToLower(strings.TrimSpace(e.RulePresetName))]; ok && id > 0 {
 			return domain.ArtistRuleAssignment{Mode: domain.RuleModePreset, PresetID: id, PresetName: e.RulePresetName}
 		}
-		if e.Rule != nil && strings.TrimSpace(e.Rule.Scope) != "" {
+		if e.Rule != nil && strings.TrimSpace(string(e.Rule.Scope)) != "" {
 			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: *e.Rule}
 		}
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
 	case domain.RuleModeCustom:
-		if e.Rule != nil && strings.TrimSpace(e.Rule.Scope) != "" {
+		if e.Rule != nil && strings.TrimSpace(string(e.Rule.Scope)) != "" {
 			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: *e.Rule}
 		}
 	}
-	if e.Rule != nil && strings.TrimSpace(e.Rule.Scope) != "" {
+	if e.Rule != nil && strings.TrimSpace(string(e.Rule.Scope)) != "" {
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: *e.Rule}
 	}
-	if strings.TrimSpace(fallbackRule.Scope) != "" {
+	if strings.TrimSpace(string(fallbackRule.Scope)) != "" {
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: fallbackRule}
 	}
 	return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
@@ -312,9 +312,9 @@ func ExportArtistList(artists []ArtistRow, format string, includeDetails bool) (
 				mon = "true"
 			}
 			_ = w.Write([]string{
-				a.Name, a.MBID, mon, a.RuleMode, a.RulePresetName, a.Rule.Scope,
+				a.Name, a.MBID, mon, a.RuleMode, a.RulePresetName, string(a.Rule.Scope),
 				strings.Join(a.Rule.PrimaryTypes, ";"), strings.Join(a.Rule.SecondaryTypes, ";"),
-				a.Rule.QualityProfile, a.Rule.CutoffTier, a.Rule.MaxTier, a.Rule.TierOrder,
+				string(a.Rule.QualityProfile), a.Rule.CutoffTier, a.Rule.MaxTier, a.Rule.TierOrder,
 			})
 		}
 		w.Flush()
@@ -330,9 +330,9 @@ func ExportArtistList(artists []ArtistRow, format string, includeDetails bool) (
 					mon = "true"
 				}
 				_ = w.Write([]string{
-					a.Name, a.MBID, mon, a.RuleMode, a.RulePresetName, a.Rule.Scope,
+					a.Name, a.MBID, mon, a.RuleMode, a.RulePresetName, string(a.Rule.Scope),
 					strings.Join(a.Rule.PrimaryTypes, ";"), strings.Join(a.Rule.SecondaryTypes, ";"),
-					a.Rule.QualityProfile, a.Rule.CutoffTier, a.Rule.MaxTier, a.Rule.TierOrder,
+					string(a.Rule.QualityProfile), a.Rule.CutoffTier, a.Rule.MaxTier, a.Rule.TierOrder,
 				})
 			}
 			w.Flush()

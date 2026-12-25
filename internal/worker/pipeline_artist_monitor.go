@@ -22,11 +22,11 @@ func (w *Worker) lookupDirectArtistRule(ctx context.Context, normArtist string) 
 		return nil, false
 	}
 	if a, ok, err := w.st.Artists().GetArtistRuleAssignment(ctx, normArtist); err == nil && ok {
-		switch strings.ToLower(strings.TrimSpace(a.Mode)) {
+		switch domain.RuleMode(strings.ToLower(strings.TrimSpace(string(a.Mode)))) {
 		case domain.RuleModeDefault:
 			return nil, true
 		case domain.RuleModePreset, domain.RuleModeCustom:
-			if strings.TrimSpace(a.Rule.Scope) != "" {
+			if strings.TrimSpace(string(a.Rule.Scope)) != "" {
 				r := a.Rule
 				return &r, false
 			}

@@ -113,3 +113,75 @@ func TestResolveArtistAssignmentModes(t *testing.T) {
 		t.Fatalf("expected custom mode to resolve custom rule, got %+v", gotCustom)
 	}
 }
+
+func TestArtistRuleAssignmentValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		asgn    ArtistRuleAssignment
+		wantErr bool
+	}{
+		{
+			name: "valid default",
+			asgn: ArtistRuleAssignment{Mode: RuleModeDefault},
+		},
+		{
+			name:    "default with preset_id",
+			asgn:    ArtistRuleAssignment{Mode: RuleModeDefault, PresetID: 1},
+			wantErr: true,
+		},
+		{
+			name:    "default with preset_name",
+			asgn:    ArtistRuleAssignment{Mode: RuleModeDefault, PresetName: "Album Only"},
+			wantErr: true,
+		},
+		{
+			name:    "default with rule",
+			asgn:    ArtistRuleAssignment{Mode: RuleModeDefault, Rule: MonitoringRule{Scope: ScopeSelected}},
+			wantErr: true,
+		},
+		{
+			name: "valid preset by id",
+			asgn: ArtistRuleAssignment{Mode: RuleModePreset, PresetID: 2},
+		},
+		{
+			name: "valid preset by name",
+			asgn: ArtistRuleAssignment{Mode: RuleModePreset, PresetName: "Album Only"},
+		},
+		{
+			name:    "preset without id or name",
+			asgn:    ArtistRuleAssignment{Mode: RuleModePreset},
+			wantErr: true,
+		},
+		{
+			name: "valid custom",
+			asgn: ArtistRuleAssignment{Mode: RuleModeCustom, Rule: MonitoringRule{Scope: ScopeSelected, QualityProfile: QualityFLACOnly}},
+		},
+		{
+			name:    "custom with preset_id",
+			asgn:    ArtistRuleAssignment{Mode: RuleModeCustom, PresetID: 1, Rule: MonitoringRule{Scope: ScopeSelected}},
+			wantErr: true,
+		},
+		{
+			name:    "custom with empty scope",
+			asgn:    ArtistRuleAssignment{Mode: RuleModeCustom},
+			wantErr: true,
+		},
+		{
+			name:    "unknown mode",
+			asgn:    ArtistRuleAssignment{Mode: "bogus"},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.asgn.Validate()
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error for %+v, got nil", tc.asgn)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error for %+v: %v", tc.asgn, err)
+			}
+		})
+	}
+}

@@ -43,13 +43,13 @@ func (b *StoreBackend) countLegacyMonitoringRules(ctx context.Context) (customCo
 		return 0, 0, 0
 	}
 	for _, a := range assignments {
-		if strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeCustom) {
+		if strings.EqualFold(strings.TrimSpace(string(a.Mode)), string(domain.RuleModeCustom)) {
 			customCount++
 			if isAlbumEPOnlyRule(a.Rule) {
 				albumEPCount++
 			}
 		}
-		if strings.EqualFold(strings.TrimSpace(a.Rule.Scope), "all") && !strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeDefault) {
+		if strings.EqualFold(strings.TrimSpace(string(a.Rule.Scope)), string(domain.ScopeAll)) && !strings.EqualFold(strings.TrimSpace(string(a.Mode)), string(domain.RuleModeDefault)) {
 			scopeAllCount++
 		}
 	}
@@ -82,8 +82,8 @@ func (b *StoreBackend) ResetLegacyCustomArtistsToDefault(ctx context.Context, al
 	}
 	updated := 0
 	for mbid, a := range assignments {
-		isCustom := strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeCustom)
-		isScopeAll := strings.EqualFold(strings.TrimSpace(a.Rule.Scope), "all") && !strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeDefault)
+		isCustom := strings.EqualFold(strings.TrimSpace(string(a.Mode)), string(domain.RuleModeCustom))
+		isScopeAll := strings.EqualFold(strings.TrimSpace(string(a.Rule.Scope)), string(domain.ScopeAll)) && !strings.EqualFold(strings.TrimSpace(string(a.Mode)), string(domain.RuleModeDefault))
 		if albumEPOnly {
 			if !isCustom || !isAlbumEPOnlyRule(a.Rule) {
 				continue
