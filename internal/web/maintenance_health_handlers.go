@@ -36,7 +36,7 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	wg.Add(1)
 	go func(ctx context.Context) {
 		defer wg.Done()
-		hv, err = s.backend.GetLibraryHealthTab(ctx, tab, page, limit)
+		hv, err = s.backend.GetLibraryHealth(ctx, tab, page, limit)
 	}(ctx)
 	if r.Header.Get("HX-Boosted") != "true" || r.Header.Get("HX-Target") != "main-content" {
 		hasShell = true

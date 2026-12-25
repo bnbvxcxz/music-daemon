@@ -194,7 +194,7 @@ func TestResolveArtistRuleDetails_Characterization(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected validation error for default mode with PresetID")
 	}
-	if err := b.AddArtistWithAssignment(ctx, mbid1, "Test", domain.ArtistRuleAssignment{
+	if err := b.AddArtist(ctx, mbid1, "Test", domain.ArtistRuleAssignment{
 		Mode: domain.RuleModePreset,
 	}); err == nil {
 		t.Fatal("expected validation error for preset mode without PresetID/PresetName")
@@ -267,18 +267,18 @@ func TestMergeAlbums_Characterization(t *testing.T) {
 	b.SetTagBackend(tb)
 
 	// Validation error paths
-	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1}), "Target", "Artist", "not-a-mbid"); err == nil {
+	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1}), "Target", "Artist", "not-a-mbid", false); err == nil {
 		t.Fatal("expected error for invalid target Release MBID")
 	}
-	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1}), "", "Artist", ""); err == nil {
+	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1}), "", "Artist", "", false); err == nil {
 		t.Fatal("expected error when both title and MBID are empty")
 	}
-	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{999}), "Target", "Artist", ""); err == nil {
+	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{999}), "Target", "Artist", "", false); err == nil {
 		t.Fatal("expected error when no tracks found")
 	}
 
 	// Happy path
-	n, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1, 2}), "Merged Album", "Merged Artist", "")
+	n, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1, 2}), "Merged Album", "Merged Artist", "", false)
 	if err != nil {
 		t.Fatalf("MergeAlbums happy path: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestMergeAlbums_Characterization(t *testing.T) {
 	mu.Lock()
 	failUpdate = true
 	mu.Unlock()
-	n, err = b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1, 2}), "Merged Album", "Merged Artist", "")
+	n, err = b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1, 2}), "Merged Album", "Merged Artist", "", false)
 	if err == nil {
 		t.Fatal("expected error on DB failure")
 	}

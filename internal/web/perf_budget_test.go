@@ -126,7 +126,7 @@ func TestLibraryAndHealthNonNPlusOneQueryBudget(t *testing.T) {
 		{"library", 10, func() { _, _ = sb.GetLibrary(ctx, LibraryQuery{Tab: "albums"}) }},
 		{"search", 12, func() { _, _ = sb.GetSearch(ctx, "test") }},
 		{"activity", 10, func() { _, _ = sb.GetActivity(ctx, "queue", "") }},
-		{"health", 10, func() { _, _ = sb.GetLibraryHealth(ctx) }},
+		{"health", 10, func() { _, _ = sb.GetLibraryHealth(ctx, "overview", 1, 50) }},
 		{"stats", 10, func() { _, _ = sb.GetStats(ctx, "") }},
 		{"duplicates", 10, func() { _, _ = sb.GetDuplicatesView(ctx) }},
 		{"footer_status", 4, func() { _ = sb.FooterStatus(ctx) }},

@@ -6,26 +6,18 @@ import (
 )
 
 type (
-	// AcquisitionService aliases app.AcquisitionService.
-	AcquisitionService = app.AcquisitionService
 	// Backend aliases app.Backend.
 	Backend = app.Backend
-	// CatalogBackend aliases app.CatalogBackend.
-	CatalogBackend = app.CatalogBackend
 	// CatalogFetcher aliases app.CatalogFetcher.
 	CatalogFetcher = app.CatalogFetcher
 	// CatalogService aliases app.CatalogService.
 	CatalogService = app.CatalogService
-	// HealthQueueBackend aliases app.HealthQueueBackend.
-	HealthQueueBackend = app.HealthQueueBackend
-	// LibraryBackend aliases app.LibraryBackend.
-	LibraryBackend = app.LibraryBackend
 	// LibraryService aliases app.LibraryService.
 	LibraryService = app.LibraryService
 	// MaintenanceService aliases app.MaintenanceService.
 	MaintenanceService = app.MaintenanceService
-	// SettingsBackend aliases app.SettingsBackend.
-	SettingsBackend = app.SettingsBackend
+	// QueueService aliases app.QueueService.
+	QueueService = app.QueueService
 	// SettingsService aliases app.SettingsService.
 	SettingsService = app.SettingsService
 	// StoreBackend aliases app.StoreBackend.

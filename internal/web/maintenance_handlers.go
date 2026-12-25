@@ -484,22 +484,9 @@ func (s *Server) loadAuditPageData(r *http.Request) (AuditView, PageMeta, error)
 			cursorID = parsed
 		}
 	}
-	entries, actors, total, nextCursor, err := s.backend.ListAuditPage(r.Context(), actionFilter, actorFilter, limit, cursorID)
+	entries, actors, total, nextCursor, err := s.backend.ListAudit(r.Context(), actionFilter, actorFilter, limit, cursorID)
 	if err != nil {
 		return AuditView{}, PageMeta{}, err
-	}
-	if total == 0 && len(entries) == 0 && actorFilter == "" && cursorID == 0 {
-		if fallback, fErr := s.backend.ListAudit(r.Context(), actionFilter); fErr == nil && len(fallback) > 0 {
-			entries, pg := PaginateSlice(fallback, page, limit, 50)
-			return AuditView{
-				Entries:      entries,
-				Actors:       actors,
-				ActionFilter: actionFilter,
-				ActorFilter:  actorFilter,
-				Message:      r.URL.Query().Get("msg"),
-				Error:        r.URL.Query().Get("err"),
-			}, pg, nil
-		}
 	}
 	totalPages := max(1, (total+limit-1)/limit)
 	if page > totalPages {

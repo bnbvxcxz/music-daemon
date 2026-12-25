@@ -501,17 +501,13 @@ func (s *Server) handleAddArtist(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
+	asgn := domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
 	if r.FormValue("rule_mode") != "" || r.FormValue("scope") != "" || r.FormValue("quality_profile") != "" || len(r.Form["primary_types"]) > 0 || len(r.Form["secondary_types"]) > 0 {
-		asgn := parseArtistRuleAssignmentFromForm(r)
-		if err := s.backend.AddArtistWithAssignment(r.Context(), mbid, name, asgn); err != nil {
-			writeUserError(w, http.StatusInternalServerError, err)
-			return
-		}
-	} else {
-		if err := s.backend.AddArtist(r.Context(), mbid, name); err != nil {
-			writeUserError(w, http.StatusInternalServerError, err)
-			return
-		}
+		asgn = parseArtistRuleAssignmentFromForm(r)
+	}
+	if err := s.backend.AddArtist(r.Context(), mbid, name, asgn); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "")
 }

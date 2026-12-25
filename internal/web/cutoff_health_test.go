@@ -51,10 +51,6 @@ func (s *stubChunk5Backend) MergePreview(_ context.Context, _ []int64, _ string)
 	return MergePreview{}, nil
 }
 
-func (s *stubChunk5Backend) MergeAlbumsEx(_ context.Context, _ []domain.AlbumRef, _, _, _ string, _ bool) (int, error) {
-	return 0, nil
-}
-
 func (s *stubChunk5Backend) InspectTrack(_ context.Context, _ int64) (FileInspectInfo, error) {
 	return FileInspectInfo{}, nil
 }
@@ -63,7 +59,7 @@ func (s *stubChunk5Backend) SplitTracksToAlbum(_ context.Context, _ []int64, _, 
 	return 0, nil
 }
 
-func (s *stubChunk5Backend) GetLibraryHealth(_ context.Context) (LibraryHealthView, error) {
+func (s *stubChunk5Backend) GetLibraryHealth(_ context.Context, _ string, _, _ int) (LibraryHealthView, error) {
 	return LibraryHealthView{
 		Diagnostics: HealthDiagnostics{
 			Binaries: []BinaryVersionInfo{
@@ -75,10 +71,6 @@ func (s *stubChunk5Backend) GetLibraryHealth(_ context.Context) (LibraryHealthVi
 			StaleJobs: 2,
 		},
 	}, nil
-}
-
-func (s *stubChunk5Backend) GetLibraryHealthTab(ctx context.Context, _ string, _, _ int) (LibraryHealthView, error) {
-	return s.GetLibraryHealth(ctx)
 }
 
 func TestCutoffLockAndHealthDiagnostics(t *testing.T) {

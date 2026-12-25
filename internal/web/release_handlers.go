@@ -315,14 +315,8 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: invalid target Release MBID")
 		return
 	}
-	var n int
-	var err error
 	refs := s.resolveAlbumRefs(r.Context(), ids)
-	if r.FormValue("auto_discs") == "1" {
-		n, err = s.backend.MergeAlbumsEx(r.Context(), refs, targetTitle, r.FormValue("target_album_artist"), targetMBID, true)
-	} else {
-		n, err = s.backend.MergeAlbums(r.Context(), refs, targetTitle, r.FormValue("target_album_artist"), targetMBID)
-	}
+	n, err := s.backend.MergeAlbums(r.Context(), refs, targetTitle, r.FormValue("target_album_artist"), targetMBID, r.FormValue("auto_discs") == "1")
 	if err != nil {
 		if wantsJSON(r) {
 			writeJSONError(w, http.StatusBadRequest, FormatUserError(err))

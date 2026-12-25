@@ -30,7 +30,7 @@ type batch1Backend struct {
 	albCands          []AlbumReplaceCandidate
 }
 
-func (b *batch1Backend) GetLibraryHealth(context.Context) (LibraryHealthView, error) {
+func (b *batch1Backend) GetLibraryHealth(context.Context, string, int, int) (LibraryHealthView, error) {
 	return LibraryHealthView{
 		Jobs:      b.jobs,
 		JobsTotal: len(b.jobs),
@@ -38,10 +38,6 @@ func (b *batch1Backend) GetLibraryHealth(context.Context) (LibraryHealthView, er
 			FailedJobs: len(b.jobs),
 		},
 	}, nil
-}
-
-func (b *batch1Backend) GetLibraryHealthTab(ctx context.Context, _ string, _, _ int) (LibraryHealthView, error) {
-	return b.GetLibraryHealth(ctx)
 }
 
 func (b *batch1Backend) RetryHealthJob(_ context.Context, id int64) error {

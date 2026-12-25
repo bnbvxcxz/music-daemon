@@ -17,11 +17,7 @@ type healthViewBackend struct {
 	hv LibraryHealthView
 }
 
-func (b *healthViewBackend) GetLibraryHealth(context.Context) (LibraryHealthView, error) {
-	return b.hv, nil
-}
-
-func (b *healthViewBackend) GetLibraryHealthTab(context.Context, string, int, int) (LibraryHealthView, error) {
+func (b *healthViewBackend) GetLibraryHealth(context.Context, string, int, int) (LibraryHealthView, error) {
 	return b.hv, nil
 }
 

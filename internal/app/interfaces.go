@@ -8,7 +8,6 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
-	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
@@ -25,11 +24,15 @@ type CatalogFetcher interface {
 	SearchRecordings(ctx context.Context, query string, limit int) ([]mb.RecordingSearchHit, error)
 }
 
-// HealthQueueBackend groups queue, home, quarantine, and duplicate status operations.
-type HealthQueueBackend interface {
+// QueueService groups acquisition queue, home, activity, quarantine, and import-list operations.
+type QueueService interface {
 	ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error)
 	AddWanted(ctx context.Context, kind domain.WantedKind, mbid, artistName, title string) (int64, error)
 	AddReleaseWanted(ctx context.Context, mbid, artistName, title, mode string) (int64, error)
+	DeleteWanted(ctx context.Context, id int64) error
+	ClearWanted(ctx context.Context, scope string) (int, error)
+	GrabAllMissing(ctx context.Context) (int, error)
+	RetryFailedWanted(ctx context.Context) (int, error)
 	OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) error
 	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) error
 	PruneDisallowedWanted(ctx context.Context) (int, error)
@@ -42,23 +45,29 @@ type HealthQueueBackend interface {
 	GetActivity(ctx context.Context, tab, filter string) (ActivityView, error)
 	GetDuplicatesView(ctx context.Context) (DuplicatesView, error)
 	TriggerDuplicatesRescan(ctx context.Context) error
-	ListDuplicates(ctx context.Context) ([]scanner.DuplicateGroup, error)
-	RescanDuplicates(ctx context.Context) ([]scanner.DuplicateGroup, error)
 	DeleteDuplicate(ctx context.Context, path string) error
 	DeleteDuplicatesBulk(ctx context.Context, paths []string) (int, error)
 	QueueQualityUpgrades(ctx context.Context) (int, error)
 	ListQuarantine(ctx context.Context) ([]QuarantineItem, error)
 	PurgeQuarantine(ctx context.Context, path string) error
 	RetryQuarantine(ctx context.Context, path string) error
+	ForceImportQuarantine(ctx context.Context, path, releaseMBID string) error
+	ListImportLists(ctx context.Context) ([]ImportListRow, error)
+	AddImportList(ctx context.Context, name, kind, source string) error
+	DeleteImportList(ctx context.Context, id int64) error
+	SyncImportListNow(ctx context.Context, id int64) (int, error)
+	FingerprintQuarantine(ctx context.Context, path string) ([]worker.AcoustIDMatch, error)
+	FingerprintTrack(ctx context.Context, trackID int64) ([]worker.AcoustIDMatch, error)
+	FingerprintAlbumTracks(ctx context.Context, trackIDs []int64) ([]worker.AcoustIDMatch, error)
 }
 
-// CatalogBackend groups artist monitoring, search, calendar, and MusicBrainz catalog views.
-type CatalogBackend interface {
+// CatalogService groups artist monitoring, search, calendar, labels, and MusicBrainz catalog views.
+type CatalogService interface {
 	ListArtists(ctx context.Context) ([]ArtistRow, error)
-	AddArtist(ctx context.Context, mbid, name string) error
-	AddArtistWithAssignment(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error
+	AddArtist(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error
 	ImportArtistList(ctx context.Context, entries []ArtistListEntry, rule domain.MonitoringRule) (ArtistListImportResult, error)
 	ToggleArtist(ctx context.Context, mbid string) error
+	DeleteArtist(ctx context.Context, mbid string) error
 	UpdateArtistRuleAssignment(ctx context.Context, mbid string, assignment domain.ArtistRuleAssignment) error
 	BulkUpdateArtistRuleAssignments(ctx context.Context, mbids []string, assignment domain.ArtistRuleAssignment) error
 	TriggerArtistCheck(ctx context.Context, mbid string) error
@@ -67,6 +76,8 @@ type CatalogBackend interface {
 	RefreshArtistDetail(ctx context.Context, mbid string) error
 	ResolveArtistCover(ctx context.Context, mbid, name string) (localPath string, imageBytes []byte, ext string)
 	SaveArtistCover(ctx context.Context, mbid, name string, data []byte, ext string) error
+	GetLabelDetail(ctx context.Context, mbid string) (LabelView, error)
+	RefreshLabelDetail(ctx context.Context, mbid string) error
 	GetReleaseCalendar(ctx context.Context) ([]ReleaseCalendarItem, error)
 	GetSearch(ctx context.Context, query string) (SearchView, error)
 	RefreshSearch(ctx context.Context, query string) error
@@ -80,8 +91,8 @@ type CatalogBackend interface {
 	SearchMatchCandidates(ctx context.Context, kind, query string) ([]domain.Release, []mb.RecordingSearchHit, error)
 }
 
-// LibraryBackend groups local library browsing, scanning, tagging, covers, and exports.
-type LibraryBackend interface {
+// LibraryService groups local library browsing, scanning, tagging, covers, health, and exports.
+type LibraryService interface {
 	GetLibrary(ctx context.Context, q LibraryQuery) (LibraryView, error)
 	TriggerLibraryScan(ctx context.Context) error
 	GetStats(ctx context.Context, smartView string) (StatsView, error)
@@ -98,51 +109,7 @@ type LibraryBackend interface {
 	MatchTrack(ctx context.Context, trackID int64, recordingMBID, releaseMBID, releaseTrackMBID string) error
 	DeleteRelease(ctx context.Context, releaseMBID string) (int, error)
 	BackfillReleaseLyrics(ctx context.Context, releaseMBID string) error
-}
-
-// SettingsBackend groups configuration, backup, audit, and initial setup operations.
-type SettingsBackend interface {
-	GetSettings(ctx context.Context) (SettingsView, error)
-	SavePathRules(ctx context.Context, rules tagger.PathRulesConfig, defaultRule domain.MonitoringRule) error
-	ListMonitoringPresets(ctx context.Context) ([]domain.MonitoringPreset, error)
-	SaveMonitoringPreset(ctx context.Context, preset domain.MonitoringPreset) (domain.MonitoringPreset, error)
-	DeleteMonitoringPreset(ctx context.Context, id int64) error
-	ResetLegacyCustomArtistsToDefault(ctx context.Context, albumEPOnly bool) (int, error)
-	PreviewOrganize(ctx context.Context) (tagger.OrganizePlan, error)
-	ExecuteOrganize(ctx context.Context) (int, error)
-	ExportBackup(ctx context.Context) (BackupSnapshot, error)
-	ImportBackup(ctx context.Context, snap BackupSnapshot) error
-	ListAudit(ctx context.Context, actionFilter string) ([]worker.AuditEntry, error)
-	UndoAudit(ctx context.Context, id int64) error
-	SaveExtendedSettings(ctx context.Context, sleepCfg worker.SleepConfig, hygieneCfg worker.HygieneConfig, prefs worker.ReleasePreferences) error
-	ToggleSleepMode(ctx context.Context, manualSleep bool) error
-	TriggerReplayGainPass(ctx context.Context) (int, error)
-	SaveDownloaderConfig(ctx context.Context, cfg DownloaderConfig) error
-	SaveUpgradePolicy(ctx context.Context, policy UpgradePolicy) error
-	SaveDirectoryConfig(ctx context.Context, cfg DirectoryConfig) error
-	IsInitialSetupDone(ctx context.Context) bool
-	MarkInitialSetupDone(ctx context.Context) error
-}
-
-// Backend composes all domain-scoped web backend interfaces.
-type Backend interface {
-	HealthQueueBackend
-	CatalogBackend
-	LibraryBackend
-	SettingsBackend
-
-	LibraryService
-	CatalogService
-	AcquisitionService
-	MaintenanceService
-	SettingsService
-	UploadService
-}
-
-// LibraryService groups extended library mutation, inspection, merge, and batch operations.
-type LibraryService interface {
-	MergeAlbums(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error)
-	MergeAlbumsEx(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error)
+	MergeAlbums(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error)
 	MergePreview(ctx context.Context, firstTrackIDs []int64, compareMBID string) (MergePreview, error)
 	ProposeAlbumCovers(ctx context.Context, releaseMBID string, trackID int64) []CoverCandidate
 	ListLocalDirectoryImages(ctx context.Context, releaseMBID string, trackID int64) []string
@@ -156,8 +123,7 @@ type LibraryService interface {
 	DeleteTrack(ctx context.Context, trackID int64) error
 	ExportMultiM3U(ctx context.Context, trackIDs []int64, albums []domain.AlbumRef) (string, error)
 	InspectTrack(ctx context.Context, trackID int64) (FileInspectInfo, error)
-	GetLibraryHealth(ctx context.Context) (LibraryHealthView, error)
-	GetLibraryHealthTab(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error)
+	GetLibraryHealth(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error)
 	RetryHealthJob(ctx context.Context, jobID int64) error
 	RetryAllHealthJobs(ctx context.Context) (int64, error)
 	DismissHealthJob(ctx context.Context, jobID int64) error
@@ -178,30 +144,33 @@ type LibraryService interface {
 	CheckTrackTranscode(ctx context.Context, trackID int64) (TranscodeCheckResult, error)
 }
 
-// CatalogService groups extended artist and label catalog operations.
-type CatalogService interface {
-	DeleteArtist(ctx context.Context, mbid string) error
-	GetLabelDetail(ctx context.Context, mbid string) (LabelView, error)
-	RefreshLabelDetail(ctx context.Context, mbid string) error
+// SettingsService groups configuration, presets, backup, organize, and initial setup operations.
+type SettingsService interface {
+	GetSettings(ctx context.Context) (SettingsView, error)
+	SavePathRules(ctx context.Context, rules tagger.PathRulesConfig, defaultRule domain.MonitoringRule) error
+	ListMonitoringPresets(ctx context.Context) ([]domain.MonitoringPreset, error)
+	SaveMonitoringPreset(ctx context.Context, preset domain.MonitoringPreset) (domain.MonitoringPreset, error)
+	DeleteMonitoringPreset(ctx context.Context, id int64) error
+	ResetLegacyCustomArtistsToDefault(ctx context.Context, albumEPOnly bool) (int, error)
+	PreviewOrganize(ctx context.Context) (tagger.OrganizePlan, error)
+	ExecuteOrganize(ctx context.Context) (int, error)
+	ExportBackup(ctx context.Context) (BackupSnapshot, error)
+	ImportBackup(ctx context.Context, snap BackupSnapshot) error
+	SaveExtendedSettings(ctx context.Context, sleepCfg worker.SleepConfig, hygieneCfg worker.HygieneConfig, prefs worker.ReleasePreferences) error
+	ToggleSleepMode(ctx context.Context, manualSleep bool) error
+	TriggerReplayGainPass(ctx context.Context) (int, error)
+	SaveDownloaderConfig(ctx context.Context, cfg DownloaderConfig) error
+	SaveUpgradePolicy(ctx context.Context, policy UpgradePolicy) error
+	SaveDirectoryConfig(ctx context.Context, cfg DirectoryConfig) error
+	GetCoverArtConfig(ctx context.Context) coverart.Config
+	SaveCoverArtConfig(ctx context.Context, cfg coverart.Config) error
+	GetLyricsConfig(ctx context.Context) lyrics.Config
+	SaveLyricsConfig(ctx context.Context, cfg lyrics.Config) error
+	IsInitialSetupDone(ctx context.Context) bool
+	MarkInitialSetupDone(ctx context.Context) error
 }
 
-// AcquisitionService groups extended queue, quarantine, and import-list operations.
-type AcquisitionService interface {
-	DeleteWanted(ctx context.Context, id int64) error
-	ClearWanted(ctx context.Context, scope string) (int, error)
-	GrabAllMissing(ctx context.Context) (int, error)
-	RetryFailedWanted(ctx context.Context) (int, error)
-	ForceImportQuarantine(ctx context.Context, path, releaseMBID string) error
-	ListImportLists(ctx context.Context) ([]ImportListRow, error)
-	AddImportList(ctx context.Context, name, kind, source string) error
-	DeleteImportList(ctx context.Context, id int64) error
-	SyncImportListNow(ctx context.Context, id int64) (int, error)
-	FingerprintQuarantine(ctx context.Context, path string) ([]worker.AcoustIDMatch, error)
-	FingerprintTrack(ctx context.Context, trackID int64) ([]worker.AcoustIDMatch, error)
-	FingerprintAlbumTracks(ctx context.Context, trackIDs []int64) ([]worker.AcoustIDMatch, error)
-}
-
-// MaintenanceService groups diagnostics, root status, and OpenSubsonic sync operations.
+// MaintenanceService groups diagnostics, root status, audit, and OpenSubsonic sync operations.
 type MaintenanceService interface {
 	PingDB(ctx context.Context) error
 	RootsWritableStatus(ctx context.Context) (ok bool, reason string)
@@ -211,20 +180,12 @@ type MaintenanceService interface {
 	GetSubsonicStatus(ctx context.Context) (subsonic.ScanStatus, error)
 	PushPlaylistToNavidrome(ctx context.Context, name string, trackIDs, albumFirstTrackIDs []int64) (int, error)
 	SyncSubsonicStarred(ctx context.Context) (int, error)
-	ListAuditFiltered(ctx context.Context, actionFilter, actorFilter string) ([]worker.AuditEntry, []string, error)
-	ListAuditPage(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error)
+	ListAudit(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error)
+	UndoAudit(ctx context.Context, id int64) error
 	RevertAuditByActor(ctx context.Context, actor string) (worker.ActorRevertSummary, error)
 	DeleteAllCorruptTracks(ctx context.Context) (deleted int, skippedRO int, err error)
 	RetryCorruptTrack(ctx context.Context, trackID int64) (fixed bool, err error)
 	RetryAllCorruptTracks(ctx context.Context) (checked int, fixed int, err error)
-}
-
-// SettingsService groups extended configuration operations.
-type SettingsService interface {
-	GetCoverArtConfig(ctx context.Context) coverart.Config
-	SaveCoverArtConfig(ctx context.Context, cfg coverart.Config) error
-	GetLyricsConfig(ctx context.Context) lyrics.Config
-	SaveLyricsConfig(ctx context.Context, cfg lyrics.Config) error
 }
 
 // UploadService groups chunked upload session management, extraction, and import.
@@ -239,5 +200,15 @@ type UploadService interface {
 	ResolveUploadTrackPath(sessDir, relPath string) string
 	StartUploadImport(id string, req UploadImportRequest)
 	RunUploadImport(id string, req UploadImportRequest)
-	AcoustIDClient(ctx context.Context) *worker.AcoustIDClient
+	LookupAcoustIDFile(ctx context.Context, path string) ([]worker.AcoustIDMatch, error)
+}
+
+// Backend composes all domain-scoped web backend interfaces.
+type Backend interface {
+	QueueService
+	CatalogService
+	LibraryService
+	SettingsService
+	MaintenanceService
+	UploadService
 }

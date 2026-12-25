@@ -358,9 +358,7 @@ func (f *fakeWebBackend) FooterStatus(context.Context) FooterStatus {
 	return FooterStatus{QueuePaused: f.paused, PendingJobs: len(f.wanted)}
 }
 func (f *fakeWebBackend) ListArtists(context.Context) ([]ArtistRow, error) { return f.artists, nil }
-func (f *fakeWebBackend) AddArtist(context.Context, string, string) error  { return nil }
-
-func (f *fakeWebBackend) AddArtistWithAssignment(context.Context, string, string, domain.ArtistRuleAssignment) error {
+func (f *fakeWebBackend) AddArtist(context.Context, string, string, domain.ArtistRuleAssignment) error {
 	return nil
 }
 
@@ -463,14 +461,6 @@ func (f *fakeWebBackend) SearchMatchCandidates(context.Context, string, string) 
 	return nil, nil, nil
 }
 
-func (f *fakeWebBackend) ListDuplicates(context.Context) ([]scanner.DuplicateGroup, error) {
-	return f.dups, nil
-}
-
-func (f *fakeWebBackend) RescanDuplicates(context.Context) ([]scanner.DuplicateGroup, error) {
-	return f.dups, nil
-}
-
 func (f *fakeWebBackend) DeleteDuplicate(_ context.Context, target string) error {
 	resolved, err := f.guard.AssertWritablePath(target)
 	if err != nil {
@@ -567,10 +557,10 @@ func (f *fakeWebBackend) ExportInventoryCSV(context.Context) (string, error) {
 	return "id,path,artist,title,quality\n1,/music/boss.flac,Composer,Boss Theme,FLAC\n", nil
 }
 
-func (f *fakeWebBackend) ListAudit(context.Context, string) ([]worker.AuditEntry, error) {
+func (f *fakeWebBackend) ListAudit(context.Context, string, string, int, int64) ([]worker.AuditEntry, []string, int, int64, error) {
 	return []worker.AuditEntry{
 		{ID: 1, Action: "tag_update", Target: "/music/boss.flac", UndoKind: "tag_rollback", CreatedAt: time.Now().UTC()},
-	}, nil
+	}, nil, 1, 0, nil
 }
 func (f *fakeWebBackend) UndoAudit(context.Context, int64) error { return nil }
 func (f *fakeWebBackend) GenerateReleaseSeed(_ context.Context, _ string) (worker.TracklistSeed, error) {
@@ -1052,11 +1042,7 @@ func TestNavidromeTestConnectionsAndScanTrigger(t *testing.T) {
 
 type nopExtendedServices struct{}
 
-func (nopExtendedServices) MergeAlbums(context.Context, []domain.AlbumRef, string, string, string) (int, error) {
-	return 0, nil
-}
-
-func (nopExtendedServices) MergeAlbumsEx(context.Context, []domain.AlbumRef, string, string, string, bool) (int, error) {
+func (nopExtendedServices) MergeAlbums(context.Context, []domain.AlbumRef, string, string, string, bool) (int, error) {
 	return 0, nil
 }
 
@@ -1106,11 +1092,7 @@ func (nopExtendedServices) InspectTrack(context.Context, int64) (FileInspectInfo
 	return FileInspectInfo{}, nil
 }
 
-func (nopExtendedServices) GetLibraryHealth(context.Context) (LibraryHealthView, error) {
-	return LibraryHealthView{}, nil
-}
-
-func (nopExtendedServices) GetLibraryHealthTab(context.Context, string, int, int) (LibraryHealthView, error) {
+func (nopExtendedServices) GetLibraryHealth(context.Context, string, int, int) (LibraryHealthView, error) {
 	return LibraryHealthView{}, nil
 }
 
@@ -1215,14 +1197,6 @@ func (nopExtendedServices) PushPlaylistToNavidrome(context.Context, string, []in
 }
 func (nopExtendedServices) SyncSubsonicStarred(context.Context) (int, error) { return 0, nil }
 
-func (nopExtendedServices) ListAuditFiltered(context.Context, string, string) ([]worker.AuditEntry, []string, error) {
-	return nil, nil, nil
-}
-
-func (nopExtendedServices) ListAuditPage(context.Context, string, string, int, int64) ([]worker.AuditEntry, []string, int, int64, error) {
-	return nil, nil, 0, 0, nil
-}
-
 func (nopExtendedServices) RevertAuditByActor(context.Context, string) (worker.ActorRevertSummary, error) {
 	return worker.ActorRevertSummary{}, nil
 }
@@ -1277,7 +1251,9 @@ func (nopExtendedServices) RunUploadExtract(string)                             
 func (nopExtendedServices) ResolveUploadTrackPath(string, string) string          { return "" }
 func (nopExtendedServices) StartUploadImport(string, UploadImportRequest)         {}
 func (nopExtendedServices) RunUploadImport(string, UploadImportRequest)           {}
-func (nopExtendedServices) AcoustIDClient(context.Context) *worker.AcoustIDClient { return nil }
+func (nopExtendedServices) LookupAcoustIDFile(context.Context, string) ([]worker.AcoustIDMatch, error) {
+	return nil, nil
+}
 
 func (nopExtendedServices) FingerprintQuarantine(context.Context, string) ([]worker.AcoustIDMatch, error) {
 	return nil, nil

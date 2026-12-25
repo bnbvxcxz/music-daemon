@@ -107,7 +107,7 @@ func TestHealthCountParityInvariant(t *testing.T) {
 		},
 	})
 	b := NewStoreBackend(context.Background(), st, nil, nil, nil)
-	hv, err := b.GetLibraryHealthTab(context.Background(), "jobs", 1, 2)
+	hv, err := b.GetLibraryHealth(context.Background(), "jobs", 1, 2)
 	if err != nil {
 		t.Fatalf("GetLibraryHealthTab: %v", err)
 	}

@@ -510,8 +510,11 @@ func (b *StoreBackend) persistMergedTracksDB(ctx context.Context, txName string,
 	})
 }
 
-// MergeAlbums implements MergeAlbums.
-func (b *StoreBackend) MergeAlbums(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error) {
+// MergeAlbums merges multiple local albums into a single album, optionally assigning sequential disc numbers.
+func (b *StoreBackend) MergeAlbums(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error) {
+	if autoDiscs {
+		return b.mergeAlbumsAutoDiscs(ctx, albums, targetTitle, targetAlbumArtist, targetReleaseMBID)
+	}
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
 	}
@@ -817,11 +820,7 @@ func (b *StoreBackend) populateMergeRemotePreview(ctx context.Context, compareMB
 	}
 }
 
-// MergeAlbumsEx implements MergeAlbumsEx.
-func (b *StoreBackend) MergeAlbumsEx(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error) {
-	if !autoDiscs {
-		return b.MergeAlbums(ctx, albums, targetTitle, targetAlbumArtist, targetReleaseMBID)
-	}
+func (b *StoreBackend) mergeAlbumsAutoDiscs(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
 	}

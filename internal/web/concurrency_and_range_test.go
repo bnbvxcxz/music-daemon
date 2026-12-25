@@ -47,7 +47,7 @@ func (b *concurrencyTestBackend) ToggleTrackIgnoreMBMatching(_ context.Context, 
 	return !b.ignored.Load(), nil
 }
 
-func (b *concurrencyTestBackend) MergeAlbums(_ context.Context, albums []domain.AlbumRef, _, _, _ string) (int, error) {
+func (b *concurrencyTestBackend) MergeAlbums(_ context.Context, albums []domain.AlbumRef, _, _, _ string, _ bool) (int, error) {
 	return len(albums), nil
 }
 

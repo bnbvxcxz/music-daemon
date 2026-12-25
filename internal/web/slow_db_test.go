@@ -197,7 +197,7 @@ func TestSlowDBStatementTimeoutPreventsHang(t *testing.T) {
 		{"GetStats", func(ctx context.Context) { _, _ = sb.GetStats(ctx, "") }},
 		{"FooterStatus", func(ctx context.Context) { _ = sb.FooterStatus(ctx) }},
 		{"GetSearch", func(ctx context.Context) { _, _ = sb.GetSearch(ctx, "test") }},
-		{"GetLibraryHealthTab", func(ctx context.Context) { _, _ = sb.GetLibraryHealthTab(ctx, "overview", 1, 50) }},
+		{"GetLibraryHealth", func(ctx context.Context) { _, _ = sb.GetLibraryHealth(ctx, "overview", 1, 50) }},
 	}
 	for _, tc := range cases {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)

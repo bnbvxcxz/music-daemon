@@ -213,17 +213,17 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	presetMBID := "22222222-2222-4222-8222-222222222222"
 	customMBID := "33333333-3333-4333-8333-333333333333"
 
-	if err := b.AddArtist(ctx, defMBID, "Default Artist"); err != nil {
+	if err := b.AddArtist(ctx, defMBID, "Default Artist", domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}); err != nil {
 		t.Fatalf("AddArtist: %v", err)
 	}
-	if err := b.AddArtistWithAssignment(ctx, presetMBID, "Preset Artist", domain.ArtistRuleAssignment{Mode: domain.RuleModePreset, PresetID: 1}); err != nil {
-		t.Fatalf("AddArtistWithAssignment preset: %v", err)
+	if err := b.AddArtist(ctx, presetMBID, "Preset Artist", domain.ArtistRuleAssignment{Mode: domain.RuleModePreset, PresetID: 1}); err != nil {
+		t.Fatalf("AddArtist preset: %v", err)
 	}
-	if err := b.AddArtistWithAssignment(ctx, customMBID, "Custom Artist", domain.ArtistRuleAssignment{
+	if err := b.AddArtist(ctx, customMBID, "Custom Artist", domain.ArtistRuleAssignment{
 		Mode: domain.RuleModeCustom,
 		Rule: domain.MonitoringRule{Scope: "albums", QualityProfile: "flac_only"},
 	}); err != nil {
-		t.Fatalf("AddArtistWithAssignment custom: %v", err)
+		t.Fatalf("AddArtist custom: %v", err)
 	}
 
 	// Updating global default_monitoring_rule dynamically updates Default Artist, not Preset or Custom.

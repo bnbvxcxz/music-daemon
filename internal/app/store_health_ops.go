@@ -16,44 +16,10 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
-	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
-
-// ListDuplicates implements ListDuplicates.
-func (b *StoreBackend) ListDuplicates(ctx context.Context) ([]scanner.DuplicateGroup, error) {
-	if b.scanner == nil {
-		return nil, nil
-	}
-	b.diag.mu.RLock()
-	if snap, ok := b.diag.dup.get(duplicateCacheTTL, time.Now()); ok {
-		out := append([]scanner.DuplicateGroup(nil), snap.groups...)
-		b.diag.mu.RUnlock()
-		return out, nil
-	}
-	b.diag.mu.RUnlock()
-	return b.RescanDuplicates(ctx)
-}
-
-// RescanDuplicates implements RescanDuplicates.
-func (b *StoreBackend) RescanDuplicates(ctx context.Context) ([]scanner.DuplicateGroup, error) {
-	if b.scanner == nil {
-		return nil, nil
-	}
-	res, err := b.scanner.Scan(ctx)
-	if err != nil {
-		return nil, err
-	}
-	b.diag.mu.Lock()
-	b.diag.dup.set(dupSnapshot{
-		groups: append([]scanner.DuplicateGroup(nil), res.Duplicates...),
-		cross:  append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...),
-	}, time.Now())
-	b.diag.mu.Unlock()
-	return res.Duplicates, nil
-}
 
 // DeleteDuplicate implements DeleteDuplicate.
 func (b *StoreBackend) DeleteDuplicate(ctx context.Context, targetPath string) error {
@@ -112,8 +78,7 @@ func (b *StoreBackend) QuarantineStreamPath(path string) (string, error) {
 	return b.AssertInQuarantineDir(b.bgCtxOr(context.Background()), path)
 }
 
-// AcoustIDClient implements AcoustIDClient.
-func (b *StoreBackend) AcoustIDClient(ctx context.Context) *worker.AcoustIDClient {
+func (b *StoreBackend) acoustIDClient(ctx context.Context) *worker.AcoustIDClient {
 	dc := b.loadDownloaderConfig(ctx)
 	cli := worker.NewAcoustIDClient(dc.AcoustIDAPIKey, "fpcalc")
 	b.mu.RLock()
@@ -125,13 +90,18 @@ func (b *StoreBackend) AcoustIDClient(ctx context.Context) *worker.AcoustIDClien
 	return cli
 }
 
+// LookupAcoustIDFile fingerprints a local audio file and queries AcoustID.
+func (b *StoreBackend) LookupAcoustIDFile(ctx context.Context, path string) ([]worker.AcoustIDMatch, error) {
+	return b.acoustIDClient(ctx).LookupFile(ctx, path)
+}
+
 // FingerprintQuarantine implements FingerprintQuarantine.
 func (b *StoreBackend) FingerprintQuarantine(ctx context.Context, path string) ([]worker.AcoustIDMatch, error) {
 	resolved, err := b.AssertInQuarantineDir(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	return b.AcoustIDClient(ctx).LookupFile(ctx, resolved)
+	return b.acoustIDClient(ctx).LookupFile(ctx, resolved)
 }
 
 // FingerprintTrack fingerprints a library track by ID and queries AcoustID.
@@ -143,7 +113,7 @@ func (b *StoreBackend) FingerprintTrack(ctx context.Context, trackID int64) ([]w
 	if err != nil {
 		return nil, err
 	}
-	return b.AcoustIDClient(ctx).LookupFile(ctx, p)
+	return b.acoustIDClient(ctx).LookupFile(ctx, p)
 }
 
 type acoustidReleaseVote struct {
@@ -199,7 +169,7 @@ func (b *StoreBackend) FingerprintAlbumTracks(ctx context.Context, trackIDs []in
 	if len(unique) == 0 {
 		return nil, fmt.Errorf("no library tracks available to fingerprint")
 	}
-	cli := b.AcoustIDClient(ctx)
+	cli := b.acoustIDClient(ctx)
 	votes := make(map[string]*acoustidReleaseVote)
 	var fallback []worker.AcoustIDMatch
 	var lastErr error
@@ -375,13 +345,8 @@ func (b *StoreBackend) CheckTrackTranscode(ctx context.Context, trackID int64) (
 	return res, nil
 }
 
-// GetLibraryHealth implements GetLibraryHealth.
-func (b *StoreBackend) GetLibraryHealth(ctx context.Context) (LibraryHealthView, error) {
-	return b.GetLibraryHealthTab(ctx, "overview", 1, 50)
-}
-
-// GetLibraryHealthTab loads only the fast badge counts plus the active health tab's paginated data.
-func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error) {
+// GetLibraryHealth loads only the fast badge counts plus the active health tab's paginated data.
+func (b *StoreBackend) GetLibraryHealth(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error) {
 	var out LibraryHealthView
 	switch strings.ToLower(strings.TrimSpace(tab)) {
 	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":

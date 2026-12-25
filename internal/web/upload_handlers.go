@@ -15,7 +15,6 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
-	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
 func hasActiveUploadSessions(sessions []UploadSession) bool {
@@ -382,7 +381,6 @@ func (s *Server) handleFingerprintUploadSession(w http.ResponseWriter, r *http.R
 		return
 	}
 	sessDir := filepath.Join(s.backend.UploadRoot(r.Context()), id)
-	cli := s.backend.AcoustIDClient(r.Context())
 	identified := 0
 	var lastErr string
 	updates := make(map[string]UploadTrackPreview)
@@ -398,7 +396,7 @@ func (s *Server) handleFingerprintUploadSession(w http.ResponseWriter, r *http.R
 		if sb, ok := s.backend.(*StoreBackend); ok {
 			sb.UpdateUploadSessionProgress(r.Context(), id, "", fmt.Sprintf("AcoustID fingerprinting (%d/%d)...", idx+1, len(fpTracks)), -1, len(sess.Tracks))
 		}
-		updated, ok, fErr := s.fingerprintUploadTrack(r.Context(), cli, sessDir, tr)
+		updated, ok, fErr := s.fingerprintUploadTrack(r.Context(), sessDir, tr)
 		if fErr != "" {
 			lastErr = fErr
 			continue
@@ -423,12 +421,9 @@ func (s *Server) handleFingerprintUploadSession(w http.ResponseWriter, r *http.R
 	})
 }
 
-func (s *Server) fingerprintUploadTrack(ctx context.Context, cli *worker.AcoustIDClient, sessDir string, tr UploadTrackPreview) (UploadTrackPreview, bool, string) {
+func (s *Server) fingerprintUploadTrack(ctx context.Context, sessDir string, tr UploadTrackPreview) (UploadTrackPreview, bool, string) {
 	if domain.IsValidMBID(tr.RecordingMBID) && domain.IsValidMBID(tr.ReleaseMBID) {
 		return tr, true, ""
-	}
-	if cli == nil {
-		return tr, false, "AcoustID client unavailable"
 	}
 	fullPath := tr.FullPath
 	if fullPath == "" {
@@ -437,7 +432,7 @@ func (s *Server) fingerprintUploadTrack(ctx context.Context, cli *worker.AcoustI
 	if fullPath == "" {
 		return tr, false, ""
 	}
-	matches, lErr := cli.LookupFile(ctx, fullPath)
+	matches, lErr := s.backend.LookupAcoustIDFile(ctx, fullPath)
 	if lErr != nil {
 		return tr, false, lErr.Error()
 	}

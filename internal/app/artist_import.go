@@ -386,7 +386,7 @@ func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistLis
 		}
 		if mbid != "" && name != "" {
 			asgn := resolveImportedArtistAssignment(e, rule, presetByName)
-			if err := b.AddArtistWithAssignment(ctx, mbid, name, asgn); err != nil {
+			if err := b.AddArtist(ctx, mbid, name, asgn); err != nil {
 				return res, err
 			}
 			if e.Monitored != nil && !*e.Monitored {
@@ -438,7 +438,7 @@ func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entri
 			return
 		}
 		if domain.IsValidMBID(mbid) && name != "" {
-			_ = b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{
+			_ = b.AddArtist(ctx, mbid, name, domain.ArtistRuleAssignment{
 				Mode: domain.RuleModeCustom,
 				Rule: rule,
 			})

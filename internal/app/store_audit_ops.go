@@ -178,18 +178,8 @@ func (b *StoreBackend) postAuditRevertRefresh(ctx context.Context, reason string
 	b.triggerSubsonicScan(ctx)
 }
 
-// ListAuditFiltered lists audit entries filtered by action and actor, plus distinct actor names.
-func (b *StoreBackend) ListAuditFiltered(ctx context.Context, actionFilter, actorFilter string) ([]worker.AuditEntry, []string, error) {
-	entries, err := b.audit.ListFiltered(ctx, actionFilter, actorFilter, 150)
-	if err != nil {
-		return nil, nil, err
-	}
-	actors, _ := b.audit.ListActors(ctx)
-	return entries, actors, nil
-}
-
-// ListAuditPage returns keyset-paginated audit entries, distinct actors, total count, and next cursor ID.
-func (b *StoreBackend) ListAuditPage(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error) {
+// ListAudit returns keyset-paginated audit entries, distinct actors, total count, and next cursor ID.
+func (b *StoreBackend) ListAudit(ctx context.Context, actionFilter, actorFilter string, limit int, cursorID int64) ([]worker.AuditEntry, []string, int, int64, error) {
 	entries, total, nextCursor, err := b.audit.ListPageWithCursor(ctx, actionFilter, actorFilter, limit, cursorID)
 	if err != nil {
 		return nil, nil, 0, 0, err

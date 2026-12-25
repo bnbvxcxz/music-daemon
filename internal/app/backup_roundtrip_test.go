@@ -229,8 +229,8 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if err := b1.SaveExtendedSettings(ctx, worker.DefaultSleepConfig(), worker.HygieneConfig{}, worker.ReleasePreferences{}); err != nil {
 		t.Fatalf("SaveExtendedSettings: %v", err)
 	}
-	if err := b1.AddArtistWithAssignment(ctx, artistMBID, "RoundTrip Artist", domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: artistRule}); err != nil {
-		t.Fatalf("AddArtistWithAssignment: %v", err)
+	if err := b1.AddArtist(ctx, artistMBID, "RoundTrip Artist", domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: artistRule}); err != nil {
+		t.Fatalf("AddArtist: %v", err)
 	}
 	if err := b1.SetQueuePaused(ctx, true); err != nil {
 		t.Fatalf("SetQueuePaused: %v", err)

@@ -828,13 +828,12 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	return nil
 }
 
-// AddArtist implements AddArtist.
-func (b *StoreBackend) AddArtist(ctx context.Context, mbid, name string) error {
-	return b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault})
-}
-
-// AddArtistWithAssignment adds or updates an artist with an explicit monitoring assignment (default, preset, or custom).
-func (b *StoreBackend) AddArtistWithAssignment(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error {
+// AddArtist adds or updates an artist with an explicit monitoring assignment (default, preset, or custom).
+// A zero assignment defaults to RuleModeDefault.
+func (b *StoreBackend) AddArtist(ctx context.Context, mbid, name string, assignment domain.ArtistRuleAssignment) error {
+	if assignment.Mode == "" && assignment.PresetID == 0 && assignment.PresetName == "" && assignment.Rule.IsZero() {
+		assignment.Mode = domain.RuleModeDefault
+	}
 	if err := assignment.Validate(); err != nil {
 		return err
 	}

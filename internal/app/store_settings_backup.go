@@ -106,7 +106,7 @@ func importBackupData(ctx context.Context, runB *StoreBackend, snap BackupSnapsh
 			continue
 		}
 		asgn := assignmentForBackupArtist(a, presetIDByName, presetIDByOldID)
-		if err := runB.AddArtistWithAssignment(ctx, a.MBID, a.Name, asgn); err != nil {
+		if err := runB.AddArtist(ctx, a.MBID, a.Name, asgn); err != nil {
 			return err
 		}
 		if !a.Monitored && runB.st != nil && runB.st.HasDB() {
@@ -715,11 +715,6 @@ func (b *StoreBackend) StreamInventoryCSV(ctx context.Context, dst io.Writer) er
 		return fmt.Errorf("flush inventory csv: %w", err)
 	}
 	return nil
-}
-
-// ListAudit implements ListAudit.
-func (b *StoreBackend) ListAudit(ctx context.Context, actionFilter string) ([]worker.AuditEntry, error) {
-	return b.audit.List(ctx, actionFilter, 100)
 }
 
 // UndoAudit implements UndoAudit.

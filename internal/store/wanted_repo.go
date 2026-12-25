@@ -157,7 +157,6 @@ type WantedRepo interface {
 	RecordRejectedSource(ctx context.Context, sourceKey, kind, reason string, until time.Time) error
 	PruneExpiredRejectedSources(ctx context.Context, now time.Time) (int64, error)
 	RecordPeerSuccess(ctx context.Context, username string) error
-	RecordPeerFailure(ctx context.Context, username string, quarantined bool, lastErr string) (failureCount, quarantineCount int, err error)
 	RecordPeerFailureStep(ctx context.Context, username string, quarantined bool, lastErr string) (cooldownStep int, err error)
 	SetPeerCooldown(ctx context.Context, username string, until time.Time) error
 	PruneExpiredPeerCooldowns(ctx context.Context, now time.Time) (int64, error)

@@ -262,33 +262,6 @@ func (r *pgWantedRepo) RecordPeerSuccess(ctx context.Context, username string) e
 	return nil
 }
 
-func (r *pgWantedRepo) RecordPeerFailure(ctx context.Context, username string, quarantined bool, lastErr string) (int, int, error) {
-	u := strings.TrimSpace(username)
-	if r.db == nil || u == "" {
-		return 0, 0, nil
-	}
-	failInc, quarInc := 1, 0
-	if quarantined {
-		failInc, quarInc = 0, 1
-	}
-	var fc, qc int
-	err := r.db.QueryRowContext(ctx, `
-		INSERT INTO slskd_peer_reputation (username, failure_count, quarantine_count, cooldown_step, last_error, updated_at)
-		VALUES ($1, $2, $3, 1, NULLIF($4, ''), NOW())
-		ON CONFLICT (username) DO UPDATE SET
-			failure_count = slskd_peer_reputation.failure_count + $2,
-			quarantine_count = slskd_peer_reputation.quarantine_count + $3,
-			cooldown_step = slskd_peer_reputation.cooldown_step + 1,
-			last_error = NULLIF($4, ''),
-			updated_at = NOW()
-		RETURNING failure_count, quarantine_count`,
-		u, failInc, quarInc, lastErr).Scan(&fc, &qc)
-	if err != nil {
-		return fc, qc, fmt.Errorf("RecordPeerFailure: %w", err)
-	}
-	return fc, qc, nil
-}
-
 func (r *pgWantedRepo) RecordPeerFailureStep(ctx context.Context, username string, quarantined bool, lastErr string) (int, error) {
 	u := strings.TrimSpace(username)
 	if r.db == nil || u == "" {
