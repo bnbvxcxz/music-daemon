@@ -32,6 +32,18 @@
 </div>
 {{end}}
 
+{{define "no_downloader_banner"}}
+{{if .NoDownloaderConfigured}}
+<div class="card" style="border-color:var(--warn);background:#1c1917;margin-bottom:0.85rem;padding:0.55rem 0.85rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.5rem;">
+  <div>
+    <span class="badge badge-warn">No Downloader Configured</span>
+    <span class="muted" style="margin-left:0.4rem;">Acquisition jobs are paused until slskd or yt-dlp is configured and enabled.</span>
+  </div>
+  <a href="/settings?tab=downloaders"><button type="button" style="min-height:0;padding:0.2rem 0.55rem;font-size:0.8rem;">Configure Downloader →</button></a>
+</div>
+{{end}}
+{{end}}
+
 {{define "track_row"}}
 <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-artist-mbid="{{.ArtistMBID}}" data-album="{{.Album}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-rec-mbid="{{.RecordingMBID}}" data-ro="{{.ReadOnly}}"{{if .LocalOnly}} data-local-view="1"{{end}}{{if .AlbumHref}} data-album-url="{{.AlbumHref}}"{{end}}>
   {{if eq .Mode "release"}}
@@ -126,16 +138,17 @@
 
 {{define "monitoring_rule_editor"}}
 {{$rule := .Rule}}
+{{$ignoresTypes := or (eq $rule.Scope "all") (eq $rule.Scope "albums") (eq $rule.Scope "none") (eq $rule.Scope "unmonitored")}}
 <input type="hidden" name="monitoring_submitted" value="1">
 <div class="form-grid" style="width:100%;">
   <div>
     <label class="muted">Scope</label>
-    <select name="scope">
-      <option value="selected" {{if or (eq $rule.Scope "") (eq $rule.Scope "selected")}}selected{{end}}>Selected Categories</option>
-      <option value="future" {{if eq $rule.Scope "future"}}selected{{end}}>Future Releases Only</option>
-      <option value="albums" {{if eq $rule.Scope "albums"}}selected{{end}}>Albums Only</option>
-      <option value="all" {{if eq $rule.Scope "all"}}selected{{end}}>All Releases</option>
-      <option value="none" {{if eq $rule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
+    <select name="scope" class="js-rule-scope-select">
+      <option value="selected" {{if or (eq $rule.Scope "") (eq $rule.Scope "selected")}}selected{{end}}>Checked Types Below</option>
+      <option value="future" {{if eq $rule.Scope "future"}}selected{{end}}>Future Releases Only (checked types)</option>
+      <option value="albums" {{if eq $rule.Scope "albums"}}selected{{end}}>Albums Only (no secondary types)</option>
+      <option value="all" {{if eq $rule.Scope "all"}}selected{{end}}>All Releases (ignore type checkboxes)</option>
+      <option value="none" {{if or (eq $rule.Scope "none") (eq $rule.Scope "unmonitored")}}selected{{end}}>Unmonitored</option>
     </select>
   </div>
   <div>
@@ -172,7 +185,7 @@
     <label class="muted">Ordered Tiers</label>
     <div class="actions"><input type="text" name="tier_order" value="{{$rule.TierOrder}}" placeholder="flac-standard,opus,mp3-320" style="flex:1;"><button type="button" data-ui-action="open-tier-editor">Edit Tiers...</button></div>
   </div>
-  <div style="grid-column: 1 / -1;">
+  <div class="md-rule-types{{if $ignoresTypes}} is-ignored{{end}}" style="grid-column: 1 / -1;">
     <label class="muted">Primary Types</label>
     <div style="display:flex;flex-wrap:wrap;gap:0.6rem;padding-top:0.3rem;">
       {{range .PrimaryTypes}}
@@ -180,7 +193,7 @@
       {{end}}
     </div>
   </div>
-  <div style="grid-column: 1 / -1;">
+  <div class="md-rule-types{{if $ignoresTypes}} is-ignored{{end}}" style="grid-column: 1 / -1;">
     <label class="muted">Secondary Types</label>
     <div style="display:flex;flex-wrap:wrap;gap:0.6rem;padding-top:0.3rem;">
       {{range .SecondaryTypes}}

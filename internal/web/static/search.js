@@ -175,12 +175,15 @@ window.mdSearchMusicBrainz = function(opts) {
         ? [it.artist, it.album, it.date, it.country, it.format, it.extraRels].filter(Boolean).join(" · ")
         : [it.artist, it.date, it.country, it.format, it.label, it.status].filter(Boolean).join(" · ");
       const mbUrl = "https://musicbrainz.org/" + kind + "/" + encodeURIComponent(it.id);
+      const localPreview = kind === "release"
+        ? ` · <a href="/releases/mbz/${encodeURIComponent(it.id)}" target="_blank" rel="noopener noreferrer" class="muted">Preview ↗</a>`
+        : "";
       html += `<li style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.4rem 0.55rem;border:1px solid var(--border);border-radius:var(--radius-sm);">`
-        + `<div style="min-width:0;"><strong>${escHtml(it.title)}</strong>`
+        + `<div style="min-width:0;"><strong><a href="${mbUrl}" target="_blank" rel="noopener noreferrer">${escHtml(it.title)}</a></strong>`
         + (it.disambig ? ` <span class="muted" style="font-size:0.75rem;">(${escHtml(it.disambig)})</span>` : "")
         + ` ${badges.join(" ")}`
         + (line1 ? `<div class="muted" style="font-size:0.75rem;">${escHtml(line1)}</div>` : "")
-        + `<div style="font-size:0.74rem;display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;"><code>${escHtml(it.id)}</code><a href="${mbUrl}" target="_blank" rel="noopener" class="muted">MB ↗</a></div></div>`
+        + `<div style="font-size:0.74rem;display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;"><code>${escHtml(it.id)}</code><a href="${mbUrl}" target="_blank" rel="noopener noreferrer" class="muted">MB ↗</a>${localPreview}</div></div>`
         + `<button type="button" class="md-mb-pick" data-idx="${i}" style="white-space:nowrap;">Use MBID</button></li>`;
     }
     html += "</ul>";

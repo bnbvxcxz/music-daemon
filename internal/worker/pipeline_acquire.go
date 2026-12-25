@@ -31,7 +31,10 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 		return err
 	}
 	slskdCli, _, _ := w.liveClients()
-	if w.mb == nil || slskdCli == nil || w.tagger == nil {
+	if slskdCli == nil {
+		return ErrNoDownloaderConfigured
+	}
+	if w.mb == nil || w.tagger == nil {
 		return fmt.Errorf("release_acquire dependencies not configured")
 	}
 	if err := w.slskdUnavailableForAcquire(); err != nil {

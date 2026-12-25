@@ -431,6 +431,15 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 			return
 		}
 	}
+	if errors.Is(dispatchErr, ErrNoDownloaderConfigured) {
+		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+			_ = deferrer.Defer(failCtx, job.ID, time.Now().UTC().Add(5*time.Minute), dispatchErr.Error())
+		} else {
+			_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
+		}
+		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
+		return
+	}
 	if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
@@ -478,6 +487,9 @@ func (w *Worker) checkAcquisitionDiskSpace(dirs ...string) error {
 	}
 	return nil
 }
+
+// ErrNoDownloaderConfigured indicates no downloader (slskd or yt-dlp) is configured/enabled.
+var ErrNoDownloaderConfigured = errors.New("no downloader configured")
 
 // ErrSlskdUnavailable indicates slskd is offline, connecting, or disconnected and acquire jobs should defer.
 var ErrSlskdUnavailable = errors.New("slskd unavailable")

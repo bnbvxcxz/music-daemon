@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
@@ -216,4 +218,59 @@ func TestHandleReleaseAcquireSkipsDisallowedAutoQueuedAndPreservesManual(t *test
 			t.Fatalf("expected manual grab NOT marked canceled or failed on MB pause, got %q", stub.wantedStatus[43])
 		}
 	})
+}
+
+func TestHandleReleaseAcquireDefersWhenNoDownloaderConfigured(t *testing.T) {
+	root := t.TempDir()
+	musicDir := filepath.Join(root, "music")
+	stageDir := filepath.Join(root, "staging")
+	if err := os.MkdirAll(musicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guard := tagger.NewPathGuard([]string{musicDir}, nil)
+	stub := &ruleGateStub{
+		primaryType:  "Album",
+		wantedStatus: map[int64]string{42: "pending"},
+		wantedErr:    map[int64]string{},
+	}
+	st := openRuleGateDB(t, stub)
+	q := &deferSpyQueue{}
+	tgr := tagger.New(guard, NewFFmpegTagBackend())
+
+	w := NewWorker(Config{MusicRoot: musicDir, StagingRoot: stageDir, MinFreeDiskBytes: -1}, st, q, errMBClient{err: errors.New("mb should not be called")}, nil, nil, tgr, guard, nil, nil, nil)
+	payloadBytes, _ := json.Marshal(ReleaseAcquirePayload{
+		WantedID:         42,
+		ReleaseGroupMBID: "22222222-2222-4222-8222-222222222222",
+		ArtistName:       "Artist",
+		Title:            "Album",
+		Manual:           true,
+	})
+	job := &Job{ID: 9, Kind: JobKindReleaseAcquire, Payload: payloadBytes, Attempts: 3, MaxAttempts: 3}
+	err := w.Dispatch(context.Background(), job)
+	if !errors.Is(err, ErrNoDownloaderConfigured) {
+		t.Fatalf("expected ErrNoDownloaderConfigured, got: %v", err)
+	}
+	w.handleDispatchError(context.Background(), job, time.Millisecond, err)
+	if q.deferCalls != 1 || q.failCalls != 0 {
+		t.Fatalf("expected job deferred (deferCalls=%d, failCalls=%d)", q.deferCalls, q.failCalls)
+	}
+	if stub.wantedStatus[42] != "pending" {
+		t.Fatalf("expected wanted #42 kept pending, got %q", stub.wantedStatus[42])
+	}
+}
+
+func TestUsageSchedulerNormalizeSleepConfig(t *testing.T) {
+	s := NewUsageScheduler(SleepConfig{}, time.Now())
+	c1 := s.Config()
+	s.UpdateConfig(SleepConfig{})
+	c2 := s.Config()
+	if c1.WindowStart != c2.WindowStart || c1.WindowEnd != c2.WindowEnd || c1.IdleGraceMinutes != c2.IdleGraceMinutes {
+		t.Fatalf("NewUsageScheduler (%+v) and UpdateConfig (%+v) diverged on empty defaults", c1, c2)
+	}
+	if c1.WindowStart != "22:00" || c1.WindowEnd != "06:00" || c1.IdleGraceMinutes != 15 {
+		t.Fatalf("unexpected normalized defaults: %+v", c1)
+	}
 }

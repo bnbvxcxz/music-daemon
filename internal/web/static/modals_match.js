@@ -328,13 +328,34 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
           const textWrap = document.createElement("div");
           textWrap.style.cssText = "min-width:0;flex:1;";
           const titleLine = document.createElement("div");
+          titleLine.style.cssText = "display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;";
           const strong = document.createElement("strong");
-          strong.textContent = a.name || "";
+          if (a.mbid) {
+            const previewLink = document.createElement("a");
+            previewLink.href = "/artists/mbz/" + encodeURIComponent(a.mbid);
+            previewLink.target = "_blank";
+            previewLink.rel = "noopener noreferrer";
+            previewLink.textContent = a.name || "";
+            previewLink.addEventListener("click", (e) => e.stopPropagation());
+            strong.appendChild(previewLink);
+          } else {
+            strong.textContent = a.name || "";
+          }
           titleLine.appendChild(strong);
+          if (a.mbid) {
+            const mbLink = document.createElement("a");
+            mbLink.href = "https://musicbrainz.org/artist/" + encodeURIComponent(a.mbid);
+            mbLink.target = "_blank";
+            mbLink.rel = "noopener noreferrer";
+            mbLink.className = "muted";
+            mbLink.style.fontSize = "0.74rem";
+            mbLink.textContent = "MB ↗";
+            mbLink.addEventListener("click", (e) => e.stopPropagation());
+            titleLine.appendChild(mbLink);
+          }
           if (a.type) {
             const b = document.createElement("span");
             b.className = "badge";
-            b.style.marginLeft = "0.35rem";
             b.textContent = a.type;
             titleLine.appendChild(b);
           }

@@ -312,10 +312,12 @@ func scoreArtistMatchCandidates(q string, res mb.CatalogSearchResult, albumSet m
 		return candidates[i].Score > candidates[j].Score
 	})
 	unambiguous := false
-	if len(candidates) == 1 && candidates[0].Score >= 30 {
-		unambiguous = true
+	if len(candidates) == 1 {
+		if candidates[0].Score >= 100 && (len(albumSet) == 0 || candidates[0].MatchedAlbums > 0) {
+			unambiguous = true
+		}
 	} else if len(candidates) > 1 {
-		unambiguous = (candidates[0].MatchedAlbums > 0 && candidates[1].MatchedAlbums == 0) || (exactCount == 1 && candidates[0].Score >= 100)
+		unambiguous = candidates[0].MatchedAlbums > 0 && candidates[1].MatchedAlbums == 0 && (candidates[0].MatchedAlbums >= 2 || exactCount <= 1)
 	}
 	return candidates, unambiguous
 }
@@ -342,11 +344,11 @@ func writeRecordingMatchListHTML(b *strings.Builder, recs []mb.RecordingSearchHi
 		}
 		metaLine := strings.Join(meta, " · ")
 		b.WriteString(`<li class="mb-release-card" data-mbid="` + html.EscapeString(rec.MBID) + `" data-title="` + html.EscapeString(rec.Title) + `" data-artist="` + html.EscapeString(rec.ArtistName) + `" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.4rem 0.55rem;background:#13161d;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">`)
-		b.WriteString(`<div style="min-width:0;"><strong>` + html.EscapeString(rec.Title) + `</strong>`)
+		b.WriteString(`<div style="min-width:0;"><strong><a href="https://musicbrainz.org/recording/` + html.EscapeString(rec.MBID) + `" target="_blank" rel="noopener noreferrer">` + html.EscapeString(rec.Title) + `</a></strong>`)
 		if metaLine != "" {
 			b.WriteString(`<div class="muted" style="font-size:0.75rem;">` + html.EscapeString(metaLine) + `</div>`)
 		}
-		b.WriteString(`<code>` + html.EscapeString(rec.MBID) + `</code> <a href="https://musicbrainz.org/recording/` + html.EscapeString(rec.MBID) + `" target="_blank" rel="noopener" class="muted">MB ↗</a></div>`)
+		b.WriteString(`<code>` + html.EscapeString(rec.MBID) + `</code> <a href="https://musicbrainz.org/recording/` + html.EscapeString(rec.MBID) + `" target="_blank" rel="noopener noreferrer" class="muted">MB ↗</a></div>`)
 		b.WriteString(`<button type="button" class="mb-select-btn" style="min-height:0;padding:0.2rem 0.5rem;white-space:nowrap;">Use MBID</button>`)
 		b.WriteString(`</li>`)
 	}
@@ -519,7 +521,7 @@ func writeReleaseMatchListHTML(b *strings.Builder, rels []domain.Release) {
 			metaSuffix = " · " + html.EscapeString(strings.Join(meta, " · "))
 		}
 		b.WriteString(`<li class="mb-release-card" data-mbid="` + html.EscapeString(rel.MBID) + `" style="border:1px solid var(--border);border-radius:var(--radius);padding:0.45rem 0.6rem;background:#13161d;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">`)
-		b.WriteString(`<div><strong>` + html.EscapeString(rel.Title) + `</strong> <span class="muted">— ` + html.EscapeString(rel.ArtistCredit) + `</span><div class="muted" style="font-size:0.76rem;"><code>` + html.EscapeString(rel.MBID) + `</code> <a href="https://musicbrainz.org/release/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener" class="muted">MB ↗</a>` + metaSuffix + `</div></div>`)
+		b.WriteString(`<div><strong><a href="https://musicbrainz.org/release/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener noreferrer">` + html.EscapeString(rel.Title) + `</a></strong> <span class="muted">— ` + html.EscapeString(rel.ArtistCredit) + `</span><div class="muted" style="font-size:0.76rem;"><code>` + html.EscapeString(rel.MBID) + `</code> <a href="https://musicbrainz.org/release/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener noreferrer" class="muted">MB ↗</a> · <a href="/releases/mbz/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener noreferrer" class="muted">Preview ↗</a>` + metaSuffix + `</div></div>`)
 		b.WriteString(`<button type="button" class="mb-select-btn" style="min-height:0;padding:0.2rem 0.5rem;white-space:nowrap;">Select &amp; Map Tracks</button>`)
 		b.WriteString(`</li>`)
 	}

@@ -417,31 +417,32 @@ type TrackTagUpdate struct {
 
 // FooterStatus represents FooterStatus data.
 type FooterStatus struct {
-	QueuePaused          bool
-	Scanning             bool
-	PendingJobs          int
-	FailedWanted         int
-	QuarantineCnt        int
-	ReviewCnt            int
-	HealthCnt            int
-	FreeBytes            uint64
-	TotalBytes           uint64
-	StorageLabel         string
-	SlskdDown            bool
-	SlskdConnecting      bool
-	SlskdBanned          bool
-	SlskdHealth          string
-	SlskdNotSharing      bool
-	SlskdVersion         string
-	SlskdLatestVersion   string
-	SlskdUpdateAvailable bool
-	Goroutines           int
-	HeapAllocMB          uint64
-	ActiveHeavyJobs      int
-	SlowRequestCount     int
-	HighLoad             bool
-	SaturationLabel      string
-	SaturationDetail     string
+	QueuePaused            bool
+	Scanning               bool
+	PendingJobs            int
+	FailedWanted           int
+	QuarantineCnt          int
+	ReviewCnt              int
+	HealthCnt              int
+	FreeBytes              uint64
+	TotalBytes             uint64
+	StorageLabel           string
+	SlskdDown              bool
+	SlskdConnecting        bool
+	SlskdBanned            bool
+	SlskdHealth            string
+	SlskdNotSharing        bool
+	NoDownloaderConfigured bool
+	SlskdVersion           string
+	SlskdLatestVersion     string
+	SlskdUpdateAvailable   bool
+	Goroutines             int
+	HeapAllocMB            uint64
+	ActiveHeavyJobs        int
+	SlowRequestCount       int
+	HighLoad               bool
+	SaturationLabel        string
+	SaturationDetail       string
 }
 
 // HealthCheckItem represents HealthCheckItem data.

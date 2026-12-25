@@ -15,6 +15,7 @@
   <a href="/settings?tab=backup" {{if eq .SettingsTab "backup"}}class="active"{{end}}>Backup &amp; System</a>
 </div>
 
+{{template "no_downloader_banner" .}}
 {{if .Settings.Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Settings.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 {{if .Settings.Error}}<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">{{.Settings.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 

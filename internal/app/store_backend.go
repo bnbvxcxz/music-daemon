@@ -634,7 +634,11 @@ func (b *StoreBackend) countQuarantineFiles(ctx context.Context) int {
 	return cnt
 }
 
-func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnabled bool, pending, failed, healthCnt, qCount int) {
+func hasConfiguredDownloader(dc DownloaderConfig) bool {
+	return (dc.IsSourceEnabled("slskd") && strings.TrimSpace(dc.SlskdURL) != "") || dc.IsSourceEnabled("ytdlp")
+}
+
+func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnabled, noDownloader bool, pending, failed, healthCnt, qCount int) {
 	qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
 	defer qCancel()
 	if b.st != nil && b.st.HasDB() {
@@ -658,20 +662,24 @@ func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnable
 		if raw, ok := states[store.StateKeyQueuePaused]; ok {
 			paused = strings.TrimSpace(strings.Trim(raw, `"`)) == "true"
 		}
-		slEnabled = b.loadDownloaderConfigWithStates(qCtx, states).IsSourceEnabled("slskd")
-		return paused, slEnabled, pending, failed, healthCnt, qCount
+		dc := b.loadDownloaderConfigWithStates(qCtx, states)
+		slEnabled = dc.IsSourceEnabled("slskd")
+		noDownloader = !hasConfiguredDownloader(dc)
+		return paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount
 	}
 	paused, _ = b.IsQueuePaused(qCtx)
 	qCount = b.countQuarantineFiles(ctx)
-	slEnabled = b.loadDownloaderConfig(qCtx).IsSourceEnabled("slskd")
-	return paused, slEnabled, pending, failed, healthCnt, qCount
+	dc := b.loadDownloaderConfig(qCtx)
+	slEnabled = dc.IsSourceEnabled("slskd")
+	noDownloader = !hasConfiguredDownloader(dc)
+	return paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount
 }
 
 // FooterStatus implements FooterStatus.
 func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	const footerCacheTTL = 5 * time.Second
 	seq := b.currentLibrarySeq()
-	var paused, slEnabled bool
+	var paused, slEnabled, noDownloader bool
 	var pending, failed, healthCnt, qCount int
 	b.homeCacheMu.Lock()
 	cacheHit := !b.footerCachedAt.IsZero() && b.footerCachedSeq == seq && time.Since(b.footerCachedAt) < footerCacheTTL
@@ -682,11 +690,12 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		healthCnt = b.footerCached.HealthCnt
 		qCount = b.footerCached.QuarantineCnt
 		slEnabled = b.footerSlskdEnabled
+		noDownloader = b.footerCached.NoDownloaderConfigured
 	}
 	b.homeCacheMu.Unlock()
 
 	if !cacheHit {
-		paused, slEnabled, pending, failed, healthCnt, qCount = b.loadFooterDBCounts(ctx)
+		paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount = b.loadFooterDBCounts(ctx)
 	}
 	reviewCnt := failed + qCount
 	b.scanMu.Lock()
@@ -707,17 +716,18 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	runtime.ReadMemStats(&ms)
 	heapMB := ms.HeapAlloc / (1024 * 1024)
 	st := FooterStatus{
-		QueuePaused:     paused,
-		Scanning:        scanning,
-		PendingJobs:     pending,
-		FailedWanted:    failed,
-		QuarantineCnt:   qCount,
-		ReviewCnt:       reviewCnt,
-		HealthCnt:       healthCnt,
-		Goroutines:      goroutines,
-		HeapAllocMB:     heapMB,
-		ActiveHeavyJobs: activeHeavy,
-		HighLoad:        activeHeavy >= 2 || goroutines > 250 || heapMB > 1024,
+		QueuePaused:            paused,
+		Scanning:               scanning,
+		PendingJobs:            pending,
+		FailedWanted:           failed,
+		QuarantineCnt:          qCount,
+		ReviewCnt:              reviewCnt,
+		HealthCnt:              healthCnt,
+		Goroutines:             goroutines,
+		HeapAllocMB:            heapMB,
+		ActiveHeavyJobs:        activeHeavy,
+		HighLoad:               activeHeavy >= 2 || goroutines > 250 || heapMB > 1024,
+		NoDownloaderConfigured: noDownloader,
 	}
 	if st.HighLoad {
 		st.SaturationLabel = fmt.Sprintf("High load (%d workers)", activeHeavy)

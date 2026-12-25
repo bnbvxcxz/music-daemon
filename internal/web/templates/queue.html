@@ -15,6 +15,7 @@
   </div>
 </div>
 
+{{template "no_downloader_banner" .}}
 <div class="tabs">
   <a href="/activity?tab=queue&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "queue"}}class="active"{{end}}>Queue ({{.Activity.QueueCount}})</a>
   <a href="/activity?tab=history&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "history"}}class="active"{{end}}>History ({{.Activity.HistoryCount}})</a>
@@ -149,8 +150,8 @@
     {{range .Activity.CutoffUnmet}}
     <tr>
       <td>{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
-      <td class="muted">{{.ArtistCredit}}</td>
-      <td class="muted">{{.AlbumTitle}}</td>
+      <td class="muted">{{template "artist_link" (dict "Name" .ArtistCredit)}}</td>
+      <td class="muted">{{if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.AlbumTitle}}</a>{{else if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{else}}{{.AlbumTitle}}{{end}}</td>
       <td><span class="badge badge-warn">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
       <td class="muted">Below quality cutoff</td>
       <td class="col-actions">

@@ -14,7 +14,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
-func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquirePayload) error {
+func (w *Worker) checkRecordingAcquirePrereqs(p RecordingAcquirePayload) error {
 	if w.active != nil && w.active.IsCanceled(p.WantedID, 0) {
 		return context.Canceled
 	}
@@ -27,6 +27,17 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 	}
 	if w.tagger == nil {
 		return fmt.Errorf("tagger is nil")
+	}
+	slskdCli, ytCli, _ := w.liveClients()
+	if slskdCli == nil && ytCli == nil {
+		return ErrNoDownloaderConfigured
+	}
+	return nil
+}
+
+func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquirePayload) error {
+	if err := w.checkRecordingAcquirePrereqs(p); err != nil {
+		return err
 	}
 	if err := w.enrichRecordingPayloadFromMB(ctx, &p); err != nil {
 		w.markWantedFailed(ctx, p.WantedID, "", err)
