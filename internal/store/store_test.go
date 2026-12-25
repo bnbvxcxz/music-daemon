@@ -378,6 +378,28 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 	if _, err := st.Artists().ListLibraryArtistMBIDsNeedingSync(ctx, time.Hour, 5); err != nil {
 		t.Fatalf("ListLibraryArtistMBIDsNeedingSync: %v", err)
 	}
+	// Item 16 regression checks: single-UPDATE UpdateTrackBatchEdit, tx DeleteMonitoringPreset,
+	// TEMP+COPY PruneMissingTracks/PruneMissingTracksForRoot, and keyset cursors.
+	if err := st.Tracks().UpdateTrackBatchEdit(ctx, 1, "T", "A", "Alb", "11111111-1111-4111-8111-111111111111"); err != nil {
+		t.Fatalf("UpdateTrackBatchEdit: %v", err)
+	}
+	if err := st.Artists().DeleteMonitoringPreset(ctx, 5); err != nil {
+		t.Fatalf("DeleteMonitoringPreset: %v", err)
+	}
+	if _, err := st.Tracks().PruneMissingTracks(ctx, []string{"/music/a.flac"}); err != nil {
+		t.Fatalf("PruneMissingTracks: %v", err)
+	}
+	if _, err := st.Tracks().PruneMissingTracksForRoot(ctx, "/music", []string{"/music/a.flac"}); err != nil {
+		t.Fatalf("PruneMissingTracksForRoot: %v", err)
+	}
+	if k := nextAlbumSummaryCursor("alb_artist", AlbumPageRow{AlbumArtist: "B", Title: "T"}, "k1"); k == "" {
+		t.Fatal("expected non-empty album summary cursor")
+	} else if _, _, ok := albumSummaryKeyset("alb_artist", "DESC", k, 1); !ok {
+		t.Fatal("expected albumSummaryKeyset to parse 3-part cursor")
+	}
+	if cnt, ln, rn, ok := genreKeysetParts(encodeKeysetCursor("10", "rock", "Rock")); !ok || cnt != 10 || ln != "rock" || rn != "Rock" {
+		t.Fatalf("genreKeysetParts = (%d, %q, %q, %v)", cnt, ln, rn, ok)
+	}
 	_, _, _, _ = st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{GroupByRG: true, Limit: 10})
 	_, _ = st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, "", 10, 0)
 	if err := st.InTx(ctx, "tx conn check", func(txStore *Store) error {
@@ -419,9 +441,13 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing, sawItem3Checks int
+	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing, sawItem3Checks, sawItem16Checks int
 	for _, c := range calls {
 		switch {
+		case strings.Contains(c.query, "UPDATE library_tracks SET track_title =") && strings.Contains(c.query, "artist_credit =") && strings.Contains(c.query, "album_title ="):
+			sawItem16Checks++
+		case strings.Contains(c.query, "CREATE TEMP TABLE _keep_paths"):
+			sawItem16Checks++
 		case strings.Contains(c.query, "INSERT INTO daemon_state"):
 			if strings.Contains(c.query, "value_json") {
 				t.Fatalf("SetReleaseGroupMonitored still uses value_json: %s", c.query)
@@ -489,9 +515,9 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 			sawKindRec++
 		}
 	}
-	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 || sawJobFencing < 3 || sawItem3Checks < 6 {
-		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d jobFencing=%d item3=%d",
-			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing, sawItem3Checks)
+	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 || sawJobFencing < 3 || sawItem3Checks < 6 || sawItem16Checks < 3 {
+		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d jobFencing=%d item3=%d item16=%d",
+			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing, sawItem3Checks, sawItem16Checks)
 	}
 }
 
@@ -504,7 +530,14 @@ func (d *fnDriver) Open(string) (driver.Conn, error) { return &fnConn{d: d}, nil
 
 type fnConn struct{ d *fnDriver }
 
-func (c *fnConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not implemented") }
+func (c *fnConn) Prepare(string) (driver.Stmt, error) { return &fnStmt{}, nil }
+
+type fnStmt struct{}
+
+func (s *fnStmt) Close() error                               { return nil }
+func (s *fnStmt) NumInput() int                              { return -1 }
+func (s *fnStmt) Exec([]driver.Value) (driver.Result, error) { return driver.RowsAffected(0), nil }
+func (s *fnStmt) Query([]driver.Value) (driver.Rows, error)  { return &fnRows{}, nil }
 func (c *fnConn) Close() error                        { return nil }
 func (c *fnConn) Begin() (driver.Tx, error)           { return &fnTx{}, nil }
 func (c *fnConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {

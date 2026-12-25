@@ -375,14 +375,16 @@ func (r *pgArtistRepo) DeleteMonitoringPreset(ctx context.Context, id int64) err
 	if r.db == nil || id <= 0 {
 		return nil
 	}
-	if _, err := r.db.ExecContext(ctx, `
-		UPDATE artist_monitoring_rules
-		SET mode = 'default', preset_id = NULL, updated_at = NOW()
-		WHERE preset_id = $1`, id); err != nil {
-		return fmt.Errorf("reset artists for deleted preset %d: %w", id, err)
-	}
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM monitoring_presets WHERE id = $1`, id); err != nil {
-		return fmt.Errorf("delete monitoring preset %d: %w", id, err)
-	}
-	return nil
+	return runConnTx(ctx, r.db, "delete monitoring preset tx", func(tx dbConn) error {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE artist_monitoring_rules
+			SET mode = 'default', preset_id = NULL, updated_at = NOW()
+			WHERE preset_id = $1`, id); err != nil {
+			return fmt.Errorf("reset artists for deleted preset %d: %w", id, err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM monitoring_presets WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("delete monitoring preset %d: %w", id, err)
+		}
+		return nil
+	})
 }

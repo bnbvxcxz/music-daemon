@@ -566,25 +566,33 @@ func (r *pgTrackRepo) UpdateTrackBatchEdit(ctx context.Context, id int64, title,
 	if r.db == nil {
 		return nil
 	}
+	var sets []string
+	var args []any
+	add := func(col string, val any) {
+		args = append(args, val)
+		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
 	if title != "" {
-		if _, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET track_title = $1, updated_at = NOW() WHERE id = $2`, title, id); err != nil {
-			return fmt.Errorf("update track_title for track %d: %w", id, err)
-		}
+		add("track_title", title)
 	}
 	if artist != "" {
-		if _, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET artist_credit = $1, updated_at = NOW() WHERE id = $2`, artist, id); err != nil {
-			return fmt.Errorf("update artist_credit for track %d: %w", id, err)
-		}
+		add("artist_credit", artist)
 	}
 	if album != "" {
-		if _, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET album_title = $1, updated_at = NOW() WHERE id = $2`, album, id); err != nil {
-			return fmt.Errorf("update album_title for track %d: %w", id, err)
-		}
+		add("album_title", album)
 	}
 	if domain.IsValidMBID(releaseMBID) {
-		if _, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET release_mbid = $1::uuid, updated_at = NOW() WHERE id = $2`, domain.NormalizeMBID(releaseMBID), id); err != nil {
-			return fmt.Errorf("update release_mbid for track %d: %w", id, err)
-		}
+		args = append(args, domain.NormalizeMBID(releaseMBID))
+		sets = append(sets, fmt.Sprintf("release_mbid = $%d::uuid", len(args)))
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	sets = append(sets, "updated_at = NOW()")
+	args = append(args, id)
+	q := fmt.Sprintf("UPDATE library_tracks SET %s WHERE id = $%d", strings.Join(sets, ", "), len(args))
+	if _, err := r.db.ExecContext(ctx, q, args...); err != nil {
+		return fmt.Errorf("UpdateTrackBatchEdit track %d: %w", id, err)
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)
@@ -980,20 +988,70 @@ func upsertTrackMetaBatch(ctx context.Context, db dbConn, batch []ScannedTrackIn
 	return nil
 }
 
+func populateTempKeepPaths(ctx context.Context, tx dbConn, paths []string) error {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE _keep_paths (path TEXT PRIMARY KEY) ON COMMIT DROP`); err != nil {
+		return fmt.Errorf("create temp _keep_paths: %w", err)
+	}
+	seen := make(map[string]struct{}, len(paths))
+	if sqlTx, ok := tx.(*sql.Tx); ok {
+		stmt, err := sqlTx.PrepareContext(ctx, pq.CopyIn("_keep_paths", "path"))
+		if err != nil {
+			return fmt.Errorf("prepare copy _keep_paths: %w", err)
+		}
+		for _, p := range paths {
+			if _, dup := seen[p]; dup {
+				continue
+			}
+			seen[p] = struct{}{}
+			if _, err := stmt.ExecContext(ctx, p); err != nil {
+				_ = stmt.Close()
+				return fmt.Errorf("copy _keep_paths: %w", err)
+			}
+		}
+		if _, err := stmt.ExecContext(ctx); err != nil {
+			_ = stmt.Close()
+			return fmt.Errorf("flush copy _keep_paths: %w", err)
+		}
+		if err := stmt.Close(); err != nil {
+			return fmt.Errorf("close copy _keep_paths: %w", err)
+		}
+		return nil
+	}
+	// Fallback for non-*sql.Tx test stubs.
+	dedup := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if _, dup := seen[p]; !dup {
+			seen[p] = struct{}{}
+			dedup = append(dedup, p)
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO _keep_paths (path) SELECT UNNEST($1::text[]) ON CONFLICT DO NOTHING`, pq.Array(dedup))
+	return err
+}
+
 func (r *pgTrackRepo) PruneMissingTracks(ctx context.Context, paths []string) (int64, error) {
 	if r.db == nil || len(paths) == 0 {
 		return 0, nil
 	}
-	res, err := r.db.ExecContext(ctx, `DELETE FROM library_tracks WHERE NOT (path = ANY($1))`, pq.Array(paths))
-	if err != nil {
-		return 0, fmt.Errorf("prune missing library_tracks: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM library_track_meta WHERE NOT (path = ANY($1))`, pq.Array(paths)); err != nil {
-		return n, fmt.Errorf("prune missing library_track_meta: %w", err)
-	}
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM loudness_cache WHERE NOT (path = ANY($1))`, pq.Array(paths)); err != nil {
-		return n, fmt.Errorf("prune missing loudness_cache: %w", err)
+	var n int64
+	if err := r.runTx(ctx, "prune missing tracks tx", func(tx dbConn) error {
+		if err := populateTempKeepPaths(ctx, tx, paths); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM library_tracks lt WHERE NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lt.path)`)
+		if err != nil {
+			return fmt.Errorf("prune missing library_tracks: %w", err)
+		}
+		n, _ = res.RowsAffected()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_track_meta m WHERE NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = m.path)`); err != nil {
+			return fmt.Errorf("prune missing library_track_meta: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache lc WHERE NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lc.path)`); err != nil {
+			return fmt.Errorf("prune missing loudness_cache: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return n, err
 	}
 	r.bumpSeq()
 	if n > 0 {
@@ -1010,25 +1068,37 @@ func (r *pgTrackRepo) PruneMissingTracksForRoot(ctx context.Context, root string
 	}
 	prefix := root + "/"
 	escapedPrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
-	res, err := r.db.ExecContext(ctx, `
-		DELETE FROM library_tracks
-		WHERE (path = $1 OR path LIKE $2 ESCAPE '\') AND NOT (path = ANY($3))`,
-		root, escapedPrefix, pq.Array(rootPaths))
-	if err != nil {
-		return 0, fmt.Errorf("prune missing library_tracks for %s: %w", root, err)
-	}
-	n, _ := res.RowsAffected()
-	if _, err := r.db.ExecContext(ctx, `
-		DELETE FROM library_track_meta
-		WHERE (path = $1 OR path LIKE $2 ESCAPE '\') AND NOT (path = ANY($3))`,
-		root, escapedPrefix, pq.Array(rootPaths)); err != nil {
-		return n, fmt.Errorf("prune missing library_track_meta for %s: %w", root, err)
-	}
-	if _, err := r.db.ExecContext(ctx, `
-		DELETE FROM loudness_cache
-		WHERE (path = $1 OR path LIKE $2 ESCAPE '\') AND NOT (path = ANY($3))`,
-		root, escapedPrefix, pq.Array(rootPaths)); err != nil {
-		return n, fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
+	var n int64
+	if err := r.runTx(ctx, "prune missing tracks for root tx", func(tx dbConn) error {
+		if err := populateTempKeepPaths(ctx, tx, rootPaths); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `
+			DELETE FROM library_tracks lt
+			WHERE (lt.path = $1 OR lt.path LIKE $2 ESCAPE '\')
+			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lt.path)`,
+			root, escapedPrefix)
+		if err != nil {
+			return fmt.Errorf("prune missing library_tracks for %s: %w", root, err)
+		}
+		n, _ = res.RowsAffected()
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM library_track_meta m
+			WHERE (m.path = $1 OR m.path LIKE $2 ESCAPE '\')
+			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = m.path)`,
+			root, escapedPrefix); err != nil {
+			return fmt.Errorf("prune missing library_track_meta for %s: %w", root, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM loudness_cache lc
+			WHERE (lc.path = $1 OR lc.path LIKE $2 ESCAPE '\')
+			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lc.path)`,
+			root, escapedPrefix); err != nil {
+			return fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
+		}
+		return nil
+	}); err != nil {
+		return n, err
 	}
 	r.bumpSeq()
 	if n > 0 {
@@ -1061,16 +1131,22 @@ func (r *pgTrackRepo) PruneTracksOutsideRoots(ctx context.Context, roots []strin
 		return 0, nil
 	}
 	where := strings.Join(conds, " AND ")
-	res, err := r.db.ExecContext(ctx, `DELETE FROM library_tracks WHERE `+where, args...)
-	if err != nil {
-		return 0, fmt.Errorf("prune library_tracks outside roots: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM library_track_meta WHERE `+where, args...); err != nil {
-		return n, fmt.Errorf("prune library_track_meta outside roots: %w", err)
-	}
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM loudness_cache WHERE `+where, args...); err != nil {
-		return n, fmt.Errorf("prune loudness_cache outside roots: %w", err)
+	var n int64
+	if err := r.runTx(ctx, "prune tracks outside roots tx", func(tx dbConn) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM library_tracks WHERE `+where, args...)
+		if err != nil {
+			return fmt.Errorf("prune library_tracks outside roots: %w", err)
+		}
+		n, _ = res.RowsAffected()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_track_meta WHERE `+where, args...); err != nil {
+			return fmt.Errorf("prune library_track_meta outside roots: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE `+where, args...); err != nil {
+			return fmt.Errorf("prune loudness_cache outside roots: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return n, err
 	}
 	if n > 0 {
 		r.bumpSeq()
