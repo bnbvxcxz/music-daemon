@@ -55,9 +55,9 @@ func (s *Server) handleImportSessionPage(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, err := s.backend.LoadUploadSession(r.Context(), id)
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		if wantsJSON(r) {
 			writeJSONError(w, http.StatusNotFound, "session not found")
@@ -150,9 +150,9 @@ func (s *Server) handleGetUploadSession(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
 		return
 	}
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, err := s.backend.LoadUploadSession(r.Context(), id)
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
@@ -214,9 +214,9 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, sessErr := s.backend.LoadUploadSession(r.Context(), id)
-	UploadMu.Unlock()
+	unlock()
 	if sessErr != nil || sess == nil {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
@@ -289,8 +289,8 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, offset, newEnd, total int64) (int64, int, string) {
-	UploadMu.Lock()
-	defer UploadMu.Unlock()
+	unlock := LockUploadSession(id)
+	defer unlock()
 	sess, err := s.backend.LoadUploadSession(ctx, id)
 	if err != nil || sess == nil {
 		return 0, http.StatusNotFound, "session not found"
@@ -367,9 +367,9 @@ func (s *Server) handleFingerprintUploadSession(w http.ResponseWriter, r *http.R
 		return
 	}
 	targetRel := strings.TrimSpace(r.URL.Query().Get("relpath"))
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, err := s.backend.LoadUploadSession(r.Context(), id)
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
@@ -462,8 +462,8 @@ func (s *Server) fingerprintUploadTrack(ctx context.Context, cli *worker.AcoustI
 }
 
 func (s *Server) applyFingerprintSessionUpdates(ctx context.Context, id string, updates map[string]UploadTrackPreview, fallback *UploadSession) *UploadSession {
-	UploadMu.Lock()
-	defer UploadMu.Unlock()
+	unlock := LockUploadSession(id)
+	defer unlock()
 	latest, err := s.backend.LoadUploadSession(ctx, id)
 	if err != nil {
 		return fallback
@@ -489,7 +489,7 @@ func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, err := s.backend.LoadUploadSession(r.Context(), id)
 	alreadyDone := err == nil && sess.Status == "done"
 	if err == nil && !alreadyDone {
@@ -498,7 +498,7 @@ func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Reques
 		sess.Error = ""
 		_ = s.backend.SaveUploadSession(r.Context(), sess)
 	}
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
@@ -522,9 +522,9 @@ func (s *Server) handleDeleteUploadSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	sessDir := filepath.Join(s.backend.UploadRoot(r.Context()), id)
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	err := os.RemoveAll(sessDir)
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -564,8 +564,8 @@ func (s *Server) handleRemoveUploadAlbum(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths []string) (bool, int, error) {
-	UploadMu.Lock()
-	defer UploadMu.Unlock()
+	unlock := LockUploadSession(id)
+	defer unlock()
 	sess, err := s.backend.LoadUploadSession(ctx, id)
 	if err != nil {
 		return false, 0, fmt.Errorf("session not found")

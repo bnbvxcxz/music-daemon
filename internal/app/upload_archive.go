@@ -44,14 +44,14 @@ func (b *StoreBackend) RunUploadExtract(id string) {
 	// Extract any archives found in rawDir.
 	if extractErr := extractUploadArchives(rawDir, extDir); extractErr != nil {
 		log.Printf("ERROR upload[%s] stage=extract: %v", id, extractErr)
-		UploadMu.Lock()
+		unlock := LockUploadSession(id)
 		if sess, err := b.LoadUploadSession(ctx, id); err == nil {
 			sess.Status = "error"
 			sess.Message = "Extract failed"
 			sess.Error = fmt.Sprintf("Extract failed: %v", extractErr)
 			_ = b.SaveUploadSession(ctx, sess)
 		}
-		UploadMu.Unlock()
+		unlock()
 		return
 	}
 
@@ -89,7 +89,7 @@ func (b *StoreBackend) RunUploadExtract(id string) {
 		return tracks[i].RelPath < tracks[j].RelPath
 	})
 
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	if sess, err := b.LoadUploadSession(ctx, id); err == nil {
 		sess.Tracks = tracks
 		sess.TotalTracks = len(tracks)
@@ -106,7 +106,7 @@ func (b *StoreBackend) RunUploadExtract(id string) {
 		}
 		_ = b.SaveUploadSession(ctx, sess)
 	}
-	UploadMu.Unlock()
+	unlock()
 }
 
 // InspectUploadedAudio inspects an uploaded audio file and builds an UploadTrackPreview.
@@ -207,19 +207,36 @@ func normalizeMBIDSlice(vals []string) []string {
 	return out
 }
 
+type archiveBudget struct {
+	remainingBytes   int64
+	remainingEntries int
+}
+
+func newDefaultArchiveBudget() *archiveBudget {
+	return &archiveBudget{
+		remainingBytes:   4 << 30,
+		remainingEntries: 2000,
+	}
+}
+
 func extractZipSafe(zipPath, dstDir string) error {
+	return extractZipSafeWithBudget(zipPath, dstDir, newDefaultArchiveBudget())
+}
+
+func extractZipSafeWithBudget(zipPath, dstDir string, budget *archiveBudget) error {
+	if budget == nil {
+		budget = newDefaultArchiveBudget()
+	}
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
 	}
 	defer r.Close()
-	const maxTotal = int64(4 << 30)
-	const maxEntries = 2000
-	var written int64
 	cleanDst := filepath.Clean(dstDir) + string(os.PathSeparator)
-	for i, f := range r.File {
-		if i+1 > maxEntries {
-			return fmt.Errorf("archive exceeds max entry count (%d)", maxEntries)
+	for _, f := range r.File {
+		budget.remainingEntries--
+		if budget.remainingEntries < 0 {
+			return fmt.Errorf("archive exceeds max entry count")
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
 			continue
@@ -232,7 +249,7 @@ func extractZipSafe(zipPath, dstDir string) error {
 			_ = os.MkdirAll(target, 0o755)
 			continue
 		}
-		if f.UncompressedSize64 > uint64(maxTotal-written) {
+		if budget.remainingBytes <= 0 || f.UncompressedSize64 > uint64(budget.remainingBytes) {
 			return fmt.Errorf("archive exceeds max extracted size")
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -247,12 +264,7 @@ func extractZipSafe(zipPath, dstDir string) error {
 			_ = rc.Close()
 			return fmt.Errorf("create extracted file: %w", err)
 		}
-		if written >= maxTotal {
-			_ = out.Close()
-			_ = rc.Close()
-			return fmt.Errorf("archive exceeds max extracted size")
-		}
-		n, err := io.Copy(out, io.LimitReader(rc, maxTotal-written+1))
+		n, err := io.Copy(out, io.LimitReader(rc, budget.remainingBytes+1))
 		closeErr := out.Close()
 		_ = rc.Close()
 		if err != nil {
@@ -263,17 +275,25 @@ func extractZipSafe(zipPath, dstDir string) error {
 			_ = os.Remove(target)
 			return fmt.Errorf("close zip entry: %w", closeErr)
 		}
-		if written+n > maxTotal {
+		if n > budget.remainingBytes {
 			_ = os.Remove(target)
 			return fmt.Errorf("archive exceeds max extracted size")
 		}
-		written += n
+		budget.remainingBytes -= n
 	}
 	return nil
 }
 
 // ExtractTarSafe safely extracts a tar or tar.gz archive into dstDir.
 func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
+	return ExtractTarSafeWithBudget(tarPath, dstDir, gz, newDefaultArchiveBudget())
+}
+
+// ExtractTarSafeWithBudget safely extracts a tar or tar.gz archive into dstDir under a shared byte/entry budget.
+func ExtractTarSafeWithBudget(tarPath, dstDir string, gz bool, budget *archiveBudget) error {
+	if budget == nil {
+		budget = newDefaultArchiveBudget()
+	}
 	f, err := os.Open(tarPath)
 	if err != nil {
 		return fmt.Errorf("open tar archive: %w", err)
@@ -286,14 +306,10 @@ func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
 			return fmt.Errorf("open gzip reader: %w", err)
 		}
 		defer gr.Close()
-		rd = gr
+		rd = io.LimitReader(gr, budget.remainingBytes+1)
 	}
 	tr := tar.NewReader(rd)
 	cleanDst := filepath.Clean(dstDir) + string(os.PathSeparator)
-	const maxTotal int64 = 4 << 30
-	const maxEntries = 2000
-	var written int64
-	entries := 0
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -302,9 +318,9 @@ func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
 		if err != nil {
 			return fmt.Errorf("read tar header: %w", err)
 		}
-		entries++
-		if entries > maxEntries {
-			return fmt.Errorf("archive exceeds max entry count (%d)", maxEntries)
+		budget.remainingEntries--
+		if budget.remainingEntries < 0 {
+			return fmt.Errorf("archive exceeds max entry count")
 		}
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
 			continue
@@ -317,11 +333,11 @@ func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
 		case tar.TypeDir:
 			_ = os.MkdirAll(target, 0o755)
 		case tar.TypeReg:
-			n, err := extractTarRegEntry(tr, target, maxTotal-written)
+			n, err := extractTarRegEntry(tr, target, budget.remainingBytes)
 			if err != nil {
 				return err
 			}
-			written += n
+			budget.remainingBytes -= n
 		}
 	}
 	return nil
@@ -356,21 +372,22 @@ func extractTarRegEntry(tr *tar.Reader, target string, remaining int64) (int64, 
 }
 
 func extractUploadArchives(rawDir, extDir string) error {
+	budget := newDefaultArchiveBudget()
 	var errs []error
 	_ = filepath.WalkDir(rawDir, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr == nil && !d.IsDir() {
 			low := strings.ToLower(p)
 			switch {
 			case strings.HasSuffix(low, ".zip"):
-				if e := extractZipSafe(p, extDir); e != nil {
+				if e := extractZipSafeWithBudget(p, extDir, budget); e != nil {
 					errs = append(errs, e)
 				}
 			case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
-				if e := ExtractTarSafe(p, extDir, true); e != nil {
+				if e := ExtractTarSafeWithBudget(p, extDir, true, budget); e != nil {
 					errs = append(errs, e)
 				}
 			case strings.HasSuffix(low, ".tar"):
-				if e := ExtractTarSafe(p, extDir, false); e != nil {
+				if e := ExtractTarSafeWithBudget(p, extDir, false, budget); e != nil {
 					errs = append(errs, e)
 				}
 			case strings.HasSuffix(low, ".rar") || strings.HasSuffix(low, ".7z"):

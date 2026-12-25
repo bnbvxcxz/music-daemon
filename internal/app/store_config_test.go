@@ -154,3 +154,43 @@ func TestSaveDownloaderConfigHardening(t *testing.T) {
 		t.Fatal("expected YtdlpCookies inside stagingRoot to be rejected")
 	}
 }
+
+func TestValidateDirectoryConfigRejectsSlashAndOverlaps(t *testing.T) {
+	tmp := t.TempDir()
+	music := filepath.Join(tmp, "music")
+	nested := filepath.Join(music, "staging")
+	ro := filepath.Join(music, "ro")
+	_ = os.MkdirAll(nested, 0o755)
+	_ = os.MkdirAll(ro, 0o755)
+
+	if err := ValidateDirectoryConfig(DirectoryConfig{MusicRoot: "/", StagingRoot: nested}); err == nil {
+		t.Fatal("expected '/' music_root to be rejected")
+	}
+	if err := ValidateDirectoryConfig(DirectoryConfig{MusicRoot: music, StagingRoot: nested}); err == nil {
+		t.Fatal("expected overlapping music_root and staging_root to be rejected")
+	}
+	staging := filepath.Join(tmp, "staging")
+	_ = os.MkdirAll(staging, 0o755)
+	if err := ValidateDirectoryConfig(DirectoryConfig{MusicRoot: music, StagingRoot: staging, ReadOnlyRoots: []string{ro}}); err == nil {
+		t.Fatal("expected overlapping read-only root to be rejected")
+	}
+	if err := ValidateDirectoryConfig(DirectoryConfig{MusicRoot: music, StagingRoot: staging}); err != nil {
+		t.Fatalf("expected non-overlapping roots to succeed, got %v", err)
+	}
+}
+
+func TestLockUploadSessionAndArchiveBudget(t *testing.T) {
+	unlock := LockUploadSession("sess-1")
+	if len(uploadSessionLocks) != 1 {
+		t.Fatalf("expected 1 active session lock, got %d", len(uploadSessionLocks))
+	}
+	unlock()
+	if len(uploadSessionLocks) != 0 {
+		t.Fatalf("expected 0 active session locks after unlock, got %d", len(uploadSessionLocks))
+	}
+
+	b := &archiveBudget{remainingBytes: 100, remainingEntries: 2}
+	if err := ExtractTarSafeWithBudget(filepath.Join(t.TempDir(), "missing.tar"), t.TempDir(), false, b); err == nil {
+		t.Fatal("expected missing tar error")
+	}
+}

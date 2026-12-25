@@ -136,21 +136,34 @@ func (b *StoreBackend) TriggerOrganizeAsync(ctx context.Context) error {
 
 // ExecuteOrganize implements ExecuteOrganize.
 func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
+	b.organizeMu.Lock()
+	defer b.organizeMu.Unlock()
+
 	plan, err := b.PreviewOrganize(ctx)
 	if err != nil {
 		return 0, err
+	}
+	preExistingDst := make(map[string]bool, len(plan.Actions))
+	for _, act := range plan.Actions {
+		if act.Status == "move" && act.Src != act.Dst {
+			if _, statErr := os.Stat(act.Dst); statErr == nil {
+				preExistingDst[act.Dst] = true
+			}
+		}
 	}
 	moved, err := tagger.ExecuteOrganize(ctx, plan, b.guard)
 	if moved > 0 && b.st != nil && b.st.HasDB() {
 		recorded := 0
 		for _, act := range plan.Actions {
-			if act.Status != "move" {
+			if act.Status != "move" || act.Src == act.Dst || preExistingDst[act.Dst] {
 				continue
 			}
 			if recorded >= moved {
 				break
 			}
-			if _, statErr := os.Stat(act.Dst); statErr == nil {
+			_, srcErr := os.Stat(act.Src)
+			_, dstErr := os.Stat(act.Dst)
+			if os.IsNotExist(srcErr) && dstErr == nil {
 				hash, _ := worker.FileSHA256(act.Dst)
 				if txErr := b.st.InTx(ctx, "organize_move tx", func(txSt *store.Store) error {
 					if uErr := txSt.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst); uErr != nil {
@@ -158,9 +171,6 @@ func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
 					}
 					if uErr := txSt.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); uErr != nil {
 						return uErr
-					}
-					if rErr := txSt.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
-						return rErr
 					}
 					_, aErr := b.audit.RecordWithStore(ctx, txSt, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
 						CurrentPath:    act.Dst,
@@ -172,6 +182,11 @@ func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
 					return moved, txErr
 				}
 				recorded++
+			}
+		}
+		if recorded > 0 {
+			if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+				log.Printf("WARN organize summary refresh: %v", rErr)
 			}
 		}
 	}

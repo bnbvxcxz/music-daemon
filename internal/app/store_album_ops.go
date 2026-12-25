@@ -414,6 +414,7 @@ func (b *StoreBackend) DeleteRelease(ctx context.Context, releaseMBID string) (i
 	for _, r := range resolved {
 		payload, deleted, sErr := worker.StageDelete(ctx, r, stagingRoot, b.guard)
 		if sErr != nil {
+			restoreStagedDeletes(ctx, staged, b.guard)
 			return 0, fmt.Errorf("remove track file %s: %w", r, sErr)
 		}
 		finalPath := r
@@ -424,6 +425,7 @@ func (b *StoreBackend) DeleteRelease(ctx context.Context, releaseMBID string) (i
 		deletedPaths = append(deletedPaths, finalPath)
 	}
 	if err := b.persistReleaseDeleteDB(ctx, staged, deletedPaths); err != nil {
+		restoreStagedDeletes(ctx, staged, b.guard)
 		return 0, err
 	}
 	b.dupMu.Lock()
@@ -433,6 +435,18 @@ func (b *StoreBackend) DeleteRelease(ctx context.Context, releaseMBID string) (i
 		b.triggerSubsonicScan(ctx)
 	}
 	return len(resolved), nil
+}
+
+func restoreStagedDeletes(ctx context.Context, staged []stagedDeleteRecord, guard *tagger.PathGuard) {
+	for i := len(staged) - 1; i >= 0; i-- {
+		ent := staged[i]
+		if !ent.deleted || ent.payload.BackupPath == "" || ent.payload.TargetPath == "" {
+			continue
+		}
+		if err := tagger.MoveFileOverwrite(ctx, ent.payload.BackupPath, ent.payload.TargetPath, guard); err != nil {
+			log.Printf("WARN restore staged delete %s -> %s: %v", ent.payload.BackupPath, ent.payload.TargetPath, err)
+		}
+	}
 }
 
 // BackfillReleaseLyrics implements BackfillReleaseLyrics.

@@ -129,8 +129,12 @@ func TestLegacyRoutesRedirectArtistNavAndDebugToggle(t *testing.T) {
 
 func TestUploadDoneProtectionTagPreservationAndClientIP(t *testing.T) {
 	tmp := t.TempDir()
-	b := NewStoreBackend(context.Background(), nil, nil, nil, tagger.NewPathGuard([]string{tmp}, nil))
-	b.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	musicDir := filepath.Join(tmp, "music")
+	stagingDir := filepath.Join(tmp, "staging")
+	_ = os.MkdirAll(musicDir, 0o755)
+	_ = os.MkdirAll(stagingDir, 0o755)
+	b := NewStoreBackend(context.Background(), nil, nil, nil, tagger.NewPathGuard([]string{musicDir, stagingDir}, nil))
+	b.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir})
 	b.SetTagBackend(&regressionTagStub{tags: tagger.AudioTags{
 		Title:       "Embedded Track",
 		Artist:      "Real Artist",
@@ -200,7 +204,7 @@ func TestUploadDoneProtectionTagPreservationAndClientIP(t *testing.T) {
 		nil,
 		filepath.Join(sessDir, "raw"), filepath.Join(sessDir, "extracted"), sessDir,
 		nil,
-		DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp},
+		DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir},
 		tagger.DefaultPathRulesConfig(),
 		nil,
 		UploadTrackPreview{RelPath: "02.flac", ReleaseMBID: "11111111-1111-4111-8111-111111111111"},

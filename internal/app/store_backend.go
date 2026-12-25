@@ -76,6 +76,8 @@ type StoreBackend struct {
 	lastScanAt  time.Time
 	lastScanErr string
 
+	organizeMu sync.Mutex
+
 	matchMu    sync.Mutex
 	matchCache map[string]cachedMatchSearch
 

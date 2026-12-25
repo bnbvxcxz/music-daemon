@@ -92,35 +92,122 @@ func (b *StoreBackend) listAllWantedForBackup(ctx context.Context) ([]WantedRow,
 
 // ImportBackup implements ImportBackup.
 func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) error {
-	if err := b.importBackupSettings(ctx, snap); err != nil {
+	runImport := func(runB *StoreBackend) error {
+		if err := runB.importBackupSettings(ctx, snap); err != nil {
+			return err
+		}
+		if err := runB.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
+			return err
+		}
+		presetIDByName, presetIDByOldID, err := runB.importBackupPresets(ctx, snap.Presets)
+		if err != nil {
+			return err
+		}
+		for _, a := range snap.Artists {
+			if !domain.IsValidMBID(a.MBID) || a.Name == "" {
+				continue
+			}
+			asgn := assignmentForBackupArtist(a, presetIDByName, presetIDByOldID)
+			if err := runB.AddArtistWithAssignment(ctx, a.MBID, a.Name, asgn); err != nil {
+				return err
+			}
+			if !a.Monitored && runB.st != nil && runB.st.HasDB() {
+				if err := runB.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
+					return err
+				}
+			}
+		}
+		for _, w := range snap.Wanted {
+			if err := runB.restoreWantedRow(ctx, w); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	if b.st == nil || !b.st.HasDB() {
+		return runImport(b)
+	}
+
+	// Run all DB mutations inside a single transaction using a tx-scoped backend
+	// so in-memory caches/hooks on b are only updated after commit.
+	var txBackend *StoreBackend
+	if err := b.st.InTx(ctx, "import backup tx", func(txSt *store.Store) error {
+		txBackend = NewStoreBackend(ctx, txSt, nil, nil, b.guard)
+		defer func() {
+			if txBackend.bgCancel != nil {
+				txBackend.bgCancel()
+			}
+		}()
+		b.mu.RLock()
+		txBackend.secretKey = b.secretKey
+		txBackend.pathRules = b.pathRules
+		txBackend.defaultRule = b.defaultRule
+		txBackend.hygiene = b.hygiene
+		txBackend.releasePrefs = b.releasePrefs
+		txBackend.directoryCfg = b.directoryCfg
+		b.mu.RUnlock()
+		if b.scheduler != nil {
+			txBackend.scheduler = worker.NewUsageScheduler(b.scheduler.Config(), time.Now())
+		}
+		return runImport(txBackend)
+	}); err != nil {
 		return err
+	}
+
+	// Commit succeeded: apply in-memory config/cache updates on b.
+	if txBackend != nil {
+		b.mu.Lock()
+		for k, v := range txBackend.artistRules {
+			b.artistRules[k] = v
+		}
+		for k, v := range txBackend.artistAssignments {
+			b.artistAssignments[k] = v
+		}
+		b.mu.Unlock()
+	}
+	if err := b.importBackupSettingsInMemory(ctx, snap); err != nil {
+		return err
+	}
+	b.invalidateSettingsCache()
+	b.InvalidateCatalogCaches()
+	return nil
+}
+
+func (b *StoreBackend) importBackupSettingsInMemory(ctx context.Context, snap BackupSnapshot) error {
+	b.mu.Lock()
+	if snap.PathRules.StandardTemplate != "" || snap.PathRules.CompilationTemplate != "" || snap.PathRules.SingleTemplate != "" {
+		b.pathRules = snap.PathRules
+	}
+	if snap.DefaultRule.Scope != "" {
+		b.defaultRule = snap.DefaultRule
+	}
+	if snap.HygieneConfig != nil {
+		b.hygiene = *snap.HygieneConfig
+	}
+	if snap.ReleasePrefs != nil {
+		b.releasePrefs = *snap.ReleasePrefs
+	}
+	if snap.CoverArt != nil {
+		b.coverArtCfg = *snap.CoverArt
+	}
+	b.mu.Unlock()
+	if snap.SleepConfig != nil && b.scheduler != nil {
+		b.scheduler.UpdateConfig(*snap.SleepConfig)
 	}
 	if err := b.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
 		return err
 	}
-	presetIDByName, presetIDByOldID, err := b.importBackupPresets(ctx, snap.Presets)
-	if err != nil {
-		return err
-	}
-	for _, a := range snap.Artists {
-		if !domain.IsValidMBID(a.MBID) || a.Name == "" {
-			continue
+	if snap.Directories != nil && (strings.TrimSpace(snap.Directories.MusicRoot) != "" || strings.TrimSpace(snap.Directories.StagingRoot) != "") {
+		dirs := *snap.Directories
+		if dirs.ReadOnlyRoots == nil {
+			dirs.ReadOnlyRoots = []string{}
 		}
-		asgn := assignmentForBackupArtist(a, presetIDByName, presetIDByOldID)
-		if err := b.AddArtistWithAssignment(ctx, a.MBID, a.Name, asgn); err != nil {
-			return err
-		}
-		if !a.Monitored && b.st != nil && b.st.HasDB() {
-			if err := b.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
-				return err
-			}
+		if ValidateDirectoryConfig(dirs) == nil {
+			b.SetDirectoryConfig(dirs)
 		}
 	}
-	for _, w := range snap.Wanted {
-		if err := b.restoreWantedRow(ctx, w); err != nil {
-			return err
-		}
-	}
+	_ = ctx
 	return nil
 }
 

@@ -239,6 +239,8 @@ var (
 	SanitizeUploadRelPath = app.SanitizeUploadRelPath
 	// UploadMu aliases app.UploadMu.
 	UploadMu = &app.UploadMu
+	// LockUploadSession aliases app.LockUploadSession.
+	LockUploadSession = app.LockUploadSession
 )
 
 // PaginateSlice delegates to app.PaginateSlice.

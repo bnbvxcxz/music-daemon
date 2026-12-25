@@ -272,6 +272,9 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 	if strings.TrimSpace(cfg.StagingRoot) != "" {
 		writable = append(writable, strings.TrimSpace(cfg.StagingRoot))
 	}
+	if err := stateSet(ctx, b, store.StateKeyDirectoryConfig, cfg); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	prevCfg := b.directoryCfg
 	b.directoryCfg = cfg
@@ -287,9 +290,6 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 	}
 	cb := b.onDirectoryChange
 	b.mu.Unlock()
-	if err := stateSet(ctx, b, store.StateKeyDirectoryConfig, cfg); err != nil {
-		return err
-	}
 	b.pruneTracksForRemovedRoots(ctx, prevCfg, cfg)
 	if cb != nil {
 		cb(cfg)

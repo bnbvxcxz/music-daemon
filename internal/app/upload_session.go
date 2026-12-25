@@ -180,7 +180,37 @@ var (
 	UploadSessionTTL = 10 * time.Minute
 	// UploadNowFn returns the current UTC time for upload session timestamps.
 	UploadNowFn = func() time.Time { return time.Now().UTC() }
+
+	uploadSessionLocksMu sync.Mutex
+	uploadSessionLocks   = make(map[string]*uploadLockEntry)
 )
+
+type uploadLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// LockUploadSession acquires a per-session mutex with refcount cleanup and returns an unlock func.
+func LockUploadSession(id string) func() {
+	uploadSessionLocksMu.Lock()
+	ent, ok := uploadSessionLocks[id]
+	if !ok {
+		ent = &uploadLockEntry{}
+		uploadSessionLocks[id] = ent
+	}
+	ent.refs++
+	uploadSessionLocksMu.Unlock()
+	ent.mu.Lock()
+	return func() {
+		ent.mu.Unlock()
+		uploadSessionLocksMu.Lock()
+		ent.refs--
+		if ent.refs <= 0 {
+			delete(uploadSessionLocks, id)
+		}
+		uploadSessionLocksMu.Unlock()
+	}
+}
 
 // UploadRoot implements UploadRoot.
 func (b *StoreBackend) UploadRoot(ctx context.Context) string {

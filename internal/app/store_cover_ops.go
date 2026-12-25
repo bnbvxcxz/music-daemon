@@ -445,17 +445,17 @@ func (b *StoreBackend) setCAACooldown(d time.Duration) {
 }
 
 func (b *StoreBackend) fetchRemoteCoverFromCAA(ctx context.Context, norm string) remoteCoverResult {
+	// Detach from a single caller's cancellation so shared singleflight waiters finish cleanly.
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteCoverTimeout)
+	defer cancel()
+
 	cli, sem, base := b.ensureCoverHTTP()
 	select {
 	case sem <- struct{}{}:
 		defer func() { <-sem }()
-	case <-ctx.Done():
+	case <-fetchCtx.Done():
 		return remoteCoverResult{}
 	}
-
-	// Detach from a single caller's cancellation so shared singleflight waiters finish cleanly.
-	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteCoverTimeout)
-	defer cancel()
 
 	urls := []string{
 		base + "/release-group/" + norm + "/front-250",
@@ -549,11 +549,16 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 	}
 	key := "caa:" + norm
 
-	sfVal, _, _ := b.coverSF.Do(key, func() (any, error) {
+	ch := b.coverSF.DoChan(key, func() (any, error) {
 		return b.fetchRemoteCoverFromCAA(ctx, norm), nil
 	})
-
-	res, _ := sfVal.(remoteCoverResult)
+	var res remoteCoverResult
+	select {
+	case <-ctx.Done():
+		return nil, ""
+	case sfRes := <-ch:
+		res, _ = sfRes.Val.(remoteCoverResult)
+	}
 	if len(res.data) == 0 && !res.notFound {
 		return nil, ""
 	}
