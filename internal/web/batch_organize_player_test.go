@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -21,10 +22,14 @@ type stubBatchOrganizeBackend struct {
 	trackIDs    []int64
 }
 
-func (b *stubBatchOrganizeBackend) BatchAlbumAction(_ context.Context, firstTrackIDs []int64, action string) (int, error) {
+func (b *stubBatchOrganizeBackend) BatchAlbumAction(_ context.Context, albums []domain.AlbumRef, action string) (int, error) {
 	b.albumAction = action
-	b.albumIDs = firstTrackIDs
-	return len(firstTrackIDs), nil
+	ids := make([]int64, 0, len(albums))
+	for _, a := range albums {
+		ids = append(ids, a.TrackID)
+	}
+	b.albumIDs = ids
+	return len(albums), nil
 }
 
 func (b *stubBatchOrganizeBackend) BatchTrackAction(_ context.Context, trackIDs []int64, action string, _ BatchTrackPatch) (int, error) {

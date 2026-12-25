@@ -412,7 +412,12 @@ func (f *fakeWebBackend) GetSearch(_ context.Context, q string) (SearchView, err
 	return SearchView{Query: q, Status: "ready"}, nil
 }
 func (f *fakeWebBackend) RefreshSearch(context.Context, string) error { return nil }
-func (f *fakeWebBackend) GetLocalAlbumDetail(_ context.Context, id int64) (ReleaseDetailView, error) {
+func (f *fakeWebBackend) ResolveAlbumRef(_ context.Context, id int64) (domain.AlbumRef, error) {
+	return domain.NewTrackAlbumRef(id), nil
+}
+
+func (f *fakeWebBackend) GetLocalAlbumDetail(_ context.Context, ref domain.AlbumRef) (ReleaseDetailView, error) {
+	id := ref.TrackID
 	return ReleaseDetailView{
 		Release:      domain.Release{Title: "Local Album", ArtistCredit: "Local Artist"},
 		LocalAlbum:   true,
@@ -438,17 +443,11 @@ func (f *fakeWebBackend) GetReleaseGroupDetail(_ context.Context, rgMBID, select
 	}, nil
 }
 
-func (f *fakeWebBackend) UpdateAlbumTags(context.Context, string, AlbumTagUpdate) error { return nil }
-
-func (f *fakeWebBackend) UpdateAlbumCover(context.Context, string, []byte, string, bool) error {
+func (f *fakeWebBackend) UpdateAlbumTags(context.Context, domain.AlbumRef, AlbumTagUpdate) error {
 	return nil
 }
 
-func (f *fakeWebBackend) UpdateLocalAlbumTags(context.Context, int64, AlbumTagUpdate) error {
-	return nil
-}
-
-func (f *fakeWebBackend) UpdateLocalAlbumCover(context.Context, int64, []byte, string, bool) error {
+func (f *fakeWebBackend) UpdateAlbumCover(context.Context, domain.AlbumRef, []byte, string, bool) error {
 	return nil
 }
 
@@ -809,7 +808,7 @@ func TestStoreBackendNilTagBackendAndTrackSort(t *testing.T) {
 	sb := NewStoreBackend(context.Background(), (*store.Store)(nil), nil, nil, guard)
 
 	// UpdateAlbumTags must not panic when tagBackend is nil
-	if err := sb.UpdateAlbumTags(context.Background(), "11111111-1111-4111-8111-111111111111", AlbumTagUpdate{Title: "X"}); err != nil {
+	if err := sb.UpdateAlbumTags(context.Background(), domain.NewReleaseAlbumRef("11111111-1111-4111-8111-111111111111"), AlbumTagUpdate{Title: "X"}); err != nil {
 		t.Fatalf("expected nil error when no paths found, got %v", err)
 	}
 
@@ -1053,11 +1052,11 @@ func TestNavidromeTestConnectionsAndScanTrigger(t *testing.T) {
 
 type nopExtendedServices struct{}
 
-func (nopExtendedServices) MergeAlbums(context.Context, []int64, string, string, string) (int, error) {
+func (nopExtendedServices) MergeAlbums(context.Context, []domain.AlbumRef, string, string, string) (int, error) {
 	return 0, nil
 }
 
-func (nopExtendedServices) MergeAlbumsEx(context.Context, []int64, string, string, string, bool) (int, error) {
+func (nopExtendedServices) MergeAlbumsEx(context.Context, []domain.AlbumRef, string, string, string, bool) (int, error) {
 	return 0, nil
 }
 
@@ -1087,11 +1086,11 @@ func (nopExtendedServices) ToggleTrackIgnoreMBMatching(context.Context, int64) (
 	return false, nil
 }
 
-func (nopExtendedServices) ToggleLocalAlbumIgnoreMBMatching(context.Context, int64) (bool, error) {
+func (nopExtendedServices) ToggleLocalAlbumIgnoreMBMatching(context.Context, domain.AlbumRef) (bool, error) {
 	return false, nil
 }
 
-func (nopExtendedServices) BatchAlbumAction(context.Context, []int64, string) (int, error) {
+func (nopExtendedServices) BatchAlbumAction(context.Context, []domain.AlbumRef, string) (int, error) {
 	return 0, nil
 }
 
@@ -1099,7 +1098,7 @@ func (nopExtendedServices) BatchTrackAction(context.Context, []int64, string, Ba
 	return 0, nil
 }
 func (nopExtendedServices) DeleteTrack(context.Context, int64) error { return nil }
-func (nopExtendedServices) ExportMultiM3U(context.Context, []int64, []int64) (string, error) {
+func (nopExtendedServices) ExportMultiM3U(context.Context, []int64, []domain.AlbumRef) (string, error) {
 	return "", nil
 }
 
@@ -1131,7 +1130,7 @@ func (nopExtendedServices) ClearHealthJobs(context.Context) (int64, error) {
 	return 0, nil
 }
 
-func (nopExtendedServices) MatchLocalAlbum(context.Context, int64, string) error {
+func (nopExtendedServices) MatchLocalAlbum(context.Context, domain.AlbumRef, string) error {
 	return nil
 }
 
@@ -1156,7 +1155,7 @@ func (nopExtendedServices) SearchReplaceCandidates(context.Context, int64) ([]Re
 	return nil, nil
 }
 
-func (nopExtendedServices) SearchAlbumReplaceCandidates(context.Context, string, int64, string) ([]AlbumReplaceCandidate, error) {
+func (nopExtendedServices) SearchAlbumReplaceCandidates(context.Context, domain.AlbumRef, string) ([]AlbumReplaceCandidate, error) {
 	return nil, nil
 }
 
@@ -1168,7 +1167,7 @@ func (nopExtendedServices) ResetLegacyCustomArtistsToDefault(context.Context, bo
 	return 0, nil
 }
 
-func (nopExtendedServices) ReplaceAlbum(context.Context, string, int64, AlbumReplaceInput) (string, error) {
+func (nopExtendedServices) ReplaceAlbum(context.Context, domain.AlbumRef, AlbumReplaceInput) (string, error) {
 	return "", nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -73,8 +74,8 @@ func (b *batch1Backend) ClearHealthJobs(context.Context) (int64, error) {
 	return int64(len(b.jobs)), nil
 }
 
-func (b *batch1Backend) MatchLocalAlbum(_ context.Context, firstTrackID int64, mbid string) error {
-	b.matchedLocalID = firstTrackID
+func (b *batch1Backend) MatchLocalAlbum(_ context.Context, ref domain.AlbumRef, mbid string) error {
+	b.matchedLocalID = ref.TrackID
 	b.matchedLocalMB = mbid
 	return nil
 }
@@ -84,11 +85,11 @@ func (b *batch1Backend) UpdateTrackTags(_ context.Context, _ int64, upd TrackTag
 	return nil
 }
 
-func (b *batch1Backend) SearchAlbumReplaceCandidates(_ context.Context, _ string, _ int64, _ string) ([]AlbumReplaceCandidate, error) {
+func (b *batch1Backend) SearchAlbumReplaceCandidates(_ context.Context, _ domain.AlbumRef, _ string) ([]AlbumReplaceCandidate, error) {
 	return b.albCands, nil
 }
 
-func (b *batch1Backend) ReplaceAlbum(_ context.Context, _ string, _ int64, in AlbumReplaceInput) (string, error) {
+func (b *batch1Backend) ReplaceAlbum(_ context.Context, _ domain.AlbumRef, in AlbumReplaceInput) (string, error) {
 	b.replaceAlbCalls = append(b.replaceAlbCalls, in)
 	return "Queued replacement", nil
 }

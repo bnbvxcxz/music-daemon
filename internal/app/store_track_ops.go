@@ -470,7 +470,7 @@ func buildBatchTagPatch(title, artist, album, albumArtist, genre, mbid string, y
 }
 
 // ExportMultiM3U implements ExportMultiM3U.
-func (b *StoreBackend) ExportMultiM3U(ctx context.Context, trackIDs, albumFirstTrackIDs []int64) (string, error) {
+func (b *StoreBackend) ExportMultiM3U(ctx context.Context, trackIDs []int64, albums []domain.AlbumRef) (string, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return "#EXTM3U\n", nil
 	}
@@ -492,8 +492,8 @@ func (b *StoreBackend) ExportMultiM3U(ctx context.Context, trackIDs, albumFirstT
 			addPath(tr.Path, tr.ArtistCredit, tr.TrackTitle, tr.DurationMS)
 		}
 	}
-	for _, aid := range albumFirstTrackIDs {
-		aps, _ := b.localAlbumPaths(ctx, aid)
+	for _, ref := range albums {
+		aps, _ := b.albumRefPaths(ctx, ref)
 		for _, ap := range aps {
 			if tr, ok, err := b.st.Tracks().GetTrackByPath(ctx, ap); err != nil {
 				return "", fmt.Errorf("export m3u query path %s: %w", ap, err)
@@ -754,7 +754,7 @@ func (b *StoreBackend) collectNavidromePlaylistQueries(ctx context.Context, trac
 		}
 	}
 	for _, aid := range albumFirstTrackIDs {
-		aps, _ := b.localAlbumPaths(ctx, aid)
+		aps, _ := b.albumRefPaths(ctx, domain.NewTrackAlbumRef(aid))
 		for _, ap := range aps {
 			if tr, ok, err := b.st.Tracks().GetTrackByPath(ctx, ap); err == nil && ok {
 				addTrackRow(ap, tr.ArtistCredit, tr.TrackTitle)
@@ -976,11 +976,11 @@ func (b *StoreBackend) ToggleTrackIgnoreMBMatching(ctx context.Context, trackID 
 }
 
 // ToggleLocalAlbumIgnoreMBMatching toggles ignore_mb_matching for all tracks in a local album.
-func (b *StoreBackend) ToggleLocalAlbumIgnoreMBMatching(ctx context.Context, firstTrackID int64) (bool, error) {
+func (b *StoreBackend) ToggleLocalAlbumIgnoreMBMatching(ctx context.Context, ref domain.AlbumRef) (bool, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return false, fmt.Errorf("database unavailable")
 	}
-	detail, err := b.GetLocalAlbumDetail(ctx, firstTrackID)
+	detail, err := b.GetLocalAlbumDetail(ctx, ref)
 	if err != nil {
 		return false, err
 	}

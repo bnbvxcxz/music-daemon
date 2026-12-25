@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
 type stubChunk5Backend struct {
@@ -29,11 +31,11 @@ func (s *stubChunk5Backend) ToggleTrackIgnoreMBMatching(_ context.Context, _ int
 	return false, nil
 }
 
-func (s *stubChunk5Backend) ToggleLocalAlbumIgnoreMBMatching(_ context.Context, _ int64) (bool, error) {
+func (s *stubChunk5Backend) ToggleLocalAlbumIgnoreMBMatching(_ context.Context, _ domain.AlbumRef) (bool, error) {
 	return false, nil
 }
 
-func (s *stubChunk5Backend) BatchAlbumAction(_ context.Context, _ []int64, _ string) (int, error) {
+func (s *stubChunk5Backend) BatchAlbumAction(_ context.Context, _ []domain.AlbumRef, _ string) (int, error) {
 	return 0, nil
 }
 
@@ -41,7 +43,7 @@ func (s *stubChunk5Backend) BatchTrackAction(_ context.Context, _ []int64, _ str
 	return 0, nil
 }
 func (s *stubChunk5Backend) DeleteTrack(_ context.Context, _ int64) error { return nil }
-func (s *stubChunk5Backend) ExportMultiM3U(_ context.Context, _, _ []int64) (string, error) {
+func (s *stubChunk5Backend) ExportMultiM3U(_ context.Context, _ []int64, _ []domain.AlbumRef) (string, error) {
 	return "", nil
 }
 
@@ -49,7 +51,7 @@ func (s *stubChunk5Backend) MergePreview(_ context.Context, _ []int64, _ string)
 	return MergePreview{}, nil
 }
 
-func (s *stubChunk5Backend) MergeAlbumsEx(_ context.Context, _ []int64, _, _, _ string, _ bool) (int, error) {
+func (s *stubChunk5Backend) MergeAlbumsEx(_ context.Context, _ []domain.AlbumRef, _, _, _ string, _ bool) (int, error) {
 	return 0, nil
 }
 

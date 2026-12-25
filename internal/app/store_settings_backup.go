@@ -661,7 +661,7 @@ func (b *StoreBackend) StreamPlaylistM3U(ctx context.Context, smartView string, 
 		if err != nil || id <= 0 {
 			return fmt.Errorf("invalid local track id")
 		}
-		detail, err := b.GetLocalAlbumDetail(ctx, id)
+		detail, err := b.GetLocalAlbumDetail(ctx, domain.NewTrackAlbumRef(id))
 		if err != nil {
 			return err
 		}

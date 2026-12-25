@@ -17,16 +17,17 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
-func (b *StoreBackend) resolveAlbumForReplace(ctx context.Context, releaseMBID string, firstTrackID int64) (ReleaseDetailView, []string, error) {
+func (b *StoreBackend) resolveAlbumForReplace(ctx context.Context, ref domain.AlbumRef) (ReleaseDetailView, []string, error) {
+	ref = ref.Normalized()
 	var detail ReleaseDetailView
 	var err error
 	switch {
-	case domain.IsValidMBID(releaseMBID):
-		detail, err = b.GetReleaseDetail(ctx, releaseMBID)
-	case firstTrackID > 0:
-		detail, err = b.GetLocalAlbumDetail(ctx, firstTrackID)
+	case domain.IsValidMBID(ref.ReleaseMBID):
+		detail, err = b.GetReleaseDetail(ctx, ref.ReleaseMBID)
+	case ref.LocalKey != "" || ref.TrackID > 0:
+		detail, err = b.GetLocalAlbumDetail(ctx, ref)
 	default:
-		return detail, nil, fmt.Errorf("release_mbid or track_id required")
+		return detail, nil, fmt.Errorf("release_mbid or album reference required")
 	}
 	if err != nil {
 		return detail, nil, err
@@ -41,8 +42,8 @@ func (b *StoreBackend) resolveAlbumForReplace(ctx context.Context, releaseMBID s
 }
 
 // SearchAlbumReplaceCandidates searches Soulseek for candidate album folders to replace/upgrade a local or MB release.
-func (b *StoreBackend) SearchAlbumReplaceCandidates(ctx context.Context, releaseMBID string, firstTrackID int64, query string) ([]AlbumReplaceCandidate, error) {
-	detail, _, err := b.resolveAlbumForReplace(ctx, releaseMBID, firstTrackID)
+func (b *StoreBackend) SearchAlbumReplaceCandidates(ctx context.Context, ref domain.AlbumRef, query string) ([]AlbumReplaceCandidate, error) {
+	detail, _, err := b.resolveAlbumForReplace(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -130,14 +131,14 @@ func summarizeAlbumReplaceGroup(g slskd.FolderCandidate) (AlbumReplaceCandidate,
 }
 
 // ReplaceAlbum queues an automatic or manual replacement/upgrade download for an entire album.
-func (b *StoreBackend) ReplaceAlbum(ctx context.Context, releaseMBID string, firstTrackID int64, in AlbumReplaceInput) (string, error) {
+func (b *StoreBackend) ReplaceAlbum(ctx context.Context, ref domain.AlbumRef, in AlbumReplaceInput) (string, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return "", fmt.Errorf("database unavailable")
 	}
 	if b.queue == nil {
 		return "", fmt.Errorf("job queue unavailable")
 	}
-	detail, paths, err := b.resolveAlbumForReplace(ctx, releaseMBID, firstTrackID)
+	detail, paths, err := b.resolveAlbumForReplace(ctx, ref)
 	if err != nil {
 		return "", err
 	}

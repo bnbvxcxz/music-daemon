@@ -267,18 +267,18 @@ func TestMergeAlbums_Characterization(t *testing.T) {
 	b.SetTagBackend(tb)
 
 	// Validation error paths
-	if _, err := b.MergeAlbums(ctx, []int64{1}, "Target", "Artist", "not-a-mbid"); err == nil {
+	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1}), "Target", "Artist", "not-a-mbid"); err == nil {
 		t.Fatal("expected error for invalid target Release MBID")
 	}
-	if _, err := b.MergeAlbums(ctx, []int64{1}, "", "Artist", ""); err == nil {
+	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1}), "", "Artist", ""); err == nil {
 		t.Fatal("expected error when both title and MBID are empty")
 	}
-	if _, err := b.MergeAlbums(ctx, []int64{999}, "Target", "Artist", ""); err == nil {
+	if _, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{999}), "Target", "Artist", ""); err == nil {
 		t.Fatal("expected error when no tracks found")
 	}
 
 	// Happy path
-	n, err := b.MergeAlbums(ctx, []int64{1, 2}, "Merged Album", "Merged Artist", "")
+	n, err := b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1, 2}), "Merged Album", "Merged Artist", "")
 	if err != nil {
 		t.Fatalf("MergeAlbums happy path: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestMergeAlbums_Characterization(t *testing.T) {
 	mu.Lock()
 	failUpdate = true
 	mu.Unlock()
-	n, err = b.MergeAlbums(ctx, []int64{1, 2}, "Merged Album", "Merged Artist", "")
+	n, err = b.MergeAlbums(ctx, domain.NewTrackAlbumRefs([]int64{1, 2}), "Merged Album", "Merged Artist", "")
 	if err == nil {
 		t.Fatal("expected error on DB failure")
 	}
@@ -353,7 +353,7 @@ func TestReplaceAlbum_Characterization(t *testing.T) {
 	b := NewStoreBackend(ctx, st, q, nil, guard)
 
 	// Happy path
-	msg, err := b.ReplaceAlbum(ctx, "", 1, AlbumReplaceInput{Peer: "peer1", Dir: "/music/alb"})
+	msg, err := b.ReplaceAlbum(ctx, domain.NewTrackAlbumRef(1), AlbumReplaceInput{Peer: "peer1", Dir: "/music/alb"})
 	if err != nil {
 		t.Fatalf("ReplaceAlbum happy path: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestReplaceAlbum_Characterization(t *testing.T) {
 	q.mu.Unlock()
 
 	// Read-only path guard error
-	if _, err := b.ReplaceAlbum(ctx, "", 2, AlbumReplaceInput{}); err == nil {
+	if _, err := b.ReplaceAlbum(ctx, domain.NewTrackAlbumRef(2), AlbumReplaceInput{}); err == nil {
 		t.Fatal("expected PathGuard error for read-only album")
 	}
 
@@ -379,7 +379,7 @@ func TestReplaceAlbum_Characterization(t *testing.T) {
 	q.mu.Lock()
 	q.enqueueErr = errors.New("queue down")
 	q.mu.Unlock()
-	if _, err := b.ReplaceAlbum(ctx, "", 1, AlbumReplaceInput{}); err == nil {
+	if _, err := b.ReplaceAlbum(ctx, domain.NewTrackAlbumRef(1), AlbumReplaceInput{}); err == nil {
 		t.Fatal("expected enqueue error")
 	}
 }
@@ -521,5 +521,97 @@ func TestWantedRetryCancelOverride_Characterization(t *testing.T) {
 		q.enqueued[1].kind != worker.JobKindReleaseAcquire ||
 		q.enqueued[2].kind != worker.JobKindRecordingAcquire {
 		t.Fatalf("unexpected enqueued job kinds: %+v", q.enqueued)
+	}
+}
+
+func TestAlbumRefSurvivesFirstTrackMutation(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	musicDir := filepath.Join(tmp, "music")
+	albDir := filepath.Join(musicDir, "Artist", "Album")
+	if err := os.MkdirAll(albDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p1 := filepath.Join(albDir, "01.flac")
+	p2 := filepath.Join(albDir, "02.flac")
+	for _, p := range []string{p1, p2} {
+		if err := os.WriteFile(p, []byte("audio"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	track1Deleted := false
+
+	db := newStubDB(
+		func(q string, args []any) ([]string, [][]any) {
+			mu.Lock()
+			deleted := track1Deleted
+			mu.Unlock()
+			switch {
+			case strings.Contains(q, "WHERE lt.id = $1"):
+				id, _ := args[0].(int64)
+				if id == 1 && !deleted {
+					return trackSelectColNames, [][]any{makeTrackRowValues(1, p1, "Album", "Artist", "", 1, 1, false)}
+				}
+				if id == 2 {
+					return trackSelectColNames, [][]any{makeTrackRowValues(2, p2, "Album", "Artist", "", 1, 2, false)}
+				}
+				return trackSelectColNames, nil
+			case strings.Contains(q, "FROM library_tracks lt") && strings.Contains(q, "LIKE"):
+				var rows [][]any
+				if !deleted {
+					rows = append(rows, makeTrackRowValues(1, p1, "Album", "Artist", "", 1, 1, false))
+				}
+				rows = append(rows, makeTrackRowValues(2, p2, "Album", "Artist", "", 1, 2, false))
+				return trackSelectColNames, rows
+			}
+			return nil, nil
+		},
+		nil,
+	)
+	defer db.Close()
+
+	st := store.New(db)
+	guard := tagger.NewPathGuard([]string{musicDir}, nil)
+	b := NewStoreBackend(ctx, st, nil, nil, guard)
+	tb := &stubTagBackend{}
+	b.SetTagBackend(tb)
+
+	// 1. Resolve AlbumRef from original first track (ID=1)
+	ref, err := b.ResolveAlbumRef(ctx, 1)
+	if err != nil {
+		t.Fatalf("ResolveAlbumRef: %v", err)
+	}
+	if ref.LocalKey == "" {
+		t.Fatalf("expected non-empty LocalKey on resolved AlbumRef, got %+v", ref)
+	}
+
+	// 2. Simulate original first track being deleted/split/re-tagged away
+	mu.Lock()
+	track1Deleted = true
+	mu.Unlock()
+
+	// 3. GetLocalAlbumDetail, UpdateAlbumTags, and ToggleLocalAlbumIgnoreMBMatching survive via LocalKey
+	detail, err := b.GetLocalAlbumDetail(ctx, ref)
+	if err != nil {
+		t.Fatalf("GetLocalAlbumDetail after first track deleted: %v", err)
+	}
+	if detail.FirstTrackID != 2 || len(detail.Tracks) != 1 || detail.Tracks[0].ID != 2 {
+		t.Fatalf("expected fallback to remaining track 2, got FirstTrackID=%d tracks=%+v", detail.FirstTrackID, detail.Tracks)
+	}
+
+	if err := b.UpdateAlbumTags(ctx, ref, AlbumTagUpdate{Title: "Retagged Album"}); err != nil {
+		t.Fatalf("UpdateAlbumTags after first track deleted: %v", err)
+	}
+	tb.mu.Lock()
+	if len(tb.writes) != 1 || tb.writes[0] != p2 {
+		t.Fatalf("expected tag write to p2 (%s), got %v", p2, tb.writes)
+	}
+	tb.mu.Unlock()
+
+	ignored, err := b.ToggleLocalAlbumIgnoreMBMatching(ctx, ref)
+	if err != nil || !ignored {
+		t.Fatalf("ToggleLocalAlbumIgnoreMBMatching = (%v, %v), want (true, nil)", ignored, err)
 	}
 }

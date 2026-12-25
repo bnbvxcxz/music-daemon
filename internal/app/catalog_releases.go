@@ -809,30 +809,85 @@ func (b *StoreBackend) RefreshReleaseDetail(ctx context.Context, mbid string) er
 	return nil
 }
 
-// GetLocalAlbumDetail implements GetLocalAlbumDetail.
-func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, trackID int64) (ReleaseDetailView, error) {
-	var detail ReleaseDetailView
-	detail.LocalAlbum = true
-	detail.FirstTrackID = trackID
-	detail.LocalURL = localAlbumURL(trackID)
-	detail.CoverURL = fmt.Sprintf("/covers/track/%d", trackID)
+// ResolveAlbumRef resolves a seed track ID into a stable AlbumRef value.
+func (b *StoreBackend) ResolveAlbumRef(ctx context.Context, trackID int64) (domain.AlbumRef, error) {
 	if b.st == nil || !b.st.HasDB() {
-		return detail, fmt.Errorf("store unavailable")
+		return domain.AlbumRef{}, fmt.Errorf("store unavailable")
 	}
-	seedRow, ok, err := b.st.Tracks().GetTrackByID(ctx, trackID)
+	tr, ok, err := b.st.Tracks().GetTrackByID(ctx, trackID)
 	if err != nil {
-		return detail, err
+		return domain.AlbumRef{}, err
 	}
 	if !ok {
-		return detail, store.ErrNotFound
+		return domain.AlbumRef{}, store.ErrNotFound
 	}
-	seedPath := seedRow.Path
+	return domain.AlbumRef{
+		ReleaseMBID:      domain.NormalizeMBID(tr.ReleaseMBID),
+		ReleaseGroupMBID: domain.NormalizeMBID(tr.ReleaseGroupMBID),
+		LocalKey:         filepath.ToSlash(tagger.AlbumGroupDir(tr.Path)),
+		TrackID:          trackID,
+	}, nil
+}
+
+// GetLocalAlbumDetail implements GetLocalAlbumDetail.
+func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, ref domain.AlbumRef) (ReleaseDetailView, error) {
+	ref = ref.Normalized()
+	if b.st == nil || !b.st.HasDB() {
+		return ReleaseDetailView{LocalAlbum: true}, fmt.Errorf("store unavailable")
+	}
+
+	var rows []store.LibraryTrackRow
+	var seedRow store.LibraryTrackRow
+	var dir string
+
+	if ref.LocalKey != "" {
+		dir = filepath.FromSlash(ref.LocalKey)
+		var err error
+		rows, err = b.st.Tracks().ListTracksByFolderPrefix(ctx, ensureTrailingSlash(filepath.ToSlash(dir)))
+		if err != nil {
+			return ReleaseDetailView{LocalAlbum: true}, err
+		}
+		if len(rows) > 0 {
+			seedRow = rows[0]
+		}
+	}
+	if len(rows) == 0 && ref.TrackID > 0 {
+		var ok bool
+		var err error
+		seedRow, ok, err = b.st.Tracks().GetTrackByID(ctx, ref.TrackID)
+		if err != nil {
+			return ReleaseDetailView{LocalAlbum: true}, err
+		}
+		if !ok {
+			return ReleaseDetailView{LocalAlbum: true}, store.ErrNotFound
+		}
+		dir = tagger.AlbumGroupDir(seedRow.Path)
+		rows, err = b.st.Tracks().ListTracksByFolderPrefix(ctx, ensureTrailingSlash(filepath.ToSlash(dir)))
+		if err == nil && len(rows) == 0 {
+			rows, err = b.st.Tracks().ListTracksByFolderPrefix(ctx, ensureTrailingSlash(filepath.ToSlash(filepath.Dir(seedRow.Path))))
+		}
+		if err != nil {
+			return ReleaseDetailView{LocalAlbum: true}, err
+		}
+	}
+	if len(rows) == 0 {
+		if domain.IsValidMBID(ref.ReleaseMBID) {
+			return b.GetReleaseDetail(ctx, ref.ReleaseMBID)
+		}
+		return ReleaseDetailView{LocalAlbum: true}, store.ErrNotFound
+	}
+
+	var detail ReleaseDetailView
+	detail.LocalAlbum = true
+	detail.FirstTrackID = seedRow.ID
+	detail.LocalURL = localAlbumURL(seedRow.ID)
+	detail.CoverURL = fmt.Sprintf("/covers/track/%d", seedRow.ID)
+
 	seedAlbum := seedRow.AlbumTitle
 	seedArtist := seedRow.AlbumArtist
 	if seedArtist == "" {
 		seedArtist = seedRow.ArtistCredit
 	}
-	dir := tagger.AlbumGroupDir(seedPath)
 	detail.Release.Title = seedAlbum
 	if detail.Release.Title == "" {
 		detail.Release.Title = filepath.Base(dir)
@@ -842,14 +897,6 @@ func (b *StoreBackend) GetLocalAlbumDetail(ctx context.Context, trackID int64) (
 		detail.Release.ArtistCredit = "Unknown Artist"
 	}
 
-	dirPrefix := ensureTrailingSlash(filepath.ToSlash(dir))
-	rows, err := b.st.Tracks().ListTracksByFolderPrefix(ctx, dirPrefix)
-	if err == nil && len(rows) == 0 {
-		rows, err = b.st.Tracks().ListTracksByFolderPrefix(ctx, ensureTrailingSlash(filepath.ToSlash(filepath.Dir(seedPath))))
-	}
-	if err != nil {
-		return detail, err
-	}
 	b.populateLocalAlbumTracks(ctx, dir, seedRow, rows, &detail)
 	b.resolveLocalAlbumRemoteMeta(ctx, &detail, seedRow)
 	b.autoMatchLocalAlbum(ctx, &detail)

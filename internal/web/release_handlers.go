@@ -33,7 +33,7 @@ func (s *Server) handleUpdateAlbumTags(w http.ResponseWriter, r *http.Request) {
 		ReleaseType:   strings.TrimSpace(r.FormValue("release_type")),
 		TotalDiscs:    totalDiscs,
 	}
-	if err := s.backend.UpdateAlbumTags(r.Context(), mbid, upd); err != nil {
+	if err := s.backend.UpdateAlbumTags(r.Context(), domain.NewReleaseAlbumRef(mbid), upd); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
@@ -50,7 +50,7 @@ func (s *Server) handleUpdateAlbumCover(w http.ResponseWriter, r *http.Request) 
 		writeUserError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.backend.UpdateAlbumCover(r.Context(), mbid, data, ext, embed); err != nil {
+	if err := s.backend.UpdateAlbumCover(r.Context(), domain.NewReleaseAlbumRef(mbid), data, ext, embed); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
@@ -185,11 +185,29 @@ func (s *Server) handleUpdateLocalAlbumTags(w http.ResponseWriter, r *http.Reque
 		ReleaseType:   strings.TrimSpace(r.FormValue("release_type")),
 		TotalDiscs:    totalDiscs,
 	}
-	if err := s.backend.UpdateLocalAlbumTags(r.Context(), id, upd); err != nil {
+	ref := s.resolveAlbumRef(r.Context(), id)
+	if err := s.backend.UpdateAlbumTags(r.Context(), ref, upd); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
 	redirectWithFlash(w, r, fmt.Sprintf("/albums/local/%d", id), "Album tags updated")
+}
+
+func (s *Server) resolveAlbumRef(ctx context.Context, trackID int64) domain.AlbumRef {
+	if ref, err := s.backend.ResolveAlbumRef(ctx, trackID); err == nil && !ref.IsEmpty() {
+		return ref
+	}
+	return domain.NewTrackAlbumRef(trackID)
+}
+
+func (s *Server) resolveAlbumRefs(ctx context.Context, trackIDs []int64) []domain.AlbumRef {
+	refs := make([]domain.AlbumRef, 0, len(trackIDs))
+	for _, id := range trackIDs {
+		if id > 0 {
+			refs = append(refs, s.resolveAlbumRef(ctx, id))
+		}
+	}
+	return refs
 }
 
 func (s *Server) handleUpdateLocalAlbumCover(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +220,7 @@ func (s *Server) handleUpdateLocalAlbumCover(w http.ResponseWriter, r *http.Requ
 		writeUserError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.backend.UpdateLocalAlbumCover(r.Context(), id, data, ext, embed); err != nil {
+	if err := s.backend.UpdateAlbumCover(r.Context(), s.resolveAlbumRef(r.Context(), id), data, ext, embed); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
@@ -299,10 +317,11 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	var n int
 	var err error
+	refs := s.resolveAlbumRefs(r.Context(), ids)
 	if r.FormValue("auto_discs") == "1" {
-		n, err = s.backend.MergeAlbumsEx(r.Context(), ids, targetTitle, r.FormValue("target_album_artist"), targetMBID, true)
+		n, err = s.backend.MergeAlbumsEx(r.Context(), refs, targetTitle, r.FormValue("target_album_artist"), targetMBID, true)
 	} else {
-		n, err = s.backend.MergeAlbums(r.Context(), ids, targetTitle, r.FormValue("target_album_artist"), targetMBID)
+		n, err = s.backend.MergeAlbums(r.Context(), refs, targetTitle, r.FormValue("target_album_artist"), targetMBID)
 	}
 	if err != nil {
 		if wantsJSON(r) {
@@ -344,7 +363,7 @@ func (s *Server) handleBatchAlbums(w http.ResponseWriter, r *http.Request) {
 		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Select at least one album first")
 		return
 	}
-	n, err := s.backend.BatchAlbumAction(r.Context(), ids, action)
+	n, err := s.backend.BatchAlbumAction(r.Context(), s.resolveAlbumRefs(r.Context(), ids), action)
 	if err != nil {
 		if wantsJSON(r) {
 			writeJSONError(w, http.StatusBadRequest, FormatUserError(err))
@@ -507,17 +526,18 @@ func (s *Server) handleMatchLocalAlbum(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	ref := s.resolveAlbumRef(r.Context(), id)
 	if async, ok := s.backend.(interface {
-		MatchLocalAlbumAsync(context.Context, int64, string) error
+		MatchLocalAlbumAsync(context.Context, domain.AlbumRef, string) error
 	}); ok {
-		if err := async.MatchLocalAlbumAsync(r.Context(), id, targetMBID); err != nil {
+		if err := async.MatchLocalAlbumAsync(r.Context(), ref, targetMBID); err != nil {
 			handlePathGuardError(w, err, false)
 			return
 		}
 		redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+targetMBID), "Album match started in background")
 		return
 	}
-	if err := s.backend.MatchLocalAlbum(r.Context(), id, targetMBID); err != nil {
+	if err := s.backend.MatchLocalAlbum(r.Context(), ref, targetMBID); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
@@ -534,7 +554,7 @@ func (s *Server) handleReplaceAlbumCandidates(w http.ResponseWriter, r *http.Req
 	if !isSafeRedirect(redir) {
 		redir = "/releases/mbz/" + mbid
 	}
-	s.serveAlbumReplaceCandidates(w, r, mbid, 0, q, "/releases/mbz/"+mbid+"/replace", redir)
+	s.serveAlbumReplaceCandidates(w, r, domain.NewReleaseAlbumRef(mbid), q, "/releases/mbz/"+mbid+"/replace", redir)
 }
 
 func (s *Server) handleReplaceLocalAlbumCandidates(w http.ResponseWriter, r *http.Request) {
@@ -547,11 +567,11 @@ func (s *Server) handleReplaceLocalAlbumCandidates(w http.ResponseWriter, r *htt
 	if !isSafeRedirect(redir) {
 		redir = fmt.Sprintf("/albums/local/%d", id)
 	}
-	s.serveAlbumReplaceCandidates(w, r, "", id, q, fmt.Sprintf("/albums/local/%d/replace", id), redir)
+	s.serveAlbumReplaceCandidates(w, r, s.resolveAlbumRef(r.Context(), id), q, fmt.Sprintf("/albums/local/%d/replace", id), redir)
 }
 
-func (s *Server) serveAlbumReplaceCandidates(w http.ResponseWriter, r *http.Request, releaseMBID string, firstTrackID int64, q, postAction, redir string) {
-	cands, err := s.backend.SearchAlbumReplaceCandidates(r.Context(), releaseMBID, firstTrackID, q)
+func (s *Server) serveAlbumReplaceCandidates(w http.ResponseWriter, r *http.Request, ref domain.AlbumRef, q, postAction, redir string) {
+	cands, err := s.backend.SearchAlbumReplaceCandidates(r.Context(), ref, q)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		_, _ = fmt.Fprintf(w, `<div class="badge badge-err">Search failed: %s</div>`, html.EscapeString(err.Error()))
@@ -609,7 +629,7 @@ func (s *Server) handleReplaceAlbum(w http.ResponseWriter, r *http.Request) {
 		Dir:         strings.TrimSpace(r.FormValue("dir")),
 		PreferYtdlp: isFormChecked(r.FormValue("prefer_ytdlp")),
 	}
-	msg, err := s.backend.ReplaceAlbum(r.Context(), mbid, 0, in)
+	msg, err := s.backend.ReplaceAlbum(r.Context(), domain.NewReleaseAlbumRef(mbid), in)
 	if err != nil {
 		handlePathGuardError(w, err, false)
 		return
@@ -633,7 +653,7 @@ func (s *Server) handleReplaceLocalAlbum(w http.ResponseWriter, r *http.Request)
 		Dir:         strings.TrimSpace(r.FormValue("dir")),
 		PreferYtdlp: isFormChecked(r.FormValue("prefer_ytdlp")),
 	}
-	msg, err := s.backend.ReplaceAlbum(r.Context(), "", id, in)
+	msg, err := s.backend.ReplaceAlbum(r.Context(), s.resolveAlbumRef(r.Context(), id), in)
 	if err != nil {
 		handlePathGuardError(w, err, false)
 		return

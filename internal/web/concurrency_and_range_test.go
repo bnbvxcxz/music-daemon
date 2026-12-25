@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
 type concurrencyTestBackend struct {
@@ -46,8 +47,8 @@ func (b *concurrencyTestBackend) ToggleTrackIgnoreMBMatching(_ context.Context, 
 	return !b.ignored.Load(), nil
 }
 
-func (b *concurrencyTestBackend) MergeAlbums(_ context.Context, ids []int64, _, _, _ string) (int, error) {
-	return len(ids), nil
+func (b *concurrencyTestBackend) MergeAlbums(_ context.Context, albums []domain.AlbumRef, _, _, _ string) (int, error) {
+	return len(albums), nil
 }
 
 func TestConcurrentDuplicateMutatingPOSTs(t *testing.T) {

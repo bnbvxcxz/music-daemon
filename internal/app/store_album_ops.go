@@ -18,9 +18,16 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
-func (b *StoreBackend) localAlbumPaths(ctx context.Context, trackID int64) ([]string, error) {
-	detail, err := b.GetLocalAlbumDetail(ctx, trackID)
+func (b *StoreBackend) albumRefPaths(ctx context.Context, ref domain.AlbumRef) ([]string, error) {
+	ref = ref.Normalized()
+	if ref.LocalKey == "" && ref.TrackID == 0 && domain.IsValidMBID(ref.ReleaseMBID) {
+		return b.releaseTrackPaths(ctx, ref.ReleaseMBID)
+	}
+	detail, err := b.GetLocalAlbumDetail(ctx, ref)
 	if err != nil {
+		if domain.IsValidMBID(ref.ReleaseMBID) {
+			return b.releaseTrackPaths(ctx, ref.ReleaseMBID)
+		}
 		return nil, err
 	}
 	var paths []string
@@ -32,18 +39,9 @@ func (b *StoreBackend) localAlbumPaths(ctx context.Context, trackID int64) ([]st
 	return paths, nil
 }
 
-// UpdateLocalAlbumTags implements UpdateLocalAlbumTags.
-func (b *StoreBackend) UpdateLocalAlbumTags(ctx context.Context, trackID int64, upd AlbumTagUpdate) error {
-	paths, err := b.localAlbumPaths(ctx, trackID)
-	if err != nil {
-		return err
-	}
-	return b.UpdateAlbumTagsForPaths(ctx, paths, upd)
-}
-
-// UpdateAlbumTags implements UpdateAlbumTags.
-func (b *StoreBackend) UpdateAlbumTags(ctx context.Context, releaseMBID string, upd AlbumTagUpdate) error {
-	paths, err := b.releaseTrackPaths(ctx, releaseMBID)
+// UpdateAlbumTags implements UpdateAlbumTags for both MusicBrainz releases and local albums.
+func (b *StoreBackend) UpdateAlbumTags(ctx context.Context, ref domain.AlbumRef, upd AlbumTagUpdate) error {
+	paths, err := b.albumRefPaths(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -131,8 +129,8 @@ func (b *StoreBackend) MatchAlbumAsync(ctx context.Context, currentReleaseMBID, 
 }
 
 // MatchLocalAlbum matches an untagged local album and its individual tracks to a MusicBrainz release.
-func (b *StoreBackend) MatchLocalAlbum(ctx context.Context, firstTrackID int64, newReleaseMBID string) error {
-	paths, err := b.localAlbumPaths(ctx, firstTrackID)
+func (b *StoreBackend) MatchLocalAlbum(ctx context.Context, ref domain.AlbumRef, newReleaseMBID string) error {
+	paths, err := b.albumRefPaths(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -140,18 +138,18 @@ func (b *StoreBackend) MatchLocalAlbum(ctx context.Context, firstTrackID int64, 
 }
 
 // MatchLocalAlbumAsync queues MatchLocalAlbum in a tracked background goroutine without blocking HTTP handlers.
-func (b *StoreBackend) MatchLocalAlbumAsync(ctx context.Context, firstTrackID int64, newReleaseMBID string) error {
-	paths, err := b.localAlbumPaths(ctx, firstTrackID)
+func (b *StoreBackend) MatchLocalAlbumAsync(ctx context.Context, ref domain.AlbumRef, newReleaseMBID string) error {
+	paths, err := b.albumRefPaths(ctx, ref)
 	if err != nil {
 		return err
 	}
-	domain.Debugf("match_local_album: queued background match first_track_id=%d target=%s tracks=%d", firstTrackID, newReleaseMBID, len(paths))
+	domain.Debugf("match_local_album: queued background match ref=%+v target=%s tracks=%d", ref, newReleaseMBID, len(paths))
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, newReleaseMBID); mErr != nil {
-			log.Printf("WARN background match_local_album %d -> %s: %v", firstTrackID, newReleaseMBID, mErr)
+			log.Printf("WARN background match_local_album %+v -> %s: %v", ref, newReleaseMBID, mErr)
 			return
 		}
-		domain.Debugf("match_local_album: completed first_track_id=%d target=%s tracks=%d", firstTrackID, newReleaseMBID, len(paths))
+		domain.Debugf("match_local_album: completed ref=%+v target=%s tracks=%d", ref, newReleaseMBID, len(paths))
 	})
 	return nil
 }
@@ -513,7 +511,7 @@ func (b *StoreBackend) persistMergedTracksDB(ctx context.Context, txName string,
 }
 
 // MergeAlbums implements MergeAlbums.
-func (b *StoreBackend) MergeAlbums(ctx context.Context, firstTrackIDs []int64, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error) {
+func (b *StoreBackend) MergeAlbums(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
 	}
@@ -528,8 +526,8 @@ func (b *StoreBackend) MergeAlbums(ctx context.Context, firstTrackIDs []int64, t
 		return 0, fmt.Errorf("target album title or Release MBID is required")
 	}
 	pathSet := make(map[string]bool)
-	for _, id := range firstTrackIDs {
-		paths, err := b.localAlbumPaths(ctx, id)
+	for _, ref := range albums {
+		paths, err := b.albumRefPaths(ctx, ref)
 		if err != nil {
 			continue
 		}
@@ -584,17 +582,23 @@ func buildMergePatch(targetTitle, targetAlbumArtist, targetMBID string) tagger.T
 	return patch
 }
 
-func (b *StoreBackend) collectBatchAlbumTargets(ctx context.Context, firstTrackIDs []int64) (mbids, paths []string) {
+func (b *StoreBackend) collectBatchAlbumTargets(ctx context.Context, albums []domain.AlbumRef) (mbids, paths []string) {
 	seenMBID := make(map[string]bool)
 	seenPath := make(map[string]bool)
-	for _, id := range firstTrackIDs {
-		if tr, ok, err := b.st.Tracks().GetTrackByID(ctx, id); err == nil && ok {
-			if m := domain.NormalizeMBID(tr.ReleaseMBID); domain.IsValidMBID(m) && !seenMBID[m] {
-				seenMBID[m] = true
-				mbids = append(mbids, m)
+	for _, ref := range albums {
+		ref = ref.Normalized()
+		if domain.IsValidMBID(ref.ReleaseMBID) && !seenMBID[ref.ReleaseMBID] {
+			seenMBID[ref.ReleaseMBID] = true
+			mbids = append(mbids, ref.ReleaseMBID)
+		} else if ref.TrackID > 0 {
+			if tr, ok, err := b.st.Tracks().GetTrackByID(ctx, ref.TrackID); err == nil && ok {
+				if m := domain.NormalizeMBID(tr.ReleaseMBID); domain.IsValidMBID(m) && !seenMBID[m] {
+					seenMBID[m] = true
+					mbids = append(mbids, m)
+				}
 			}
 		}
-		aps, _ := b.localAlbumPaths(ctx, id)
+		aps, _ := b.albumRefPaths(ctx, ref)
 		for _, p := range aps {
 			if !seenPath[p] {
 				seenPath[p] = true
@@ -606,7 +610,7 @@ func (b *StoreBackend) collectBatchAlbumTargets(ctx context.Context, firstTrackI
 }
 
 // BatchAlbumAction implements BatchAlbumAction.
-func (b *StoreBackend) BatchAlbumAction(ctx context.Context, firstTrackIDs []int64, action string) (int, error) {
+func (b *StoreBackend) BatchAlbumAction(ctx context.Context, albums []domain.AlbumRef, action string) (int, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
 	}
@@ -615,10 +619,10 @@ func (b *StoreBackend) BatchAlbumAction(ctx context.Context, firstTrackIDs []int
 	default:
 		return 0, fmt.Errorf("unknown batch album action %q", action)
 	}
-	if len(firstTrackIDs) == 0 {
+	if len(albums) == 0 {
 		return 0, fmt.Errorf("select at least one album")
 	}
-	mbids, paths := b.collectBatchAlbumTargets(ctx, firstTrackIDs)
+	mbids, paths := b.collectBatchAlbumTargets(ctx, albums)
 	count := 0
 	switch action {
 	case "sync":
@@ -814,9 +818,9 @@ func (b *StoreBackend) populateMergeRemotePreview(ctx context.Context, compareMB
 }
 
 // MergeAlbumsEx implements MergeAlbumsEx.
-func (b *StoreBackend) MergeAlbumsEx(ctx context.Context, firstTrackIDs []int64, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error) {
+func (b *StoreBackend) MergeAlbumsEx(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error) {
 	if !autoDiscs {
-		return b.MergeAlbums(ctx, firstTrackIDs, targetTitle, targetAlbumArtist, targetReleaseMBID)
+		return b.MergeAlbums(ctx, albums, targetTitle, targetAlbumArtist, targetReleaseMBID)
 	}
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
@@ -833,8 +837,8 @@ func (b *StoreBackend) MergeAlbumsEx(ctx context.Context, firstTrackIDs []int64,
 	tgr := tagger.New(b.guard, b.tagBackend)
 	var merged []mergedTrackUpdate
 	seenPath := make(map[string]bool)
-	for discIdx, id := range firstTrackIDs {
-		paths, err := b.localAlbumPaths(ctx, id)
+	for discIdx, ref := range albums {
+		paths, err := b.albumRefPaths(ctx, ref)
 		if err != nil {
 			continue
 		}

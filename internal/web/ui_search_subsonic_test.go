@@ -233,7 +233,8 @@ func TestServeCover404WhenMissing(t *testing.T) {
 
 type localTracksBackend struct{ *fakeWebBackend }
 
-func (l *localTracksBackend) GetLocalAlbumDetail(_ context.Context, id int64) (ReleaseDetailView, error) {
+func (l *localTracksBackend) GetLocalAlbumDetail(_ context.Context, ref domain.AlbumRef) (ReleaseDetailView, error) {
+	id := ref.TrackID
 	return ReleaseDetailView{
 		Release:      domain.Release{Title: "Local Album", ArtistCredit: "Local Artist", ReleaseDate: "2024-05-01"},
 		LocalAlbum:   true,

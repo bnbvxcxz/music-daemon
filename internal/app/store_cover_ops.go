@@ -24,26 +24,14 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-// UpdateLocalAlbumCover implements UpdateLocalAlbumCover.
-func (b *StoreBackend) UpdateLocalAlbumCover(ctx context.Context, trackID int64, data []byte, ext string, embed bool) error {
-	paths, err := b.localAlbumPaths(ctx, trackID)
+// UpdateAlbumCover implements UpdateAlbumCover for both MusicBrainz releases and local albums.
+func (b *StoreBackend) UpdateAlbumCover(ctx context.Context, ref domain.AlbumRef, data []byte, ext string, embed bool) error {
+	paths, err := b.albumRefPaths(ctx, ref)
 	if err != nil {
 		return err
 	}
 	if len(paths) == 0 {
-		return fmt.Errorf("no local tracks found for album %d", trackID)
-	}
-	return b.UpdateAlbumCoverForPaths(ctx, paths, data, ext, embed)
-}
-
-// UpdateAlbumCover implements UpdateAlbumCover.
-func (b *StoreBackend) UpdateAlbumCover(ctx context.Context, releaseMBID string, data []byte, ext string, embed bool) error {
-	paths, err := b.releaseTrackPaths(ctx, releaseMBID)
-	if err != nil {
-		return err
-	}
-	if len(paths) == 0 {
-		return fmt.Errorf("no local tracks found for release %s", releaseMBID)
+		return fmt.Errorf("no local tracks found for album %+v", ref)
 	}
 	return b.UpdateAlbumCoverForPaths(ctx, paths, data, ext, embed)
 }

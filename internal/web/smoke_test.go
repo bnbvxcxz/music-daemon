@@ -54,11 +54,11 @@ func (s *smokeBackend) GetLocalArtistDetail(_ context.Context, name string, show
 	}, nil
 }
 
-func (s *smokeBackend) GetLocalAlbumDetail(ctx context.Context, id int64) (ReleaseDetailView, error) {
-	if v, ok := s.localAlbums[id]; ok {
+func (s *smokeBackend) GetLocalAlbumDetail(ctx context.Context, ref domain.AlbumRef) (ReleaseDetailView, error) {
+	if v, ok := s.localAlbums[ref.TrackID]; ok {
 		return v, nil
 	}
-	return s.fakeWebBackend.GetLocalAlbumDetail(ctx, id)
+	return s.fakeWebBackend.GetLocalAlbumDetail(ctx, ref)
 }
 
 func (s *smokeBackend) GetSearch(_ context.Context, q string) (SearchView, error) {

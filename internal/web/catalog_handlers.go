@@ -1063,7 +1063,11 @@ func (s *Server) handleLocalAlbumDetailPage(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), id)
+	ref, err := s.backend.ResolveAlbumRef(r.Context(), id)
+	if err != nil {
+		ref = domain.NewTrackAlbumRef(id)
+	}
+	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), ref)
 	if err != nil {
 		writeUserError(w, http.StatusNotFound, err)
 		return

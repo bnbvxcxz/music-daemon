@@ -639,7 +639,7 @@ func (s *Server) handleToggleLocalAlbumIgnoreMBMatching(w http.ResponseWriter, r
 	if !ok {
 		return
 	}
-	ignored, err := s.backend.ToggleLocalAlbumIgnoreMBMatching(r.Context(), id)
+	ignored, err := s.backend.ToggleLocalAlbumIgnoreMBMatching(r.Context(), s.resolveAlbumRef(r.Context(), id))
 	if err != nil {
 		if isIdempotentNotFoundErr(err) {
 			redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Album not found")

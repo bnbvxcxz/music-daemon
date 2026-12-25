@@ -72,7 +72,8 @@ type CatalogBackend interface {
 	RefreshSearch(ctx context.Context, query string) error
 	GetReleaseDetail(ctx context.Context, mbid string) (ReleaseDetailView, error)
 	GetReleaseGroupDetail(ctx context.Context, rgMBID, selectedReleaseMBID string) (ReleaseDetailView, error)
-	GetLocalAlbumDetail(ctx context.Context, trackID int64) (ReleaseDetailView, error)
+	GetLocalAlbumDetail(ctx context.Context, ref domain.AlbumRef) (ReleaseDetailView, error)
+	ResolveAlbumRef(ctx context.Context, trackID int64) (domain.AlbumRef, error)
 	RefreshReleaseDetail(ctx context.Context, mbid string) error
 	GenerateReleaseSeed(ctx context.Context, releaseMBID string) (worker.TracklistSeed, error)
 	SwitchReleaseEdition(ctx context.Context, currentReleaseMBID, newReleaseMBID string) error
@@ -88,12 +89,10 @@ type LibraryBackend interface {
 	ExportInventoryCSV(ctx context.Context) (string, error)
 	ResolveCover(ctx context.Context, mbid string) (localPath string, imageBytes []byte, ext string)
 	ResolveTrackCover(ctx context.Context, trackID int64) (localPath string, imageBytes []byte, ext string)
-	UpdateAlbumTags(ctx context.Context, releaseMBID string, upd AlbumTagUpdate) error
-	UpdateAlbumCover(ctx context.Context, releaseMBID string, data []byte, ext string, embed bool) error
-	UpdateLocalAlbumTags(ctx context.Context, trackID int64, upd AlbumTagUpdate) error
-	UpdateLocalAlbumCover(ctx context.Context, trackID int64, data []byte, ext string, embed bool) error
+	UpdateAlbumTags(ctx context.Context, ref domain.AlbumRef, upd AlbumTagUpdate) error
+	UpdateAlbumCover(ctx context.Context, ref domain.AlbumRef, data []byte, ext string, embed bool) error
 	MatchAlbum(ctx context.Context, currentReleaseMBID, newReleaseMBID string) error
-	MatchLocalAlbum(ctx context.Context, firstTrackID int64, newReleaseMBID string) error
+	MatchLocalAlbum(ctx context.Context, ref domain.AlbumRef, newReleaseMBID string) error
 	UpdateTrackTags(ctx context.Context, trackID int64, upd TrackTagUpdate) error
 	UpdateTrackCover(ctx context.Context, trackID int64, data []byte, ext string) error
 	MatchTrack(ctx context.Context, trackID int64, recordingMBID, releaseMBID, releaseTrackMBID string) error
@@ -142,8 +141,8 @@ type Backend interface {
 
 // LibraryService groups extended library mutation, inspection, merge, and batch operations.
 type LibraryService interface {
-	MergeAlbums(ctx context.Context, firstTrackIDs []int64, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error)
-	MergeAlbumsEx(ctx context.Context, firstTrackIDs []int64, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error)
+	MergeAlbums(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string) (int, error)
+	MergeAlbumsEx(ctx context.Context, albums []domain.AlbumRef, targetTitle, targetAlbumArtist, targetReleaseMBID string, autoDiscs bool) (int, error)
 	MergePreview(ctx context.Context, firstTrackIDs []int64, compareMBID string) (MergePreview, error)
 	ProposeAlbumCovers(ctx context.Context, releaseMBID string, trackID int64) []CoverCandidate
 	ListLocalDirectoryImages(ctx context.Context, releaseMBID string, trackID int64) []string
@@ -151,11 +150,11 @@ type LibraryService interface {
 	SaveTrackLyrics(ctx context.Context, trackID int64, lyrics, mode string) error
 	ToggleTrackCutoffLock(ctx context.Context, trackID int64) (bool, error)
 	ToggleTrackIgnoreMBMatching(ctx context.Context, trackID int64) (bool, error)
-	ToggleLocalAlbumIgnoreMBMatching(ctx context.Context, firstTrackID int64) (bool, error)
-	BatchAlbumAction(ctx context.Context, firstTrackIDs []int64, action string) (int, error)
+	ToggleLocalAlbumIgnoreMBMatching(ctx context.Context, ref domain.AlbumRef) (bool, error)
+	BatchAlbumAction(ctx context.Context, albums []domain.AlbumRef, action string) (int, error)
 	BatchTrackAction(ctx context.Context, trackIDs []int64, action string, patch BatchTrackPatch) (int, error)
 	DeleteTrack(ctx context.Context, trackID int64) error
-	ExportMultiM3U(ctx context.Context, trackIDs, albumFirstTrackIDs []int64) (string, error)
+	ExportMultiM3U(ctx context.Context, trackIDs []int64, albums []domain.AlbumRef) (string, error)
 	InspectTrack(ctx context.Context, trackID int64) (FileInspectInfo, error)
 	GetLibraryHealth(ctx context.Context) (LibraryHealthView, error)
 	GetLibraryHealthTab(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error)
@@ -169,8 +168,8 @@ type LibraryService interface {
 	ReplaceTrack(ctx context.Context, trackID int64, in TrackReplaceInput) (string, error)
 	ReassignReleaseTracks(ctx context.Context, releaseMBID string, assignments []TrackAssignment) (int, error)
 	SearchReplaceCandidates(ctx context.Context, trackID int64) ([]ReplaceCandidate, error)
-	SearchAlbumReplaceCandidates(ctx context.Context, releaseMBID string, firstTrackID int64, query string) ([]AlbumReplaceCandidate, error)
-	ReplaceAlbum(ctx context.Context, releaseMBID string, firstTrackID int64, in AlbumReplaceInput) (string, error)
+	SearchAlbumReplaceCandidates(ctx context.Context, ref domain.AlbumRef, query string) ([]AlbumReplaceCandidate, error)
+	ReplaceAlbum(ctx context.Context, ref domain.AlbumRef, in AlbumReplaceInput) (string, error)
 	FetchRemoteCover(ctx context.Context, mbid string) ([]byte, string)
 	TrackStreamPath(ctx context.Context, trackID int64) (string, DownloaderConfig, string, error)
 	QuarantineStreamPath(path string) (string, error)

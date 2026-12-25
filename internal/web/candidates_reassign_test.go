@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -45,7 +46,7 @@ func (s *stubChunkBBackend) ReassignReleaseTracks(_ context.Context, _ string, a
 	return len(assignments), nil
 }
 
-func (s *stubChunkBBackend) UpdateAlbumCover(_ context.Context, _ string, data []byte, ext string, _ bool) error {
+func (s *stubChunkBBackend) UpdateAlbumCover(_ context.Context, _ domain.AlbumRef, data []byte, ext string, _ bool) error {
 	s.coverData = data
 	s.coverExt = ext
 	return nil

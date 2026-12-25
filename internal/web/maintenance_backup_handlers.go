@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
@@ -127,7 +128,7 @@ func (s *Server) handleExportM3U(w http.ResponseWriter, r *http.Request) {
 			}
 			return out
 		}
-		m3u, err := s.backend.ExportMultiM3U(r.Context(), parseCSV(r.URL.Query().Get("track_ids")), parseCSV(r.URL.Query().Get("album_ids")))
+		m3u, err := s.backend.ExportMultiM3U(r.Context(), parseCSV(r.URL.Query().Get("track_ids")), domain.NewTrackAlbumRefs(parseCSV(r.URL.Query().Get("album_ids"))))
 		if err != nil {
 			writeUserError(w, http.StatusInternalServerError, err)
 			return

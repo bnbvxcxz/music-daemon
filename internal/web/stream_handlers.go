@@ -777,7 +777,7 @@ func (s *Server) handleDownloadAlbumZIP(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid album_id", http.StatusBadRequest)
 		return
 	}
-	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), id)
+	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), s.resolveAlbumRef(r.Context(), id))
 	if err != nil {
 		writeUserError(w, http.StatusNotFound, err)
 		return
