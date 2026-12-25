@@ -52,7 +52,7 @@ type JobRepo interface {
 	PruneCompleted(ctx context.Context, maxAge time.Duration) (int64, error)
 }
 
-type pgJobRepo struct{ db *sql.DB }
+type pgJobRepo struct{ db dbConn }
 
 func (r *pgJobRepo) Enqueue(ctx context.Context, kind string, payload []byte, runAt time.Time) (int64, error) {
 	if r.db == nil {
@@ -89,7 +89,7 @@ func (r *pgJobRepo) EnqueueIdempotent(ctx context.Context, kind string, payload 
 		runAt = time.Now().UTC()
 	}
 	var id int64
-	err := withTx(ctx, r.db, "enqueue idempotent "+kind, func(tx *sql.Tx) error {
+	err := runConnTx(ctx, r.db, "enqueue idempotent "+kind, func(tx dbConn) error {
 		if _, lErr := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, kind, entityField+":"+entityMBID); lErr != nil {
 			return fmt.Errorf("advisory lock: %w", lErr)
 		}
@@ -125,7 +125,7 @@ func (r *pgJobRepo) ClaimNext(ctx context.Context, now time.Time, leaseDuration 
 	}
 	leaseUntil := now.Add(leaseDuration)
 	var job JobRow
-	err := withTx(ctx, r.db, "claim job", func(tx *sql.Tx) error {
+	err := runConnTx(ctx, r.db, "claim job", func(tx dbConn) error {
 		var lease sql.NullTime
 		var lastErr sql.NullString
 		err := tx.QueryRowContext(ctx, `
@@ -254,7 +254,7 @@ func (r *pgJobRepo) FailWithBackoff(ctx context.Context, jobID int64, errMsg str
 	if r.db == nil {
 		return fmt.Errorf("store is nil")
 	}
-	return withTx(ctx, r.db, "fail tx", func(tx *sql.Tx) error {
+	return runConnTx(ctx, r.db, "fail tx", func(tx dbConn) error {
 		var attempts, maxAttempts int
 		err := tx.QueryRowContext(ctx, `SELECT attempts, max_attempts FROM jobs WHERE id = $1 AND status = 'running' FOR UPDATE`, jobID).Scan(&attempts, &maxAttempts)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -516,7 +516,7 @@ func (r *pgJobRepo) RetryJob(ctx context.Context, jobID int64) error {
 	if r.db == nil {
 		return nil
 	}
-	return withTx(ctx, r.db, "retry job tx", func(tx *sql.Tx) error {
+	return runConnTx(ctx, r.db, "retry job tx", func(tx dbConn) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE jobs
 			SET status = 'pending', attempts = 0, lease_expires_at = NULL, run_at = NOW(), last_error = NULL, updated_at = NOW()
@@ -532,7 +532,7 @@ func (r *pgJobRepo) DismissJob(ctx context.Context, jobID int64) error {
 	if r.db == nil {
 		return nil
 	}
-	return withTx(ctx, r.db, "dismiss job tx", func(tx *sql.Tx) error {
+	return runConnTx(ctx, r.db, "dismiss job tx", func(tx dbConn) error {
 		_, err := tx.ExecContext(ctx, `
 			DELETE FROM jobs
 			WHERE id = $1 AND (status = 'failed' OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()))`, jobID)
@@ -548,7 +548,7 @@ func (r *pgJobRepo) ClearFailedOrStale(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	var deleted int64
-	err := withTx(ctx, r.db, "clear failed or stale jobs tx", func(tx *sql.Tx) error {
+	err := runConnTx(ctx, r.db, "clear failed or stale jobs tx", func(tx dbConn) error {
 		res, err := tx.ExecContext(ctx, `
 			DELETE FROM jobs
 			WHERE status = 'failed' OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())`)

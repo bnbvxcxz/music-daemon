@@ -194,19 +194,19 @@ func (s *Store) Ping(ctx context.Context) error {
 }
 
 // State returns the StateRepo backed by this Store.
-func (s *Store) State() StateRepo { return &pgStateRepo{db: s.db} }
+func (s *Store) State() StateRepo { return &pgStateRepo{db: s.conn()} }
 
 // Audit returns the AuditRepo backed by this Store.
 func (s *Store) Audit() AuditRepo { return &pgAuditRepo{db: s.conn()} }
 
 // Jobs returns the JobRepo backed by this Store.
-func (s *Store) Jobs() JobRepo { return &pgJobRepo{db: s.db} }
+func (s *Store) Jobs() JobRepo { return &pgJobRepo{db: s.conn()} }
 
 // Artists returns the ArtistRepo backed by this Store.
-func (s *Store) Artists() ArtistRepo { return &pgArtistRepo{db: s.db, librarySeq: s.librarySeq} }
+func (s *Store) Artists() ArtistRepo { return &pgArtistRepo{db: s.conn(), librarySeq: s.librarySeq} }
 
 // Wanted returns the WantedRepo backed by this Store.
-func (s *Store) Wanted() WantedRepo { return &pgWantedRepo{db: s.db} }
+func (s *Store) Wanted() WantedRepo { return &pgWantedRepo{db: s.conn()} }
 
 // Tracks returns the TrackRepo backed by this Store.
 func (s *Store) Tracks() TrackRepo {
@@ -228,7 +228,20 @@ func (s *Store) ProviderBudget() *ProviderBudget {
 	if s == nil {
 		return nil
 	}
-	return NewProviderBudget(s.db)
+	return NewProviderBudget(s.conn())
+}
+
+func runConnTx(ctx context.Context, conn dbConn, op string, fn func(tx dbConn) error) error {
+	if _, ok := conn.(*sql.Tx); ok {
+		return fn(conn)
+	}
+	beginner, ok := conn.(txBeginner)
+	if !ok {
+		return fmt.Errorf("%s: connection does not support transactions", op)
+	}
+	return withTx(ctx, beginner, op, func(tx *sql.Tx) error {
+		return fn(tx)
+	})
 }
 
 // LoadMigrations parses and sorts all embedded SQL migrations by ascending version.

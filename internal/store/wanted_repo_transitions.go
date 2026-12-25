@@ -214,7 +214,7 @@ func (r *pgWantedRepo) PruneExpiredRejectedSources(ctx context.Context, now time
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	res, err := r.db.ExecContext(ctx, `DELETE FROM rejected_sources WHERE expires_at <= $1`, now)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM rejected_sources WHERE cooldown_until <= $1`, now)
 	if err != nil {
 		return 0, fmt.Errorf("prune expired rejected_sources: %w", err)
 	}

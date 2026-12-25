@@ -364,6 +364,43 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 		t.Fatalf("Jobs().Defer returned unexpected error: %v", err)
 	}
 
+	// Item 3 regression checks: SetReleaseGroupMonitored, PruneExpiredRejectedSources, SetTrackStarred,
+	// ListLibraryArtistMBIDsNeedingSync, ListAlbumsPage(GroupByRG), ListMonitoredReleaseGroupsPartialPage.
+	if err := st.Artists().SetReleaseGroupMonitored(ctx, "11111111-1111-4111-8111-111111111111", false); err != nil {
+		t.Fatalf("SetReleaseGroupMonitored: %v", err)
+	}
+	if _, err := st.Wanted().PruneExpiredRejectedSources(ctx, time.Now().UTC()); err != nil {
+		t.Fatalf("PruneExpiredRejectedSources: %v", err)
+	}
+	if err := st.Tracks().SetTrackStarred(ctx, 1, true); err != nil {
+		t.Fatalf("SetTrackStarred: %v", err)
+	}
+	if _, err := st.Artists().ListLibraryArtistMBIDsNeedingSync(ctx, time.Hour, 5); err != nil {
+		t.Fatalf("ListLibraryArtistMBIDsNeedingSync: %v", err)
+	}
+	_, _, _, _ = st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{GroupByRG: true, Limit: 10})
+	_, _ = st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, "", 10, 0)
+	if err := st.InTx(ctx, "tx conn check", func(txStore *Store) error {
+		if txStore.State().(*pgStateRepo).db != txStore.conn() {
+			t.Fatal("State() did not use tx conn")
+		}
+		if txStore.Jobs().(*pgJobRepo).db != txStore.conn() {
+			t.Fatal("Jobs() did not use tx conn")
+		}
+		if txStore.Artists().(*pgArtistRepo).db != txStore.conn() {
+			t.Fatal("Artists() did not use tx conn")
+		}
+		if txStore.Wanted().(*pgWantedRepo).db != txStore.conn() {
+			t.Fatal("Wanted() did not use tx conn")
+		}
+		if txStore.ProviderBudget().db != txStore.conn() {
+			t.Fatal("ProviderBudget() did not use tx conn")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("InTx: %v", err)
+	}
+
 	// HasActiveWantedForRecording returns (true, nil) when recording_mbid exists, and uses kind = 'recording'.
 	boolResult = true
 	if has, err := st.Wanted().HasActiveWantedForRecording(ctx, "44444444-4444-4444-8444-444444444444", "A", "T"); err != nil || !has {
@@ -382,9 +419,39 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing int
+	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing, sawItem3Checks int
 	for _, c := range calls {
 		switch {
+		case strings.Contains(c.query, "INSERT INTO daemon_state"):
+			if strings.Contains(c.query, "value_json") {
+				t.Fatalf("SetReleaseGroupMonitored still uses value_json: %s", c.query)
+			}
+			sawItem3Checks++
+		case strings.Contains(c.query, "DELETE FROM rejected_sources"):
+			if !strings.Contains(c.query, "cooldown_until") || strings.Contains(c.query, "expires_at") {
+				t.Fatalf("PruneExpiredRejectedSources query wrong: %s", c.query)
+			}
+			sawItem3Checks++
+		case strings.Contains(c.query, "UPDATE library_stats_rollup SET starred_tracks"):
+			if strings.Contains(c.query, "updated_at") {
+				t.Fatalf("SetTrackStarred still references updated_at: %s", c.query)
+			}
+			sawItem3Checks++
+		case strings.Contains(c.query, "FROM library_track_meta WHERE album_artist_mbid <> ''"):
+			if !strings.Contains(c.query, "FROM library_track_meta WHERE artist_mbid <> ''") {
+				t.Fatalf("ListLibraryArtistMBIDsNeedingSync missing artist_mbid <> '': %s", c.query)
+			}
+			sawItem3Checks++
+		case strings.Contains(c.query, "m.release_group_mbid") && strings.Contains(c.query, "'rg:' ||"):
+			if strings.Contains(c.query, "m.release_group_mbid IS NOT NULL") {
+				t.Fatalf("ListAlbumsPage still checks m.release_group_mbid IS NOT NULL: %s", c.query)
+			}
+			sawItem3Checks++
+		case strings.Contains(c.query, "LEFT JOIN LATERAL") && strings.Contains(c.query, "FROM release_groups rg"):
+			if strings.Contains(c.query, "rel.mbid, rel.track_count\n\t\tHAVING") {
+				t.Fatalf("ListMonitoredReleaseGroupsPartialPage still groups outer query by rel.mbid: %s", c.query)
+			}
+			sawItem3Checks++
 		case strings.Contains(c.query, "UPDATE jobs") && strings.Contains(c.query, "status = 'running'"):
 			sawJobFencing++
 			if strings.Contains(c.query, "attempts - 1") && !strings.Contains(c.query, "attempts < max_attempts") {
@@ -422,9 +489,9 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 			sawKindRec++
 		}
 	}
-	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 || sawJobFencing < 3 {
-		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d jobFencing=%d",
-			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing)
+	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 || sawJobFencing < 3 || sawItem3Checks < 6 {
+		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d jobFencing=%d item3=%d",
+			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing, sawItem3Checks)
 	}
 }
 

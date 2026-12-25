@@ -24,12 +24,12 @@ const (
 
 // ProviderBudget persists per-provider rate-limit slots and HTTP cooldowns in Postgres.
 type ProviderBudget struct {
-	db    *sql.DB
+	db    dbConn
 	nowFn func() time.Time
 }
 
 // NewProviderBudget constructs a ProviderBudget backed by db (returns nil when db is nil).
-func NewProviderBudget(db *sql.DB) *ProviderBudget {
+func NewProviderBudget(db dbConn) *ProviderBudget {
 	if db == nil {
 		return nil
 	}

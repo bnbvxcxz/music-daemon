@@ -275,7 +275,7 @@ func (r *pgTrackRepo) ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQ
 	END`
 	if q.GroupByRG {
 		groupExpr = `CASE
-			WHEN lt.release_mbid IS NOT NULL AND m.release_group_mbid IS NOT NULL THEN 'rg:' || m.release_group_mbid::text
+			WHEN lt.release_mbid IS NOT NULL AND m.release_group_mbid <> '' THEN 'rg:' || m.release_group_mbid::text
 			WHEN lt.release_mbid IS NOT NULL THEN 'rel:' || lt.release_mbid::text
 			ELSE 'dir:' || ` + dirExpr + ` || '|' || LOWER(COALESCE(NULLIF(lt.album_title, ''), 'Unknown Album'))
 		END`

@@ -127,7 +127,7 @@ type ReleaseGroupWithCounts struct {
 }
 
 type pgArtistRepo struct {
-	db         *sql.DB
+	db         dbConn
 	librarySeq *atomic.Uint64
 }
 
@@ -278,7 +278,7 @@ func (r *pgArtistRepo) SetArtistMonitored(ctx context.Context, mbid string, moni
 		return nil
 	}
 	norm := domain.NormalizeMBID(mbid)
-	return withTx(ctx, r.db, "set artist monitored tx", func(tx *sql.Tx) error {
+	return runConnTx(ctx, r.db, "set artist monitored tx", func(tx dbConn) error {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE artists SET monitored = $2, updated_at = NOW()
 			WHERE mbid = $1::uuid`, norm, monitored); err != nil {
@@ -370,7 +370,7 @@ func (r *pgArtistRepo) ToggleArtistMonitoredAndCancel(ctx context.Context, mbid 
 		return false, fmt.Errorf("store is nil")
 	}
 	var monitored bool
-	err := withTx(ctx, r.db, "toggle artist tx", func(tx *sql.Tx) error {
+	err := runConnTx(ctx, r.db, "toggle artist tx", func(tx dbConn) error {
 		if err := tx.QueryRowContext(ctx, `
 			UPDATE artists
 			SET monitored = NOT monitored, updated_at = NOW()
@@ -582,7 +582,7 @@ func (r *pgArtistRepo) SetReleaseGroupMonitored(ctx context.Context, rgMBID stri
 		return nil
 	}
 	norm := domain.NormalizeMBID(rgMBID)
-	return withTx(ctx, r.db, "set release group monitored tx", func(tx *sql.Tx) error {
+	return runConnTx(ctx, r.db, "set release group monitored tx", func(tx dbConn) error {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE release_groups SET monitored = $2, updated_at = NOW()
 			WHERE mbid = $1::uuid`, norm, monitored); err != nil {
@@ -595,9 +595,9 @@ func (r *pgArtistRepo) SetReleaseGroupMonitored(ctx context.Context, rgMBID stri
 			}
 		} else {
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO daemon_state (key, value_json, updated_at)
+				INSERT INTO daemon_state (key, value, updated_at)
 				VALUES ($1, 'true', NOW())
-				ON CONFLICT (key) DO UPDATE SET value_json = 'true', updated_at = NOW()`, key); err != nil {
+				ON CONFLICT (key) DO UPDATE SET value = 'true', updated_at = NOW()`, key); err != nil {
 				return fmt.Errorf("set release group unmonitored flag: %w", err)
 			}
 		}

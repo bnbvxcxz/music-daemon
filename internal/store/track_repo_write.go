@@ -192,7 +192,9 @@ func (r *pgTrackRepo) SetTrackStarred(ctx context.Context, id int64, starred boo
 		return fmt.Errorf("SetTrackStarred: %w", err)
 	}
 	if r.inTx == nil {
-		_, _ = r.db.ExecContext(ctx, `UPDATE library_stats_rollup SET starred_tracks = (SELECT COUNT(*)::int FROM library_tracks WHERE starred = TRUE), updated_at = NOW() WHERE id = 1`)
+		if _, err := r.db.ExecContext(ctx, `UPDATE library_stats_rollup SET starred_tracks = (SELECT COUNT(*)::int FROM library_tracks WHERE starred = TRUE) WHERE id = 1`); err != nil {
+			return fmt.Errorf("SetTrackStarred rollup: %w", err)
+		}
 	}
 	return nil
 }

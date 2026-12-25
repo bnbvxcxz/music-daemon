@@ -422,16 +422,28 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 	if !w.st.HasDB() {
 		return
 	}
-	_, _ = w.st.Audit().PruneOld(ctx, 90*24*time.Hour, 500)
-	_, _ = w.st.Jobs().PruneCompleted(ctx, 14*24*time.Hour)
-	_, _ = w.st.Wanted().PruneCompletedHistory(ctx, 90*24*time.Hour, 500)
-	_, _ = w.st.Wanted().PruneExpiredRejectedSources(ctx, now)
-	_, _ = w.st.Wanted().PruneExpiredPeerCooldowns(ctx, now)
-	_, _ = w.st.EntityCache().Prune(ctx, map[string]time.Duration{
+	if _, err := w.st.Audit().PruneOld(ctx, 90*24*time.Hour, 500); err != nil {
+		log.Printf("WARN prune audit_log: %v", err)
+	}
+	if _, err := w.st.Jobs().PruneCompleted(ctx, 14*24*time.Hour); err != nil {
+		log.Printf("WARN prune completed jobs: %v", err)
+	}
+	if _, err := w.st.Wanted().PruneCompletedHistory(ctx, 90*24*time.Hour, 500); err != nil {
+		log.Printf("WARN prune wanted history: %v", err)
+	}
+	if _, err := w.st.Wanted().PruneExpiredRejectedSources(ctx, now); err != nil {
+		log.Printf("WARN prune rejected_sources: %v", err)
+	}
+	if _, err := w.st.Wanted().PruneExpiredPeerCooldowns(ctx, now); err != nil {
+		log.Printf("WARN prune peer cooldowns: %v", err)
+	}
+	if _, err := w.st.EntityCache().Prune(ctx, map[string]time.Duration{
 		"artist":        7 * 24 * time.Hour,
 		"release_group": 7 * 24 * time.Hour,
 		"release":       30 * 24 * time.Hour,
-	}, 48*time.Hour)
+	}, 48*time.Hour); err != nil {
+		log.Printf("WARN prune mb_entity_cache: %v", err)
+	}
 }
 
 // DailyBackupConfig controls automated compressed DB/config snapshots.

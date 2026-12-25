@@ -66,7 +66,7 @@ type ImportListRecord struct {
 
 // pgStateRepo implements StateRepo backed by PostgreSQL.
 
-type pgStateRepo struct{ db *sql.DB }
+type pgStateRepo struct{ db dbConn }
 
 func (r *pgStateRepo) Get(ctx context.Context, key string) (string, time.Time, bool, error) {
 	if r.db == nil {

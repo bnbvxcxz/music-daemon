@@ -159,7 +159,7 @@ type WantedRepo interface {
 	PruneCompletedHistory(ctx context.Context, maxAge time.Duration, keepMin int) (int64, error)
 }
 
-type pgWantedRepo struct{ db *sql.DB }
+type pgWantedRepo struct{ db dbConn }
 
 const wantedSelectCols = `
 	id, kind, COALESCE(release_mbid::text, ''), COALESCE(release_group_mbid::text, ''), COALESCE(recording_mbid::text, ''),

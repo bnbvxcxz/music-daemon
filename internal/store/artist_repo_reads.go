@@ -127,15 +127,22 @@ func (r *pgArtistRepo) ListMonitoredReleaseGroupsPartialPage(ctx context.Context
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), COALESCE(a.name, ''), rg.title,
 		       COALESCE(rg.primary_type, ''), COALESCE(rg.secondary_types, '{}'), COALESCE(rg.first_release_date, ''),
-		       COALESCE(rel.mbid::text, ''), COALESCE(rel.track_count, 0),
-		       COUNT(lt.id) AS owned_count
+		       COALESCE(ed.mbid::text, ''), COALESCE(ed.track_count, 0),
+		       COALESCE(ed.owned_count, 0)
 		FROM release_groups rg
 		LEFT JOIN artists a ON a.mbid = rg.artist_mbid
-		LEFT JOIN releases rel ON rel.release_group_mbid = rg.mbid
-		LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+		LEFT JOIN LATERAL (
+			SELECT rel.mbid, rel.track_count, COUNT(lt.id) AS owned_count
+			FROM releases rel
+			LEFT JOIN library_tracks lt ON lt.release_mbid = rel.mbid
+			WHERE rel.release_group_mbid = rg.mbid
+			GROUP BY rel.mbid, rel.track_count
+			HAVING COALESCE(rel.track_count, 0) > 0 AND COUNT(lt.id) > 0 AND COUNT(lt.id) < COALESCE(rel.track_count, 0)
+			ORDER BY COUNT(lt.id) DESC, rel.track_count DESC, rel.mbid ASC
+			LIMIT 1
+		) ed ON TRUE
 		WHERE rg.monitored = TRUE`+filterSQL+`
-		GROUP BY rg.mbid, rg.artist_mbid, a.name, rg.title, rg.primary_type, rg.secondary_types, rg.first_release_date, rel.mbid, rel.track_count
-		HAVING COALESCE(rel.track_count, 0) > 0 AND COUNT(lt.id) > 0 AND COUNT(lt.id) < COALESCE(rel.track_count, 0)
+		  AND ed.mbid IS NOT NULL
 		ORDER BY rg.title ASC`+limitSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list partial monitored release groups: %w", err)
@@ -233,11 +240,13 @@ func (r *pgArtistRepo) ListLibraryArtistMBIDsNeedingSync(ctx context.Context, tt
 	}
 	cutoff := time.Now().UTC().Add(-ttl)
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT a.mbid::text
+		SELECT DISTINCT a.mbid
 		FROM (
-			SELECT artist_mbid AS mbid FROM library_tracks WHERE artist_mbid IS NOT NULL
+			SELECT artist_mbid::text AS mbid FROM library_tracks WHERE artist_mbid IS NOT NULL
 			UNION
-			SELECT album_artist_mbid AS mbid FROM library_track_meta WHERE album_artist_mbid IS NOT NULL
+			SELECT artist_mbid AS mbid FROM library_track_meta WHERE artist_mbid <> ''
+			UNION
+			SELECT album_artist_mbid AS mbid FROM library_track_meta WHERE album_artist_mbid <> ''
 		) a
 		WHERE NOT EXISTS (
 			SELECT 1 FROM mb_entity_cache c
