@@ -845,8 +845,12 @@ func isImplausibleFile(cand Candidate) bool {
 		return false
 	}
 	kbps := float64(cand.SizeBytes*8) / float64(cand.DurationMS)
-	p := strings.ToLower(cand.Path + " " + cand.Filename)
-	if strings.Contains(p, ".flac") || strings.Contains(p, ".wav") || strings.Contains(p, ".alac") {
+	name := strings.TrimSpace(cand.Filename)
+	if name == "" {
+		name = strings.TrimSpace(cand.Path)
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	if ext == ".flac" || ext == ".wav" || ext == ".alac" {
 		return kbps < 128
 	}
 	return kbps < 32

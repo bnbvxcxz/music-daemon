@@ -151,7 +151,7 @@ func ClassifyAdvertisedQuality(name string, bitrateKbps, bitDepth, sampleRate in
 	lower := gluedSourceCodecRe.ReplaceAllString(strings.ToLower(name), "$1-$2")
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(name)))
 
-	if ext == ".flac" || strings.Contains(lower, ".flac") || regexp.MustCompile(`\bflac\b`).MatchString(lower) {
+	classifyFLAC := func() QualityTier {
 		bd := bitDepth
 		if bd <= 0 {
 			bd = parseAdvertisedBitDepth(lower)
@@ -166,22 +166,34 @@ func ClassifyAdvertisedQuality(name string, bitrateKbps, bitDepth, sampleRate in
 		return TierFLACStandard
 	}
 
-	if ext == ".wav" || ext == ".alac" || regexp.MustCompile(`\b(?:wav|alac)\b`).MatchString(lower) {
-		return TierOtherLossless
-	}
-
-	if ext == ".opus" || strings.Contains(lower, ".opus") || regexp.MustCompile(`\bopus\b`).MatchString(lower) {
-		return TierOpus
-	}
-
 	family := ""
-	switch {
-	case ext == ".mp3" || strings.Contains(lower, ".mp3") || regexp.MustCompile(`\bmp3\b`).MatchString(lower):
+	switch ext {
+	case ".flac":
+		return classifyFLAC()
+	case ".wav", ".alac":
+		return TierOtherLossless
+	case ".opus":
+		return TierOpus
+	case ".mp3":
 		family = "mp3"
-	case ext == ".m4a" || ext == ".aac" || strings.Contains(lower, ".m4a") || strings.Contains(lower, ".aac") || regexp.MustCompile(`\b(?:m4a|aac)\b`).MatchString(lower):
+	case ".m4a", ".aac":
 		family = "m4a"
-	case ext == ".ogg" || ext == ".oga":
+	case ".ogg", ".oga":
 		return TierMP3Other
+	default:
+		// Only inspect folder/release tokens when the path has no recognized audio extension.
+		switch {
+		case strings.Contains(lower, ".flac") || regexp.MustCompile(`\bflac\b`).MatchString(lower):
+			return classifyFLAC()
+		case regexp.MustCompile(`\b(?:wav|alac)\b`).MatchString(lower):
+			return TierOtherLossless
+		case strings.Contains(lower, ".opus") || regexp.MustCompile(`\bopus\b`).MatchString(lower):
+			return TierOpus
+		case strings.Contains(lower, ".mp3") || regexp.MustCompile(`\bmp3\b`).MatchString(lower):
+			family = "mp3"
+		case strings.Contains(lower, ".m4a") || strings.Contains(lower, ".aac") || regexp.MustCompile(`\b(?:m4a|aac)\b`).MatchString(lower):
+			family = "m4a"
+		}
 	}
 	if family == "" {
 		return TierUnknown

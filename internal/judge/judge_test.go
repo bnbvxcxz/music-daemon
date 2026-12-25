@@ -545,3 +545,15 @@ func TestEvaluateReleaseWithPressingsFallback(t *testing.T) {
 		t.Fatalf("expected artist conflict to reject without fallback, got kind=%q idx=%d", v2.Kind, idx2)
 	}
 }
+
+func TestClassifyAdvertisedQualityPrefersFileExtOverParentFolder(t *testing.T) {
+	if got := ClassifyAdvertisedQuality("/FLAC/Artist/Album/01 - Track.mp3", 320, 0, 0); got != TierMP3320 {
+		t.Fatalf("ClassifyAdvertisedQuality(.mp3 under /FLAC/) = %q, want %q", got, TierMP3320)
+	}
+	if got := ClassifyAdvertisedQuality("/MP3 320/Artist/Album/01 - Track.flac", 0, 24, 96000); got != TierFLACHiRes {
+		t.Fatalf("ClassifyAdvertisedQuality(.flac under /MP3/) = %q, want %q", got, TierFLACHiRes)
+	}
+	if got := ClassifyAdvertisedQuality("Artist - Album [FLAC]", 0, 0, 0); got != TierFLACStandard {
+		t.Fatalf("ClassifyAdvertisedQuality(folder label) = %q, want %q", got, TierFLACStandard)
+	}
+}

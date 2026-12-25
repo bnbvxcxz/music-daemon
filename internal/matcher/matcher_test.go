@@ -474,3 +474,26 @@ func TestCollidingTitleSiblingDisambiguationAndReleaseTrackMBID(t *testing.T) {
 		t.Fatalf("VerifyDownloadedRecording colliding sibling = %q, want no_match (contradictions=%v)", ver.Decision, ver.Match.Contradictions)
 	}
 }
+
+func TestIsImplausibleFileUsesFileExtNotParentDir(t *testing.T) {
+	// 96 kbps opus inside a /FLAC/ folder should NOT be treated as implausible lossless (<128 kbps).
+	cand := Candidate{
+		Path:       "/music/FLAC/Artist/01.opus",
+		Filename:   "01.opus",
+		DurationMS: 100_000,
+		SizeBytes:  1_200_000, // 96 kbps
+	}
+	if isImplausibleFile(cand) {
+		t.Fatalf("expected 96kbps .opus in /FLAC/ dir to be plausible")
+	}
+	// Real .flac at 96 kbps IS implausible.
+	candFlac := Candidate{
+		Path:       "/music/FLAC/Artist/01.flac",
+		Filename:   "01.flac",
+		DurationMS: 100_000,
+		SizeBytes:  1_200_000,
+	}
+	if !isImplausibleFile(candFlac) {
+		t.Fatalf("expected 96kbps .flac to be implausible")
+	}
+}
