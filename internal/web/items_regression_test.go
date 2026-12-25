@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -243,4 +244,65 @@ func (r *regressionTagStub) ReadTags(context.Context, string) (tagger.AudioTags,
 
 func (r *regressionTagStub) WriteTags(context.Context, string, tagger.TagPatch) error {
 	return nil
+}
+
+func TestWebSecurityHardeningRound2(t *testing.T) {
+	srv, err := NewServer(&fakeWebBackend{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetTrustedProxyCIDRs([]string{"10.0.0.0/8"})
+
+	// 1. Origin scheme mismatch rejected.
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://music.local/settings", nil)
+	req.Host = "music.local"
+	req.Header.Set("Origin", "https://music.local")
+	if reason := srv.rejectUnsafeCrossOrigin(req); reason == "" {
+		t.Fatal("expected Origin scheme mismatch to be rejected")
+	}
+
+	// Trusted X-Forwarded-Proto=https matches https Origin.
+	reqHTTPS := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://music.local/settings", nil)
+	reqHTTPS.Host = "music.local"
+	reqHTTPS.RemoteAddr = "10.1.2.3:4567"
+	reqHTTPS.Header.Set("X-Forwarded-Proto", "https")
+	reqHTTPS.Header.Set("Origin", "https://music.local")
+	if reason := srv.rejectUnsafeCrossOrigin(reqHTTPS); reason != "" {
+		t.Fatalf("expected trusted X-Forwarded-Proto=https to match https Origin, got %q", reason)
+	}
+
+	// 2. CSP omits 'unsafe-eval'.
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
+	if csp := rec.Header().Get("Content-Security-Policy"); strings.Contains(csp, "'unsafe-eval'") {
+		t.Fatalf("CSP still contains 'unsafe-eval': %q", csp)
+	}
+
+	// 3. rateBuckets is hard-capped at 4096 under spoofed IPs.
+	for i := 0; i < 4200; i++ {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/scan", nil)
+		r.RemoteAddr = fmt.Sprintf("198.51.%d.%d:1234", (i/250)+1, (i%250)+1)
+		srv.allowExpensiveRoute(r, "/library/scan")
+	}
+	srv.rateMu.Lock()
+	bucketCount := len(srv.rateBuckets)
+	srv.rateMu.Unlock()
+	if bucketCount > 4096 {
+		t.Fatalf("rateBuckets exceeded cap: %d", bucketCount)
+	}
+
+	// 4. isPrivateOrLocalHost fails closed on DNS lookup failure.
+	if !isPrivateOrLocalHost(context.Background(), "nonexistent.invalid.localtest") {
+		t.Fatal("expected isPrivateOrLocalHost to fail closed on DNS failure")
+	}
+
+	// 5. handleImportBackup enforces 20 MiB MaxBytesReader on multipart uploads.
+	oversized := strings.NewReader(strings.Repeat("a", (20<<20)+1024))
+	impReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore", oversized)
+	impReq.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
+	impRec := httptest.NewRecorder()
+	srv.handleImportBackup(impRec, impReq)
+	if impRec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized multipart restore status = %d, want 400", impRec.Code)
+	}
 }

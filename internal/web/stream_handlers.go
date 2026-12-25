@@ -162,7 +162,7 @@ func isPrivateOrLocalHost(ctx context.Context, host string) bool {
 	}
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, h)
 	if err != nil {
-		return false
+		return true
 	}
 	for _, ip := range ips {
 		if httpclient.IsBlockedIP(ip.IP) {

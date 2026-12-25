@@ -24,6 +24,7 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
 	var body []byte
 	var err error
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {

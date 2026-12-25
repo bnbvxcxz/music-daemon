@@ -22,7 +22,7 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://musicbrainz.org ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://musicbrainz.org; frame-ancestors 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://musicbrainz.org ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://musicbrainz.org; frame-ancestors 'self'")
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 		w.Header().Set("X-DNS-Prefetch-Control", "off")
 		w.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
@@ -131,6 +131,7 @@ func (s *Server) allowExpensiveRoute(r *http.Request, p string) bool {
 	if s.rateBuckets == nil {
 		s.rateBuckets = make(map[string]*rateBucket)
 	}
+	const maxRateBuckets = 4096
 	if len(s.rateBuckets) > 1024 {
 		cutoff := now.Add(-5 * time.Minute)
 		for k, b := range s.rateBuckets {
@@ -141,6 +142,14 @@ func (s *Server) allowExpensiveRoute(r *http.Request, p string) bool {
 	}
 	b, exists := s.rateBuckets[key]
 	if !exists {
+		if len(s.rateBuckets) >= maxRateBuckets {
+			for k := range s.rateBuckets {
+				delete(s.rateBuckets, k)
+				if len(s.rateBuckets) < maxRateBuckets {
+					break
+				}
+			}
+		}
 		b = &rateBucket{lim: rate.NewLimiter(rps, burst)}
 		s.rateBuckets[key] = b
 	}
@@ -443,13 +452,13 @@ func (s *Server) rejectUnsafeCrossOrigin(r *http.Request) string {
 		if strings.EqualFold(origin, "null") {
 			return "cross-origin request rejected"
 		}
-		if u, err := url.Parse(origin); err != nil || u.Host == "" || !s.matchesRequestHost(u.Host, r) {
+		if u, err := url.Parse(origin); err != nil || u.Host == "" || !s.matchesRequestHost(u.Host, r) || !strings.EqualFold(u.Scheme, s.requestScheme(r)) {
 			return "cross-origin request rejected"
 		}
 		return ""
 	}
 	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
-		if u, err := url.Parse(ref); err != nil || u.Host == "" || !s.matchesRequestHost(u.Host, r) {
+		if u, err := url.Parse(ref); err != nil || u.Host == "" || !s.matchesRequestHost(u.Host, r) || !strings.EqualFold(u.Scheme, s.requestScheme(r)) {
 			return "cross-origin request rejected"
 		}
 	}
@@ -520,6 +529,18 @@ func (s *Server) requireWritableRoots(w http.ResponseWriter, r *http.Request) bo
 func firstForwardedValue(raw string) string {
 	first, _, _ := strings.Cut(raw, ",")
 	return strings.TrimSpace(first)
+}
+
+func (s *Server) requestScheme(r *http.Request) string {
+	if s.isTrustedProxy(r.RemoteAddr) {
+		if xfp := firstForwardedValue(r.Header.Get("X-Forwarded-Proto")); xfp != "" {
+			return strings.ToLower(xfp)
+		}
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
 }
 
 func (s *Server) matchesRequestHost(originHost string, r *http.Request) bool {
