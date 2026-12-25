@@ -107,7 +107,6 @@ type ArtistRepo interface {
 	ListEditionsByReleaseGroup(ctx context.Context, rgMBID string) ([]ReleaseRow, error)
 	ListReleasesByMBIDs(ctx context.Context, mbids []string) ([]ReleaseRow, error)
 	ListReleaseToRGMap(ctx context.Context) (map[string]string, error)
-	ListRGOwnedAndTotalCounts(ctx context.Context) (map[string]int, map[string]int, error)
 	ListRGOwnedAndTotalCountsForRGs(ctx context.Context, rgMBIDs []string) (map[string]int, map[string]int, error)
 	CountCatalogEntities(ctx context.Context) (int, int, int, error)
 	GetReleaseWithTrackCount(ctx context.Context, mbid string) (string, int, bool, error)
@@ -423,7 +422,7 @@ func cancelUnstartedForArtistExec(ctx context.Context, exec sqlExecer, mbid stri
 	}
 	if _, err := exec.ExecContext(ctx, `
 		UPDATE wanted_items
-		SET status = 'failed', last_error = 'artist unmonitored', updated_at = NOW()
+		SET status = 'canceled', last_error = 'artist unmonitored', updated_at = NOW()
 		WHERE status IN ('pending', 'searching', 'downloading', 'staged')
 		  AND (
 			release_group_mbid IN (SELECT mbid FROM release_groups WHERE artist_mbid = $1)
@@ -433,7 +432,7 @@ func cancelUnstartedForArtistExec(ctx context.Context, exec sqlExecer, mbid stri
 				WHERE rg.artist_mbid = $1
 			)
 		  )`, mbid); err != nil {
-		return fmt.Errorf("fail pending artist jobs: %w", err)
+		return fmt.Errorf("cancel pending artist wanted items: %w", err)
 	}
 	if _, err := exec.ExecContext(ctx, `
 		UPDATE jobs

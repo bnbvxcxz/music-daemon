@@ -28,8 +28,9 @@ func (r *pgArtistRepo) ListCalendarReleaseGroups(ctx context.Context, primaryTyp
 		FROM release_groups rg
 		JOIN artists a ON a.mbid = rg.artist_mbid
 		WHERE a.monitored = TRUE
-		  AND COALESCE(rg.first_release_date, '') <> ''
-		  AND ($1 = '' OR LOWER(COALESCE(rg.primary_type, '')) = LOWER($1))
+		  AND rg.first_release_date IS NOT NULL
+		  AND rg.first_release_date <> ''
+		  AND ($1 = '' OR LOWER(rg.primary_type) = LOWER($1))
 		ORDER BY rg.first_release_date DESC
 		LIMIT 200`, pt)
 	if err != nil {
@@ -360,37 +361,6 @@ func (r *pgArtistRepo) ListReleaseToRGMap(ctx context.Context) (map[string]strin
 		return out, fmt.Errorf("iterate release to rg map: %w", err)
 	}
 	return out, nil
-}
-
-func (r *pgArtistRepo) ListRGOwnedAndTotalCounts(ctx context.Context) (map[string]int, map[string]int, error) {
-	owned := make(map[string]int)
-	total := make(map[string]int)
-	if r.db == nil {
-		return owned, total, nil
-	}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT r.release_group_mbid::text, COUNT(lt.id), COALESCE(MAX(r.track_count), 0)
-		FROM releases r
-		LEFT JOIN library_tracks lt ON lt.release_mbid = r.mbid
-		WHERE r.release_group_mbid IS NOT NULL
-		  AND r.release_group_mbid <> r.mbid
-		GROUP BY r.release_group_mbid`)
-	if err != nil {
-		return owned, total, fmt.Errorf("query rg total counts: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var rgID string
-		var o, t int
-		if rows.Scan(&rgID, &o, &t) == nil {
-			owned[rgID] = o
-			total[rgID] = t
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return owned, total, fmt.Errorf("iterate rg counts: %w", err)
-	}
-	return owned, total, nil
 }
 
 func (r *pgArtistRepo) ListRGOwnedAndTotalCountsForRGs(ctx context.Context, rgMBIDs []string) (map[string]int, map[string]int, error) {

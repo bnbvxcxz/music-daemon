@@ -241,7 +241,7 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 		t.Fatalf("PruneMissingTracksForRoot pruned = %d, want 1", pruned)
 	}
 
-	remaining, err := st.Tracks().ListTracks(ctx)
+	remaining, err := st.Tracks().ListRecentTracks(ctx, 100)
 	if err != nil {
 		t.Fatalf("ListTracks after prune: %v", err)
 	}

@@ -13,13 +13,32 @@ import (
 	"github.com/lib/pq"
 )
 
+func (r *pgTrackRepo) updateSidecarPathsTx(ctx context.Context, tx dbConn, oldPath, newPath string) error {
+	if oldPath == "" || newPath == "" || oldPath == newPath {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE track_lyrics_meta SET path = $2 WHERE path = $1`, oldPath, newPath); err != nil {
+		return fmt.Errorf("update track_lyrics_meta path: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE loudness_cache SET path = $2 WHERE path = $1`, oldPath, newPath); err != nil {
+		return fmt.Errorf("update loudness_cache path: %w", err)
+	}
+	return nil
+}
+
 func (r *pgTrackRepo) UpdateTrackPath(ctx context.Context, id int64, newPath string) error {
 	if r.db == nil {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET path = $2, updated_at = NOW() WHERE id = $1`, id, newPath)
-	if err != nil {
-		return fmt.Errorf("UpdateTrackPath: %w", err)
+	if err := r.runTx(ctx, "update track path tx", func(tx dbConn) error {
+		var oldPath string
+		_ = tx.QueryRowContext(ctx, `SELECT path FROM library_tracks WHERE id = $1`, id).Scan(&oldPath)
+		if _, err := tx.ExecContext(ctx, `UPDATE library_tracks SET path = $2, updated_at = NOW() WHERE id = $1`, id, newPath); err != nil {
+			return fmt.Errorf("UpdateTrackPath: %w", err)
+		}
+		return r.updateSidecarPathsTx(ctx, tx, oldPath, newPath)
+	}); err != nil {
+		return err
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)
@@ -29,9 +48,13 @@ func (r *pgTrackRepo) UpdateTrackPathByOldPath(ctx context.Context, oldPath, new
 	if r.db == nil {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET path = $2, updated_at = NOW() WHERE path = $1`, oldPath, newPath)
-	if err != nil {
-		return fmt.Errorf("UpdateTrackPathByOldPath: %w", err)
+	if err := r.runTx(ctx, "update track path by old path tx", func(tx dbConn) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE library_tracks SET path = $2, updated_at = NOW() WHERE path = $1`, oldPath, newPath); err != nil {
+			return fmt.Errorf("UpdateTrackPathByOldPath: %w", err)
+		}
+		return r.updateSidecarPathsTx(ctx, tx, oldPath, newPath)
+	}); err != nil {
+		return err
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)
@@ -69,14 +92,16 @@ func (r *pgTrackRepo) UpdateTrackTagsByPath(ctx context.Context, path, title, ar
 	}
 	relArg := nullableUUIDVal(releaseMBID)
 	recArg := nullableUUIDVal(recordingMBID)
+	searchNorm := domain.FoldSearchText(artist + " " + album + " " + title)
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE library_tracks
 		SET track_title = $1, artist_credit = $2, album_title = $3,
 		    disc_number = $4, track_number = $5,
-		    release_mbid = $6::uuid, recording_mbid = $7::uuid, updated_at = NOW()
-		WHERE path = $8`,
+		    release_mbid = $6::uuid, recording_mbid = $7::uuid,
+		    search_norm = $8, updated_at = NOW()
+		WHERE path = $9`,
 		title, artist, album, disc, track,
-		relArg, recArg, path)
+		relArg, recArg, searchNorm, path)
 	if err != nil {
 		return fmt.Errorf("UpdateTrackTagsByPath: %w", err)
 	}
@@ -96,6 +121,7 @@ func (r *pgTrackRepo) UpdateTrackPartialTags(ctx context.Context, trackID int64,
 		    recording_mbid = COALESCE($3::uuid, recording_mbid),
 		    track_number = CASE WHEN $5 > 0 THEN $5 ELSE track_number END,
 		    disc_number = CASE WHEN $6 > 0 THEN $6 ELSE disc_number END,
+		    search_norm = LOWER(TRIM(COALESCE(NULLIF($2, ''), artist_credit) || ' ' || COALESCE(album_title, '') || ' ' || COALESCE(NULLIF($1, ''), track_title))),
 		    updated_at = NOW()
 		WHERE id = $4`,
 		title, artist, recArg, trackID, trackNum, discNum)
@@ -246,6 +272,9 @@ func (r *pgTrackRepo) DeleteTrackByID(ctx context.Context, id int64) error {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = $1`, p); err != nil {
 				return fmt.Errorf("DeleteTrackByID loudness: %w", err)
 			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics_meta WHERE path = $1`, p); err != nil {
+				return fmt.Errorf("DeleteTrackByID lyrics: %w", err)
+			}
 		}
 		if r.inTx != nil && r.pendingSummaryRefresh != nil {
 			r.pendingSummaryRefresh.Store(true)
@@ -289,6 +318,9 @@ func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = $1`, path); err != nil {
 			return fmt.Errorf("DeleteTrackByPath loudness: %w", err)
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics_meta WHERE path = $1`, path); err != nil {
+			return fmt.Errorf("DeleteTrackByPath lyrics: %w", err)
+		}
 		if r.inTx != nil && r.pendingSummaryRefresh != nil {
 			r.pendingSummaryRefresh.Store(true)
 		}
@@ -316,6 +348,9 @@ func (r *pgTrackRepo) DeleteTracksByPaths(ctx context.Context, paths []string) e
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = ANY($1)`, pq.Array(paths)); err != nil {
 			return fmt.Errorf("DeleteTracksByPaths loudness: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics_meta WHERE path = ANY($1)`, pq.Array(paths)); err != nil {
+			return fmt.Errorf("DeleteTracksByPaths lyrics: %w", err)
 		}
 		if r.inTx != nil && r.pendingSummaryRefresh != nil {
 			r.pendingSummaryRefresh.Store(true)
@@ -346,6 +381,11 @@ func (r *pgTrackRepo) DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID
 			DELETE FROM loudness_cache
 			WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`, norm); err != nil {
 			return fmt.Errorf("DeleteTracksByReleaseMBID loudness: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM track_lyrics_meta
+			WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`, norm); err != nil {
+			return fmt.Errorf("DeleteTracksByReleaseMBID lyrics: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_tracks WHERE release_mbid = $1::uuid`, norm); err != nil {
 			return fmt.Errorf("DeleteTracksByReleaseMBID: %w", err)
@@ -460,7 +500,12 @@ func (r *pgTrackRepo) UpdateTrackAlbumTitleByPath(ctx context.Context, path, alb
 	if r.db == nil {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE library_tracks SET album_title = $1, updated_at = NOW() WHERE path = $2`, albumTitle, path)
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE library_tracks
+		SET album_title = $1,
+		    search_norm = LOWER(TRIM(COALESCE(artist_credit, '') || ' ' || $1 || ' ' || COALESCE(track_title, ''))),
+		    updated_at = NOW()
+		WHERE path = $2`, albumTitle, path)
 	if err != nil {
 		return fmt.Errorf("UpdateTrackAlbumTitleByPath: %w", err)
 	}
@@ -594,18 +639,21 @@ func (r *pgTrackRepo) UpdateTrackBatchEdit(ctx context.Context, id int64, title,
 	}
 	var sets []string
 	var args []any
-	add := func(col string, val any) {
+	add := func(col string, val any) string {
 		args = append(args, val)
-		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
+		ph := fmt.Sprintf("$%d", len(args))
+		sets = append(sets, col+" = "+ph)
+		return ph
 	}
+	titleExpr, artistExpr, albumExpr := "COALESCE(track_title, '')", "COALESCE(artist_credit, '')", "COALESCE(album_title, '')"
 	if title != "" {
-		add("track_title", title)
+		titleExpr = add("track_title", title)
 	}
 	if artist != "" {
-		add("artist_credit", artist)
+		artistExpr = add("artist_credit", artist)
 	}
 	if album != "" {
-		add("album_title", album)
+		albumExpr = add("album_title", album)
 	}
 	if domain.IsValidMBID(releaseMBID) {
 		args = append(args, domain.NormalizeMBID(releaseMBID))
@@ -613,6 +661,9 @@ func (r *pgTrackRepo) UpdateTrackBatchEdit(ctx context.Context, id int64, title,
 	}
 	if len(sets) == 0 {
 		return nil
+	}
+	if title != "" || artist != "" || album != "" {
+		sets = append(sets, fmt.Sprintf("search_norm = LOWER(TRIM(%s || ' ' || %s || ' ' || %s))", artistExpr, albumExpr, titleExpr))
 	}
 	sets = append(sets, "updated_at = NOW()")
 	args = append(args, id)
@@ -689,12 +740,18 @@ func (r *pgTrackRepo) UpdateTrackReplaced(ctx context.Context, id int64, newPath
 	if r.db == nil {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `
-		UPDATE library_tracks
-		SET path = $1, duration_ms = COALESCE(NULLIF($2, 0), duration_ms), updated_at = NOW()
-		WHERE id = $3`, newPath, durationMS, id)
-	if err != nil {
-		return fmt.Errorf("UpdateTrackReplaced: %w", err)
+	if err := r.runTx(ctx, "update track replaced tx", func(tx dbConn) error {
+		var oldPath string
+		_ = tx.QueryRowContext(ctx, `SELECT path FROM library_tracks WHERE id = $1`, id).Scan(&oldPath)
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE library_tracks
+			SET path = $1, duration_ms = COALESCE(NULLIF($2, 0), duration_ms), updated_at = NOW()
+			WHERE id = $3`, newPath, durationMS, id); err != nil {
+			return fmt.Errorf("UpdateTrackReplaced: %w", err)
+		}
+		return r.updateSidecarPathsTx(ctx, tx, oldPath, newPath)
+	}); err != nil {
+		return err
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)
@@ -711,6 +768,7 @@ func (r *pgTrackRepo) ReassignTrackByID(ctx context.Context, id int64, disc, tra
 		    track_number = $2,
 		    track_title = COALESCE(NULLIF($3, ''), track_title),
 		    recording_mbid = COALESCE($4::uuid, recording_mbid),
+		    search_norm = LOWER(TRIM(COALESCE(artist_credit, '') || ' ' || COALESCE(album_title, '') || ' ' || COALESCE(NULLIF($3, ''), track_title))),
 		    updated_at = NOW()
 		WHERE id = $5`, disc, track, title, recArg, id)
 	if err != nil {
@@ -1075,6 +1133,9 @@ func (r *pgTrackRepo) PruneMissingTracks(ctx context.Context, paths []string) (i
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache lc WHERE NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lc.path)`); err != nil {
 			return fmt.Errorf("prune missing loudness_cache: %w", err)
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics_meta tlm WHERE NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = tlm.path)`); err != nil {
+			return fmt.Errorf("prune missing track_lyrics_meta: %w", err)
+		}
 		return nil
 	}); err != nil {
 		return n, err
@@ -1121,6 +1182,13 @@ func (r *pgTrackRepo) PruneMissingTracksForRoot(ctx context.Context, root string
 			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lc.path)`,
 			root, escapedPrefix); err != nil {
 			return fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM track_lyrics_meta tlm
+			WHERE (tlm.path = $1 OR tlm.path LIKE $2 ESCAPE '\')
+			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = tlm.path)`,
+			root, escapedPrefix); err != nil {
+			return fmt.Errorf("prune missing track_lyrics_meta for %s: %w", root, err)
 		}
 		return nil
 	}); err != nil {
@@ -1169,6 +1237,9 @@ func (r *pgTrackRepo) PruneTracksOutsideRoots(ctx context.Context, roots []strin
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE `+where, args...); err != nil {
 			return fmt.Errorf("prune loudness_cache outside roots: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics_meta WHERE `+where, args...); err != nil {
+			return fmt.Errorf("prune track_lyrics_meta outside roots: %w", err)
 		}
 		return nil
 	}); err != nil {

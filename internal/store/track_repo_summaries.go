@@ -15,8 +15,12 @@ func (r *pgTrackRepo) GetStatsSummary(ctx context.Context) (StatsSummaryRow, err
 	}
 	var out StatsSummaryRow
 	var albCnt, artCnt int64
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_album_summaries`).Scan(&albCnt)
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_artist_summaries`).Scan(&artCnt)
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_album_summaries`).Scan(&albCnt); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, fmt.Errorf("get stats album summary count: %w", err)
+	}
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_artist_summaries`).Scan(&artCnt); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, fmt.Errorf("get stats artist summary count: %w", err)
+	}
 	if albCnt > 0 && artCnt > 0 {
 		err := r.db.QueryRowContext(ctx, `
 			SELECT total_tracks, total_bytes, total_duration_ms,
@@ -165,16 +169,16 @@ func (r *pgTrackRepo) listQualityCounts(ctx context.Context, onlyUpgradeable boo
 func smartViewWhereClause(smartView string, excludeStandardLossless bool) string {
 	switch strings.ToLower(strings.TrimSpace(smartView)) {
 	case "lossless":
-		return `WHERE (LOWER(COALESCE(NULLIF(m.format, ''), '')) IN ('flac','alac','wav','aiff','aif','wv','ape','dsf','dff') OR LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff' OR LOWER(lt.path) LIKE '%.aif' OR LOWER(lt.path) LIKE '%.wv' OR LOWER(lt.path) LIKE '%.ape' OR LOWER(lt.path) LIKE '%.dsf' OR LOWER(lt.path) LIKE '%.dff')`
+		return `WHERE LOWER(COALESCE(m.format, '')) IN ('flac','alac','wav','aiff','aif','wv','ape','dsf','dff')`
 	case "missing_lyrics":
-		return `WHERE COALESCE(lt.lyric_status, '') IN ('', 'not_found')`
+		return `WHERE lt.lyric_status IS NULL OR lt.lyric_status IN ('', 'not_found')`
 	case "missing_mbid":
-		return `WHERE lt.ignore_mb_matching = FALSE AND (COALESCE(lt.release_mbid::text, '') = '' OR COALESCE(lt.recording_mbid::text, '') = '')`
+		return `WHERE lt.ignore_mb_matching = FALSE AND (lt.release_mbid IS NULL OR lt.recording_mbid IS NULL)`
 	case "read_only":
 		return `WHERE lt.read_only = TRUE`
 	case "below_cutoff":
 		if excludeStandardLossless {
-			return `WHERE lt.ignore_cutoff = FALSE AND NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`
+			return `WHERE lt.ignore_cutoff = FALSE AND NOT (LOWER(COALESCE(m.format, '')) IN ('flac','wav','alac','aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`
 		}
 		return `WHERE lt.ignore_cutoff = FALSE`
 	default:

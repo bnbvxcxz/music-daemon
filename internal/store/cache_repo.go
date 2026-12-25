@@ -46,10 +46,9 @@ func (r *pgEntityCacheRepo) Get(ctx context.Context, kind, mbid string, maxAge t
 	out.Kind = k
 	out.MBID = id
 	err := r.db.QueryRowContext(ctx, `
-		UPDATE mb_entity_cache
-		SET hit_count = hit_count + 1, last_accessed_at = NOW()
-		WHERE kind = $1 AND mbid = $2
-		RETURNING payload_json, cached_at, last_accessed_at, hit_count`,
+		SELECT payload_json, cached_at, last_accessed_at, hit_count
+		FROM mb_entity_cache
+		WHERE kind = $1 AND mbid = $2`,
 		k, id,
 	).Scan(&out.PayloadJSON, &out.CachedAt, &out.LastAccessedAt, &out.HitCount)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -57,6 +56,14 @@ func (r *pgEntityCacheRepo) Get(ctx context.Context, kind, mbid string, maxAge t
 	}
 	if err != nil {
 		return EntityCacheEntry{}, false, fmt.Errorf("mb_entity_cache get %s/%s: %w", k, id, err)
+	}
+	if time.Since(out.LastAccessedAt) >= time.Hour {
+		_, _ = r.db.ExecContext(ctx, `
+			UPDATE mb_entity_cache
+			SET hit_count = hit_count + 1, last_accessed_at = NOW()
+			WHERE kind = $1 AND mbid = $2 AND last_accessed_at < NOW() - INTERVAL '1 hour'`,
+			k, id,
+		)
 	}
 	if maxAge > 0 && time.Since(out.CachedAt) > maxAge {
 		out.Stale = true

@@ -42,12 +42,14 @@ func (r *pgTrackRepo) ListRootCounts(ctx context.Context, roots []string) (map[s
 	}
 	sort.Slice(clean, func(i, j int) bool { return len(clean[i]) > len(clean[j]) })
 	var cases strings.Builder
-	args := make([]any, 0, len(clean))
+	args := make([]any, 0, len(clean)*2)
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	cases.WriteString("CASE")
-	for i, root := range clean {
-		n := i + 1
-		fmt.Fprintf(&cases, " WHEN lt.path = $%d::text OR starts_with(lt.path, $%d::text || '/') THEN $%d::text", n, n, n)
-		args = append(args, root)
+	for _, root := range clean {
+		args = append(args, root, esc.Replace(root+"/")+"%")
+		exactIdx := len(args) - 1
+		likeIdx := len(args)
+		fmt.Fprintf(&cases, " WHEN lt.path = $%d::text OR lt.path LIKE $%d ESCAPE '\\' THEN $%d::text", exactIdx, likeIdx, exactIdx)
 	}
 	cases.WriteString(" ELSE 'other' END")
 	q := fmt.Sprintf("SELECT %s AS root_label, COUNT(*) FROM library_tracks lt GROUP BY 1", cases.String())

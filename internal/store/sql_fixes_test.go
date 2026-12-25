@@ -91,8 +91,8 @@ func TestListQualityAndRootCountsSQL(t *testing.T) {
 	if err != nil || roots["/music"] != 10 || roots["/music-ro"] != 2 {
 		t.Fatalf("ListRootCounts = (%+v, %v)", roots, err)
 	}
-	if len(queries) < 2 || !strings.Contains(queries[1], "starts_with(lt.path") {
-		t.Fatalf("expected starts_with root grouping query, got: %v", queries)
+	if len(queries) < 2 || !strings.Contains(queries[1], `lt.path LIKE $2 ESCAPE '\'`) {
+		t.Fatalf("expected escaped LIKE root grouping query, got: %v", queries)
 	}
 }
 

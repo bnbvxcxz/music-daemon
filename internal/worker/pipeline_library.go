@@ -437,6 +437,12 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 	if _, err := w.st.Wanted().PruneExpiredPeerCooldowns(ctx, now); err != nil {
 		log.Printf("WARN prune peer cooldowns: %v", err)
 	}
+	if _, err := w.st.Wanted().PruneOldSlskdTransferHistory(ctx, 90*24*time.Hour); err != nil {
+		log.Printf("WARN prune slskd_transfer_history: %v", err)
+	}
+	if _, err := w.st.Wanted().PruneExpiredMetadataRefreshLeases(ctx, now); err != nil {
+		log.Printf("WARN prune metadata_refresh_leases: %v", err)
+	}
 	if _, err := w.st.EntityCache().Prune(ctx, map[string]time.Duration{
 		"artist":        7 * 24 * time.Hour,
 		"release_group": 7 * 24 * time.Hour,

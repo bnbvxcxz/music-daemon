@@ -265,7 +265,6 @@ type TrackRepo interface {
 	PruneMissingTracks(ctx context.Context, paths []string) (int64, error)
 	PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error)
 	PruneTracksOutsideRoots(ctx context.Context, roots []string) (int64, error)
-	ListTracks(ctx context.Context) ([]LibraryTrackRow, error)
 	ListRecentTracks(ctx context.Context, limit int) ([]LibraryTrackRow, error)
 	SearchTracks(ctx context.Context, normQuery string) ([]LibraryTrackRow, error)
 	ListTracksByArtistNames(ctx context.Context, names []string) ([]LibraryTrackRow, error)
@@ -485,10 +484,6 @@ func (r *pgTrackRepo) queryTracks(ctx context.Context, op, tail string, args ...
 	return scanTrackRows(rows)
 }
 
-func (r *pgTrackRepo) ListTracks(ctx context.Context) ([]LibraryTrackRow, error) {
-	return r.queryTracks(ctx, "list track meta", `ORDER BY lt.id ASC`)
-}
-
 func clampPageLimit(limit, def, maxVal int) int {
 	if limit <= 0 {
 		return def
@@ -515,10 +510,10 @@ func (r *pgTrackRepo) SearchTracks(ctx context.Context, normQuery string) ([]Lib
 	pat := "%" + escaped + "%"
 	return r.queryTracks(ctx, "list track paths", `
 		WHERE lt.search_norm LIKE $1 ESCAPE '\'
-		   OR LOWER(COALESCE(lt.artist_credit, '')) LIKE $1 ESCAPE '\'
-		   OR LOWER(COALESCE(lt.album_title, '')) LIKE $1 ESCAPE '\'
-		   OR LOWER(COALESCE(lt.track_title, '')) LIKE $1 ESCAPE '\'
-		   OR LOWER(COALESCE(m.album_artist, '')) LIKE $1 ESCAPE '\'
+		   OR LOWER(lt.artist_credit) LIKE $1 ESCAPE '\'
+		   OR LOWER(lt.album_title) LIKE $1 ESCAPE '\'
+		   OR LOWER(lt.track_title) LIKE $1 ESCAPE '\'
+		   OR LOWER(m.album_artist) LIKE $1 ESCAPE '\'
 		ORDER BY lt.id ASC
 		LIMIT 1000`, pat)
 }
@@ -814,17 +809,25 @@ func (r *pgTrackRepo) HasTrackByRecordingOrName(ctx context.Context, recMBID, ar
 	}
 	var exists bool
 	if recMBID != "" {
-		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library_tracks WHERE recording_mbid = $1::uuid)`, recMBID).Scan(&exists); err == nil && exists {
+		err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library_tracks WHERE recording_mbid = $1::uuid)`, recMBID).Scan(&exists)
+		if err != nil {
+			return false, fmt.Errorf("HasTrackByRecordingOrName mbid: %w", err)
+		}
+		if exists {
 			return true, nil
 		}
 	}
 	if artist != "" && title != "" {
-		if err := r.db.QueryRowContext(ctx, `
+		err := r.db.QueryRowContext(ctx, `
 			SELECT EXISTS(
 				SELECT 1 FROM library_tracks
-				WHERE LOWER(COALESCE(artist_credit, '')) = LOWER($1)
-				  AND LOWER(COALESCE(track_title, '')) = LOWER($2)
-			)`, artist, title).Scan(&exists); err == nil && exists {
+				WHERE LOWER(artist_credit) = LOWER($1)
+				  AND LOWER(track_title) = LOWER($2)
+			)`, artist, title).Scan(&exists)
+		if err != nil {
+			return false, fmt.Errorf("HasTrackByRecordingOrName name: %w", err)
+		}
+		if exists {
 			return true, nil
 		}
 	}
@@ -872,8 +875,8 @@ func (r *pgTrackRepo) ListOwnedAlbumTitlesByArtist(ctx context.Context, artistNa
 		SELECT DISTINCT LOWER(TRIM(lt.album_title))
 		FROM library_tracks lt
 		LEFT JOIN library_track_meta m ON m.path = lt.path
-		WHERE LOWER(TRIM(COALESCE(NULLIF(m.album_artist, ''), lt.artist_credit))) = $1
-		  AND COALESCE(lt.album_title, '') <> ''`, normArt)
+		WHERE (LOWER(m.album_artist) = $1 OR (COALESCE(m.album_artist, '') = '' AND LOWER(lt.artist_credit) = $1))
+		  AND lt.album_title <> ''`, normArt)
 	if err != nil {
 		return out, fmt.Errorf("ListOwnedAlbumTitlesByArtist: %w", err)
 	}

@@ -260,6 +260,7 @@ func (r *pgWantedRepo) ReconcileStaleActiveWanted(ctx context.Context) (int64, e
 		  AND NOT EXISTS (
 			SELECT 1 FROM jobs j
 			WHERE j.status IN ('pending', 'running')
+			  AND j.payload ? 'wanted_id'
 			  AND (j.payload->>'wanted_id')::bigint = w.id
 		  )`)
 	if err != nil {
@@ -426,6 +427,7 @@ func (r *pgWantedRepo) CancelWantedWithReason(ctx context.Context, id int64, rea
 		UPDATE jobs
 		SET status = 'failed', last_error = NULLIF($2, ''), updated_at = NOW()
 		WHERE status = 'pending'
+		  AND payload ? 'wanted_id'
 		  AND (payload->>'wanted_id')::bigint = $1`, id, reason); err != nil {
 		return fmt.Errorf("CancelWantedWithReason jobs: %w", err)
 	}
@@ -446,8 +448,37 @@ func (r *pgWantedRepo) CancelWantedBatch(ctx context.Context, ids []int64, reaso
 		UPDATE jobs
 		SET status = 'failed', last_error = NULLIF($2, ''), updated_at = NOW()
 		WHERE status = 'pending'
+		  AND payload ? 'wanted_id'
 		  AND (payload->>'wanted_id')::bigint = ANY($1)`, pq.Array(ids), reason); err != nil {
 		return fmt.Errorf("CancelWantedBatch jobs: %w", err)
 	}
 	return nil
+}
+
+func (r *pgWantedRepo) PruneOldSlskdTransferHistory(ctx context.Context, maxAge time.Duration) (int64, error) {
+	if r.db == nil || maxAge <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().UTC().Add(-maxAge)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM slskd_transfer_history WHERE created_at < $1`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("PruneOldSlskdTransferHistory: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (r *pgWantedRepo) PruneExpiredMetadataRefreshLeases(ctx context.Context, now time.Time) (int64, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	res, err := r.db.ExecContext(ctx, `DELETE FROM metadata_refresh_leases WHERE lease_until <= $1`, now)
+	if err != nil {
+		return 0, fmt.Errorf("PruneExpiredMetadataRefreshLeases: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }

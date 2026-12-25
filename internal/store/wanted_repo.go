@@ -145,6 +145,8 @@ type WantedRepo interface {
 	RecordPeerFailureStep(ctx context.Context, username string, quarantined bool, lastErr string) (cooldownStep int, err error)
 	SetPeerCooldown(ctx context.Context, username string, until time.Time) error
 	PruneExpiredPeerCooldowns(ctx context.Context, now time.Time) (int64, error)
+	PruneOldSlskdTransferHistory(ctx context.Context, maxAge time.Duration) (int64, error)
+	PruneExpiredMetadataRefreshLeases(ctx context.Context, now time.Time) (int64, error)
 	ListCooldownPeers(ctx context.Context) ([]string, error)
 	ListPeerReputations(ctx context.Context, limit int) ([]PeerRepRow, error)
 
@@ -236,10 +238,17 @@ func (r *pgWantedRepo) ListWantedReleaseGroupStatuses(ctx context.Context) (map[
 		return out, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT COALESCE(NULLIF(w.release_group_mbid::text, ''), r.release_group_mbid::text, ''), w.status
-		FROM wanted_items w
-		LEFT JOIN releases r ON r.mbid = w.release_mbid
-		WHERE w.kind IN ('release', 'release_group')`)
+		SELECT DISTINCT ON (rg_id) rg_id, status
+		FROM (
+			SELECT COALESCE(NULLIF(w.release_group_mbid::text, ''), r.release_group_mbid::text, '') AS rg_id,
+			       w.status, w.updated_at, w.id
+			FROM wanted_items w
+			LEFT JOIN releases r ON r.mbid = w.release_mbid
+			WHERE w.kind IN ('release', 'release_group')
+			  AND w.status IN ('pending', 'searching', 'downloading', 'staged', 'imported', 'failed')
+		) sub
+		WHERE rg_id <> ''
+		ORDER BY rg_id, updated_at DESC, id DESC`)
 	if err != nil {
 		return out, fmt.Errorf("ListWantedReleaseGroupStatuses: %w", err)
 	}

@@ -28,9 +28,9 @@ func (r *pgTrackRepo) ListTracksForLyricsUpgrade(ctx context.Context, cooldown t
 	}
 	cutoff := time.Now().UTC().Add(-cooldown)
 	return r.queryTracks(ctx, "ListTracksForLyricsUpgrade", `
-		LEFT JOIN track_lyrics_meta tlm ON tlm.path = lt.path
+		JOIN track_lyrics_meta tlm ON tlm.path = lt.path
 		WHERE lt.read_only = FALSE
-		  AND (tlm.lyric_tier IS NULL OR tlm.lyric_tier IN ('none', 'plain', 'synced'))
+		  AND tlm.lyric_tier IN ('none', 'plain', 'synced')
 		  AND (tlm.last_upgrade_attempt_at IS NULL OR tlm.last_upgrade_attempt_at < $1)
 		ORDER BY lt.id ASC
 		LIMIT $2`, cutoff, limit)
@@ -100,10 +100,13 @@ func (r *pgTrackRepo) CountTracksWithZeroDuration(ctx context.Context) (int, err
 	}
 	var cnt int
 	err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM library_tracks lt
-		LEFT JOIN library_track_meta m ON m.path = lt.path
-		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0 OR m.probe_status IN ('corrupt', 'unreadable')`).Scan(&cnt)
+		SELECT COUNT(*) FROM (
+			SELECT id FROM library_tracks WHERE duration_ms IS NULL OR duration_ms <= 0
+			UNION
+			SELECT lt.id FROM library_tracks lt
+			JOIN library_track_meta m ON m.path = lt.path
+			WHERE m.probe_status IN ('corrupt', 'unreadable')
+		) u`).Scan(&cnt)
 	if err != nil {
 		return 0, fmt.Errorf("count tracks with zero duration: %w", err)
 	}
@@ -117,10 +120,29 @@ func (r *pgTrackRepo) ListTracksWithZeroDurationPage(ctx context.Context, limit,
 	if offset < 0 {
 		offset = 0
 	}
-	return r.queryTracks(ctx, "ListTracksWithZeroDurationPage", `
-		WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0 OR m.probe_status IN ('corrupt', 'unreadable')
+	if r.db == nil {
+		return nil, nil
+	}
+	q := `
+		WITH bad_ids AS (
+			SELECT lt.id FROM library_tracks lt WHERE lt.duration_ms IS NULL OR lt.duration_ms <= 0
+			UNION
+			SELECT lt.id FROM library_tracks lt
+			JOIN library_track_meta m ON m.path = lt.path
+			WHERE m.probe_status IN ('corrupt', 'unreadable')
+		)
+		SELECT ` + trackSelectCols + `
+		FROM bad_ids b
+		JOIN library_tracks lt ON lt.id = b.id
+		LEFT JOIN library_track_meta m ON m.path = lt.path
 		ORDER BY lt.id ASC
-		LIMIT $1 OFFSET $2`, limit, offset)
+		LIMIT $1 OFFSET $2`
+	rows, err := r.db.QueryContext(ctx, q, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("ListTracksWithZeroDurationPage: %w", err)
+	}
+	defer rows.Close()
+	return scanTrackRows(rows)
 }
 
 func (r *pgTrackRepo) ListTracksMissingReleaseMBID(ctx context.Context, limit int) ([]LibraryTrackRow, error) {
@@ -274,7 +296,7 @@ func (r *pgTrackRepo) ListTracksCandidateCutoffPage(ctx context.Context, normQue
 	var args []any
 	conds = append(conds, "lt.ignore_cutoff = FALSE")
 	if excludeStandardLossless {
-		conds = append(conds, `NOT ((LOWER(lt.path) LIKE '%.flac' OR LOWER(lt.path) LIKE '%.wav' OR LOWER(lt.path) LIKE '%.alac' OR LOWER(lt.path) LIKE '%.aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
+		conds = append(conds, `NOT (LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac', 'aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
 	}
 	if q := strings.TrimSpace(normQuery); q != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))

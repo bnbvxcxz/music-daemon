@@ -411,6 +411,22 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 		t.Fatalf("RefreshLibrarySummaries: %v", err)
 	}
 	st.StopSummaryScheduler()
+	// Item 18 regression checks: prune TTL methods, UpdateTrackPath sidecars, ListRootCounts escaped LIKE, ListWantedReleaseGroupStatuses.
+	if _, err := st.Wanted().PruneOldSlskdTransferHistory(ctx, 24*time.Hour); err != nil {
+		t.Fatalf("PruneOldSlskdTransferHistory: %v", err)
+	}
+	if _, err := st.Wanted().PruneExpiredMetadataRefreshLeases(ctx, time.Now().UTC()); err != nil {
+		t.Fatalf("PruneExpiredMetadataRefreshLeases: %v", err)
+	}
+	if err := st.Tracks().UpdateTrackPathByOldPath(ctx, "/music/a.flac", "/music/b.flac"); err != nil {
+		t.Fatalf("UpdateTrackPathByOldPath: %v", err)
+	}
+	if _, err := st.Tracks().ListRootCounts(ctx, []string{"/music"}); err != nil {
+		t.Fatalf("ListRootCounts: %v", err)
+	}
+	if _, err := st.Wanted().ListWantedReleaseGroupStatuses(ctx); err != nil {
+		t.Fatalf("ListWantedReleaseGroupStatuses: %v", err)
+	}
 	_, _, _, _ = st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{GroupByRG: true, Limit: 10})
 	_, _ = st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, "", 10, 0)
 	if err := st.InTx(ctx, "tx conn check", func(txStore *Store) error {
@@ -460,6 +476,14 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 		case strings.Contains(c.query, "CREATE TEMP TABLE _keep_paths"):
 			sawItem16Checks++
 		case strings.Contains(c.query, "CREATE TEMP TABLE _lib_summary_base"):
+			sawItem16Checks++
+		case strings.Contains(c.query, "UPDATE track_lyrics_meta SET path"):
+			sawItem16Checks++
+		case strings.Contains(c.query, "DELETE FROM slskd_transfer_history WHERE created_at"):
+			sawItem16Checks++
+		case strings.Contains(c.query, "DELETE FROM metadata_refresh_leases WHERE lease_until"):
+			sawItem16Checks++
+		case strings.Contains(c.query, "DISTINCT ON (rg_id)"):
 			sawItem16Checks++
 		case strings.Contains(c.query, "INSERT INTO daemon_state"):
 			if strings.Contains(c.query, "value_json") {
