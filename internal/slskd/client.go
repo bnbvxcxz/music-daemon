@@ -160,13 +160,29 @@ type ApplicationStatus struct {
 	UploadThrottled     bool
 }
 
-// IsSoulseekBanText reports whether s indicates a Soulseek ban, kick, flood limit, or forced disconnect.
-func IsSoulseekBanText(s string) bool {
+func isExplicitBanText(s string) bool {
 	low := strings.ToLower(strings.TrimSpace(s))
 	if low == "" {
 		return false
 	}
-	for _, tok := range []string{"banned", "kicked", "flood", "logged out", "loggedout", "not logged in", "not connected", "disconnected"} {
+	for _, tok := range []string{"banned", "kicked", "flood"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSoulseekBanText reports whether s indicates a Soulseek ban, kick, flood limit, or forced disconnect.
+func IsSoulseekBanText(s string) bool {
+	if isExplicitBanText(s) {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(s))
+	if low == "" {
+		return false
+	}
+	for _, tok := range []string{"logged out", "loggedout", "not logged in", "not connected", "disconnected"} {
 		if strings.Contains(low, tok) {
 			return true
 		}
@@ -185,7 +201,7 @@ func IsConnectingError(err error) bool {
 }
 
 func isConnectingBody(body string) bool {
-	if IsSoulseekBanText(body) {
+	if isExplicitBanText(body) {
 		return false
 	}
 	low := strings.ToLower(strings.TrimSpace(body))
@@ -640,27 +656,34 @@ func (c *Client) CreateSearch(ctx context.Context, searchText string, opts Searc
 	return resID, nil
 }
 
+func (c *Client) armSearchBanCooldown(apiErr *APIError) error {
+	banErr := fmt.Errorf("%w: http %d %s", ErrSoulseekBanned, apiErr.StatusCode, apiErr.Body)
+	cooldown := defaultSearchBanCooldown
+	if apiErr.RetryAfter > cooldown {
+		cooldown = apiErr.RetryAfter
+	}
+	c.pauseSearches(cooldown, banErr)
+	log.Printf("ERROR slskd search rejected (cooling down %s): %v", cooldown, banErr)
+	return banErr
+}
+
 func (c *Client) classifyCreateSearchError(err error) error {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	if IsSoulseekBanText(apiErr.Body) || apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusForbidden {
-		banErr := fmt.Errorf("%w: http %d %s", ErrSoulseekBanned, apiErr.StatusCode, apiErr.Body)
-		cooldown := defaultSearchBanCooldown
-		if apiErr.RetryAfter > cooldown {
-			cooldown = apiErr.RetryAfter
-		}
-		c.pauseSearches(cooldown, banErr)
-		log.Printf("ERROR slskd search rejected (cooling down %s): %v", cooldown, banErr)
-		return banErr
+	if isExplicitBanText(apiErr.Body) || apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusForbidden {
+		return c.armSearchBanCooldown(apiErr)
+	}
+	if apiErr.StatusCode == http.StatusConflict && isConnectingBody(apiErr.Body) {
+		connErr := fmt.Errorf("%w: %s", ErrSoulseekConnecting, apiErr.Body)
+		domain.Debugf("slskd: search deferred while Soulseek connecting: %s", strings.TrimSpace(apiErr.Body))
+		return connErr
+	}
+	if IsSoulseekBanText(apiErr.Body) {
+		return c.armSearchBanCooldown(apiErr)
 	}
 	if apiErr.StatusCode == http.StatusConflict {
-		if isConnectingBody(apiErr.Body) {
-			connErr := fmt.Errorf("%w: %s", ErrSoulseekConnecting, apiErr.Body)
-			domain.Debugf("slskd: search deferred while Soulseek connecting: %s", strings.TrimSpace(apiErr.Body))
-			return connErr
-		}
 		loggedOutErr := fmt.Errorf("%w: %s", ErrSoulseekLoggedOut, apiErr.Body)
 		c.pauseSearches(defaultSearchBanCooldown, loggedOutErr)
 		log.Printf("ERROR slskd Soulseek logged out / disconnected (cooling down %s): %v", defaultSearchBanCooldown, loggedOutErr)

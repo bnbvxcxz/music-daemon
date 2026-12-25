@@ -553,7 +553,7 @@ func TestConnecting409DoesNotTriggerBanCooldownAndWildcardPreservesWords(t *test
 	}
 
 	// 2. 409 Connecting / LoggingIn returns ErrSoulseekConnecting, does NOT arm 30m cooldown,
-	//    and recovers immediately on the next search once connected.
+	//    even when combined with "not logged in", and recovers immediately on the next search once connected.
 	var mu sync.Mutex
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -568,9 +568,15 @@ func TestConnecting409DoesNotTriggerBanCooldownAndWildcardPreservesWords(t *test
 			case 2:
 				http.Error(w, "The server connection must be connected and logged in to perform a search (currently: LoggingIn)", http.StatusConflict)
 				return
-			default:
+			case 3:
+				http.Error(w, "Cannot perform search: not logged in (currently: Connecting)", http.StatusConflict)
+				return
+			case 4:
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"id":"s-ok"}`))
+				return
+			default:
+				http.Error(w, "User is banned (currently: Connecting)", http.StatusConflict)
 				return
 			}
 		}
@@ -586,9 +592,25 @@ func TestConnecting409DoesNotTriggerBanCooldownAndWildcardPreservesWords(t *test
 	if _, err := c.CreateSearch(ctx, "q2", SearchOptions{}); !IsConnectingError(err) || IsBanOrLogoutError(err) {
 		t.Fatalf("expected IsConnectingError and !IsBanOrLogoutError on LoggingIn 409, got %v", err)
 	}
-	id, err := c.CreateSearch(ctx, "q3", SearchOptions{})
+	if _, err := c.CreateSearch(ctx, "q3", SearchOptions{}); !IsConnectingError(err) || IsBanOrLogoutError(err) {
+		t.Fatalf("expected IsConnectingError and !IsBanOrLogoutError on combined 'not logged in' + 'currently: Connecting' 409, got %v", err)
+	}
+	id, err := c.CreateSearch(ctx, "q4", SearchOptions{})
 	if err != nil || id != "s-ok" {
 		t.Fatalf("expected immediate recovery after Connecting/LoggingIn without 30m cooldown, got id=%q err=%v", id, err)
+	}
+	// Explicit ban token ("banned") still takes precedence and triggers the ban cooldown.
+	if _, err := c.CreateSearch(ctx, "q5", SearchOptions{}); !errors.Is(err, ErrSoulseekBanned) {
+		t.Fatalf("expected ErrSoulseekBanned when body contains 'banned', got %v", err)
+	}
+	if _, err := c.CreateSearch(ctx, "q6", SearchOptions{}); !errors.Is(err, ErrSoulseekBanned) {
+		t.Fatalf("expected subsequent search to remain blocked by ban cooldown, got %v", err)
+	}
+	mu.Lock()
+	totalCalls := calls
+	mu.Unlock()
+	if totalCalls != 5 {
+		t.Fatalf("expected 5 HTTP calls (6th blocked locally by ban cooldown), got %d", totalCalls)
 	}
 }
 
