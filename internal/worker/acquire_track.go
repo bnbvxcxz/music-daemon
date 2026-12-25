@@ -241,6 +241,17 @@ func (w *Worker) checkExistingPromotionConflict(ctx context.Context, localSrc, d
 	return "", false, false
 }
 
+func backupDestinationForOverwrite(dstPath, stagingRoot string, existedBefore, trackRollback bool) (string, error) {
+	if !existedBefore || !trackRollback {
+		return "", nil
+	}
+	backupPath, err := backupFileForRollback(dstPath, stagingRoot)
+	if err != nil {
+		return "", fmt.Errorf("backup %s for rollback: %w", dstPath, err)
+	}
+	return backupPath, nil
+}
+
 func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool, hygOpts HygieneOptions, forceReplace bool, rollbackBackups *[]rollbackEntry) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
@@ -296,9 +307,9 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 	}
 	domain.Debugf("promote: src=%s -> dst=%s tier=%s overwrite=%t", localSrc, dstPath, incomingTier, existedBefore)
 
-	var backupPath string
-	if existedBefore && rollbackBackups != nil {
-		backupPath = backupFileForRollback(dstPath, stagingRoot)
+	backupPath, err := backupDestinationForOverwrite(dstPath, stagingRoot, existedBefore, rollbackBackups != nil)
+	if err != nil {
+		return "", false, err
 	}
 	moveFn := tagger.MoveFile
 	if existedBefore {

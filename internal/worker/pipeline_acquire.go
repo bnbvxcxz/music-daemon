@@ -196,7 +196,11 @@ func (w *Worker) postProcessRelease(ctx context.Context, rel domain.Release, imp
 func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPath string, importedPaths []string) error {
 	domain.Debugf("acquire: finalized wanted=%d imported=%d", wantedID, len(importedPaths))
 	var stateErrs []error
-	if w.st.HasDB() && wantedID > 0 {
+	if err := w.indexImportedTracks(ctx, importedPaths); err != nil {
+		log.Printf("ERROR acquire: index imported tracks failed (wanted=%d): %v", wantedID, err)
+		stateErrs = append(stateErrs, err)
+	}
+	if w.st.HasDB() && wantedID > 0 && len(stateErrs) == 0 {
 		if err := w.st.Wanted().UpdateWantedStaged(ctx, wantedID, stagedPath); err != nil {
 			log.Printf("ERROR acquire: update wanted staged failed (wanted=%d path=%q): %v", wantedID, stagedPath, err)
 			stateErrs = append(stateErrs, fmt.Errorf("update wanted staged: %w", err))
@@ -206,7 +210,6 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 			stateErrs = append(stateErrs, fmt.Errorf("update wanted status imported: %w", err))
 		}
 	}
-	w.indexImportedTracks(ctx, importedPaths)
 	_, _, sub := w.liveClients()
 	if sub != nil {
 		sub.TriggerScan()
@@ -227,9 +230,9 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 	return errors.Join(stateErrs...)
 }
 
-func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string) {
+func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string) error {
 	if len(importedPaths) == 0 || !w.st.HasDB() || w.tagger == nil {
-		return
+		return nil
 	}
 	indexed := make([]scanner.ScannedTrack, 0, len(importedPaths))
 	for _, p := range importedPaths {
@@ -269,11 +272,10 @@ func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string
 		})
 	}
 	if len(indexed) == 0 {
-		return
+		return nil
 	}
 	if err := scanner.PersistTracks(ctx, w.st, indexed); err != nil {
-		log.Printf("WARN persist imported tracks: %v", err)
-		return
+		return fmt.Errorf("persist imported tracks: %w", err)
 	}
 	if metaErr := scanner.PersistTrackMeta(ctx, w.st, indexed); metaErr != nil {
 		log.Printf("WARN persist imported track meta: %v", metaErr)
@@ -281,6 +283,7 @@ func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string
 	if refErr := w.st.Tracks().RefreshLibrarySummaries(ctx); refErr != nil {
 		log.Printf("WARN refresh library summaries: %v", refErr)
 	}
+	return nil
 }
 
 func (w *Worker) loadFailedPeers(ctx context.Context, wantedID int64) []string {
@@ -448,33 +451,87 @@ func (w *Worker) shouldSkipDisallowedAutoAcquire(ctx context.Context, p ReleaseA
 		return false
 	}
 	rgMBID := domain.NormalizeMBID(domain.FirstNonEmpty(rel.ReleaseGroupMBID, p.ReleaseGroupMBID))
-	if !domain.IsValidMBID(rgMBID) {
+	rg, artistMBIDs := w.collectAutoAcquireArtists(ctx, p, rel, rgMBID)
+	if len(artistMBIDs) == 0 {
 		return false
 	}
-	rgRow, ok, err := w.st.Artists().GetReleaseGroup(ctx, rgMBID)
-	if err != nil || !ok {
-		return false
+	var cancelReason string
+	var cancelArtist string
+	for _, aMBID := range artistMBIDs {
+		rule, hasRule := w.lookupMonitoringRule(ctx, aMBID)
+		dec := EvaluateAcquireEligibility(rule, hasRule, rg, p.Origin, p.Manual, time.Now().UTC())
+		if dec.Allowed {
+			return false
+		}
+		if cancelReason == "" {
+			cancelReason = dec.CancelReason
+			cancelArtist = aMBID
+		}
 	}
-	artistMBID := domain.NormalizeMBID(rgRow.ArtistMBID)
-	if !domain.IsValidMBID(artistMBID) && len(rel.ArtistMBIDs) > 0 {
-		artistMBID = domain.NormalizeMBID(rel.ArtistMBIDs[0])
-	}
-	rg := domain.ReleaseGroup{
-		MBID:             rgRow.MBID,
-		ArtistMBID:       artistMBID,
-		Title:            rgRow.Title,
-		PrimaryType:      rgRow.PrimaryType,
-		SecondaryTypes:   rgRow.SecondaryTypes,
-		FirstReleaseDate: rgRow.FirstReleaseDate,
-	}
-	rule, hasRule := w.lookupMonitoringRule(ctx, artistMBID)
-	dec := EvaluateAcquireEligibility(rule, hasRule, rg, p.Origin, p.Manual, time.Now().UTC())
-	if dec.Allowed {
-		return false
-	}
-	domain.Debugf("acquire: %s wanted=%d rg=%s artist=%s", dec.CancelReason, p.WantedID, rgMBID, artistMBID)
+	domain.Debugf("acquire: %s wanted=%d rg=%s artist=%s", cancelReason, p.WantedID, rgMBID, cancelArtist)
 	if p.WantedID > 0 {
-		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusCanceled), dec.CancelReason)
+		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusCanceled), cancelReason)
 	}
 	return true
+}
+
+func (w *Worker) collectAutoAcquireArtists(ctx context.Context, p ReleaseAcquirePayload, rel domain.Release, rgMBID string) (domain.ReleaseGroup, []string) {
+	var rg domain.ReleaseGroup
+	var artistMBIDs []string
+	seen := make(map[string]bool)
+	addArtist := func(mbid string) {
+		n := domain.NormalizeMBID(mbid)
+		if domain.IsValidMBID(n) && !seen[n] {
+			seen[n] = true
+			artistMBIDs = append(artistMBIDs, n)
+		}
+	}
+	if domain.IsValidMBID(rgMBID) {
+		if rgRow, ok, err := w.st.Artists().GetReleaseGroup(ctx, rgMBID); err == nil && ok {
+			addArtist(rgRow.ArtistMBID)
+			rg = domain.ReleaseGroup{
+				MBID:             rgRow.MBID,
+				ArtistMBID:       domain.NormalizeMBID(rgRow.ArtistMBID),
+				Title:            rgRow.Title,
+				PrimaryType:      rgRow.PrimaryType,
+				SecondaryTypes:   rgRow.SecondaryTypes,
+				FirstReleaseDate: rgRow.FirstReleaseDate,
+			}
+		}
+	}
+	for _, am := range rel.ArtistMBIDs {
+		addArtist(am)
+	}
+	if len(artistMBIDs) == 0 {
+		for _, id := range w.findArtistMBIDsByName(ctx, domain.FirstNonEmpty(rel.ArtistCredit, p.ArtistName)) {
+			addArtist(id)
+		}
+	}
+	if rg.MBID == "" && len(artistMBIDs) > 0 {
+		rg = domain.ReleaseGroup{
+			MBID:             rgMBID,
+			ArtistMBID:       artistMBIDs[0],
+			Title:            domain.FirstNonEmpty(rel.Title, p.Title),
+			FirstReleaseDate: rel.ReleaseDate,
+		}
+	}
+	return rg, artistMBIDs
+}
+
+func (w *Worker) findArtistMBIDsByName(ctx context.Context, rawName string) []string {
+	name := strings.TrimSpace(rawName)
+	if name == "" {
+		return nil
+	}
+	rows, err := w.st.Artists().ListArtists(ctx, name)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range rows {
+		if strings.EqualFold(strings.TrimSpace(a.Name), name) {
+			out = append(out, a.MBID)
+		}
+	}
+	return out
 }

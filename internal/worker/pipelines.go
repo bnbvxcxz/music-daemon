@@ -418,11 +418,7 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	defer cancel()
 	dec := ClassifyAcquireError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, time.Now().UTC())
 	if dec.Action == AcquireActionDefer {
-		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-			_ = deferrer.Defer(failCtx, job.ID, dec.DeferUntil, dispatchErr.Error())
-		} else {
-			_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-		}
+		w.deferOrFailJob(failCtx, job, dec.DeferUntil, dispatchErr)
 		switch dec.Reason {
 		case "musicbrainz_breaker":
 			w.logBreakerDeferral(job.ID, dec.DeferUntil, dispatchErr)
@@ -437,16 +433,32 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
-	_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
+	if err := w.queue.Fail(failCtx, job.ID, dispatchErr); err != nil {
+		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+	}
 	if !dec.DeferUntil.IsZero() {
 		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-			_ = deferrer.Defer(failCtx, job.ID, dec.DeferUntil, dispatchErr.Error())
+			if err := deferrer.Defer(failCtx, job.ID, dec.DeferUntil, dispatchErr.Error()); err != nil {
+				log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+			}
 		}
 	}
 	if dec.MarkWantedDeferred {
 		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
 	} else if dec.MarkExhaustedFail {
 		w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
+	}
+}
+
+func (w *Worker) deferOrFailJob(ctx context.Context, job *Job, until time.Time, dispatchErr error) {
+	if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+		if err := deferrer.Defer(ctx, job.ID, until, dispatchErr.Error()); err != nil {
+			log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+		}
+		return
+	}
+	if err := w.queue.Fail(ctx, job.ID, dispatchErr); err != nil {
+		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 	}
 }
 
@@ -602,12 +614,10 @@ func (w *Worker) markExhaustedWantedFailed(ctx context.Context, job *Job, jobErr
 	if err != nil || !ok {
 		return
 	}
-	switch row.Status {
-	case string(domain.WantedStatusImported), string(domain.WantedStatusFailed):
+	if domain.WantedStatus(row.Status).IsTerminal() {
 		return
-	default:
-		w.markWantedFailed(ctx, payload.WantedID, "", jobErr)
 	}
+	w.markWantedFailed(ctx, payload.WantedID, "", jobErr)
 }
 
 func (w *Worker) markWantedDeferred(ctx context.Context, job *Job, reason string) {
@@ -624,7 +634,7 @@ func (w *Worker) markWantedDeferred(ctx context.Context, job *Job, reason string
 	if err != nil || !ok {
 		return
 	}
-	if row.Status == string(domain.WantedStatusImported) || row.Status == string(domain.WantedStatusFailed) {
+	if domain.WantedStatus(row.Status).IsTerminal() {
 		return
 	}
 	_ = w.st.Wanted().UpdateWantedStatus(ctx, payload.WantedID, string(domain.WantedStatusPending), "paused: "+reason)
@@ -796,10 +806,7 @@ func (w *Worker) liveQualityProfile(ctx context.Context) judge.QualityProfile {
 		profile = judge.DefaultQualityProfile()
 	}
 	if w.st.HasDB() {
-		raw, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule")
-		if err != nil || !ok || raw == "" {
-			raw, _, ok, err = w.st.State().Get(ctx, store.StateKeyDefaultRule)
-		}
+		raw, _, ok, err := w.st.State().Get(ctx, store.StateKeyDefaultRule)
 		if err == nil && ok && raw != "" {
 			var saved struct {
 				QualityProfile string `json:"quality_profile"`

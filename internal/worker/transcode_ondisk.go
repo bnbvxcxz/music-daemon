@@ -75,8 +75,12 @@ func TranscodeStagedAudio(ctx context.Context, ffmpegBin, srcPath, mode string, 
 
 	dir := filepath.Dir(srcPath)
 	base := strings.TrimSuffix(filepath.Base(srcPath), filepath.Ext(srcPath))
-	tmpPath := filepath.Join(dir, "."+base+".ffmpeg-transcode-"+fmt.Sprintf("%d", os.Getpid())+targetExt)
-	_ = os.Remove(tmpPath)
+	tmpFile, err := os.CreateTemp(dir, "."+base+".ffmpeg-transcode-*"+targetExt)
+	if err != nil {
+		return "", fmt.Errorf("create temp transcode file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
 
 	args := make([]string, 0, 12+len(codecArgs))
 	args = append(args, "-v", "error", "-y", "-i", srcPath, "-vn", "-map_metadata", "0")

@@ -684,7 +684,9 @@ func copyQuarantineFile(src, dst string) error {
 // QuarantineArtifact moves a rejected staged file into quarantineDir (or deletes it if empty).
 func QuarantineArtifact(path, quarantineDir string) (string, error) {
 	if strings.TrimSpace(quarantineDir) == "" {
-		_ = os.Remove(path)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("remove quarantined artifact %s: %w", path, err)
+		}
 		return "", nil
 	}
 	if err := os.MkdirAll(quarantineDir, 0o755); err != nil {

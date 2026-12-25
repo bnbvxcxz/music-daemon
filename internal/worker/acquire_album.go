@@ -133,7 +133,9 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 		usedDst[dstPath] = true
 		out = append(out, dstPath)
 	}
-	w.indexImportedTracks(ctx, out)
+	if idxErr := w.indexImportedTracks(ctx, out); idxErr != nil {
+		log.Printf("WARN index cross-release tracks: %v", idxErr)
+	}
 	cleanupRollbackBackups(rollbacks)
 	return out, nil
 }

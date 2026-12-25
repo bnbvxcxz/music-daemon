@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
@@ -131,6 +132,9 @@ func StageDelete(ctx context.Context, targetPath, stagingRoot string, guard *tag
 		return FileRestorePayload{}, false, fmt.Errorf("create trash dir %s: %w", filepath.Dir(backupPath), err)
 	}
 	if err := os.Rename(resolved, backupPath); err != nil {
+		if !errors.Is(err, syscall.EXDEV) {
+			return FileRestorePayload{}, false, fmt.Errorf("stage delete snapshot %s: %w", backupPath, err)
+		}
 		if err := copyFileToPath(ctx, resolved, backupPath); err != nil {
 			return FileRestorePayload{}, false, fmt.Errorf("stage delete snapshot %s: %w", backupPath, err)
 		}
@@ -155,15 +159,20 @@ func copyFileToPath(ctx context.Context, srcPath, dstPath string) error {
 		return fmt.Errorf("open %s: %w", srcPath, err)
 	}
 	defer in.Close()
-	tmpPath := dstPath + ".tmp"
-	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	out, err := os.CreateTemp(filepath.Dir(dstPath), "."+filepath.Base(dstPath)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", tmpPath, err)
+		return fmt.Errorf("create temp %s: %w", dstPath, err)
 	}
+	tmpPath := out.Name()
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("copy %s to %s: %w", srcPath, tmpPath, err)
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("sync %s: %w", tmpPath, err)
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmpPath)

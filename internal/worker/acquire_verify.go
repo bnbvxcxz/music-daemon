@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,35 +24,37 @@ type rollbackEntry struct {
 	lrcDst     string
 }
 
-func backupFileForRollback(src, stagingRoot string) string {
+func backupFileForRollback(src, stagingRoot string) (string, error) {
 	tmpDir := strings.TrimSpace(stagingRoot)
 	if tmpDir == "" {
 		tmpDir = os.TempDir()
 	}
-	_ = os.MkdirAll(tmpDir, 0o755)
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return "", fmt.Errorf("mkdir rollback dir: %w", err)
+	}
 	tmp, err := tagger.CreateTempFile(tmpDir, ".md-rollback-")
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("create rollback temp: %w", err)
 	}
 	dst := tmp.Name()
 	in, err := os.Open(src)
 	if err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(dst)
-		return ""
+		return "", fmt.Errorf("open rollback src: %w", err)
 	}
 	if _, err := io.Copy(tmp, in); err != nil {
 		_ = in.Close()
 		_ = tmp.Close()
 		_ = os.Remove(dst)
-		return ""
+		return "", fmt.Errorf("copy rollback src: %w", err)
 	}
 	_ = in.Close()
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(dst)
-		return ""
+		return "", fmt.Errorf("close rollback temp: %w", err)
 	}
-	return dst
+	return dst, nil
 }
 
 func (w *Worker) rollbackCandidate(ctx context.Context, entries []rollbackEntry, musicRoot string) {
@@ -206,7 +210,12 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 	}
 	var backupPath string
 	if rollbackBackups != nil {
-		backupPath = backupFileForRollback(oldPath, stagingRoot)
+		var bErr error
+		backupPath, bErr = backupFileForRollback(oldPath, stagingRoot)
+		if bErr != nil {
+			log.Printf("WARN acquire: rollback backup failed for %s, keeping old file: %v", oldPath, bErr)
+			return
+		}
 	}
 	if os.Remove(oldPath) != nil {
 		if backupPath != "" {
@@ -223,8 +232,12 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 		*rollbackBackups = append(*rollbackBackups, ent)
 	}
 	if w.st.HasDB() {
-		_ = w.st.Tracks().DeleteTrackByPath(ctx, oldPath)
-		_ = w.st.Tracks().DeleteTrackMetaByPaths(ctx, []string{oldPath})
+		if err := w.st.Tracks().DeleteTrackByPath(ctx, oldPath); err != nil {
+			log.Printf("WARN acquire: delete superseded track %s: %v", oldPath, err)
+		}
+		if err := w.st.Tracks().DeleteTrackMetaByPaths(ctx, []string{oldPath}); err != nil {
+			log.Printf("WARN acquire: delete superseded track meta %s: %v", oldPath, err)
+		}
 	}
 }
 

@@ -147,14 +147,16 @@ func SplitCueImage(ctx context.Context, ffmpegBin, cuePath, imagePath, outDir st
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir cuesplit output: %w", err)
 	}
-	cueDir := filepath.Dir(cuePath)
+	cueDir := filepath.Clean(filepath.Dir(cuePath))
 	var outPaths []string
 	for _, tr := range tracks {
 		src := imagePath
 		if tr.File != "" {
-			cand := filepath.Join(cueDir, tr.File)
-			if _, sErr := os.Stat(cand); sErr == nil {
-				src = cand
+			cand := filepath.Clean(filepath.Join(cueDir, tr.File))
+			if rel, rErr := filepath.Rel(cueDir, cand); rErr == nil && !filepath.IsAbs(rel) && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				if _, sErr := os.Stat(cand); sErr == nil {
+					src = cand
+				}
 			}
 		}
 		outFile := filepath.Join(outDir, fmt.Sprintf("%02d.flac", tr.Number))
