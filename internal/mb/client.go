@@ -208,24 +208,19 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 		}
 	}
 
-	sfKey := path + "?" + params.Encode()
-	v, err, _ := c.sf.Do(sfKey, func() (any, error) {
+	maxRetries := maxBusyRetriesFromContext(ctx, 2)
+	sfKey := fmt.Sprintf("%s?%s#r=%d", path, params.Encode(), maxRetries)
+	ch := c.sf.DoChan(sfKey, func() (any, error) {
 		sfTimeout := defaultTimeout * 3
 		if c.httpClient != nil && c.httpClient.Timeout > 0 {
 			sfTimeout = c.httpClient.Timeout * 3
 		}
-		if dl, hasDL := ctx.Deadline(); hasDL {
-			if rem := time.Until(dl); rem > 0 && rem < sfTimeout {
-				sfTimeout = rem
-			}
-		}
 		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sfTimeout)
 		defer cancel()
 
-		maxRetries := maxBusyRetriesFromContext(ctx, 2)
 		body, reqErr := c.doBytes(sfCtx, path, params)
 		for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
-			backoff := c.computeBusyBackoff(ctx, attempt, reqErr, sfTimeout)
+			backoff := c.computeBusyBackoff(sfCtx, attempt, reqErr, sfTimeout)
 			if backoff < 0 {
 				c.recordFailure(reqErr)
 				return nil, reqErr
@@ -243,17 +238,19 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 		c.recordSuccess()
 		return body, nil
 	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return fmt.Errorf("musicbrainz request: %w", res.Err)
 		}
-		return fmt.Errorf("musicbrainz request: %w", err)
+		body, _ := res.Val.([]byte)
+		if err := json.Unmarshal(body, dst); err != nil {
+			return fmt.Errorf("decode musicbrainz response %s: %w", path, err)
+		}
+		return nil
 	}
-	body, _ := v.([]byte)
-	if err := json.Unmarshal(body, dst); err != nil {
-		return fmt.Errorf("decode musicbrainz response %s: %w", path, err)
-	}
-	return nil
 }
 
 func isRetryableStatus(err error) bool {

@@ -95,6 +95,14 @@ func isConnectingBody(body string) bool {
 		strings.Contains(low, "is currently logging in")
 }
 
+func isLoggedOutBody(body string) bool {
+	low := strings.ToLower(body)
+	return strings.Contains(low, "logged out") ||
+		strings.Contains(low, "not logged in") ||
+		strings.Contains(low, "disconnected") ||
+		strings.Contains(low, "not connected")
+}
+
 // ClassifySearchAPIError classifies an *APIError from POST /api/v0/searches into a
 // typed Soulseek connecting, ban, or logout error with optional search cooldown.
 func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan bool, classified error) {
@@ -119,7 +127,10 @@ func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan boo
 		return cd, true, fmt.Errorf("%w: http %d %s", ErrSoulseekBanned, apiErr.StatusCode, apiErr.Body)
 	}
 	if apiErr.StatusCode == http.StatusConflict {
-		return defaultSearchBanCooldown, false, fmt.Errorf("%w: %s", ErrSoulseekLoggedOut, apiErr.Body)
+		if isLoggedOutBody(apiErr.Body) {
+			return defaultSearchBanCooldown, false, fmt.Errorf("%w: %s", ErrSoulseekLoggedOut, apiErr.Body)
+		}
+		return 0, false, fmt.Errorf("slskd search conflict (retryable): %w", apiErr)
 	}
 	return 0, false, apiErr
 }
