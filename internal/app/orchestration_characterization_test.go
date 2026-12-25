@@ -74,9 +74,11 @@ func (q *stubJobQueue) EnqueueIdempotent(ctx context.Context, kind string, paylo
 	return q.Enqueue(ctx, kind, payload, runAt)
 }
 
-func (q *stubJobQueue) ClaimNext(context.Context, time.Duration) (*worker.Job, error) { return nil, nil }
-func (q *stubJobQueue) Complete(context.Context, int64) error                   { return nil }
-func (q *stubJobQueue) Fail(context.Context, int64, error) error                { return nil }
+func (q *stubJobQueue) ClaimNext(context.Context, time.Duration) (*worker.Job, error) {
+	return nil, nil
+}
+func (q *stubJobQueue) Complete(context.Context, int64) error             { return nil }
+func (q *stubJobQueue) Fail(context.Context, int64, error) error          { return nil }
 func (q *stubJobQueue) SweepExpiredLeases(context.Context) (int64, error) { return 0, nil }
 func (q *stubJobQueue) IsQueuePaused(context.Context) (bool, error)       { return false, nil }
 func (q *stubJobQueue) SetQueuePaused(context.Context, bool) error        { return nil }

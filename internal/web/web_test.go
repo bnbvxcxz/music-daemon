@@ -1244,13 +1244,13 @@ func (nopExtendedServices) SaveUploadSession(context.Context, *UploadSession) er
 func (nopExtendedServices) LoadUploadSession(context.Context, string) (*UploadSession, error) {
 	return nil, nil
 }
-func (nopExtendedServices) CleanupExpiredUploadSessions(context.Context) int      { return 0 }
-func (nopExtendedServices) ListUploadSessions(context.Context) []UploadSession    { return nil }
-func (nopExtendedServices) StartUploadExtract(string)                             {}
-func (nopExtendedServices) RunUploadExtract(string)                               {}
-func (nopExtendedServices) ResolveUploadTrackPath(string, string) string          { return "" }
-func (nopExtendedServices) StartUploadImport(string, UploadImportRequest)         {}
-func (nopExtendedServices) RunUploadImport(string, UploadImportRequest)           {}
+func (nopExtendedServices) CleanupExpiredUploadSessions(context.Context) int   { return 0 }
+func (nopExtendedServices) ListUploadSessions(context.Context) []UploadSession { return nil }
+func (nopExtendedServices) StartUploadExtract(string)                          {}
+func (nopExtendedServices) RunUploadExtract(string)                            {}
+func (nopExtendedServices) ResolveUploadTrackPath(string, string) string       { return "" }
+func (nopExtendedServices) StartUploadImport(string, UploadImportRequest)      {}
+func (nopExtendedServices) RunUploadImport(string, UploadImportRequest)        {}
 func (nopExtendedServices) LookupAcoustIDFile(context.Context, string) ([]worker.AcoustIDMatch, error) {
 	return nil, nil
 }

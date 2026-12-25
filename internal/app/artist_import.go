@@ -60,14 +60,14 @@ func parseArtistListJSON(raw []byte) []ArtistListEntry {
 			continue
 		}
 		var obj struct {
-			Name       string          `json:"name"`
-			Artist     string          `json:"artist"`
-			ArtistName string          `json:"artist_name"`
-			MBID       string          `json:"mbid"`
-			ID         string          `json:"id"`
-			Monitored  *bool           `json:"monitored"`
-			RuleMode   string          `json:"rule_mode"`
-			PresetName string          `json:"preset_name"`
+			Name       string                 `json:"name"`
+			Artist     string                 `json:"artist"`
+			ArtistName string                 `json:"artist_name"`
+			MBID       string                 `json:"mbid"`
+			ID         string                 `json:"id"`
+			Monitored  *bool                  `json:"monitored"`
+			RuleMode   string                 `json:"rule_mode"`
+			PresetName string                 `json:"preset_name"`
 			Rule       *domain.MonitoringRule `json:"rule"`
 		}
 		if err := json.Unmarshal(it, &obj); err != nil {

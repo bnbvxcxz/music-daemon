@@ -262,11 +262,11 @@ type BackupSnapshot struct {
 
 // ArtistListEntry represents a parsed artist list entry for batch monitoring import.
 type ArtistListEntry struct {
-	Name           string          `json:"name"`
-	MBID           string          `json:"mbid,omitempty"`
-	Monitored      *bool           `json:"monitored,omitempty"`
-	RuleMode       string          `json:"rule_mode,omitempty"`
-	RulePresetName string          `json:"preset_name,omitempty"`
+	Name           string                 `json:"name"`
+	MBID           string                 `json:"mbid,omitempty"`
+	Monitored      *bool                  `json:"monitored,omitempty"`
+	RuleMode       string                 `json:"rule_mode,omitempty"`
+	RulePresetName string                 `json:"preset_name,omitempty"`
 	Rule           *domain.MonitoringRule `json:"rule,omitempty"`
 }
 
