@@ -203,6 +203,12 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 
 // SaveExtendedSettings implements SaveExtendedSettings.
 func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker.SleepConfig, hygieneCfg worker.HygieneConfig, prefs worker.ReleasePreferences) error {
+	if webhook := strings.TrimSpace(sleepCfg.WebhookURL); webhook != "" {
+		if _, err := httpclient.ValidateExternalURL(webhook); err != nil {
+			return fmt.Errorf("invalid webhook URL: %w", err)
+		}
+		sleepCfg.WebhookURL = webhook
+	}
 	if err := errors.Join(
 		stateSet(ctx, b, store.StateKeySleepConfig, sleepCfg),
 		stateSet(ctx, b, store.StateKeyHygieneConfig, hygieneCfg),

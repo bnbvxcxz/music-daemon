@@ -274,3 +274,17 @@ func TestUsageSchedulerNormalizeSleepConfig(t *testing.T) {
 		t.Fatalf("unexpected normalized defaults: %+v", c1)
 	}
 }
+
+func TestUsageSchedulerFireWebhookRejectsSSRF(t *testing.T) {
+	for _, badURL := range []string{
+		"http://127.0.0.1:8080/hook",
+		"http://10.0.0.1/hook",
+		"http://169.254.169.254/latest/meta-data",
+		"file:///etc/passwd",
+	} {
+		s := NewUsageScheduler(SleepConfig{WebhookURL: badURL}, time.Now())
+		if err := s.FireWebhook(context.Background(), "test", nil); err == nil {
+			t.Fatalf("expected FireWebhook(%q) to fail SSRF validation", badURL)
+		}
+	}
+}

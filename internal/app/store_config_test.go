@@ -8,6 +8,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/coverart"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
 func TestLoadDirectoryConfig_ClearedReadOnlyRootsAuthoritative(t *testing.T) {
@@ -95,5 +96,20 @@ func TestFooterStatusClearsNoDownloaderBannerImmediatelyOnSave(t *testing.T) {
 	}
 	if b.FooterStatus(ctx).NoDownloaderConfigured {
 		t.Fatal("expected NoDownloaderConfigured=false immediately after re-enabling downloader")
+	}
+}
+
+func TestSaveExtendedSettingsRejectsLoopbackWebhookURL(t *testing.T) {
+	ctx := context.Background()
+	b := NewStoreBackend(ctx, nil, nil, nil, nil)
+	for _, badURL := range []string{
+		"http://127.0.0.1:9000/hook",
+		"http://192.168.1.1/hook",
+		"ftp://example.com/hook",
+	} {
+		err := b.SaveExtendedSettings(ctx, worker.SleepConfig{WebhookURL: badURL}, worker.HygieneConfig{}, worker.ReleasePreferences{})
+		if err == nil {
+			t.Fatalf("expected SaveExtendedSettings(%q) to reject invalid/private webhook URL", badURL)
+		}
 	}
 }

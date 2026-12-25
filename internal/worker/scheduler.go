@@ -82,7 +82,7 @@ func NewUsageScheduler(cfg SleepConfig, now time.Time) *UsageScheduler {
 	return &UsageScheduler{
 		cfg:          normalizeSleepConfig(cfg),
 		lastActivity: now,
-		httpClient:   httpclient.NewClient(4 * time.Second),
+		httpClient:   httpclient.NewSafeClient(4 * time.Second),
 	}
 }
 
@@ -183,6 +183,9 @@ func (s *UsageScheduler) FireWebhook(ctx context.Context, event string, payload 
 	if target == "" {
 		return nil
 	}
+	if _, err := httpclient.ValidateExternalURL(target); err != nil {
+		return fmt.Errorf("invalid webhook URL: %w", err)
+	}
 	body, err := json.Marshal(map[string]any{
 		"event":     event,
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
@@ -196,7 +199,11 @@ func (s *UsageScheduler) FireWebhook(ctx context.Context, event string, payload 
 		return fmt.Errorf("new webhook request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.httpClient.Do(req)
+	client := s.httpClient
+	if client == nil {
+		client = httpclient.NewSafeClient(4 * time.Second)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("send webhook: %w", err)
 	}
