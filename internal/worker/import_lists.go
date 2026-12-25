@@ -249,8 +249,8 @@ func checkJSONErrorEnvelope(data []byte) error {
 		Error   any    `json:"error"`
 		Message string `json:"message"`
 	}
-	if err := json.Unmarshal(data, &env); err != nil {
-		return nil
+	if json.Unmarshal(data, &env) != nil {
+		return nil //nolint:nilerr // non-JSON responses are validated by downstream format parsers
 	}
 	switch v := env.Error.(type) {
 	case nil:
@@ -279,7 +279,7 @@ func checkJSONErrorEnvelope(data []byte) error {
 func withQueryParam(rawURL, key, val string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("parse url: %w", err)
 	}
 	q := u.Query()
 	q.Set(key, val)
@@ -311,13 +311,13 @@ func fetchListenBrainzEntries(ctx context.Context, hc *http.Client, baseTarget s
 			break
 		}
 		prevMaxTS = minTS
-		nextURL, err := withQueryParam(baseTarget, "max_ts", strconv.FormatInt(minTS, 10))
-		if err != nil {
+		nextURL, qErr := withQueryParam(baseTarget, "max_ts", strconv.FormatInt(minTS, 10))
+		if qErr != nil {
 			break
 		}
 		curURL = nextURL
 	}
-	return all, nil
+	return all, nil //nolint:nilerr // return partial pages collected before pagination error
 }
 
 func parseListenBrainzPage(data []byte) ([]ImportEntry, int64, error) {
@@ -392,13 +392,13 @@ func fetchLastFMEntries(ctx context.Context, hc *http.Client, baseTarget string)
 		if !isJSON || totalPages <= curPage || curPage <= 0 {
 			break
 		}
-		nextURL, err := withQueryParam(baseTarget, "page", strconv.Itoa(curPage+1))
-		if err != nil {
+		nextURL, qErr := withQueryParam(baseTarget, "page", strconv.Itoa(curPage+1))
+		if qErr != nil {
 			break
 		}
 		curURL = nextURL
 	}
-	return all, nil
+	return all, nil //nolint:nilerr // return partial pages collected before pagination error
 }
 
 func parseLastFMResponse(data []byte) ([]ImportEntry, error) {
@@ -409,81 +409,83 @@ func parseLastFMResponse(data []byte) ([]ImportEntry, error) {
 func parseLastFMPage(data []byte) ([]ImportEntry, int, int, bool, error) {
 	trimmed := strings.TrimSpace(string(data))
 	if strings.HasPrefix(trimmed, "{") {
-		if err := checkJSONErrorEnvelope(data); err != nil {
-			return nil, 0, 0, true, fmt.Errorf("lastfm: %w", err)
-		}
-		type lfmAttr struct {
-			NowPlaying string `json:"nowplaying"`
-		}
-		type lfmPageAttr struct {
-			Page       string `json:"page"`
-			TotalPages string `json:"totalPages"`
-		}
-		var env struct {
-			RecentTracks *struct {
-				Attr  lfmPageAttr `json:"@attr"`
-				Track []struct {
-					Name   string  `json:"name"`
-					MBID   string  `json:"mbid"`
-					Attr   lfmAttr `json:"@attr"`
-					Artist struct {
-						Text string `json:"#text"`
-						Name string `json:"name"`
-					} `json:"artist"`
-				} `json:"track"`
-			} `json:"recenttracks"`
-			TopTracks *struct {
-				Attr  lfmPageAttr `json:"@attr"`
-				Track []struct {
-					Name   string `json:"name"`
-					MBID   string `json:"mbid"`
-					Artist struct {
-						Name string `json:"name"`
-					} `json:"artist"`
-				} `json:"track"`
-			} `json:"toptracks"`
-		}
-		if err := json.Unmarshal(data, &env); err != nil {
-			return nil, 0, 0, true, fmt.Errorf("parse lastfm json: %w", err)
-		}
-		if env.RecentTracks == nil && env.TopTracks == nil {
-			return nil, 0, 0, true, fmt.Errorf("lastfm json missing recenttracks/toptracks")
-		}
-		var out []ImportEntry
-		var curPage, totalPages int
-		if env.RecentTracks != nil {
-			curPage, _ = strconv.Atoi(strings.TrimSpace(env.RecentTracks.Attr.Page))
-			totalPages, _ = strconv.Atoi(strings.TrimSpace(env.RecentTracks.Attr.TotalPages))
-			for _, t := range env.RecentTracks.Track {
-				if strings.EqualFold(strings.TrimSpace(t.Attr.NowPlaying), "true") {
-					continue
-				}
-				artist := strings.TrimSpace(t.Artist.Text)
-				if artist == "" {
-					artist = strings.TrimSpace(t.Artist.Name)
-				}
-				if t.Name != "" {
-					out = append(out, ImportEntry{Artist: artist, Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
-				}
-			}
-		}
-		if env.TopTracks != nil {
-			if curPage == 0 {
-				curPage, _ = strconv.Atoi(strings.TrimSpace(env.TopTracks.Attr.Page))
-				totalPages, _ = strconv.Atoi(strings.TrimSpace(env.TopTracks.Attr.TotalPages))
-			}
-			for _, t := range env.TopTracks.Track {
-				if t.Name != "" {
-					out = append(out, ImportEntry{Artist: strings.TrimSpace(t.Artist.Name), Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
-				}
-			}
-		}
-		return out, curPage, totalPages, true, nil
+		return parseLastFMJSONPage(data)
 	}
-
 	if !strings.Contains(strings.ToLower(trimmed), "<rss") {
 		return nil, 0, 0, false, fmt.Errorf("lastfm response is neither JSON nor RSS")
 	}
+	return parseLastFMRSSPage(data)
+}
+
+func parseLastFMJSONPage(data []byte) ([]ImportEntry, int, int, bool, error) {
+	if err := checkJSONErrorEnvelope(data); err != nil {
+		return nil, 0, 0, true, fmt.Errorf("lastfm: %w", err)
+	}
+	type lfmAttr struct {
+		NowPlaying string `json:"nowplaying"`
+	}
+	type lfmPageAttr struct {
+		Page       string `json:"page"`
+		TotalPages string `json:"totalPages"`
+	}
+	var env struct {
+		RecentTracks *struct {
+			Attr  lfmPageAttr `json:"@attr"`
+			Track []struct {
+				Name   string  `json:"name"`
+				MBID   string  `json:"mbid"`
+				Attr   lfmAttr `json:"@attr"`
+				Artist struct {
+					Text string `json:"#text"`
+					Name string `json:"name"`
+				} `json:"artist"`
+			} `json:"track"`
+		} `json:"recenttracks"`
+		TopTracks *struct {
+			Attr  lfmPageAttr `json:"@attr"`
+			Track []struct {
+				Name   string `json:"name"`
+				MBID   string `json:"mbid"`
+				Artist struct {
+					Name string `json:"name"`
+				} `json:"artist"`
+			} `json:"track"`
+		} `json:"toptracks"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, 0, 0, true, fmt.Errorf("parse lastfm json: %w", err)
+	}
+	if env.RecentTracks == nil && env.TopTracks == nil {
+		return nil, 0, 0, true, fmt.Errorf("lastfm json missing recenttracks/toptracks")
+	}
+	var out []ImportEntry
+	var curPage, totalPages int
+	if env.RecentTracks != nil {
+		curPage, _ = strconv.Atoi(strings.TrimSpace(env.RecentTracks.Attr.Page))
+		totalPages, _ = strconv.Atoi(strings.TrimSpace(env.RecentTracks.Attr.TotalPages))
+		for _, t := range env.RecentTracks.Track {
+			if strings.EqualFold(strings.TrimSpace(t.Attr.NowPlaying), "true") || t.Name == "" {
+				continue
+			}
+			artist := domain.FirstNonEmpty(strings.TrimSpace(t.Artist.Text), strings.TrimSpace(t.Artist.Name))
+			out = append(out, ImportEntry{Artist: artist, Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
+		}
+	}
+	if env.TopTracks != nil {
+		if curPage == 0 {
+			curPage, _ = strconv.Atoi(strings.TrimSpace(env.TopTracks.Attr.Page))
+			totalPages, _ = strconv.Atoi(strings.TrimSpace(env.TopTracks.Attr.TotalPages))
+		}
+		for _, t := range env.TopTracks.Track {
+			if t.Name != "" {
+				out = append(out, ImportEntry{Artist: strings.TrimSpace(t.Artist.Name), Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
+			}
+		}
+	}
+	return out, curPage, totalPages, true, nil
+}
+
+func parseLastFMRSSPage(data []byte) ([]ImportEntry, int, int, bool, error) {
 	var rss struct {
 		Channel struct {
 			Items []struct {
@@ -770,6 +772,41 @@ func ytRunsText(node any) string {
 	return strings.TrimSpace(sb.String())
 }
 
+func ytFlexColumnText(cols []any, idx int) string {
+	if idx < 0 || idx >= len(cols) {
+		return ""
+	}
+	col, ok := cols[idx].(map[string]any)
+	if !ok {
+		return ""
+	}
+	fc, ok := col["musicResponsiveListItemFlexColumnRenderer"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	return ytRunsText(fc["text"])
+}
+
+func emitYTRendererNode(v map[string]any, emit func(artist, title string)) {
+	if r, ok := v["musicResponsiveListItemRenderer"].(map[string]any); ok {
+		if cols, ok := r["flexColumns"].([]any); ok && len(cols) > 0 {
+			if title := ytFlexColumnText(cols, 0); title != "" {
+				emit(ytFlexColumnText(cols, 1), title)
+			}
+		}
+	}
+	if r, ok := v["playlistVideoRenderer"].(map[string]any); ok {
+		if title := ytRunsText(r["title"]); title != "" {
+			emit(domain.FirstNonEmpty(ytRunsText(r["shortBylineText"]), ytRunsText(r["longBylineText"])), title)
+		}
+	}
+	if r, ok := v["musicTwoRowItemRenderer"].(map[string]any); ok {
+		if title := ytRunsText(r["title"]); title != "" {
+			emit(ytRunsText(r["subtitle"]), title)
+		}
+	}
+}
+
 func walkYTInitialRenderers(node any, emit func(artist, title string)) {
 	switch v := node.(type) {
 	case []any:
@@ -777,40 +814,7 @@ func walkYTInitialRenderers(node any, emit func(artist, title string)) {
 			walkYTInitialRenderers(item, emit)
 		}
 	case map[string]any:
-		if r, ok := v["musicResponsiveListItemRenderer"].(map[string]any); ok {
-			if cols, ok := r["flexColumns"].([]any); ok && len(cols) > 0 {
-				var title, artist string
-				if c0, ok := cols[0].(map[string]any); ok {
-					if fc, ok := c0["musicResponsiveListItemFlexColumnRenderer"].(map[string]any); ok {
-						title = ytRunsText(fc["text"])
-					}
-				}
-				if len(cols) > 1 {
-					if c1, ok := cols[1].(map[string]any); ok {
-						if fc, ok := c1["musicResponsiveListItemFlexColumnRenderer"].(map[string]any); ok {
-							artist = ytRunsText(fc["text"])
-						}
-					}
-				}
-				if title != "" {
-					emit(artist, title)
-				}
-			}
-		}
-		if r, ok := v["playlistVideoRenderer"].(map[string]any); ok {
-			title := ytRunsText(r["title"])
-			artist := domain.FirstNonEmpty(ytRunsText(r["shortBylineText"]), ytRunsText(r["longBylineText"]))
-			if title != "" {
-				emit(artist, title)
-			}
-		}
-		if r, ok := v["musicTwoRowItemRenderer"].(map[string]any); ok {
-			title := ytRunsText(r["title"])
-			artist := ytRunsText(r["subtitle"])
-			if title != "" {
-				emit(artist, title)
-			}
-		}
+		emitYTRendererNode(v, emit)
 		for _, child := range v {
 			walkYTInitialRenderers(child, emit)
 		}

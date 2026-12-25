@@ -512,7 +512,10 @@ func (r *pgArtistRepo) ListReleaseGroupsByMBIDs(ctx context.Context, mbids []str
 		rg.ArtistMBID = domain.NormalizeMBID(rg.ArtistMBID)
 		out = append(out, rg)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("iterate release groups: %w", err)
+	}
+	return out, nil
 }
 
 func (r *pgArtistRepo) GetReleaseGroup(ctx context.Context, rgMBID string) (ReleaseGroupRow, bool, error) {

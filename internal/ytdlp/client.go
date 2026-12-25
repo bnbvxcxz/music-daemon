@@ -506,36 +506,44 @@ func SelectBestCandidate(req matcher.TrackRequest, results []SearchResult, polic
 		}
 	}
 	dec := matcher.DecideRecording(req, candidates, policy)
-	if strings.TrimSpace(req.ISRC) != "" {
-		tolMS := policy.MaxDurationGapMS
-		if tolMS <= 0 {
-			tolMS = 10_000
-		}
-		for i := range filtered {
-			if !matchesISRC(req.ISRC, filtered[i]) {
-				continue
-			}
-			if req.DurationMS > 0 && candidates[i].DurationMS > 0 {
-				diff := req.DurationMS - candidates[i].DurationMS
-				if diff < 0 {
-					diff = -diff
-				}
-				if diff > tolMS {
-					continue
-				}
-			}
-			if len(matcher.VariantContradictions(matcher.ExtractVariants(req.Title), matcher.ExtractVariants(filtered[i].Title))) > 0 {
-				continue
-			}
-			chosen := filtered[i]
-			return &chosen, matcher.DecisionResult{Decision: matcher.DecisionSelectable, SelectedIndex: i}
-		}
+	if chosen, res, ok := matchCandidateByISRC(req, candidates, filtered, policy); ok {
+		return chosen, res
 	}
 	if dec.Decision != matcher.DecisionSelectable || dec.SelectedIndex < 0 || dec.SelectedIndex >= len(filtered) {
 		return nil, dec
 	}
 	chosen := filtered[dec.SelectedIndex]
 	return &chosen, dec
+}
+
+func matchCandidateByISRC(req matcher.TrackRequest, candidates []matcher.Candidate, filtered []SearchResult, policy matcher.Policy) (*SearchResult, matcher.DecisionResult, bool) {
+	if strings.TrimSpace(req.ISRC) == "" {
+		return nil, matcher.DecisionResult{}, false
+	}
+	tolMS := policy.MaxDurationGapMS
+	if tolMS <= 0 {
+		tolMS = 10_000
+	}
+	for i := range filtered {
+		if !matchesISRC(req.ISRC, filtered[i]) {
+			continue
+		}
+		if req.DurationMS > 0 && candidates[i].DurationMS > 0 {
+			diff := req.DurationMS - candidates[i].DurationMS
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > tolMS {
+				continue
+			}
+		}
+		if len(matcher.VariantContradictions(matcher.ExtractVariants(req.Title), matcher.ExtractVariants(filtered[i].Title))) > 0 {
+			continue
+		}
+		chosen := filtered[i]
+		return &chosen, matcher.DecisionResult{Decision: matcher.DecisionSelectable, SelectedIndex: i}, true
+	}
+	return nil, matcher.DecisionResult{}, false
 }
 
 // DownloadRecording implements DownloadRecording.

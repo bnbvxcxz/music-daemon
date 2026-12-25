@@ -3,6 +3,7 @@ package subsonic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -115,7 +116,7 @@ func TestSubsonicEmptyResponseAndTimedScanCooldownAndLargePlaylistPOST(t *testin
 		t.Fatalf("expected empty subsonic-response to return error")
 	}
 
-	if _, err := c.StartScan(context.Background()); err != ErrScanUnsupported {
+	if _, err := c.StartScan(context.Background()); !errors.Is(err, ErrScanUnsupported) {
 		t.Fatalf("expected ErrScanUnsupported on 404, got %v", err)
 	}
 	if !c.IsScanUnsupported() {

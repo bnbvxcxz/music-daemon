@@ -25,14 +25,18 @@ import (
 
 // StartUploadExtract runs RunUploadExtract asynchronously under StoreBackend's tracked lifecycle.
 func (b *StoreBackend) StartUploadExtract(id string) {
-	b.goTracked(nil, func(_ context.Context) {
-		domain.RunSafe("upload extract", func() { b.RunUploadExtract(id) })
+	b.goTracked(context.Background(), func(ctx context.Context) {
+		domain.RunSafe("upload extract", func() { b.runUploadExtract(ctx, id) })
 	})
 }
 
 // RunUploadExtract implements RunUploadExtract.
 func (b *StoreBackend) RunUploadExtract(id string) {
-	ctx, cancel := context.WithTimeout(b.bgCtxOr(nil), 10*time.Minute)
+	b.runUploadExtract(b.bgCtxOr(context.Background()), id)
+}
+
+func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
+	ctx, cancel := context.WithTimeout(b.bgCtxOr(parent), 10*time.Minute)
 	defer cancel()
 
 	sessDir := filepath.Join(b.UploadRoot(ctx), id)

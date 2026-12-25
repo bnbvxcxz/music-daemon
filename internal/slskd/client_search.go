@@ -238,6 +238,10 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		_ = c.DeleteSearch(cleanupCtx, searchID)
 	}()
 
+	return c.pollSearchUntilComplete(ctx, searchID, cacheKey, opts)
+}
+
+func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey string, opts SearchOptions) (Search, error) {
 	pollInterval := opts.PollInterval
 	if pollInterval <= 0 {
 		pollInterval = c.pollInterval
@@ -259,19 +263,12 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 	for {
 		search, err := c.GetSearch(ctx, searchID, true)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 2 {
+			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 2 || !c.nowFn().Before(deadline) {
 				return Search{}, err
 			}
 			consecPollErrs++
-			if !c.nowFn().Before(deadline) {
-				return Search{}, err
-			}
-			timer := time.NewTimer(pollInterval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return Search{}, ctx.Err()
-			case <-timer.C:
+			if sleepErr := sleepWithContext(ctx, pollInterval); sleepErr != nil {
+				return Search{}, sleepErr
 			}
 			continue
 		}
@@ -282,34 +279,34 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 			}
 		}
 
-		curCount := len(search.Responses)
-		if curCount != lastCount {
+		if curCount := len(search.Responses); curCount != lastCount {
 			lastCount = curCount
 			lastActivity = c.nowFn()
 		}
 
-		if search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed") {
-			domain.Debugf("slskd: search=%s completed state=%q responses=%d", searchID, search.State, len(search.Responses))
-			if c.searchCache != nil && len(search.Responses) > 0 {
-				c.searchCache.Set(cacheKey, search)
-			}
-			return search, nil
-		}
+		isDone := search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed")
 		now := c.nowFn()
-		if now.After(deadline) || now.Sub(lastActivity) >= idleTTL {
-			domain.Debugf("slskd: search=%s idle/timeout state=%q responses=%d", searchID, search.State, len(search.Responses))
+		if isDone || now.After(deadline) || now.Sub(lastActivity) >= idleTTL {
+			domain.Debugf("slskd: search=%s done=%t state=%q responses=%d", searchID, isDone, search.State, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(cacheKey, search)
 			}
 			return search, nil
 		}
 
-		timer := time.NewTimer(pollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return Search{}, ctx.Err()
-		case <-timer.C:
+		if sleepErr := sleepWithContext(ctx, pollInterval); sleepErr != nil {
+			return Search{}, sleepErr
 		}
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }

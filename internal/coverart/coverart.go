@@ -765,6 +765,7 @@ func coverMatchArtistAlbum(qArtist, qAlbum, gotArtist, gotAlbum string) bool {
 	return true
 }
 
+// Search queries iTunes for release cover candidates.
 func (p *ITunesProvider) Search(ctx context.Context, q Query, _ Config) ([]Candidate, error) {
 	term := strings.TrimSpace(strings.TrimSpace(q.Artist) + " " + strings.TrimSpace(q.Album))
 	if term == "" {

@@ -150,6 +150,26 @@ func ParseCueSheet(cuePath string) ([]CueTrack, error) {
 	return tracks, nil
 }
 
+func resolveCueTrackSource(cueDir, realCueDir, trackFile, fallback string) string {
+	if trackFile == "" {
+		return fallback
+	}
+	cand := filepath.Clean(filepath.Join(cueDir, trackFile))
+	realCand, err := filepath.EvalSymlinks(cand)
+	if err != nil {
+		return fallback
+	}
+	rel, relErr := filepath.Rel(realCueDir, realCand)
+	if relErr != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fallback
+	}
+	info, sErr := os.Stat(realCand)
+	if sErr != nil || !info.Mode().IsRegular() {
+		return fallback
+	}
+	return realCand
+}
+
 // SplitCueImage performs SplitCueImage.
 func SplitCueImage(ctx context.Context, ffmpegBin, cuePath, imagePath, outDir string) ([]string, error) {
 	if strings.TrimSpace(ffmpegBin) == "" {
@@ -172,17 +192,7 @@ func SplitCueImage(ctx context.Context, ffmpegBin, cuePath, imagePath, outDir st
 	}
 	var outPaths []string
 	for _, tr := range tracks {
-		src := imagePath
-		if tr.File != "" {
-			cand := filepath.Clean(filepath.Join(cueDir, tr.File))
-			if realCand, rErr := filepath.EvalSymlinks(cand); rErr == nil {
-				if rel, relErr := filepath.Rel(realCueDir, realCand); relErr == nil && !filepath.IsAbs(rel) && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-					if info, sErr := os.Stat(realCand); sErr == nil && info.Mode().IsRegular() {
-						src = realCand
-					}
-				}
-			}
-		}
+		src := resolveCueTrackSource(cueDir, realCueDir, tr.File, imagePath)
 		outFile := filepath.Join(outDir, fmt.Sprintf("%02d.flac", tr.Number))
 		args := []string{"-v", "error", "-y", "-ss", fmt.Sprintf("%.3f", tr.StartSec)}
 		if tr.EndSec > tr.StartSec {

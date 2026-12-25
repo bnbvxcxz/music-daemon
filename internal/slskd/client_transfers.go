@@ -297,24 +297,23 @@ func lookupCachedDownloadPath(cleanLocal, leaf, file string) string {
 	entry, ok := downloadWalkCache.roots[cleanLocal]
 	if ok && now.Sub(entry.builtAt) < cacheTTL {
 		p := entry.index[key]
-		if p != "" {
-			downloadWalkCache.mu.Unlock()
-			if info, err := os.Stat(p); err == nil && !info.IsDir() {
-				return p
-			}
-			// Stale cache hit: invalidate if older than 2s and fall through to rescan.
-			if now.Sub(entry.builtAt) < 2*time.Second {
-				return ""
-			}
-			downloadWalkCache.mu.Lock()
-			if cur, still := downloadWalkCache.roots[cleanLocal]; still && cur.builtAt.Equal(entry.builtAt) {
-				delete(downloadWalkCache.roots, cleanLocal)
-			}
-			downloadWalkCache.mu.Unlock()
-		} else {
+		if p == "" {
 			downloadWalkCache.mu.Unlock()
 			return ""
 		}
+		downloadWalkCache.mu.Unlock()
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+		// Stale cache hit: invalidate if older than 2s and fall through to rescan.
+		if now.Sub(entry.builtAt) < 2*time.Second {
+			return ""
+		}
+		downloadWalkCache.mu.Lock()
+		if cur, still := downloadWalkCache.roots[cleanLocal]; still && cur.builtAt.Equal(entry.builtAt) {
+			delete(downloadWalkCache.roots, cleanLocal)
+		}
+		downloadWalkCache.mu.Unlock()
 	} else {
 		downloadWalkCache.mu.Unlock()
 	}

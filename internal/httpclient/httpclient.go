@@ -734,16 +734,17 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 		log.Printf("WARN httpclient read_error method=%s url=%s status=%d dur=%s err=%v", req.Method, target, resp.StatusCode, dur.Round(time.Millisecond), err)
 		return nil, resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
-	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+	switch {
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
 		ra, hasRA := ParseRetryAfter(retryAfter, time.Now())
 		if isHalfOpen || resp.StatusCode != http.StatusServiceUnavailable || !hasRA || ra <= 0 || ra > 5*time.Second {
 			defaultCircuits.recordFailure(host, time.Now())
 		}
-	} else if resp.StatusCode == http.StatusForbidden {
+	case resp.StatusCode == http.StatusForbidden:
 		if isHalfOpen {
 			defaultCircuits.recordFailure(host, time.Now())
 		}
-	} else {
+	default:
 		defaultCircuits.recordSuccess(host)
 	}
 	logRequestOutcome(req.Method, host, target, resp.StatusCode, retryAfter, dur)

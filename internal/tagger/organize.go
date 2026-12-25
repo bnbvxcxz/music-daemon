@@ -519,18 +519,17 @@ func ParseAudioFilename(name string) (track int, artist, title string) {
 		return 0, "", ""
 	}
 	rest := base
-	if !fnDatePrefixRe.MatchString(rest) {
-		if m := fnDiscTrackPrefixRe.FindStringSubmatch(rest); len(m) == 4 {
-			if t, err := strconv.Atoi(m[2]); err == nil && t > 0 {
-				track = t
-			}
-			rest = strings.TrimSpace(m[3])
-		} else if m := fnTrackPrefixRe.FindStringSubmatch(rest); len(m) == 3 {
-			if t, err := strconv.Atoi(m[1]); err == nil && t > 0 {
-				track = t
-			}
-			rest = strings.TrimSpace(m[2])
+	isDate := fnDatePrefixRe.MatchString(rest)
+	if m := fnDiscTrackPrefixRe.FindStringSubmatch(rest); !isDate && len(m) == 4 {
+		if t, err := strconv.Atoi(m[2]); err == nil && t > 0 {
+			track = t
 		}
+		rest = strings.TrimSpace(m[3])
+	} else if m := fnTrackPrefixRe.FindStringSubmatch(rest); !isDate && len(m) == 3 {
+		if t, err := strconv.Atoi(m[1]); err == nil && t > 0 {
+			track = t
+		}
+		rest = strings.TrimSpace(m[2])
 	}
 	if parts := strings.SplitN(rest, " - ", 2); len(parts) == 2 {
 		a := strings.TrimSpace(parts[0])

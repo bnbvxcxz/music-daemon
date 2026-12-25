@@ -1078,22 +1078,21 @@ func populateTempKeepPaths(ctx context.Context, tx dbConn, paths []string) error
 	}
 	seen := make(map[string]struct{}, len(paths))
 	if sqlTx, ok := tx.(*sql.Tx); ok {
-		stmt, err := sqlTx.PrepareContext(ctx, pq.CopyIn("_keep_paths", "path"))
+		stmt, err := sqlTx.PrepareContext(ctx, `COPY "_keep_paths" ("path") FROM STDIN`)
 		if err != nil {
 			return fmt.Errorf("prepare copy _keep_paths: %w", err)
 		}
+		defer func() { _ = stmt.Close() }()
 		for _, p := range paths {
 			if _, dup := seen[p]; dup {
 				continue
 			}
 			seen[p] = struct{}{}
 			if _, err := stmt.ExecContext(ctx, p); err != nil {
-				_ = stmt.Close()
 				return fmt.Errorf("copy _keep_paths: %w", err)
 			}
 		}
 		if _, err := stmt.ExecContext(ctx); err != nil {
-			_ = stmt.Close()
 			return fmt.Errorf("flush copy _keep_paths: %w", err)
 		}
 		if err := stmt.Close(); err != nil {

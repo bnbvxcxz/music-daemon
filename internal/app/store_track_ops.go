@@ -369,6 +369,40 @@ func (b *StoreBackend) batchBackfillLyrics(ctx context.Context, trackIDs []int64
 	return count, summarizeBatchFailure("lyrics", count, failed, firstErr)
 }
 
+func (b *StoreBackend) editSingleTrackForBatch(ctx context.Context, tgr *tagger.Tagger, id int64, title, artist, album, albumArtist, genre, mbid string, year int, tp tagger.TagPatch) (bool, error) {
+	path, err := b.st.Tracks().GetTrackPathByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	var prev tagger.AudioTags
+	hasTagDiff := false
+	if ro, _ := b.guard.IsReadOnlyPath(path); !ro && b.tagBackend != nil {
+		prev, _ = b.tagBackend.ReadTags(ctx, path)
+		diff, tErr := tgr.ApplyTags(ctx, path, tp, tagger.ApplyOptions{})
+		if tErr != nil {
+			return false, tErr
+		}
+		hasTagDiff = !diff.IsEmpty()
+	}
+	if err := b.st.InTx(ctx, "batch_edit_track tx", func(txSt *store.Store) error {
+		if err := txSt.Tracks().UpdateTrackBatchEdit(ctx, id, title, artist, album, mbid); err != nil {
+			return err
+		}
+		if albumArtist != "" || genre != "" || year > 0 {
+			if err := txSt.Tracks().UpsertTrackMetaBatchEdit(ctx, path, albumArtist, genre, year); err != nil {
+				return err
+			}
+		}
+		if hasTagDiff {
+			b.recordTagAudit(ctx, txSt, "tag_write", path, "batch track tag update", prev)
+		}
+		return nil
+	}); err != nil {
+		return true, err
+	}
+	return false, nil
+}
+
 func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64, patch BatchTrackPatch) (int, error) {
 	title := strings.TrimSpace(patch.Title)
 	artist := strings.TrimSpace(patch.Artist)
@@ -384,43 +418,16 @@ func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64,
 	count, failed := 0, 0
 	var firstErr error
 	for _, id := range trackIDs {
-		path, err := b.st.Tracks().GetTrackPathByID(ctx, id)
+		fatalDB, err := b.editSingleTrackForBatch(ctx, tgr, id, title, artist, album, albumArtist, genre, mbid, patch.Year, tp)
 		if err != nil {
+			if fatalDB {
+				return count, err
+			}
 			failed++
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
-		}
-		var prev tagger.AudioTags
-		hasTagDiff := false
-		if ro, _ := b.guard.IsReadOnlyPath(path); !ro && b.tagBackend != nil {
-			prev, _ = b.tagBackend.ReadTags(ctx, path)
-			diff, tErr := tgr.ApplyTags(ctx, path, tp, tagger.ApplyOptions{})
-			if tErr != nil {
-				failed++
-				if firstErr == nil {
-					firstErr = tErr
-				}
-				continue
-			}
-			hasTagDiff = !diff.IsEmpty()
-		}
-		if err := b.st.InTx(ctx, "batch_edit_track tx", func(txSt *store.Store) error {
-			if err := txSt.Tracks().UpdateTrackBatchEdit(ctx, id, title, artist, album, mbid); err != nil {
-				return err
-			}
-			if albumArtist != "" || genre != "" || patch.Year > 0 {
-				if err := txSt.Tracks().UpsertTrackMetaBatchEdit(ctx, path, albumArtist, genre, patch.Year); err != nil {
-					return err
-				}
-			}
-			if hasTagDiff {
-				b.recordTagAudit(ctx, txSt, "tag_write", path, "batch track tag update", prev)
-			}
-			return nil
-		}); err != nil {
-			return count, err
 		}
 		count++
 	}

@@ -159,12 +159,13 @@ func (c *Client) StartScan(ctx context.Context) (ScanStatus, error) {
 		var se *httpclient.HTTPStatusError
 		var apiErr *apiError
 		unsupported := false
-		if errors.As(err, &se) && (se.StatusCode == http.StatusNotFound || se.StatusCode == http.StatusNotImplemented) {
+		switch {
+		case errors.As(err, &se) && (se.StatusCode == http.StatusNotFound || se.StatusCode == http.StatusNotImplemented):
 			unsupported = true
-		} else if errors.As(err, &apiErr) && (apiErr.Code == 0 || apiErr.Code == 30) {
+		case errors.As(err, &apiErr) && (apiErr.Code == 0 || apiErr.Code == 30):
 			lower := strings.ToLower(apiErr.Message)
 			unsupported = strings.Contains(lower, "unsupported") || strings.Contains(lower, "not implemented")
-		} else {
+		default:
 			lower := strings.ToLower(err.Error())
 			unsupported = strings.Contains(lower, "unsupported request") || (strings.Contains(lower, "unsupported") && strings.Contains(lower, "startscan"))
 		}

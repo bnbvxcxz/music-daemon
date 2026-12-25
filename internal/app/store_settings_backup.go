@@ -90,43 +90,43 @@ func (b *StoreBackend) listAllWantedForBackup(ctx context.Context) ([]WantedRow,
 	return out, nil
 }
 
+func importBackupData(ctx context.Context, runB *StoreBackend, snap BackupSnapshot) error {
+	if err := runB.importBackupSettings(ctx, snap); err != nil {
+		return err
+	}
+	if err := runB.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
+		return err
+	}
+	presetIDByName, presetIDByOldID, err := runB.importBackupPresets(ctx, snap.Presets)
+	if err != nil {
+		return err
+	}
+	for _, a := range snap.Artists {
+		if !domain.IsValidMBID(a.MBID) || a.Name == "" {
+			continue
+		}
+		asgn := assignmentForBackupArtist(a, presetIDByName, presetIDByOldID)
+		if err := runB.AddArtistWithAssignment(ctx, a.MBID, a.Name, asgn); err != nil {
+			return err
+		}
+		if !a.Monitored && runB.st != nil && runB.st.HasDB() {
+			if err := runB.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
+				return err
+			}
+		}
+	}
+	for _, w := range snap.Wanted {
+		if err := runB.restoreWantedRow(ctx, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ImportBackup implements ImportBackup.
 func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) error {
-	runImport := func(runB *StoreBackend) error {
-		if err := runB.importBackupSettings(ctx, snap); err != nil {
-			return err
-		}
-		if err := runB.SetQueuePaused(ctx, snap.QueuePaused); err != nil {
-			return err
-		}
-		presetIDByName, presetIDByOldID, err := runB.importBackupPresets(ctx, snap.Presets)
-		if err != nil {
-			return err
-		}
-		for _, a := range snap.Artists {
-			if !domain.IsValidMBID(a.MBID) || a.Name == "" {
-				continue
-			}
-			asgn := assignmentForBackupArtist(a, presetIDByName, presetIDByOldID)
-			if err := runB.AddArtistWithAssignment(ctx, a.MBID, a.Name, asgn); err != nil {
-				return err
-			}
-			if !a.Monitored && runB.st != nil && runB.st.HasDB() {
-				if err := runB.st.Artists().SetArtistMonitored(ctx, a.MBID, false); err != nil {
-					return err
-				}
-			}
-		}
-		for _, w := range snap.Wanted {
-			if err := runB.restoreWantedRow(ctx, w); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
 	if b.st == nil || !b.st.HasDB() {
-		return runImport(b)
+		return importBackupData(ctx, b, snap)
 	}
 
 	// Run all DB mutations inside a single transaction using a tx-scoped backend
@@ -150,7 +150,7 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 		if b.scheduler != nil {
 			txBackend.scheduler = worker.NewUsageScheduler(b.scheduler.Config(), time.Now())
 		}
-		return runImport(txBackend)
+		return importBackupData(ctx, txBackend, snap)
 	}); err != nil {
 		return err
 	}

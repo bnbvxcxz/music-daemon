@@ -21,14 +21,18 @@ import (
 
 // StartUploadImport runs RunUploadImport asynchronously under StoreBackend's tracked lifecycle.
 func (b *StoreBackend) StartUploadImport(id string, req UploadImportRequest) {
-	b.goTracked(nil, func(_ context.Context) {
-		domain.RunSafe("upload import", func() { b.RunUploadImport(id, req) })
+	b.goTracked(context.Background(), func(ctx context.Context) {
+		domain.RunSafe("upload import", func() { b.runUploadImport(ctx, id, req) })
 	})
 }
 
 // RunUploadImport implements RunUploadImport.
 func (b *StoreBackend) RunUploadImport(id string, req UploadImportRequest) {
-	ctx, cancel := context.WithTimeout(b.bgCtxOr(nil), 15*time.Minute)
+	b.runUploadImport(b.bgCtxOr(context.Background()), id, req)
+}
+
+func (b *StoreBackend) runUploadImport(parent context.Context, id string, req UploadImportRequest) {
+	ctx, cancel := context.WithTimeout(b.bgCtxOr(parent), 15*time.Minute)
 	defer cancel()
 	if actor := strings.TrimSpace(req.Actor); actor != "" {
 		ctx = domain.WithActor(ctx, actor)

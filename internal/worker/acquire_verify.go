@@ -75,14 +75,6 @@ func (w *Worker) rollbackCandidate(ctx context.Context, entries []rollbackEntry,
 	}
 }
 
-func cleanupRollbackBackups(entries []rollbackEntry) {
-	for _, ent := range entries {
-		if ent.backupPath != "" {
-			_ = os.Remove(ent.backupPath)
-		}
-	}
-}
-
 func (w *Worker) cleanupRollbackAndSuperseded(ctx context.Context, entries []rollbackEntry) {
 	for _, ent := range entries {
 		if ent.backupPath != "" {

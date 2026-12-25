@@ -134,6 +134,33 @@ func (b *StoreBackend) TriggerOrganizeAsync(ctx context.Context) error {
 	return nil
 }
 
+func (b *StoreBackend) recordOrganizeMove(ctx context.Context, act tagger.OrganizeAction) (bool, error) {
+	if _, srcErr := os.Stat(act.Src); !os.IsNotExist(srcErr) {
+		return false, nil //nolint:nilerr // source still exists or stat failed for another reason; skip recording move
+	}
+	if _, dstErr := os.Stat(act.Dst); dstErr != nil {
+		return false, nil //nolint:nilerr // destination missing; move did not land
+	}
+	hash, _ := worker.FileSHA256(act.Dst)
+	if txErr := b.st.InTx(ctx, "organize_move tx", func(txSt *store.Store) error {
+		if uErr := txSt.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst); uErr != nil {
+			return uErr
+		}
+		if uErr := txSt.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); uErr != nil {
+			return uErr
+		}
+		_, aErr := b.audit.RecordWithStore(ctx, txSt, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
+			CurrentPath:    act.Dst,
+			OriginalPath:   act.Src,
+			ExpectedSHA256: hash,
+		})
+		return aErr
+	}); txErr != nil {
+		return false, txErr
+	}
+	return true, nil
+}
+
 // ExecuteOrganize implements ExecuteOrganize.
 func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
 	b.organizeMu.Lock()
@@ -152,51 +179,41 @@ func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
 		}
 	}
 	moved, err := tagger.ExecuteOrganize(ctx, plan, b.guard)
-	if moved > 0 && b.st != nil && b.st.HasDB() {
-		recorded := 0
-		for _, act := range plan.Actions {
-			if act.Status != "move" || act.Src == act.Dst || preExistingDst[act.Dst] {
-				continue
-			}
-			if recorded >= moved {
-				break
-			}
-			_, srcErr := os.Stat(act.Src)
-			_, dstErr := os.Stat(act.Dst)
-			if os.IsNotExist(srcErr) && dstErr == nil {
-				hash, _ := worker.FileSHA256(act.Dst)
-				if txErr := b.st.InTx(ctx, "organize_move tx", func(txSt *store.Store) error {
-					if uErr := txSt.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst); uErr != nil {
-						return uErr
-					}
-					if uErr := txSt.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); uErr != nil {
-						return uErr
-					}
-					_, aErr := b.audit.RecordWithStore(ctx, txSt, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
-						CurrentPath:    act.Dst,
-						OriginalPath:   act.Src,
-						ExpectedSHA256: hash,
-					})
-					return aErr
-				}); txErr != nil {
-					return moved, txErr
-				}
-				recorded++
-			}
-		}
-		if recorded > 0 {
-			if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
-				log.Printf("WARN organize summary refresh: %v", rErr)
-			}
-		}
-	}
 	if moved > 0 {
+		if b.st != nil && b.st.HasDB() {
+			b.recordOrganizeMoves(ctx, plan.Actions, moved, preExistingDst)
+		}
 		b.triggerSubsonicScan(ctx)
 	}
 	if err != nil {
 		return moved, err
 	}
 	return moved, nil
+}
+
+func (b *StoreBackend) recordOrganizeMoves(ctx context.Context, actions []tagger.OrganizeAction, moved int, preExistingDst map[string]bool) {
+	recorded := 0
+	for _, act := range actions {
+		if act.Status != "move" || act.Src == act.Dst || preExistingDst[act.Dst] {
+			continue
+		}
+		if recorded >= moved {
+			break
+		}
+		didRecord, recErr := b.recordOrganizeMove(ctx, act)
+		if recErr != nil {
+			log.Printf("WARN record organize move %s -> %s: %v", act.Src, act.Dst, recErr)
+			return
+		}
+		if didRecord {
+			recorded++
+		}
+	}
+	if recorded > 0 {
+		if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+			log.Printf("WARN organize summary refresh: %v", rErr)
+		}
+	}
 }
 
 func (b *StoreBackend) loadUpgradePolicy(ctx context.Context) UpgradePolicy {

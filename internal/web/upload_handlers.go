@@ -178,39 +178,46 @@ func findUploadSessionFile(sess *UploadSession, rel string) (UploadFileEntry, bo
 	return UploadFileEntry{}, false
 }
 
-func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
-	extendUploadDeadlines(w)
-	id := r.PathValue("id")
+func parseUploadChunkRequest(w http.ResponseWriter, r *http.Request) (id, rel string, offset, total int64, ok bool) {
+	id = r.PathValue("id")
 	if !IsValidUploadSessionID(id) {
 		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
-		return
+		return "", "", 0, 0, false
 	}
-	rel, err := SanitizeUploadRelPath(r.URL.Query().Get("relpath"))
+	var err error
+	rel, err = SanitizeUploadRelPath(r.URL.Query().Get("relpath"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
+		return "", "", 0, 0, false
 	}
 	offset, offErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("offset")), 10, 64)
 	if offErr != nil || offset < 0 || offset > maxUploadFileBytes {
 		writeJSONError(w, http.StatusBadRequest, "invalid chunk offset")
-		return
+		return "", "", 0, 0, false
 	}
-	var total int64
 	if rawTotal := strings.TrimSpace(r.URL.Query().Get("total")); rawTotal != "" {
 		var totErr error
 		total, totErr = strconv.ParseInt(rawTotal, 10, 64)
 		if totErr != nil || total < 0 || total > maxUploadFileBytes {
 			writeJSONError(w, http.StatusBadRequest, "invalid chunk total")
-			return
+			return "", "", 0, 0, false
 		}
 	}
 	if total > 0 && offset > total {
 		writeJSONError(w, http.StatusBadRequest, "invalid chunk offset")
-		return
+		return "", "", 0, 0, false
 	}
-
 	if r.ContentLength > maxUploadChunkBytes {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds 32 MiB limit")
+		return "", "", 0, 0, false
+	}
+	return id, rel, offset, total, true
+}
+
+func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
+	extendUploadDeadlines(w)
+	id, rel, offset, total, ok := parseUploadChunkRequest(w, r)
+	if !ok {
 		return
 	}
 

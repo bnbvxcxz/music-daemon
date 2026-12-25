@@ -33,7 +33,7 @@ func FuzzParseArtistListInput(f *testing.F) {
 	f.Add([]byte("Radiohead\nBoards of Canada\n"))
 	f.Add([]byte(`[{"name":"Boris","mbid":"a16d9d9c-0000-4000-8000-000000000001"}]`))
 	f.Add([]byte("artist,mbid\nPortishead,\n"))
-	f.Fuzz(func(t *testing.T, raw []byte) {
+	f.Fuzz(func(_ *testing.T, raw []byte) {
 		_ = ParseArtistListInput(raw)
 	})
 }

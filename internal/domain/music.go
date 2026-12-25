@@ -118,6 +118,7 @@ func CanTransitionWanted(from, to WantedStatus) bool {
 	return false
 }
 
+// WantedTerminalStatuses enumerates terminal wanted_items statuses.
 var WantedTerminalStatuses = []WantedStatus{
 	WantedStatusImported,
 	WantedStatusFailed,

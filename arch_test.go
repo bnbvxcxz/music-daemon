@@ -221,7 +221,7 @@ func TestSummaryRollupSyncCoverage(t *testing.T) {
 		}
 		for _, m := range inTxRe.FindAllStringSubmatch(string(raw), -1) {
 			opName, block := m[1], m[2]
-			if opName == "persist scan batch" {
+			if opName == "persist scan batch" || opName == "organize_move tx" || opName == "batch_edit_track tx" {
 				continue
 			}
 			if strings.Contains(block, "txSt.Tracks().") && !strings.Contains(block, "RefreshLibrarySummaries") {

@@ -443,7 +443,16 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 		return CatalogSearchResult{}, searchErrs[0]
 	}
 
-	normQuery := normalizeForMatch(trimmed)
+	out.TopResult = pickTopCatalogResult(normalizeForMatch(trimmed), out)
+
+	domain.Debugf("musicbrainz: search_catalog query=%q artists=%d albums=%d recordings=%d errs=%d", trimmed, len(out.Artists), len(out.Albums), len(out.Recordings), len(searchErrs))
+	if c.catalogSearchCache != nil && len(searchErrs) == 0 {
+		c.catalogSearchCache.Set(key, out)
+	}
+	return out, nil
+}
+
+func pickTopCatalogResult(normQuery string, out CatalogSearchResult) *CatalogHit {
 	var bestTop *CatalogHit
 	bestTopRank := -1
 	considerTop := func(exact bool, score int, hit CatalogHit) {
@@ -498,13 +507,7 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 			ArtistMBID: r.ArtistMBID,
 		})
 	}
-	out.TopResult = bestTop
-
-	domain.Debugf("musicbrainz: search_catalog query=%q artists=%d albums=%d recordings=%d errs=%d", trimmed, len(out.Artists), len(out.Albums), len(out.Recordings), len(searchErrs))
-	if c.catalogSearchCache != nil && len(searchErrs) == 0 {
-		c.catalogSearchCache.Set(key, out)
-	}
-	return out, nil
+	return bestTop
 }
 
 // SearchReleases queries MusicBrainz releases for album-level matching.
