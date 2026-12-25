@@ -1141,8 +1141,12 @@ func readPathFallback(filePath, rootPath string) (artist, album, title string, d
 	disc = 1
 	// Strip trailing disc subfolder (e.g. Disc 1, CD 2) so multi-disc folders do not hijack album/artist names.
 	if len(cleanParts) >= 3 {
-		if dm := discDirRe.FindStringSubmatch(cleanParts[len(cleanParts)-2]); len(dm) == 2 {
-			if d, err := strconv.Atoi(dm[1]); err == nil && d > 0 {
+		if dm := discDirRe.FindStringSubmatch(cleanParts[len(cleanParts)-2]); len(dm) >= 2 {
+			rawDisc := dm[1]
+			if rawDisc == "" && len(dm) >= 3 {
+				rawDisc = dm[2]
+			}
+			if d, err := strconv.Atoi(rawDisc); err == nil && d > 0 {
 				disc = d
 			}
 			cleanParts = append(cleanParts[:len(cleanParts)-2], cleanParts[len(cleanParts)-1])
