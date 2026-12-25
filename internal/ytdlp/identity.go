@@ -156,6 +156,17 @@ func ytTitleExactOrCoreMatch(cand, req string) bool {
 	return kc != "" && kc == kr
 }
 
+func hasWordBoundaryToken(haystack, needle string) bool {
+	if haystack == "" || needle == "" {
+		return false
+	}
+	if haystack == needle {
+		return true
+	}
+	// matcher.NormalizeText separates tokens with single spaces.
+	return strings.Contains(" "+haystack+" ", " "+needle+" ")
+}
+
 func ytAnyArtistMatches(cand string, targets []string) bool {
 	nc := matcher.NormalizeText(cand)
 	if nc == "" {
@@ -166,7 +177,7 @@ func ytAnyArtistMatches(cand string, targets []string) bool {
 		if nt == "" {
 			continue
 		}
-		if nc == nt || strings.Contains(nc, nt) || strings.Contains(nt, nc) || matcher.MatchEquivalent(cand, t) {
+		if nc == nt || hasWordBoundaryToken(nc, nt) || hasWordBoundaryToken(nt, nc) || matcher.MatchEquivalent(cand, t) {
 			return true
 		}
 	}

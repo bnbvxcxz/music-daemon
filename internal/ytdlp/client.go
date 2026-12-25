@@ -291,8 +291,9 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]SearchR
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
-	if limit <= defaultSearchLimit && c.prefetchCache != nil {
-		if cached, ok := c.prefetchCache.Get(q); ok {
+	cacheKey := fmt.Sprintf("%s#limit=%d", q, limit)
+	if c.prefetchCache != nil {
+		if cached, ok := c.prefetchCache.Get(cacheKey); ok {
 			return cached, nil
 		}
 	}
@@ -330,8 +331,8 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]SearchR
 		return results, fmt.Errorf("scan ytdlp output: %w", err)
 	}
 	domain.Debugf("ytdlp: search query=%q results=%d", q, len(results))
-	if limit <= defaultSearchLimit && c.prefetchCache != nil {
-		c.prefetchCache.Set(q, results)
+	if len(results) > 0 && c.prefetchCache != nil {
+		c.prefetchCache.Set(cacheKey, results)
 	}
 	return results, nil
 }
@@ -357,7 +358,7 @@ func (c *Client) Download(ctx context.Context, videoURL, outDir string) (string,
 
 	tpl := filepath.Join(attemptDir, "%(id)s.%(ext)s")
 	args := []string{
-		"-f", "bestaudio[ext=opus]/bestaudio",
+		"-f", formatSelectorFor(c.audioFormat),
 		"-x",
 		"--audio-format", c.audioFormat,
 		"--audio-quality", "0",
@@ -430,20 +431,31 @@ func cleanupStrayPartFiles(dir string) {
 	}
 }
 
-var ytdlpNegativeTokens = []string{
-	"cover", "karaoke", "instrumental", "nightcore", "8d audio", "slowed",
-	"reverb", "remix", "live", "reaction", "tutorial", "guitar lesson",
-	"piano version", "8-bit", "chiptune", "sped up", "bass boosted",
+func formatSelectorFor(audioFormat string) string {
+	switch strings.ToLower(strings.TrimSpace(audioFormat)) {
+	case "m4a", "aac":
+		return "bestaudio[ext=m4a]/bestaudio"
+	case "mp3":
+		return "bestaudio[ext=mp3]/bestaudio"
+	default:
+		return "bestaudio[ext=opus]/bestaudio"
+	}
 }
+
+var ytdlpNegativeRe = regexp.MustCompile(`(?i)\b(cover|karaoke|instrumental|nightcore|8d\s+audio|slowed|reverb|remix|live|reaction|tutorial|guitar\s+lesson|piano\s+version|8-bit|chiptune|sped\s+up|bass\s+boosted)\b`)
 
 func hasNegativeEvidence(req matcher.TrackRequest, r SearchResult) bool {
 	if matcher.IsYouTubeNoiseTitle(r.Title, req.Title) {
 		return true
 	}
-	resTitle := strings.ToLower(r.Title)
 	reqContext := strings.ToLower(req.Title + " " + req.AlbumName)
-	for _, tok := range ytdlpNegativeTokens {
-		if strings.Contains(resTitle, tok) && !strings.Contains(reqContext, tok) {
+	reqTokens := make(map[string]bool)
+	for _, m := range ytdlpNegativeRe.FindAllStringSubmatch(reqContext, -1) {
+		reqTokens[strings.ToLower(strings.Join(strings.Fields(m[1]), " "))] = true
+	}
+	for _, m := range ytdlpNegativeRe.FindAllStringSubmatch(r.Title, -1) {
+		tok := strings.ToLower(strings.Join(strings.Fields(m[1]), " "))
+		if !reqTokens[tok] {
 			return true
 		}
 	}
@@ -481,14 +493,6 @@ func SelectBestCandidate(req matcher.TrackRequest, results []SearchResult, polic
 	if len(filtered) == 0 {
 		return nil, matcher.DecisionResult{Decision: matcher.DecisionSkip, SelectedIndex: -1}
 	}
-	if strings.TrimSpace(req.ISRC) != "" {
-		for i := range filtered {
-			if matchesISRC(req.ISRC, filtered[i]) {
-				chosen := filtered[i]
-				return &chosen, matcher.DecisionResult{Decision: matcher.DecisionSelectable, SelectedIndex: i}
-			}
-		}
-	}
 	candidates := make([]matcher.Candidate, len(filtered))
 	for i, r := range filtered {
 		var artists []string
@@ -502,6 +506,31 @@ func SelectBestCandidate(req matcher.TrackRequest, results []SearchResult, polic
 		}
 	}
 	dec := matcher.DecideRecording(req, candidates, policy)
+	if strings.TrimSpace(req.ISRC) != "" {
+		tolMS := policy.MaxDurationGapMS
+		if tolMS <= 0 {
+			tolMS = 10_000
+		}
+		for i := range filtered {
+			if !matchesISRC(req.ISRC, filtered[i]) {
+				continue
+			}
+			if req.DurationMS > 0 && candidates[i].DurationMS > 0 {
+				diff := req.DurationMS - candidates[i].DurationMS
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > tolMS {
+					continue
+				}
+			}
+			if len(matcher.VariantContradictions(matcher.ExtractVariants(req.Title), matcher.ExtractVariants(filtered[i].Title))) > 0 {
+				continue
+			}
+			chosen := filtered[i]
+			return &chosen, matcher.DecisionResult{Decision: matcher.DecisionSelectable, SelectedIndex: i}
+		}
+	}
 	if dec.Decision != matcher.DecisionSelectable || dec.SelectedIndex < 0 || dec.SelectedIndex >= len(filtered) {
 		return nil, dec
 	}
@@ -680,6 +709,7 @@ func (c *Client) classifyRunError(err error, stderrStr, stdoutStr string) error 
 		c.setCooldown(cooldown, ErrForbidden)
 		return fmt.Errorf("%w: %s", ErrForbidden, errText)
 	case botCheckRe.MatchString(errText):
+		c.setCooldown(cooldown, ErrBotCheck)
 		return fmt.Errorf("%w: %s", ErrBotCheck, errText)
 	case errText != "":
 		return fmt.Errorf("yt-dlp failed: %s", errText)
