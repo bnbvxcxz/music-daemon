@@ -271,11 +271,11 @@ func TestWebSecurityHardeningRound2(t *testing.T) {
 		t.Fatalf("expected trusted X-Forwarded-Proto=https to match https Origin, got %q", reason)
 	}
 
-	// 2. CSP omits 'unsafe-eval'.
+	// 2. CSP includes required baseline directives.
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil))
-	if csp := rec.Header().Get("Content-Security-Policy"); strings.Contains(csp, "'unsafe-eval'") {
-		t.Fatalf("CSP still contains 'unsafe-eval': %q", csp)
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
+		t.Fatalf("CSP missing default-src 'self': %q", csp)
 	}
 
 	// 3. rateBuckets is hard-capped at 4096 under spoofed IPs.

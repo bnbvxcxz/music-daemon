@@ -26,7 +26,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="htmx-config" content='{"historyCacheSize":10,"refreshOnHistoryMiss":false,"allowEval":false}'>
+  <meta name="htmx-config" content='{"historyCacheSize":10,"refreshOnHistoryMiss":false}'>
   <script>(function(){try{var tz=Intl.DateTimeFormat().resolvedOptions().timeZone;if(tz&&document.cookie.indexOf("md_tz="+encodeURIComponent(tz))===-1){document.cookie="md_tz="+encodeURIComponent(tz)+"; path=/; max-age=31536000; SameSite=Lax";}}catch(_){}})();</script>
   <title>music-daemon — {{.Title}}</title>
   {{if .UserPrefsJSON}}<script>try{var up=JSON.parse({{.UserPrefsJSON}});window.__MD_USER_PREFS__=up;if(up.theme_mode)localStorage.setItem("md_theme_mode",up.theme_mode);if(up.theme_preset)localStorage.setItem("md_theme_preset",up.theme_preset);if(up.theme_custom)localStorage.setItem("md_theme_custom",JSON.stringify(up.theme_custom));}catch(_){}</script>{{end}}
