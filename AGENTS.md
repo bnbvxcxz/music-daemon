@@ -45,7 +45,7 @@ Do not reimplement common utilities in leaf packages; reuse the canonical homes:
 - **`internal/domain`**: Pure dependency-free domain helpers — string/slice helpers (`FirstNonEmpty`, `ContainsFold`, `NormalizeSearch`, `FoldSearchText`), MBID validation/normalization (`IsValidMBID`, `NormalizeMBID`), actor context (`WithActor`, `ActorFromContext`), and `ServiceHealthRegistry`.
 - **`internal/matcher`**: Audio extension allowlist and track matching (`IsAudioFile`, `FilterAudioFiles`, `NormalizeText`, `MatchEquivalent`). Never define local `isAudioExt` helpers.
 - **`internal/httpclient`**: Outbound HTTP clients, SSRF validation (`NewClient`, `NewSafeClient`, `ValidateExternalURL`), URL/query builders (`BuildURL`, `WithQuery`), and bounded JSON/byte request helpers (`DoJSON`, `DoBytes`, `HTTPStatusError`).
-- **`internal/web/respond.go` & `internal/web/server.go`**: Standardized HTTP response plumbing (`writeJSON`, `writeJSONError`, `wantsJSON`, `redirectWithFlash`, `redirectTarget`) and route-level writable-root guards (`requireWritable(...)` / `requireWritableRoots`).
+- **`internal/web/respond.go` & `internal/web/server_middleware.go`**: Standardized HTTP response plumbing (`writeJSON`, `writeJSONError`, `wantsJSON`, `redirectWithFlash`, `redirectTarget`) and route-level writable-root guards (`requireWritable(...)` / `requireWritableRoots`).
 - **`internal/store`**: Transaction wrapper (`withTx` in `store.go`) and shared track query scanner (`queryTracks` in `track_repo.go`).
 
 ## Design Discipline

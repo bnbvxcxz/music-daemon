@@ -1,0 +1,236 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+)
+
+func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request) {
+	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
+	switch tab {
+	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":
+	default:
+		tab = "overview"
+	}
+	page, limit := parsePageParams(r, 50)
+	view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+	if tab == "missing_mbids" && view != "tracks" {
+		view = "albums"
+	}
+	coverFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("cover_filter")))
+	if coverFilter != "embedded_only" {
+		coverFilter = ""
+	}
+	var (
+		hv       LibraryHealthView
+		err      error
+		footer   FooterStatus
+		hasShell bool
+		wg       sync.WaitGroup
+	)
+	ctx := r.Context()
+	wg.Add(1)
+	go func(ctx context.Context) {
+		defer wg.Done()
+		hv, err = s.backend.GetLibraryHealthTab(ctx, tab, page, limit)
+	}(ctx)
+	if r.Header.Get("HX-Boosted") != "true" || r.Header.Get("HX-Target") != "main-content" {
+		hasShell = true
+		wg.Add(1)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			footer = s.applyRuntimeSaturation(s.backend.FooterStatus(ctx))
+		}(ctx)
+	}
+	wg.Wait()
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if tab == "missing_covers" {
+		hv.MissingCovers = FilterMissingCoverAlbums(DeduplicateMissingCoverAlbums(hv.MissingCovers), coverFilter)
+		hv.CoverFilter = coverFilter
+		if hv.MissingCoversTotal == 0 || strings.EqualFold(strings.TrimSpace(coverFilter), "embedded_only") {
+			hv.MissingCoversTotal = len(hv.MissingCovers)
+		}
+	}
+	if tab == "missing_mbids" {
+		hv.MissingMBIDView = view
+		if len(hv.MissingMBIDAlbums) == 0 && len(hv.MissingMBIDs) > 0 {
+			hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
+		}
+	}
+	counts := map[string]int{
+		"jobs":           max(hv.JobsTotal, len(hv.Jobs)),
+		"corrupt":        max(hv.CorruptTotal, len(hv.CorruptTracks)),
+		"missing_tags":   max(hv.MissingTagsTotal, len(hv.MissingTags)),
+		"missing_covers": max(hv.MissingCoversTotal, len(hv.MissingCovers)),
+		"missing_mbids":  max(hv.MissingMBIDsTotal, len(hv.MissingMBIDs)),
+	}
+	pg := paginateHealthTabView(&hv, tab, view, page, limit, counts)
+	baseURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
+	if tab == "missing_mbids" && view != "" {
+		baseURL += "&view=" + url.QueryEscape(view)
+	}
+	if tab == "missing_covers" && coverFilter != "" {
+		baseURL += "&cover_filter=" + url.QueryEscape(coverFilter)
+	}
+	retURL := baseURL
+	if tab != "overview" {
+		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
+	}
+	pageData := buildHealthPageData(hv, tab, view, coverFilter, counts, retURL, baseURL, pg, strings.TrimSpace(r.URL.Query().Get("msg")), footer, hasShell)
+	s.renderPage(w, r, "health", pageData)
+}
+
+func buildHealthPageData(hv LibraryHealthView, tab, view, coverFilter string, counts map[string]int, retURL, baseURL string, pg PageMeta, msg string, footer FooterStatus, hasShell bool) map[string]any {
+	pageData := map[string]any{
+		"Title":             "Library Health",
+		"Nav":               "health",
+		"Health":            hv,
+		"HealthTab":         tab,
+		"HealthView":        view,
+		"CoverFilter":       coverFilter,
+		"HealthCounts":      counts,
+		"HealthReturnURL":   retURL,
+		"PaginationBaseURL": baseURL,
+		"Pagination":        pg,
+		"Message":           msg,
+	}
+	if hasShell {
+		pageData["Footer"] = footer
+	}
+	return pageData
+}
+
+func paginateHealthTabView(hv *LibraryHealthView, tab, view string, page, limit int, counts map[string]int) PageMeta {
+	paginateHealth := func(sliceLen, total int) PageMeta {
+		if sliceLen > limit {
+			return BuildPageMeta(page, limit, sliceLen)
+		}
+		return BuildPageMeta(page, limit, total)
+	}
+	var pg PageMeta
+	switch tab {
+	case "jobs":
+		if len(hv.Jobs) > limit {
+			hv.Jobs, pg = PaginateSlice(hv.Jobs, page, limit, 50)
+		} else {
+			pg = paginateHealth(len(hv.Jobs), counts["jobs"])
+		}
+	case "corrupt":
+		if len(hv.CorruptTracks) > limit {
+			hv.CorruptTracks, pg = PaginateSlice(hv.CorruptTracks, page, limit, 50)
+		} else {
+			pg = paginateHealth(len(hv.CorruptTracks), counts["corrupt"])
+		}
+	case "missing_tags":
+		if len(hv.MissingTags) > limit {
+			hv.MissingTags, pg = PaginateSlice(hv.MissingTags, page, limit, 50)
+		} else {
+			pg = paginateHealth(len(hv.MissingTags), counts["missing_tags"])
+		}
+	case "missing_covers":
+		if len(hv.MissingCovers) > limit {
+			hv.MissingCovers, pg = PaginateSlice(hv.MissingCovers, page, limit, 50)
+		} else {
+			pg = paginateHealth(len(hv.MissingCovers), counts["missing_covers"])
+		}
+	case "missing_mbids":
+		if view == "tracks" {
+			if len(hv.MissingMBIDs) > limit {
+				hv.MissingMBIDs, pg = PaginateSlice(hv.MissingMBIDs, page, limit, 50)
+			} else {
+				pg = paginateHealth(len(hv.MissingMBIDs), counts["missing_mbids"])
+			}
+		} else {
+			hv.MissingMBIDAlbums, pg = PaginateSlice(hv.MissingMBIDAlbums, page, limit, 50)
+		}
+	}
+	return pg
+}
+
+func (s *Server) handleDeleteAllCorruptTracks(w http.ResponseWriter, r *http.Request) {
+	deleted, skippedRO, err := s.backend.DeleteAllCorruptTracks(r.Context())
+	if err != nil && deleted == 0 {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := fmt.Sprintf("Deleted %d corrupt track(s)", deleted)
+	if skippedRO > 0 {
+		msg += fmt.Sprintf(" (%d read-only skipped)", skippedRO)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), msg)
+}
+
+func (s *Server) handleRetryCorruptTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	fixed, err := s.backend.RetryCorruptTrack(r.Context(), id)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := fmt.Sprintf("Track #%d still fails duration probe", id)
+	if fixed {
+		msg = fmt.Sprintf("Track #%d passed re-probe and was cleared", id)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), msg)
+}
+
+func (s *Server) handleRetryAllCorruptTracks(w http.ResponseWriter, r *http.Request) {
+	checked, fixed, err := s.backend.RetryAllCorruptTracks(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=corrupt"), fmt.Sprintf("Re-probed %d track(s): %d cleared", checked, fixed))
+}
+
+func (s *Server) handleRetryHealthJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.RetryHealthJob(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), fmt.Sprintf("Requeued job #%d", id))
+}
+
+func (s *Server) handleRetryAllHealthJobs(w http.ResponseWriter, r *http.Request) {
+	n, err := s.backend.RetryAllHealthJobs(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=jobs"), fmt.Sprintf("Requeued %d failed/stale job(s)", n))
+}
+
+func (s *Server) handleDismissHealthJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.DismissHealthJob(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), fmt.Sprintf("Dismissed job #%d", id))
+}
+
+func (s *Server) handleClearHealthJobs(w http.ResponseWriter, r *http.Request) {
+	n, err := s.backend.ClearHealthJobs(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), fmt.Sprintf("Cleared %d failed/stale job(s)", n))
+}

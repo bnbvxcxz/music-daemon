@@ -1,0 +1,460 @@
+package app
+
+import (
+	"context"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
+)
+
+// SavePathRules implements SavePathRules.
+func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRulesConfig, defaultRule MonitoringRule) error {
+	if err := tagger.ValidatePathRules(rules); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.pathRules = rules
+	b.defaultRule = defaultRule
+	b.defaultRuleLoaded = true
+	b.artistAssignments = make(map[string]domain.ArtistRuleAssignment)
+	b.mu.Unlock()
+	b.invalidateSettingsCache()
+	if err := stateSet(ctx, b, store.StateKeyPathRules, rules); err != nil {
+		return err
+	}
+	return stateSet(ctx, b, "default_monitoring_rule", defaultRule)
+}
+
+func (b *StoreBackend) countLegacyMonitoringRules(ctx context.Context) (customCount, scopeAllCount, albumEPCount int) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, 0, 0
+	}
+	assignments, err := b.st.Artists().ListArtistRuleAssignments(ctx)
+	if err != nil {
+		return 0, 0, 0
+	}
+	for _, a := range assignments {
+		if strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeCustom) {
+			customCount++
+			if isAlbumEPOnlyRule(a.Rule) {
+				albumEPCount++
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(a.Rule.Scope), "all") && !strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeDefault) {
+			scopeAllCount++
+		}
+	}
+	return customCount, scopeAllCount, albumEPCount
+}
+
+func isAlbumEPOnlyRule(r MonitoringRule) bool {
+	if len(r.SecondaryTypes) > 0 {
+		return false
+	}
+	if len(r.PrimaryTypes) == 0 || len(r.PrimaryTypes) > 2 {
+		return false
+	}
+	for _, pt := range r.PrimaryTypes {
+		if !strings.EqualFold(strings.TrimSpace(pt), "Album") && !strings.EqualFold(strings.TrimSpace(pt), "EP") {
+			return false
+		}
+	}
+	return true
+}
+
+// ResetLegacyCustomArtistsToDefault switches legacy custom (or scope="all") artist rules to Default mode.
+func (b *StoreBackend) ResetLegacyCustomArtistsToDefault(ctx context.Context, albumEPOnly bool) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, nil
+	}
+	assignments, err := b.st.Artists().ListArtistRuleAssignments(ctx)
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for mbid, a := range assignments {
+		isCustom := strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeCustom)
+		isScopeAll := strings.EqualFold(strings.TrimSpace(a.Rule.Scope), "all") && !strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeDefault)
+		if albumEPOnly {
+			if !isCustom || !isAlbumEPOnlyRule(a.Rule) {
+				continue
+			}
+		} else if !isCustom && !isScopeAll {
+			continue
+		}
+		if err := b.UpdateArtistRuleAssignment(ctx, mbid, domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	b.invalidateSettingsCache()
+	return updated, nil
+}
+
+// PreviewOrganize implements PreviewOrganize.
+func (b *StoreBackend) PreviewOrganize(ctx context.Context) (tagger.OrganizePlan, error) {
+	if b.guard == nil || b.tagBackend == nil {
+		return tagger.OrganizePlan{}, nil
+	}
+	b.mu.RLock()
+	rules := b.pathRules
+	b.mu.RUnlock()
+	if err := tagger.ValidatePathRules(rules); err != nil {
+		return tagger.OrganizePlan{}, err
+	}
+	wRoots, _ := b.guard.Roots()
+	return tagger.PlanOrganize(ctx, wRoots, rules, b.tagBackend, b.guard, matcher.IsAudioFile)
+}
+
+// TriggerOrganizeAsync runs ExecuteOrganize in a tracked background goroutine with actor context preserved.
+func (b *StoreBackend) TriggerOrganizeAsync(ctx context.Context) error {
+	actor := domain.ActorFromContext(ctx)
+	b.goTracked(ctx, func(bgCtx context.Context) {
+		runCtx, cancel := context.WithTimeout(bgCtx, 15*time.Minute)
+		defer cancel()
+		if actor != "" {
+			runCtx = domain.WithActor(runCtx, actor)
+		}
+		if moved, err := b.ExecuteOrganize(runCtx); err != nil {
+			log.Printf("ERROR async organize failed: %v", err)
+		} else {
+			log.Printf("async organize completed (%d file(s) moved)", moved)
+			b.InvalidateCatalogCaches()
+		}
+	})
+	return nil
+}
+
+// ExecuteOrganize implements ExecuteOrganize.
+func (b *StoreBackend) ExecuteOrganize(ctx context.Context) (int, error) {
+	plan, err := b.PreviewOrganize(ctx)
+	if err != nil {
+		return 0, err
+	}
+	moved, err := tagger.ExecuteOrganize(ctx, plan, b.guard)
+	if moved > 0 && b.st != nil && b.st.HasDB() {
+		recorded := 0
+		for _, act := range plan.Actions {
+			if act.Status != "move" {
+				continue
+			}
+			if recorded >= moved {
+				break
+			}
+			if _, statErr := os.Stat(act.Dst); statErr == nil {
+				hash, _ := worker.FileSHA256(act.Dst)
+				if txErr := b.st.InTx(ctx, "organize_move tx", func(txSt *store.Store) error {
+					if uErr := txSt.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst); uErr != nil {
+						return uErr
+					}
+					if uErr := txSt.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); uErr != nil {
+						return uErr
+					}
+					if rErr := txSt.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+						return rErr
+					}
+					_, aErr := b.audit.RecordWithStore(ctx, txSt, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
+						CurrentPath:    act.Dst,
+						OriginalPath:   act.Src,
+						ExpectedSHA256: hash,
+					})
+					return aErr
+				}); txErr != nil {
+					return moved, txErr
+				}
+				recorded++
+			}
+		}
+	}
+	if moved > 0 {
+		b.triggerSubsonicScan(ctx)
+	}
+	if err != nil {
+		return moved, err
+	}
+	return moved, nil
+}
+
+func (b *StoreBackend) loadUpgradePolicy(ctx context.Context) UpgradePolicy {
+	return b.loadUpgradePolicyWithStates(ctx, nil)
+}
+
+func (b *StoreBackend) loadUpgradePolicyWithStates(ctx context.Context, preloaded map[string]string) UpgradePolicy {
+	pol := DefaultUpgradePolicy()
+	if saved, ok, _ := stateGet[UpgradePolicy](ctx, b, preloaded, store.StateKeyUpgradePolicy); ok {
+		pol = saved
+	}
+	if pol.MaxPerRun <= 0 {
+		pol.MaxPerRun = 5
+	}
+	if pol.CooldownHours <= 0 {
+		pol.CooldownHours = 72
+	}
+	return pol
+}
+
+// SaveUpgradePolicy implements SaveUpgradePolicy.
+func (b *StoreBackend) SaveUpgradePolicy(ctx context.Context, policy UpgradePolicy) error {
+	if policy.MaxPerRun <= 0 {
+		policy.MaxPerRun = 5
+	}
+	if policy.CooldownHours <= 0 {
+		policy.CooldownHours = 72
+	}
+	b.invalidateSettingsCache()
+	return stateSet(ctx, b, store.StateKeyUpgradePolicy, policy)
+}
+
+const upgradeTrackCooldown = 7 * 24 * time.Hour
+
+// QueueQualityUpgrades implements QueueQualityUpgrades.
+func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
+	if b.st == nil || !b.st.HasDB() || b.queue == nil {
+		return 0, nil
+	}
+	if b.health != nil {
+		if sl := b.health.Slskd(); sl.Configured && sl.NotSharing {
+			log.Printf("upgrade queue pass skipped: slskd reports 0 shared files (anti-leech guard)")
+			return 0, nil
+		}
+	}
+	pol := b.loadUpgradePolicy(ctx)
+	maxRun := min(max(pol.MaxPerRun, 1), 25)
+	cooldown := max(pol.CooldownHours, 1)
+
+	b.mu.RLock()
+	defProf := QualityProfileForRule(b.defaultRule)
+	b.mu.RUnlock()
+	tracks, err := b.loadUpgradeCandidateTracks(ctx, pol, defProf)
+	if err != nil {
+		return 0, err
+	}
+	monitoredReleases := b.loadMonitoredReleaseSet(ctx)
+	activeWanted := b.loadActiveWantedMBIDSet(ctx)
+	okTitleArtist := buildCutoffSatisfiedTrackSet(tracks)
+
+	queued := 0
+	seenRel := make(map[string]bool)
+	for _, tr := range tracks {
+		if queued >= maxRun {
+			break
+		}
+		if !tr.NeedsUpgrade {
+			continue
+		}
+		relNorm := domain.NormalizeMBID(tr.ReleaseMBID)
+		if relNorm == "" || activeWanted[relNorm] || !monitoredReleases[relNorm] {
+			continue
+		}
+		if b.ShouldSkipUpgradeTrack(ctx, tr, pol, defProf, seenRel, okTitleArtist) {
+			continue
+		}
+		seenRel[tr.ReleaseMBID] = true
+		wantTitle := domain.FirstNonEmpty(tr.AlbumTitle, tr.Title)
+		if _, err := b.AddWanted(ctx, domain.WantedKindRelease, tr.ReleaseMBID, tr.ArtistCredit, wantTitle); err == nil {
+			b.recordUpgradeAttempt(ctx, tr.ReleaseMBID, tracks)
+			queued++
+		}
+	}
+	log.Printf("upgrade queue pass: queued %d release(s) (cap %d, min_age=%dd, cooldown=%dh)", queued, maxRun, pol.MinAgeDays, cooldown)
+	return queued, nil
+}
+
+func (b *StoreBackend) loadUpgradeCandidateTracks(ctx context.Context, pol UpgradePolicy, defProf judge.QualityProfile) ([]TrackRow, error) {
+	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
+	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)
+	if err != nil {
+		return nil, err
+	}
+	var minAgeCutoff time.Time
+	if pol.MinAgeDays > 0 {
+		minAgeCutoff = time.Now().UTC().AddDate(0, 0, -pol.MinAgeDays)
+	}
+	tracks := make([]TrackRow, 0, len(dbRows))
+	for _, r := range dbRows {
+		if !minAgeCutoff.IsZero() && !r.CreatedAt.IsZero() && r.CreatedAt.After(minAgeCutoff) {
+			continue
+		}
+		tracks = append(tracks, mapStoreTrackToWebTrackRow(r, defProf))
+	}
+	return tracks, nil
+}
+
+func (b *StoreBackend) loadActiveWantedMBIDSet(ctx context.Context) map[string]bool {
+	activeWanted := make(map[string]bool)
+	wanted, err := b.ListWanted(ctx, "")
+	if err != nil {
+		return activeWanted
+	}
+	for _, w := range wanted {
+		if w.Status == domain.WantedStatusPending || w.Status == domain.WantedStatusSearching || w.Status == domain.WantedStatusDownloading {
+			if mbid := domain.NormalizeMBID(w.ActiveMBID()); mbid != "" {
+				activeWanted[mbid] = true
+			}
+		}
+	}
+	return activeWanted
+}
+
+func (b *StoreBackend) recordUpgradeAttempt(ctx context.Context, releaseMBID string, tracks []TrackRow) {
+	now := time.Now().UTC()
+	_ = stateSet(ctx, b, "upgrade_attempt:"+releaseMBID, now)
+	for _, relTr := range tracks {
+		if !relTr.NeedsUpgrade || !strings.EqualFold(relTr.ReleaseMBID, releaseMBID) {
+			continue
+		}
+		if relTr.ID > 0 {
+			_ = stateSet(ctx, b, "upgrade_attempt_track:"+strconv.FormatInt(relTr.ID, 10), now)
+		}
+		if domain.IsValidMBID(relTr.RecordingMBID) {
+			_ = stateSet(ctx, b, "upgrade_attempt_rec:"+domain.NormalizeMBID(relTr.RecordingMBID), now)
+		}
+	}
+}
+
+func (b *StoreBackend) loadMonitoredReleaseSet(ctx context.Context) map[string]bool {
+	out := make(map[string]bool)
+	if b.st == nil || !b.st.HasDB() {
+		return out
+	}
+	rgs, err := b.st.Artists().ListMonitoredReleaseGroupsWithCounts(ctx)
+	if err != nil || len(rgs) == 0 {
+		return out
+	}
+	monitoredRGs := make(map[string]bool, len(rgs))
+	for _, rg := range rgs {
+		monitoredRGs[domain.NormalizeMBID(rg.ReleaseGroupMBID)] = true
+	}
+	relToRG, err := b.st.Artists().ListReleaseToRGMap(ctx)
+	if err != nil {
+		return out
+	}
+	for relMBID, rgMBID := range relToRG {
+		if monitoredRGs[domain.NormalizeMBID(rgMBID)] {
+			out[domain.NormalizeMBID(relMBID)] = true
+		}
+	}
+	return out
+}
+
+func buildCutoffSatisfiedTrackSet(tracks []TrackRow) map[string]bool {
+	out := make(map[string]bool)
+	for _, tr := range tracks {
+		if tr.NeedsUpgrade && !tr.IgnoreCutoff {
+			continue
+		}
+		if tr.Path != "" {
+			if _, err := os.Stat(tr.Path); err != nil {
+				continue
+			}
+		}
+		k := matcher.IdentityKey(tr.ArtistCredit, tr.Title)
+		if k != "|" {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// ShouldSkipUpgradeTrack reports whether an existing track should be skipped during upgrade evaluation.
+func (b *StoreBackend) ShouldSkipUpgradeTrack(ctx context.Context, tr TrackRow, pol UpgradePolicy, prof judge.QualityProfile, seenRel map[string]bool, okTitleArtist map[string]bool) bool {
+	if pol.SkipReadOnly && tr.ReadOnly {
+		return true
+	}
+	if tr.ReleaseMBID == "" || seenRel[tr.ReleaseMBID] {
+		return true
+	}
+	if pol.RequireReleaseMBID && !domain.IsValidMBID(tr.ReleaseMBID) {
+		return true
+	}
+	if tr.IgnoreCutoff {
+		return true
+	}
+	if tr.RecordingMBID == "" && isLosslessExt(tr.Path) && strings.Contains(strings.ToLower(tr.QualityLabel), "unverified") {
+		return true
+	}
+	if okTitleArtist[matcher.IdentityKey(tr.ArtistCredit, tr.Title)] {
+		return true
+	}
+	if b.hasExistingRecordingMeetingCutoff(ctx, tr.RecordingMBID, tr.Path, prof) {
+		return true
+	}
+	if active, _ := b.st.Wanted().HasActiveWantedForRelease(ctx, tr.ReleaseMBID); active {
+		return true
+	}
+	if tr.RecordingMBID != "" {
+		if active, _ := b.st.Wanted().HasNonFailedWantedForRecording(ctx, tr.RecordingMBID, tr.ArtistCredit, tr.Title); active {
+			return true
+		}
+	}
+	if pol.MinAgeDays > 0 {
+		if row, ok, err := b.st.Tracks().GetTrackByID(ctx, tr.ID); err == nil && ok {
+			if time.Since(row.CreatedAt) < time.Duration(pol.MinAgeDays)*24*time.Hour {
+				return true
+			}
+		}
+	}
+	return b.isUpgradeCooldownActive(ctx, tr, pol)
+}
+
+func (b *StoreBackend) isUpgradeCooldownActive(ctx context.Context, tr TrackRow, pol UpgradePolicy) bool {
+	var lastAttempt time.Time
+	cooldown := max(pol.CooldownHours, 1)
+	if ok, _ := b.getStateJSON(ctx, "upgrade_attempt:"+tr.ReleaseMBID, &lastAttempt); ok {
+		if time.Since(lastAttempt) < time.Duration(cooldown)*time.Hour {
+			return true
+		}
+	}
+	if tr.ID > 0 {
+		var trackAttempt time.Time
+		if ok, _ := b.getStateJSON(ctx, "upgrade_attempt_track:"+strconv.FormatInt(tr.ID, 10), &trackAttempt); ok {
+			if time.Since(trackAttempt) < upgradeTrackCooldown {
+				return true
+			}
+		}
+	}
+	if domain.IsValidMBID(tr.RecordingMBID) {
+		var recAttempt time.Time
+		if ok, _ := b.getStateJSON(ctx, "upgrade_attempt_rec:"+domain.NormalizeMBID(tr.RecordingMBID), &recAttempt); ok {
+			if time.Since(recAttempt) < upgradeTrackCooldown {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (b *StoreBackend) hasExistingRecordingMeetingCutoff(ctx context.Context, recordingMBID, currentPath string, prof judge.QualityProfile) bool {
+	if !domain.IsValidMBID(recordingMBID) {
+		return false
+	}
+	qRows, err := b.st.Tracks().ListTrackQualityByRecording(ctx, recordingMBID)
+	if err != nil {
+		return false
+	}
+	for _, qr := range qRows {
+		if qr.Path == "" {
+			continue
+		}
+		if _, err := os.Stat(qr.Path); err != nil {
+			continue
+		}
+		if qr.IgnoreCutoff {
+			return true
+		}
+		tier := judge.ClassifyAdvertisedQuality(qr.Path, qr.BitrateKbps, qr.BitDepth, qr.SampleRate)
+		if qr.Path != currentPath && MeetsQualityCutoff(tier, prof) {
+			return true
+		}
+	}
+	return false
+}
