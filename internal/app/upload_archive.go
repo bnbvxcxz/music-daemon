@@ -23,9 +23,16 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
+// StartUploadExtract runs RunUploadExtract asynchronously under StoreBackend's tracked lifecycle.
+func (b *StoreBackend) StartUploadExtract(id string) {
+	b.goTracked(nil, func(_ context.Context) {
+		domain.RunSafe("upload extract", func() { b.RunUploadExtract(id) })
+	})
+}
+
 // RunUploadExtract implements RunUploadExtract.
 func (b *StoreBackend) RunUploadExtract(id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(b.bgCtxOr(nil), 10*time.Minute)
 	defer cancel()
 
 	sessDir := filepath.Join(b.UploadRoot(ctx), id)

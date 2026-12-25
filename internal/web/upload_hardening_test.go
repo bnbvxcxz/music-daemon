@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -368,5 +369,30 @@ func TestUploadPreservesEmbeddedMBIDTags(t *testing.T) {
 	}
 	if tb.lastPatch.AlbumArtistMBIDs == nil || len(*tb.lastPatch.AlbumArtistMBIDs) != 1 || (*tb.lastPatch.AlbumArtistMBIDs)[0] != artMBID {
 		t.Fatalf("WriteTags AlbumArtistMBIDs = %v, want [%s]", tb.lastPatch.AlbumArtistMBIDs, artMBID)
+	}
+}
+
+func TestStoreBackendShutdownWaitsForTrackedUpload(t *testing.T) {
+	tmp := t.TempDir()
+	musicRoot := filepath.Join(tmp, "music")
+	stagingRoot := filepath.Join(tmp, "staging")
+	if err := os.MkdirAll(musicRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
+	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
+
+	sb.StartUploadExtract("missing-session-extract")
+	sb.StartUploadImport("missing-session-import", UploadImportRequest{Mode: "library"})
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := sb.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown returned error: %v", err)
 	}
 }

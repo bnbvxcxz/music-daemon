@@ -238,8 +238,10 @@ type UploadService interface {
 	LoadUploadSession(ctx context.Context, id string) (*UploadSession, error)
 	CleanupExpiredUploadSessions(ctx context.Context) int
 	ListUploadSessions(ctx context.Context) []UploadSession
+	StartUploadExtract(id string)
 	RunUploadExtract(id string)
 	ResolveUploadTrackPath(sessDir, relPath string) string
+	StartUploadImport(id string, req UploadImportRequest)
 	RunUploadImport(id string, req UploadImportRequest)
 	AcoustIDClient(ctx context.Context) *worker.AcoustIDClient
 }

@@ -455,7 +455,7 @@ func makeDownloaderChangeHook(ctx context.Context, subMu *sync.Mutex, subNotifie
 		}
 		wrk.SetDownloaders(newSlskd, newYtdlp, newSub)
 		webBackend.SetSubsonicNotifier(newSub)
-		go wrk.ProbeServicesNow(ctx)
+		domain.GoSafe("probe services after downloader change", func() { wrk.ProbeServicesNow(ctx) })
 		log.Printf("updated live downloader clients (slskd=%t subsonic=%t)", newSlskd != nil, newSub != nil)
 	}
 }
@@ -502,7 +502,10 @@ func buildWebServer(_ context.Context, cfg appConfig, wb *app.StoreBackend, guar
 }
 
 func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemonRuntime, onReady func(addr string)) error {
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	ln, err := (&net.ListenConfig{}).Listen(runCtx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.HTTPAddr, err)
 	}
@@ -545,11 +548,11 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 				errCh <- fmt.Errorf("worker loop panic: %v", r)
 			}
 		}()
-		if err := rt.wrk.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		if err := rt.wrk.Start(runCtx); err != nil && !errors.Is(err, context.Canceled) {
 			errCh <- fmt.Errorf("worker loop: %w", err)
 		}
 	}()
-	domain.GoSafe("initial scan", func() { maybeEnqueueInitialScan(ctx, st, rt.queue, rt.scanRoots) })
+	domain.GoSafe("initial scan", func() { maybeEnqueueInitialScan(runCtx, st, rt.queue, rt.scanRoots) })
 	watcher := scanner.NewWatcher(scanner.WatcherConfig{
 		Roots: rt.scanRoots, IgnoreDirs: []string{domain.FirstNonEmpty(rt.stagingRoot, cfg.StagingRoot)},
 	}, func(wctx context.Context) {
@@ -566,13 +569,13 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		domain.RunSafe("fsnotify watcher", func() { _ = watcher.Run(ctx) })
+		domain.RunSafe("fsnotify watcher", func() { _ = watcher.Run(runCtx) })
 	}()
 	if cfg.MonitorInterval > 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			domain.RunSafe("monitor ticker", func() { runMonitorTicker(ctx, cfg.MonitorInterval, st, rt.queue) })
+			domain.RunSafe("monitor ticker", func() { runMonitorTicker(runCtx, cfg.MonitorInterval, st, rt.queue) })
 		}()
 	}
 	var runErr error
@@ -580,10 +583,14 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	case <-ctx.Done():
 	case runErr = <-errCh:
 	}
+	cancelRun()
 	rt.stopSub()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	if rt.webBackend != nil {
+		_ = rt.webBackend.Shutdown(shutdownCtx)
+	}
 	wg.Wait()
 	return runErr
 }

@@ -217,7 +217,7 @@ func (b *StoreBackend) goTracked(ctx context.Context, fn func(ctx context.Contex
 	b.bgWG.Add(1)
 	go func() {
 		defer b.bgWG.Done()
-		fn(base)
+		domain.RunSafe("background task", func() { fn(base) })
 	}()
 }
 

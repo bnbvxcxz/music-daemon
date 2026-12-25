@@ -19,9 +19,16 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
+// StartUploadImport runs RunUploadImport asynchronously under StoreBackend's tracked lifecycle.
+func (b *StoreBackend) StartUploadImport(id string, req UploadImportRequest) {
+	b.goTracked(nil, func(_ context.Context) {
+		domain.RunSafe("upload import", func() { b.RunUploadImport(id, req) })
+	})
+}
+
 // RunUploadImport implements RunUploadImport.
 func (b *StoreBackend) RunUploadImport(id string, req UploadImportRequest) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(b.bgCtxOr(nil), 15*time.Minute)
 	defer cancel()
 	if actor := strings.TrimSpace(req.Actor); actor != "" {
 		ctx = domain.WithActor(ctx, actor)

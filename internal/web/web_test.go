@@ -1281,8 +1281,10 @@ func (nopExtendedServices) LoadUploadSession(context.Context, string) (*UploadSe
 }
 func (nopExtendedServices) CleanupExpiredUploadSessions(context.Context) int      { return 0 }
 func (nopExtendedServices) ListUploadSessions(context.Context) []UploadSession    { return nil }
+func (nopExtendedServices) StartUploadExtract(string)                             {}
 func (nopExtendedServices) RunUploadExtract(string)                               {}
 func (nopExtendedServices) ResolveUploadTrackPath(string, string) string          { return "" }
+func (nopExtendedServices) StartUploadImport(string, UploadImportRequest)         {}
 func (nopExtendedServices) RunUploadImport(string, UploadImportRequest)           {}
 func (nopExtendedServices) AcoustIDClient(context.Context) *worker.AcoustIDClient { return nil }
 

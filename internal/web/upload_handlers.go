@@ -276,7 +276,7 @@ func (s *Server) handleExtractUploadSession(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !alreadyDone {
-		go s.backend.RunUploadExtract(id)
+		s.backend.StartUploadExtract(id)
 	}
 
 	writeJSON(w, http.StatusOK, sess)
@@ -431,7 +431,7 @@ func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Reques
 			req.Actor = domain.ActorFromContext(r.Context())
 		}
 		domain.Debugf("upload[%s] stage=import_queued mode=%q albums=%d", id, req.Mode, len(req.Albums))
-		go s.backend.RunUploadImport(id, req)
+		s.backend.StartUploadImport(id, req)
 	}
 
 	writeJSON(w, http.StatusOK, sess)

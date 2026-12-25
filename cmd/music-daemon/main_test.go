@@ -10,13 +10,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/web"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
 func TestLoadConfigAndRunGracefulShutdown(t *testing.T) {
@@ -291,5 +296,67 @@ func TestHealthcheckFlagAndProbe(t *testing.T) {
 	failAddr := strings.TrimPrefix(failSrv.URL, "http://")
 	if err := runHealthcheck(context.Background(), failAddr); err == nil {
 		t.Fatal("expected runHealthcheck to fail on 503")
+	}
+}
+
+func TestServeRuntimeCancelsOnExitAndShutsDownBackend(t *testing.T) {
+	tmp := t.TempDir()
+	musicRoot := filepath.Join(tmp, "music")
+	stagingRoot := filepath.Join(tmp, "staging")
+	if err := os.MkdirAll(musicRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
+	wb := app.NewStoreBackend(context.Background(), nil, nil, nil, guard)
+	webSrv, err := web.NewServer(wb, guard)
+	if err != nil {
+		t.Fatalf("web.NewServer: %v", err)
+	}
+	st := store.New(nil)
+	queue := worker.NewPostgresQueue(st)
+	wrk := worker.NewWorker(worker.Config{
+		MusicRoot:   musicRoot,
+		StagingRoot: stagingRoot,
+	}, st, queue, nil, nil, nil, nil, guard, nil, nil, nil)
+	rt := &daemonRuntime{
+		wrk:         wrk,
+		webBackend:  wb,
+		webSrv:      webSrv,
+		queue:       queue,
+		scanRoots:   []string{musicRoot},
+		stagingRoot: stagingRoot,
+		stopSub:     func() {},
+	}
+	cfg := appConfig{
+		HTTPAddr:    "127.0.0.1:0",
+		MusicRoot:   musicRoot,
+		StagingRoot: stagingRoot,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- serveRuntime(ctx, cfg, st, rt, func(addr string) { ready <- addr })
+	}()
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for serveRuntime to listen")
+	}
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("serveRuntime: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for serveRuntime to exit")
+	}
+	if err := wb.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
 	}
 }
