@@ -1525,7 +1525,7 @@ func TestPostgresEnumContractMatchesDomain(t *testing.T) {
 		if err != nil {
 			t.Fatalf("query pg_constraint %s.%s: %v", table, constraintName, err)
 		}
-		re := regexp.MustCompile(`'([^']+)'`)
+		re := regexp.MustCompile(`'([^']*)'`)
 		matches := re.FindAllStringSubmatch(def, -1)
 		if len(matches) == 0 {
 			t.Fatalf("no enum literals found in constraint %s.%s: %q", table, constraintName, def)
@@ -1577,6 +1577,113 @@ func TestPostgresEnumContractMatchesDomain(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:           "wanted_items.kind",
+			table:          "wanted_items",
+			constraintName: "wanted_items_kind_check",
+			goValues: func() []string {
+				out := make([]string, len(domain.AllWantedKinds))
+				for i, k := range domain.AllWantedKinds {
+					out[i] = string(k)
+				}
+				return out
+			}(),
+			verifyInsert: func(t *testing.T, val string) {
+				if _, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+					Kind:       val,
+					ArtistName: "Contract Artist",
+					Title:      "Contract Kind " + val,
+					Status:     string(domain.WantedStatusPending),
+				}); err != nil {
+					t.Errorf("DB rejected Go WantedKind %q: %v", val, err)
+				}
+			},
+		},
+		{
+			name:           "library_tracks.lyric_status",
+			table:          "library_tracks",
+			constraintName: "library_tracks_lyric_status_check",
+			goValues: func() []string {
+				out := make([]string, len(domain.AllLyricStatuses))
+				for i, s := range domain.AllLyricStatuses {
+					out[i] = string(s)
+				}
+				return out
+			}(),
+			verifyInsert: func(t *testing.T, val string) {
+				p := "/music/contract_lyric_" + val + ".flac"
+				if _, err := st.DB().ExecContext(ctx, `INSERT INTO library_tracks (path, artist_credit, album_title, track_title, lyric_status) VALUES ($1, 'A', 'B', 'C', $2) ON CONFLICT (path) DO UPDATE SET lyric_status = EXCLUDED.lyric_status`, p, val); err != nil {
+					t.Errorf("DB rejected Go LyricStatus %q: %v", val, err)
+				}
+			},
+		},
+		{
+			name:           "artist_monitoring_rules.mode",
+			table:          "artist_monitoring_rules",
+			constraintName: "artist_monitoring_rules_mode_check",
+			goValues:       append([]string(nil), domain.AllRuleModes...),
+			verifyInsert: func(t *testing.T, val string) {
+				mbid := fmt.Sprintf("11111111-1111-4111-8111-%012d", len(val)+10)
+				if err := st.Artists().UpsertArtist(ctx, mbid, "Contract Mode "+val, true); err != nil {
+					t.Fatalf("UpsertArtist: %v", err)
+				}
+				if _, err := st.DB().ExecContext(ctx, `INSERT INTO artist_monitoring_rules (artist_mbid, mode, scope) VALUES ($1::uuid, $2, 'all') ON CONFLICT (artist_mbid) DO UPDATE SET mode = EXCLUDED.mode`, mbid, val); err != nil {
+					t.Errorf("DB rejected Go RuleMode %q: %v", val, err)
+				}
+			},
+		},
+		{
+			name:           "import_lists.kind",
+			table:          "import_lists",
+			constraintName: "import_lists_kind_check",
+			goValues: func() []string {
+				out := make([]string, len(domain.AllImportListKinds))
+				for i, k := range domain.AllImportListKinds {
+					out[i] = string(k)
+				}
+				return out
+			}(),
+			verifyInsert: func(t *testing.T, val string) {
+				if _, err := st.Wanted().CreateImportList(ctx, "Contract "+val, val, "https://example.com/"+val); err != nil {
+					t.Errorf("DB rejected Go ImportListKind %q: %v", val, err)
+				}
+			},
+		},
+		{
+			name:           "track_lyrics_meta.lyric_tier",
+			table:          "track_lyrics_meta",
+			constraintName: "track_lyrics_meta_lyric_tier_check",
+			goValues: func() []string {
+				out := make([]string, len(domain.AllLyricTiers))
+				for i, tier := range domain.AllLyricTiers {
+					out[i] = string(tier)
+				}
+				return out
+			}(),
+			verifyInsert: func(t *testing.T, val string) {
+				if err := st.Tracks().UpsertTrackLyricsMeta(ctx, "/music/contract_tier_"+val+".flac", val, "lrclib", nil); err != nil {
+					t.Errorf("DB rejected Go LyricTier %q: %v", val, err)
+				}
+			},
+		},
+		{
+			name:           "library_track_meta.probe_status",
+			table:          "library_track_meta",
+			constraintName: "library_track_meta_probe_status_check",
+			goValues: func() []string {
+				out := make([]string, len(domain.AllProbeStatuses))
+				for i, ps := range domain.AllProbeStatuses {
+					out[i] = string(ps)
+				}
+				return out
+			}(),
+			verifyInsert: func(t *testing.T, val string) {
+				p := "/music/contract_probe_" + val + ".flac"
+				if err := st.Tracks().UpdateTrackHealthMeta(ctx, p, nil, nil, val, nil); err != nil {
+					t.Errorf("DB rejected Go ProbeStatus %q: %v", val, err)
+				}
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -1596,5 +1703,229 @@ func TestPostgresEnumContractMatchesDomain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPostgresIntegrationAuditAndSection6Contracts(t *testing.T) {
+	st1 := openTestPostgres(t)
+	dsn := strings.TrimSpace(os.Getenv("PG_TEST_DSN"))
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	}
+	db2, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open second postgres pool: %v", err)
+	}
+	defer func() { _ = db2.Close() }()
+	st2 := New(db2)
+	ctx := context.Background()
+	if err := st1.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	// 1. RefreshLease contention and expiry across two independent pools.
+	key := "artist:lease-test-1"
+	ok1, err := st1.AcquireRefreshLease(ctx, key, "owner-1", 2*time.Second)
+	if err != nil || !ok1 {
+		t.Fatalf("AcquireRefreshLease(owner-1) = (%v, %v), want (true, nil)", ok1, err)
+	}
+	ok2, err := st2.AcquireRefreshLease(ctx, key, "owner-2", 2*time.Second)
+	if err != nil || ok2 {
+		t.Fatalf("AcquireRefreshLease(owner-2 while held) = (%v, %v), want (false, nil)", ok2, err)
+	}
+	if renewed, rErr := st1.RenewRefreshLease(ctx, key, "owner-1", 3*time.Second); rErr != nil || !renewed {
+		t.Fatalf("RenewRefreshLease(owner-1) = (%v, %v), want (true, nil)", renewed, rErr)
+	}
+	if relErr := st1.ReleaseRefreshLease(ctx, key, "owner-1"); relErr != nil {
+		t.Fatalf("ReleaseRefreshLease(owner-1): %v", relErr)
+	}
+	ok2After, err := st2.AcquireRefreshLease(ctx, key, "owner-2", 2*time.Second)
+	if err != nil || !ok2After {
+		t.Fatalf("AcquireRefreshLease(owner-2 after release) = (%v, %v), want (true, nil)", ok2After, err)
+	}
+	_ = st2.ReleaseRefreshLease(ctx, key, "owner-2")
+
+	// Expiry takeover.
+	okExp1, err := st1.AcquireRefreshLease(ctx, "artist:lease-exp", "owner-a", 150*time.Millisecond)
+	if err != nil || !okExp1 {
+		t.Fatalf("AcquireRefreshLease(owner-a) = (%v, %v)", okExp1, err)
+	}
+	time.Sleep(250 * time.Millisecond)
+	okExp2, err := st2.AcquireRefreshLease(ctx, "artist:lease-exp", "owner-b", 2*time.Second)
+	if err != nil || !okExp2 {
+		t.Fatalf("AcquireRefreshLease(owner-b after expiry) = (%v, %v), want (true, nil)", okExp2, err)
+	}
+	_ = st2.ReleaseRefreshLease(ctx, "artist:lease-exp", "owner-b")
+
+	// 2. ProviderBudget 429/503 cooldown + clear503.
+	pb := st1.ProviderBudget()
+	pb.RecordResponse(ctx, "musicbrainz", 429, "5", time.Second)
+	if until, _ := pb.CheckCooldown(ctx, "musicbrainz"); until.IsZero() {
+		t.Fatal("expected ProviderBudget cooldown after 429")
+	}
+	pb.RecordResponse(ctx, "coverart", 503, "", time.Second)
+	var consec503 int
+	if err := st1.DB().QueryRowContext(ctx, `SELECT consec_503 FROM metadata_provider_budget WHERE provider = 'coverart'`).Scan(&consec503); err != nil || consec503 < 1 {
+		t.Fatalf("consec_503 after 503 = (%d, %v), want >= 1", consec503, err)
+	}
+	pb.RecordResponse(ctx, "coverart", 200, "", 0)
+	if err := st1.DB().QueryRowContext(ctx, `SELECT consec_503 FROM metadata_provider_budget WHERE provider = 'coverart'`).Scan(&consec503); err != nil || consec503 != 0 {
+		t.Fatalf("consec_503 after 200 clear503 = (%d, %v), want 0", consec503, err)
+	}
+
+	// 3. ToggleArtistMonitoredAndCancel flips artists, wanted_items, and jobs.
+	artMBID := "aaaa1111-1111-4111-8111-111111111111"
+	if err := st1.Artists().UpsertArtist(ctx, artMBID, "Toggle Artist", true); err != nil {
+		t.Fatalf("UpsertArtist: %v", err)
+	}
+	rgMBID := "bbbb1111-1111-4111-8111-111111111111"
+	relMBID := "cccc1111-1111-4111-8111-111111111111"
+	if created, err := st1.Artists().UpsertNewMonitoredReleaseGroup(ctx, domain.ReleaseGroup{
+		MBID:             rgMBID,
+		ArtistMBID:       artMBID,
+		Title:            "Monitored RG",
+		PrimaryType:      "Album",
+		SecondaryTypes:   []string{"Live"},
+		FirstReleaseDate: "2024-05-01",
+	}); err != nil || !created {
+		t.Fatalf("UpsertNewMonitoredReleaseGroup = (%v, %v)", created, err)
+	}
+	if err := st1.Artists().UpsertRelease(ctx, domain.Release{
+		MBID:             relMBID,
+		ReleaseGroupMBID: rgMBID,
+		Title:            "Monitored Release",
+		ArtistCredit:     "Toggle Artist",
+		ArtistMBIDs:      []string{artMBID},
+	}, rgMBID); err != nil {
+		t.Fatalf("UpsertRelease: %v", err)
+	}
+	wid, err := st1.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind:             string(domain.WantedKindRelease),
+		ReleaseMBID:      relMBID,
+		ReleaseGroupMBID: rgMBID,
+		ArtistName:       "Toggle Artist",
+		Title:            "Monitored Release",
+		Status:           string(domain.WantedStatusPending),
+		RequestedBy:      "artist_monitor",
+	})
+	if err != nil {
+		t.Fatalf("InsertWanted: %v", err)
+	}
+	var jid int64
+	if err := st1.DB().QueryRowContext(ctx, `INSERT INTO jobs (kind, payload, status) VALUES ('release_acquire', jsonb_build_object('wanted_id', $1::bigint, 'artist_mbid', $2::text, 'release_mbid', $3::text), 'pending') RETURNING id`, wid, artMBID, relMBID).Scan(&jid); err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	mon, err := st1.Artists().ToggleArtistMonitoredAndCancel(ctx, artMBID)
+	if err != nil || mon {
+		t.Fatalf("ToggleArtistMonitoredAndCancel = (%v, %v), want (false, nil)", mon, err)
+	}
+	wRow, ok, err := st1.Wanted().GetWanted(ctx, wid)
+	if err != nil || !ok || wRow.Status != string(domain.WantedStatusFailed) {
+		t.Fatalf("wanted after unmonitor = (%+v, %v, %v), want failed", wRow, ok, err)
+	}
+	var jStatus string
+	if err := st1.DB().QueryRowContext(ctx, `SELECT status FROM jobs WHERE id = $1`, jid).Scan(&jStatus); err != nil || jStatus != string(domain.JobStatusFailed) {
+		t.Fatalf("job status after unmonitor = (%q, %v), want failed", jStatus, err)
+	}
+
+	// 4. SlskdTransferHistory round-trip.
+	if err := st1.Wanted().RecordSlskdTransferHistory(ctx, SlskdTransferHistoryRow{
+		WantedID:       wid,
+		Username:       "peer-x",
+		RemoteFilename: "track.flac",
+		Status:         "completed",
+		Reason:         "err-none",
+	}); err != nil {
+		t.Fatalf("RecordSlskdTransferHistory: %v", err)
+	}
+	hist, err := st1.Wanted().ListSlskdTransferHistory(ctx, wid, 10)
+	if err != nil || len(hist) == 0 || hist[0].Username != "peer-x" {
+		t.Fatalf("ListSlskdTransferHistory = (%+v, %v)", hist, err)
+	}
+
+	// 5. Migration-028 repo methods (GetArtistRule/UpsertArtistRule, UpsertTrackLyricsMeta, UpdateTrackHealthMeta).
+	ruleIn := domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album", "EP"}, QualityProfile: "lossless_preferred", CutoffTier: "flac-standard"}
+	if err := st1.Artists().UpsertArtistRule(ctx, artMBID, ruleIn); err != nil {
+		t.Fatalf("UpsertArtistRule: %v", err)
+	}
+	gotRule, foundRule, err := st1.Artists().GetArtistRule(ctx, artMBID)
+	if err != nil || !foundRule || gotRule.Scope != "selected" {
+		t.Fatalf("GetArtistRule = (%+v, %v, %v)", gotRule, foundRule, err)
+	}
+	now := time.Now().UTC()
+	if err := st1.Tracks().UpsertTrackLyricsMeta(ctx, "/music/m028.flac", string(domain.LyricTierSynced), "lrclib", &now); err != nil {
+		t.Fatalf("UpsertTrackLyricsMeta: %v", err)
+	}
+	hasCov := true
+	if err := st1.Tracks().UpdateTrackHealthMeta(ctx, "/music/m028.flac", &hasCov, &now, string(domain.ProbeStatusOK), &now); err != nil {
+		t.Fatalf("UpdateTrackHealthMeta: %v", err)
+	}
+
+	// 6. ListActiveOrFailedWanted includes 'staged' & 'failed', excludes 'canceled'/'skipped', and ListAllWanted is unbounded (>200).
+	stagedID, err := st1.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind: string(domain.WantedKindRecording), ArtistName: "Staged Artist", Title: "Staged Track", Status: string(domain.WantedStatusStaged),
+	})
+	if err != nil {
+		t.Fatalf("insert staged wanted: %v", err)
+	}
+	canceledID, err := st1.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind: string(domain.WantedKindRecording), ArtistName: "Canceled Artist", Title: "Canceled Track", Status: string(domain.WantedStatusCanceled),
+	})
+	if err != nil {
+		t.Fatalf("insert canceled wanted: %v", err)
+	}
+	skippedID, err := st1.Wanted().InsertWanted(ctx, WantedInsert{
+		Kind: string(domain.WantedKindRecording), ArtistName: "Skipped Artist", Title: "Skipped Track", Status: string(domain.WantedStatusSkipped),
+	})
+	if err != nil {
+		t.Fatalf("insert skipped wanted: %v", err)
+	}
+	activeRows, err := st1.Wanted().ListActiveOrFailedWanted(ctx, 50)
+	if err != nil {
+		t.Fatalf("ListActiveOrFailedWanted: %v", err)
+	}
+	foundStaged := false
+	for _, r := range activeRows {
+		if r.ID == stagedID {
+			foundStaged = true
+		}
+		if r.ID == canceledID || r.ID == skippedID {
+			t.Fatalf("ListActiveOrFailedWanted returned terminal wanted item %d (status=%s)", r.ID, r.Status)
+		}
+	}
+	if !foundStaged {
+		t.Fatalf("ListActiveOrFailedWanted missed staged wanted item %d", stagedID)
+	}
+	for i := 0; i < 205; i++ {
+		if _, err := st1.Wanted().InsertWanted(ctx, WantedInsert{
+			Kind: string(domain.WantedKindRecording), ArtistName: "Bulk Artist", Title: fmt.Sprintf("Bulk Track %d", i), Status: string(domain.WantedStatusImported),
+		}); err != nil {
+			t.Fatalf("insert bulk wanted %d: %v", i, err)
+		}
+	}
+	allWanted, err := st1.Wanted().ListAllWanted(ctx)
+	if err != nil || len(allWanted) <= 200 {
+		t.Fatalf("ListAllWanted len = %d (err=%v), want > 200", len(allWanted), err)
+	}
+
+	// 7. PruneMissingTracks refreshes summaries and InTx defers RefreshLibrarySummaries outside tx.
+	if err := st1.Tracks().PersistScannedTracks(ctx, []ScannedTrackInput{
+		{Path: "/music/keep/01.flac", ArtistCredit: "Keep Artist", AlbumArtist: "Keep Artist", AlbumTitle: "Keep Album", TrackTitle: "Keep Track", TrackNumber: 1, DiscNumber: 1},
+		{Path: "/music/drop/02.flac", ArtistCredit: "Drop Artist", AlbumArtist: "Drop Artist", AlbumTitle: "Drop Album", TrackTitle: "Drop Track", TrackNumber: 1, DiscNumber: 1},
+	}); err != nil {
+		t.Fatalf("PersistScannedTracks: %v", err)
+	}
+	if err := st1.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+		t.Fatalf("RefreshLibrarySummaries: %v", err)
+	}
+	if n, err := st1.Tracks().PruneMissingTracks(ctx, []string{"/music/keep/01.flac"}); err != nil || n == 0 {
+		t.Fatalf("PruneMissingTracks = (%d, %v), want >=1", n, err)
+	}
+	var dropCnt int
+	if err := st1.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM library_album_summaries WHERE title = 'Drop Album'`).Scan(&dropCnt); err != nil || dropCnt != 0 {
+		t.Fatalf("Drop Album in library_album_summaries after PruneMissingTracks = (%d, %v), want 0", dropCnt, err)
+	}
+	if StateKeyDefaultRule != "default_monitoring_rule" {
+		t.Fatalf("StateKeyDefaultRule = %q, want default_monitoring_rule", StateKeyDefaultRule)
 	}
 }

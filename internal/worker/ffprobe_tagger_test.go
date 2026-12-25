@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -92,6 +93,16 @@ func TestIsVorbisExt(t *testing.T) {
 	}
 }
 
+func requireWorkerBinary(t *testing.T, name string) {
+	t.Helper()
+	if _, err := exec.LookPath(name); err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("%s is required in CI: %v", name, err)
+		}
+		t.Skipf("%s not installed, skipping real-media check: %v", name, err)
+	}
+}
+
 func TestBuildFFmpegMetadataArgsSanitizesNULAndMP3ID3(t *testing.T) {
 	dirty := "Track\x00Title"
 	args := buildFFmpegMetadataArgs(".mp3", tagger.TagPatch{Title: &dirty})
@@ -99,22 +110,20 @@ func TestBuildFFmpegMetadataArgsSanitizesNULAndMP3ID3(t *testing.T) {
 	if strings.Contains(joined, "\x00") || !strings.Contains(joined, "TrackTitle") {
 		t.Fatalf("expected NUL bytes stripped cleanly, got %v", args)
 	}
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		if _, err := exec.LookPath("ffprobe"); err == nil {
-			dir := t.TempDir()
-			mp3Path := filepath.Join(dir, "test.mp3")
-			if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", mp3Path).CombinedOutput(); err == nil {
-				backend := NewFFmpegTagBackend()
-				if err := backend.WriteTags(context.Background(), mp3Path, tagger.TagPatch{Title: &dirty}); err != nil {
-					t.Fatalf("MP3 WriteTags failed: %v", err)
-				}
-				got, err := backend.ReadTags(context.Background(), mp3Path)
-				if err != nil || got.Title != "TrackTitle" {
-					t.Fatalf("MP3 ReadTags after NUL sanitize = (%+v, %v)", got, err)
-				}
-			} else {
-				_ = out
-			}
+	requireWorkerBinary(t, "ffmpeg")
+	requireWorkerBinary(t, "ffprobe")
+	dir := t.TempDir()
+	mp3Path := filepath.Join(dir, "test.mp3")
+	if out, err := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2", mp3Path).CombinedOutput(); err == nil {
+		backend := NewFFmpegTagBackend()
+		if err := backend.WriteTags(context.Background(), mp3Path, tagger.TagPatch{Title: &dirty}); err != nil {
+			t.Fatalf("MP3 WriteTags failed: %v", err)
 		}
+		got, err := backend.ReadTags(context.Background(), mp3Path)
+		if err != nil || got.Title != "TrackTitle" {
+			t.Fatalf("MP3 ReadTags after NUL sanitize = (%+v, %v)", got, err)
+		}
+	} else {
+		t.Fatalf("ffmpeg generate mp3 failed: %v (%s)", err, string(out))
 	}
 }

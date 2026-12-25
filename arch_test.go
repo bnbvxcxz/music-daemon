@@ -143,6 +143,57 @@ func TestSummaryRollupSyncCoverage(t *testing.T) {
 		}
 	}
 
+	// Scan all pgTrackRepo methods doing DELETE FROM library_tracks / UPDATE library_tracks
+	// (excluding an explicit non-rollup column allowlist) so pruning/batch methods cannot omit sync.
+	nonRollupUpdateAllowlist := map[string]bool{
+		"UpdateTrackPath":                      true,
+		"UpdateTrackPathByOldPath":             true,
+		"UpdateTrackMetadata":                  true,
+		"UpdateTrackTagsByPath":                true,
+		"UpdateTrackPartialTags":               true,
+		"MatchTrackMBIDs":                      true,
+		"UpdateTrackReleaseMBIDByPath":         true,
+		"UpdateTrackReleaseAndGroupMBIDByPath": true,
+		"SetTrackCutoffLock":                   true,
+		"SetTrackStarred":                      true,
+		"ReplaceStarredTracks":                 true,
+		"UpdateTrackLyrics":                    true,
+		"UpdateTrackAlbumTitleByPath":          true,
+		"UpdateTrackDiscNumberByPath":          true,
+		"ToggleTrackCutoffLock":                true,
+		"ToggleTrackIgnoreMBMatching":          true,
+		"SetTracksIgnoreMBMatching":            true,
+		"UpdateTrackReplaced":                  true,
+		"ReassignTrackByID":                    true,
+		"UpsertReassignedTrack":                true,
+		"UpdateTrackDuration":                  true,
+	}
+	repoFiles, err := filepath.Glob(filepath.Join("internal", "store", "track_repo*.go"))
+	if err != nil {
+		t.Fatalf("glob track_repo*.go: %v", err)
+	}
+	methodRe := regexp.MustCompile(`(?s)func \(r \*pgTrackRepo\) ([A-Za-z0-9_]+)\(.*?\n\}`)
+	for _, rf := range repoFiles {
+		if strings.HasSuffix(rf, "_test.go") {
+			continue
+		}
+		rRaw, rErr := os.ReadFile(rf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", rf, rErr)
+		}
+		for _, m := range methodRe.FindAllStringSubmatch(string(rRaw), -1) {
+			name, body := m[1], m[0]
+			hasDelete := strings.Contains(body, "DELETE FROM library_tracks")
+			hasUpdate := strings.Contains(body, "UPDATE library_tracks")
+			if !hasDelete && (!hasUpdate || nonRollupUpdateAllowlist[name]) {
+				continue
+			}
+			if !strings.Contains(body, "refreshSummariesIfStandalone") && !strings.Contains(body, "refreshLibrarySummariesTx") {
+				t.Errorf("%s:%s mutates library_tracks without calling refreshSummariesIfStandalone", rf, name)
+			}
+		}
+	}
+
 	// Verify indexImportedTracks in worker refreshes summaries.
 	acqRaw, err := os.ReadFile(filepath.Join("internal", "worker", "pipeline_acquire.go"))
 	if err != nil {
@@ -349,7 +400,12 @@ func TestWebRouteMiddlewareParity(t *testing.T) {
 
 func TestNoRawWantedStatusLiterals(t *testing.T) {
 	bannedGoLiterals := []string{`"canceled"`, `"cancelled"`, `"rejected"`, `"skipped"`}
-	for _, dir := range []string{filepath.Join("internal", "store"), filepath.Join("internal", "app")} {
+	for _, dir := range []string{
+		filepath.Join("internal", "store"),
+		filepath.Join("internal", "app"),
+		filepath.Join("internal", "worker"),
+		filepath.Join("internal", "web"),
+	} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatalf("glob %s: %v", dir, err)
@@ -369,6 +425,9 @@ func TestNoRawWantedStatusLiterals(t *testing.T) {
 			for _, bad := range bannedGoLiterals {
 				for lineNo, line := range strings.Split(src, "\n") {
 					if strings.Contains(line, "`json:") {
+						continue
+					}
+					if filepath.ToSlash(gf) == "internal/web/catalog_handlers.go" && strings.Contains(line, `r.URL.Query().Get("skipped")`) {
 						continue
 					}
 					if strings.Contains(line, bad) {
@@ -395,5 +454,81 @@ func TestNoRawWantedStatusLiterals(t *testing.T) {
 				t.Errorf("%s contains raw status literal %s; use typed Go view helper methods instead", tf, bad)
 			}
 		}
+	}
+}
+
+func TestWebTestsUseRouterNotDirectHandlers(t *testing.T) {
+	testFiles, err := filepath.Glob(filepath.Join("internal", "web", "*_test.go"))
+	if err != nil {
+		t.Fatalf("glob web tests: %v", err)
+	}
+	directCallRe := regexp.MustCompile(`\.handle[A-Z]\w*\(`)
+	for _, tf := range testFiles {
+		raw, rErr := os.ReadFile(tf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", tf, rErr)
+		}
+		for lineNo, line := range strings.Split(string(raw), "\n") {
+			if directCallRe.MatchString(line) {
+				t.Errorf("%s:%d calls handler method directly (%s); route through Server.Handler().ServeHTTP instead", tf, lineNo+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+func TestSQLDriverStubRatchet(t *testing.T) {
+	// Freeze the exact set of *_test.go files allowed to import database/sql/driver
+	// so new tests use real Postgres in internal/store/pg_integration_test.go instead.
+	allowed := map[string]bool{
+		"internal/app/activity_parity_test.go":             true,
+		"internal/app/backup_roundtrip_test.go":            true,
+		"internal/app/health_rework_test.go":               true,
+		"internal/app/monitoring_modes_test.go":            true,
+		"internal/app/root_prune_backup_test.go":           true,
+		"internal/lyrics/lyrics_test.go":                   true,
+		"internal/scanner/scanner_sync_test.go":            true,
+		"internal/scanner/scanner_test.go":                 true,
+		"internal/store/budget_test.go":                    true,
+		"internal/store/cache_and_unmonitor_test.go":       true,
+		"internal/store/leases_test.go":                    true,
+		"internal/store/migrations_028_test.go":            true,
+		"internal/store/sql_fixes_test.go":                 true,
+		"internal/store/store_test.go":                     true,
+		"internal/store/transfer_history_test.go":          true,
+		"internal/web/monitoring_cover_cooldown_test.go":   true,
+		"internal/web/perf_budget_test.go":                 true,
+		"internal/web/real_media_test.go":                  true,
+		"internal/web/slow_db_test.go":                     true,
+		"internal/web/store_backend_sql_test.go":           true,
+		"internal/web/web_test.go":                         true,
+		"internal/worker/acquire_rule_gate_test.go":        true,
+		"internal/worker/audit_peers_test.go":              true,
+		"internal/worker/cadence_lyrics_test.go":           true,
+		"internal/worker/daily_backup_test.go":             true,
+		"internal/worker/finalize_imported_test.go":        true,
+		"internal/worker/hygiene_acquire_pipeline_test.go": true,
+		"internal/worker/lifecycle_fallback_test.go":       true,
+		"internal/worker/loudness_cache_test.go":           true,
+		"internal/worker/pipelines_sql_test.go":            true,
+		"internal/worker/worker_test.go":                   true,
+	}
+	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+			return walkErr
+		}
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return rErr
+		}
+		if strings.Contains(string(raw), `"database/sql/driver"`) {
+			slash := filepath.ToSlash(path)
+			if !allowed[slash] {
+				t.Errorf("new database/sql/driver stub test %s forbidden; add real Postgres test in internal/store/pg_integration_test.go", slash)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/: %v", err)
 	}
 }

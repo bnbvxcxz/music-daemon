@@ -2,6 +2,7 @@ package ytdlp
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -11,6 +12,9 @@ import (
 func TestYtdlpBinaryCLICompatibility(t *testing.T) {
 	bin, err := exec.LookPath("yt-dlp")
 	if err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("yt-dlp binary not installed in CI: %v", err)
+		}
 		t.Skipf("yt-dlp binary not installed, skipping real-binary contract test: %v", err)
 	}
 

@@ -12,6 +12,13 @@ const (
 	RuleModeCustom  = "custom"
 )
 
+// AllRuleModes enumerates all valid artist_monitoring_rules.mode values matching schema CHECK.
+var AllRuleModes = []string{
+	RuleModeDefault,
+	RuleModePreset,
+	RuleModeCustom,
+}
+
 // MonitoringRule defines which release groups are monitored and quality targets for an artist.
 type MonitoringRule struct {
 	Scope          string   `json:"scope"` // all | future | albums | selected | none

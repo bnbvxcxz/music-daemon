@@ -120,19 +120,23 @@ func TestConcurrentDuplicateMutatingPOSTs(t *testing.T) {
 	}
 }
 
+func requireWebBinary(t *testing.T, name string) {
+	t.Helper()
+	if _, err := exec.LookPath(name); err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("%s is required in CI: %v", name, err)
+		}
+		t.Skipf("%s not installed, skipping real-media check: %v", name, err)
+	}
+}
+
 func TestStreamRangeSeekingAndTranscodeHeader(t *testing.T) {
+	requireWebBinary(t, "ffmpeg")
 	tmp := t.TempDir()
 	audioPath := filepath.Join(tmp, "track #1%test.flac")
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		out, fErr := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "flac", audioPath).CombinedOutput()
-		if fErr != nil {
-			t.Fatalf("ffmpeg fixture: %v (%s)", fErr, out)
-		}
-	} else {
-		// Fallback synthetic bytes for Range test when ffmpeg is unavailable.
-		if wErr := os.WriteFile(audioPath, []byte("fLaC0123456789abcdefghijklmnopqrstuvwxyz"), 0o644); wErr != nil {
-			t.Fatal(wErr)
-		}
+	out, fErr := exec.CommandContext(context.Background(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "flac", audioPath).CombinedOutput()
+	if fErr != nil {
+		t.Fatalf("ffmpeg fixture: %v (%s)", fErr, out)
 	}
 
 	b := &concurrencyTestBackend{fakeWebBackend: &fakeWebBackend{}, streamPath: audioPath}
@@ -168,15 +172,14 @@ func TestStreamRangeSeekingAndTranscodeHeader(t *testing.T) {
 	}
 
 	// 3. Transcoded stream returns Accept-Ranges: none.
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		recTrans := httptest.NewRecorder()
-		h.ServeHTTP(recTrans, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1?transcode=1", nil))
-		if recTrans.Code != http.StatusOK {
-			t.Fatalf("transcode stream status = %d, want 200", recTrans.Code)
-		}
-		if ar := recTrans.Header().Get("Accept-Ranges"); ar != "none" {
-			t.Fatalf("transcode Accept-Ranges = %q, want none", ar)
-		}
+	requireWebBinary(t, "ffmpeg")
+	recTrans := httptest.NewRecorder()
+	h.ServeHTTP(recTrans, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1?transcode=1", nil))
+	if recTrans.Code != http.StatusOK {
+		t.Fatalf("transcode stream status = %d, want 200", recTrans.Code)
+	}
+	if ar := recTrans.Header().Get("Accept-Ranges"); ar != "none" {
+		t.Fatalf("transcode Accept-Ranges = %q, want none", ar)
 	}
 }
 

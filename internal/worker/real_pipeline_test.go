@@ -105,13 +105,12 @@ func TestWorkerRealAudioQuarantineCoverEmbedHygieneAndFingerprint(t *testing.T) 
 	}
 
 	// 4. Real Chromaprint fpcalc check when fpcalc is installed on PATH.
-	if _, err := exec.LookPath("fpcalc"); err == nil {
-		dur, fp, err := FingerprintFile(ctx, "fpcalc", flacPath)
-		if err != nil {
-			t.Fatalf("FingerprintFile real fpcalc: %v", err)
-		}
-		if dur < 2 || fp == "" {
-			t.Fatalf("unexpected real fpcalc result: dur=%d fp_len=%d", dur, len(fp))
-		}
+	requireWorkerBinary(t, "fpcalc")
+	dur, fp, err := FingerprintFile(ctx, "fpcalc", flacPath)
+	if err != nil {
+		t.Fatalf("FingerprintFile real fpcalc: %v", err)
+	}
+	if dur < 2 || fp == "" {
+		t.Fatalf("unexpected real fpcalc result: dur=%d fp_len=%d", dur, len(fp))
 	}
 }

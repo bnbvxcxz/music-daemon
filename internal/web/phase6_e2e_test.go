@@ -120,15 +120,10 @@ func TestNonMBUploadToTagOnlyImportAndPlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	audioPath := filepath.Join(albumDir, "01 - Track One.flac")
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		out, fErr := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3", "-c:a", "flac", audioPath).CombinedOutput()
-		if fErr != nil {
-			t.Fatalf("ffmpeg: %v (%s)", fErr, out)
-		}
-	} else {
-		if err := os.WriteFile(audioPath, []byte("fLaC\x00\x00\x00\x22synthetic-audio-bytes"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	requireWebBinary(t, "ffmpeg")
+	out, fErr := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3", "-c:a", "flac", audioPath).CombinedOutput()
+	if fErr != nil {
+		t.Fatalf("ffmpeg: %v (%s)", fErr, out)
 	}
 
 	srv, err := NewServer(sb, guard)

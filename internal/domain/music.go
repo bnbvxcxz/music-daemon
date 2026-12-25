@@ -34,6 +34,13 @@ const (
 	WantedKindRecording    WantedKind = "recording"
 )
 
+// AllWantedKinds enumerates all valid wanted_items.kind values matching schema CHECK.
+var AllWantedKinds = []WantedKind{
+	WantedKindRelease,
+	WantedKindReleaseGroup,
+	WantedKindRecording,
+}
+
 // WantedStatus tracks an item's progression from queue entry to library import.
 type WantedStatus string
 
@@ -145,6 +152,69 @@ const (
 	LyricStatusInstrumental LyricStatus = "instrumental"
 	LyricStatusNotFound     LyricStatus = "not_found"
 )
+
+// AllLyricStatuses enumerates all valid library_tracks.lyric_status values matching schema CHECK.
+var AllLyricStatuses = []LyricStatus{
+	LyricStatusSynced,
+	LyricStatusPlain,
+	LyricStatusInstrumental,
+	LyricStatusNotFound,
+}
+
+// ImportListKind identifies supported import_lists.kind sources.
+type ImportListKind string
+
+// Domain import list kind constants.
+const (
+	ImportListKindListenBrainz ImportListKind = "listenbrainz"
+	ImportListKindLastFM       ImportListKind = "lastfm"
+	ImportListKindM3U          ImportListKind = "m3u"
+)
+
+// AllImportListKinds enumerates all valid import_lists.kind values matching schema CHECK.
+var AllImportListKinds = []ImportListKind{
+	ImportListKindListenBrainz,
+	ImportListKindLastFM,
+	ImportListKindM3U,
+}
+
+// LyricTier identifies track_lyrics_meta.lyric_tier values.
+type LyricTier string
+
+// Domain lyric tier constants.
+const (
+	LyricTierNone     LyricTier = "none"
+	LyricTierPlain    LyricTier = "plain"
+	LyricTierSynced   LyricTier = "synced"
+	LyricTierEnhanced LyricTier = "enhanced"
+)
+
+// AllLyricTiers enumerates all valid track_lyrics_meta.lyric_tier values matching schema CHECK.
+var AllLyricTiers = []LyricTier{
+	LyricTierNone,
+	LyricTierPlain,
+	LyricTierSynced,
+	LyricTierEnhanced,
+}
+
+// ProbeStatus identifies library_track_meta.probe_status values.
+type ProbeStatus string
+
+// Domain probe status constants.
+const (
+	ProbeStatusEmpty      ProbeStatus = ""
+	ProbeStatusOK         ProbeStatus = "ok"
+	ProbeStatusCorrupt    ProbeStatus = "corrupt"
+	ProbeStatusUnreadable ProbeStatus = "unreadable"
+)
+
+// AllProbeStatuses enumerates all valid library_track_meta.probe_status values matching schema CHECK.
+var AllProbeStatuses = []ProbeStatus{
+	ProbeStatusEmpty,
+	ProbeStatusOK,
+	ProbeStatusCorrupt,
+	ProbeStatusUnreadable,
+}
 
 // ArtistAlias stores an alternate or localized MusicBrainz artist name/sort-name.
 type ArtistAlias struct {
