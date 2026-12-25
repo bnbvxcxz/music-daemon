@@ -8,17 +8,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/lib/pq"
 )
 
-func (r *pgWantedRepo) UpdateWantedStatus(ctx context.Context, id int64, status, lastErr string) error {
+func (r *pgWantedRepo) UpdateWantedStatus(ctx context.Context, id int64, status domain.WantedStatus, lastErr string) error {
 	if r.db == nil || id <= 0 {
 		return nil
+	}
+	if status == "" {
+		_, err := r.db.ExecContext(ctx, `
+			UPDATE wanted_items
+			SET last_error = NULLIF($2, ''), updated_at = NOW()
+			WHERE id = $1`, id, lastErr)
+		if err != nil {
+			return fmt.Errorf("UpdateWantedStatus: %w", err)
+		}
+		return nil
+	}
+	allowed := domain.AllowedPriorWantedStatuses(status)
+	if len(allowed) == 0 {
+		return fmt.Errorf("UpdateWantedStatus: invalid target status %q", status)
+	}
+	allowedStr := make([]string, len(allowed))
+	for i, s := range allowed {
+		allowedStr[i] = string(s)
 	}
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE wanted_items
 		SET status = $2, last_error = NULLIF($3, ''), updated_at = NOW()
-		WHERE id = $1`, id, status, lastErr)
+		WHERE id = $1 AND status = ANY($4)`, id, string(status), lastErr, pq.Array(allowedStr))
 	if err != nil {
 		return fmt.Errorf("UpdateWantedStatus: %w", err)
 	}
@@ -106,11 +125,11 @@ func (r *pgWantedRepo) OverrideReleaseMBID(ctx context.Context, wantedID int64, 
 	return artist, title, nil
 }
 
-func (r *pgWantedRepo) BlacklistPeerAndRetry(ctx context.Context, wantedID int64) (string, string, string, string, string, error) {
+func (r *pgWantedRepo) BlacklistPeerAndRetry(ctx context.Context, wantedID int64) (BlacklistRetryResult, error) {
 	if r.db == nil {
-		return "", "", "", "", "", fmt.Errorf("store is nil")
+		return BlacklistRetryResult{}, fmt.Errorf("store is nil")
 	}
-	var kind, relMBID, recMBID, artist, title string
+	var res BlacklistRetryResult
 	err := r.db.QueryRowContext(ctx, `
 		UPDATE wanted_items
 		SET failed_peers = CASE WHEN slskd_username IS NOT NULL AND slskd_username <> '' AND NOT (slskd_username = ANY(failed_peers))
@@ -123,29 +142,29 @@ func (r *pgWantedRepo) BlacklistPeerAndRetry(ctx context.Context, wantedID int64
 		WHERE id = $1
 		RETURNING kind, COALESCE(release_mbid::text, ''), COALESCE(recording_mbid::text, ''), artist_name, title`,
 		wantedID,
-	).Scan(&kind, &relMBID, &recMBID, &artist, &title)
+	).Scan(&res.Kind, &res.ReleaseMBID, &res.RecordingMBID, &res.Artist, &res.Title)
 	if err != nil {
-		return kind, relMBID, recMBID, artist, title, fmt.Errorf("BlacklistPeerAndRetry: %w", err)
+		return res, fmt.Errorf("BlacklistPeerAndRetry: %w", err)
 	}
-	return kind, relMBID, recMBID, artist, title, nil
+	return res, nil
 }
 
-func (r *pgWantedRepo) ResetRecordingForYtdlp(ctx context.Context, wantedID int64) (string, string, string, error) {
+func (r *pgWantedRepo) ResetRecordingForYtdlp(ctx context.Context, wantedID int64) (YtdlpResetResult, error) {
 	if r.db == nil {
-		return "", "", "", fmt.Errorf("store is nil")
+		return YtdlpResetResult{}, fmt.Errorf("store is nil")
 	}
-	var recMBID, artist, title string
+	var res YtdlpResetResult
 	err := r.db.QueryRowContext(ctx, `
 		UPDATE wanted_items
 		SET status = 'pending', last_error = NULL, updated_at = NOW()
 		WHERE id = $1 AND kind = 'recording'
 		RETURNING COALESCE(recording_mbid::text, ''), artist_name, title`,
 		wantedID,
-	).Scan(&recMBID, &artist, &title)
+	).Scan(&res.RecordingMBID, &res.Artist, &res.Title)
 	if err != nil {
-		return recMBID, artist, title, fmt.Errorf("ResetRecordingForYtdlp: %w", err)
+		return res, fmt.Errorf("ResetRecordingForYtdlp: %w", err)
 	}
-	return recMBID, artist, title, nil
+	return res, nil
 }
 
 func (r *pgWantedRepo) ResetWantedFailedToPending(ctx context.Context, id int64) error {

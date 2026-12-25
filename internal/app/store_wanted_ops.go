@@ -374,17 +374,17 @@ func (b *StoreBackend) BlacklistPeerAndRetry(ctx context.Context, wantedID int64
 	if !b.st.HasDB() {
 		return fmt.Errorf("store is nil")
 	}
-	kind, relMBID, recMBID, artist, title, err := b.st.Wanted().BlacklistPeerAndRetry(ctx, wantedID)
+	res, err := b.st.Wanted().BlacklistPeerAndRetry(ctx, wantedID)
 	if err != nil {
 		return err
 	}
-	if kind == string(domain.WantedKindRelease) {
-		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, relMBID, artist, title, false)
+	if res.Kind == string(domain.WantedKindRelease) {
+		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, res.ReleaseMBID, res.Artist, res.Title, false)
 	}
-	if kind == string(domain.WantedKindReleaseGroup) {
-		return b.enqueueReleaseJob(ctx, wantedID, relMBID, false, artist, title)
+	if res.Kind == string(domain.WantedKindReleaseGroup) {
+		return b.enqueueReleaseJob(ctx, wantedID, res.ReleaseMBID, false, res.Artist, res.Title)
 	}
-	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, recMBID, artist, title, false)
+	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, res.RecordingMBID, res.Artist, res.Title, false)
 }
 
 // GrabViaYtdlp implements GrabViaYtdlp.
@@ -392,11 +392,11 @@ func (b *StoreBackend) GrabViaYtdlp(ctx context.Context, wantedID int64) error {
 	if !b.st.HasDB() {
 		return fmt.Errorf("store is nil")
 	}
-	recMBID, artist, title, err := b.st.Wanted().ResetRecordingForYtdlp(ctx, wantedID)
+	res, err := b.st.Wanted().ResetRecordingForYtdlp(ctx, wantedID)
 	if err != nil {
 		return err
 	}
-	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, recMBID, artist, title, true)
+	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, res.RecordingMBID, res.Artist, res.Title, true)
 }
 
 // ListQuarantine implements ListQuarantine.

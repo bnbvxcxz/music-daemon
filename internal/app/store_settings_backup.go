@@ -401,7 +401,7 @@ func (b *StoreBackend) restoreWantedRow(ctx context.Context, w WantedRow) error 
 		return err
 	}
 	if w.LastError != "" && w.Status != domain.WantedStatusImported {
-		_ = b.st.Wanted().UpdateWantedStatus(ctx, wid, string(w.Status), w.LastError)
+		_ = b.st.Wanted().UpdateWantedStatus(ctx, wid, domain.WantedStatus(w.Status), w.LastError)
 	}
 	return nil
 }

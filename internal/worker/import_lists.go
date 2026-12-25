@@ -111,7 +111,7 @@ func SyncImportList(ctx context.Context, st *store.Store, queue JobQueue, list I
 			ArtistName:    artist,
 			Title:         title,
 		}, time.Now().UTC()); err != nil {
-			_ = st.Wanted().UpdateWantedStatus(ctx, wantedID, string(domain.WantedStatusFailed), err.Error())
+			_ = st.Wanted().UpdateWantedStatus(ctx, wantedID, domain.WantedStatusFailed, err.Error())
 		} else {
 			queued++
 		}

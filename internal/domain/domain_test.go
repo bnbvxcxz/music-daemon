@@ -109,3 +109,21 @@ func TestParseTypedMBID(t *testing.T) {
 		t.Fatal("expected false for invalid input")
 	}
 }
+
+func TestCanTransitionWanted(t *testing.T) {
+	if !CanTransitionWanted(WantedStatusPending, WantedStatusSearching) {
+		t.Fatal("pending -> searching should be allowed")
+	}
+	if !CanTransitionWanted(WantedStatusStaged, WantedStatusImported) {
+		t.Fatal("staged -> imported should be allowed")
+	}
+	if CanTransitionWanted(WantedStatusImported, WantedStatusPending) {
+		t.Fatal("imported -> pending should not be allowed")
+	}
+	if CanTransitionWanted(WantedStatusCanceled, WantedStatusImported) {
+		t.Fatal("canceled -> imported should not be allowed")
+	}
+	if CanTransitionWanted(WantedStatusPending, WantedStatus("bogus")) {
+		t.Fatal("transition to bogus status should not be allowed")
+	}
+}

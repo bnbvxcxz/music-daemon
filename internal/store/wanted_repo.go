@@ -12,6 +12,22 @@ import (
 	"github.com/lib/pq"
 )
 
+// BlacklistRetryResult holds the wanted item metadata returned when blacklisting a peer and retrying.
+type BlacklistRetryResult struct {
+	Kind          string
+	ReleaseMBID   string
+	RecordingMBID string
+	Artist        string
+	Title         string
+}
+
+// YtdlpResetResult holds the recording metadata returned when resetting a wanted item for yt-dlp.
+type YtdlpResetResult struct {
+	RecordingMBID string
+	Artist        string
+	Title         string
+}
+
 // WantedRow represents a row in wanted_items.
 type WantedRow struct {
 	ID               int64
@@ -105,7 +121,7 @@ type WantedRepo interface {
 	HasActiveWantedForRecording(ctx context.Context, recordingMBID, artist, title string) (bool, error)
 	HasImportedWanted(ctx context.Context, mbid string) (bool, error)
 	InsertWanted(ctx context.Context, item WantedInsert) (int64, error)
-	UpdateWantedStatus(ctx context.Context, id int64, status, lastErr string) error
+	UpdateWantedStatus(ctx context.Context, id int64, status domain.WantedStatus, lastErr string) error
 	UpdateWantedSearch(ctx context.Context, id int64, searchID, username string) error
 	UpdateWantedStaged(ctx context.Context, id int64, stagedPath string) error
 	AppendWantedFailedPeer(ctx context.Context, id int64, peer string) error
@@ -121,8 +137,8 @@ type WantedRepo interface {
 	FindActiveWantedForRelease(ctx context.Context, mbid, artistName, title string) (int64, bool, error)
 	FindActiveWantedForRecording(ctx context.Context, mbid string) (int64, bool, error)
 	OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) (string, string, error)
-	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) (string, string, string, string, string, error)
-	ResetRecordingForYtdlp(ctx context.Context, wantedID int64) (string, string, string, error)
+	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) (BlacklistRetryResult, error)
+	ResetRecordingForYtdlp(ctx context.Context, wantedID int64) (YtdlpResetResult, error)
 	ListWantedWithSearchIDs(ctx context.Context, statuses []string) ([]WantedRow, error)
 	ListPrunableAutoWanted(ctx context.Context) ([]WantedPruneRow, error)
 	CancelWantedWithReason(ctx context.Context, id int64, reason string) error

@@ -129,3 +129,26 @@ func TestUpsertTrackBatchStripsNULBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateWantedStatusGuardsAndNamedResultStructs(t *testing.T) {
+	var queries []string
+	drv := &fnDriver{
+		execFn: func(query string, _ []driver.NamedValue) (driver.Result, error) {
+			queries = append(queries, query)
+			return driver.RowsAffected(1), nil
+		},
+	}
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	if err := st.Wanted().UpdateWantedStatus(context.Background(), 42, domain.WantedStatus("bogus"), "err"); err == nil {
+		t.Fatal("expected error for invalid target status")
+	}
+	if err := st.Wanted().UpdateWantedStatus(context.Background(), 42, domain.WantedStatusSearching, ""); err != nil {
+		t.Fatalf("UpdateWantedStatus(searching): %v", err)
+	}
+	if len(queries) == 0 || !strings.Contains(queries[len(queries)-1], "status = ANY($4)") {
+		t.Fatalf("expected UpdateWantedStatus SQL to guard prior status, got: %v", queries)
+	}
+}

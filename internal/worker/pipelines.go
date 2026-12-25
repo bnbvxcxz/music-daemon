@@ -677,7 +677,7 @@ func (w *Worker) markWantedDeferred(ctx context.Context, job *Job, reason string
 	if domain.WantedStatus(row.Status).IsTerminal() {
 		return
 	}
-	_ = w.st.Wanted().UpdateWantedStatus(ctx, payload.WantedID, string(domain.WantedStatusPending), "paused: "+reason)
+	_ = w.st.Wanted().UpdateWantedStatus(ctx, payload.WantedID, domain.WantedStatusPending, "paused: "+reason)
 }
 
 // Dispatch implements Dispatch.

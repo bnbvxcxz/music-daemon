@@ -582,7 +582,7 @@ func (w *Worker) attemptCandidateDownload(
 	}
 	if w.st.HasDB() && p.WantedID > 0 {
 		_ = w.st.Wanted().UpdateWantedSearch(ctx, p.WantedID, "", cand.folder.Username)
-		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusDownloading), "")
+		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, domain.WantedStatusDownloading, "")
 	}
 
 	ids := make([]string, len(enq.Transfers))

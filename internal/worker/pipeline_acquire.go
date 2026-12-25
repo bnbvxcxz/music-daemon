@@ -159,7 +159,7 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 		}
 		if p.WantedID > 0 {
 			_ = w.st.Wanted().UpdateWantedReleaseMBID(ctx, p.WantedID, rel.MBID)
-			_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusSearching), "")
+			_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, domain.WantedStatusSearching, "")
 		}
 	}
 	domain.Debugf("acquire: resolved release=%s rg=%s title=%q tracks=%d official_title=%q", rel.MBID, rel.ReleaseGroupMBID, rel.Title, len(rel.Tracks), officialTitle)
@@ -205,7 +205,7 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 			log.Printf("ERROR acquire: update wanted staged failed (wanted=%d path=%q): %v", wantedID, stagedPath, err)
 			stateErrs = append(stateErrs, fmt.Errorf("update wanted staged: %w", err))
 		}
-		if err := w.st.Wanted().UpdateWantedStatus(ctx, wantedID, string(domain.WantedStatusImported), ""); err != nil {
+		if err := w.st.Wanted().UpdateWantedStatus(ctx, wantedID, domain.WantedStatusImported, ""); err != nil {
 			log.Printf("ERROR acquire: update wanted status imported failed (wanted=%d): %v", wantedID, err)
 			stateErrs = append(stateErrs, fmt.Errorf("update wanted status imported: %w", err))
 		}
@@ -323,7 +323,7 @@ func (w *Worker) markWantedFailed(ctx context.Context, wantedID int64, peer stri
 	if strings.TrimSpace(peer) != "" {
 		w.blacklistPeer(ctx, wantedID, peer, err)
 	}
-	_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, string(domain.WantedStatusFailed), msg)
+	_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, domain.WantedStatusFailed, msg)
 }
 
 // SweepOrphanedStaging implements SweepOrphanedStaging.
@@ -470,7 +470,7 @@ func (w *Worker) shouldSkipDisallowedAutoAcquire(ctx context.Context, p ReleaseA
 	}
 	domain.Debugf("acquire: %s wanted=%d rg=%s artist=%s", cancelReason, p.WantedID, rgMBID, cancelArtist)
 	if p.WantedID > 0 {
-		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusCanceled), cancelReason)
+		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, domain.WantedStatusCanceled, cancelReason)
 	}
 	return true
 }

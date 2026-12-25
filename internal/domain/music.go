@@ -77,7 +77,46 @@ var WantedActiveStatuses = []WantedStatus{
 	WantedStatusStaged,
 }
 
-// WantedTerminalStatuses enumerates terminal wanted_items statuses.
+// AllowedPriorWantedStatuses returns the prior statuses allowed to transition into target.
+func AllowedPriorWantedStatuses(to WantedStatus) []WantedStatus {
+	switch to {
+	case WantedStatusPending:
+		return []WantedStatus{
+			WantedStatusPending,
+			WantedStatusSearching,
+			WantedStatusDownloading,
+			WantedStatusFailed,
+			WantedStatusCanceled,
+			WantedStatusSkipped,
+		}
+	case WantedStatusSearching:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusFailed}
+	case WantedStatusDownloading:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusDownloading}
+	case WantedStatusStaged:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusDownloading, WantedStatusStaged}
+	case WantedStatusImported:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusDownloading, WantedStatusStaged, WantedStatusImported}
+	case WantedStatusFailed:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusDownloading, WantedStatusStaged, WantedStatusFailed}
+	case WantedStatusCanceled:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusDownloading, WantedStatusStaged, WantedStatusFailed, WantedStatusSkipped, WantedStatusCanceled}
+	case WantedStatusSkipped:
+		return []WantedStatus{WantedStatusPending, WantedStatusSearching, WantedStatusDownloading, WantedStatusFailed, WantedStatusSkipped}
+	default:
+		return nil
+	}
+}
+
+// CanTransitionWanted reports whether a wanted item in status from may transition to status to.
+func CanTransitionWanted(from, to WantedStatus) bool {
+	for _, allowed := range AllowedPriorWantedStatuses(to) {
+		if from == allowed {
+			return true
+		}
+	}
+	return false
+}
 var WantedTerminalStatuses = []WantedStatus{
 	WantedStatusImported,
 	WantedStatusFailed,
