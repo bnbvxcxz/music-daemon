@@ -333,7 +333,7 @@ async function runForBrowser(browserName) {
     if ((await activeChip.count()) !== 1) {
       failures.push(`[${browserName}] expected #library-active-filters chip on filtered /library`);
     } else {
-      await activeChip.locator("a button").click();
+      await activeChip.locator("a.btn").click();
       await page.locator("#library-active-filters").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
       if ((await page.locator("#library-active-filters").count()) !== 0) {
         failures.push(`[${browserName}] clicking Clear on #library-active-filters did not clear filter`);
