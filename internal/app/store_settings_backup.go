@@ -158,9 +158,6 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 	// Commit succeeded: apply in-memory config/cache updates on b.
 	if txBackend != nil {
 		b.mu.Lock()
-		for k, v := range txBackend.artistRules {
-			b.artistRules[k] = v
-		}
 		for k, v := range txBackend.artistAssignments {
 			b.artistAssignments[k] = v
 		}

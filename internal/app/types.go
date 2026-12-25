@@ -121,9 +121,6 @@ func (w WantedRow) RetryButtonLabel() string {
 	return label
 }
 
-// MonitoringRule aliases domain.MonitoringRule.
-type MonitoringRule = domain.MonitoringRule
-
 // UpgradePolicy represents UpgradePolicy data.
 type UpgradePolicy struct {
 	Enabled            bool `json:"enabled"`              // toggled OFF by default
@@ -147,17 +144,17 @@ func DefaultUpgradePolicy() UpgradePolicy {
 }
 
 // DefaultMonitoringRule delegates to domain.DefaultMonitoringRule.
-func DefaultMonitoringRule() MonitoringRule {
+func DefaultMonitoringRule() domain.MonitoringRule {
 	return domain.DefaultMonitoringRule()
 }
 
 // ShouldMonitorReleaseGroup delegates to domain.ShouldMonitorReleaseGroup.
-func ShouldMonitorReleaseGroup(rule MonitoringRule, rg domain.ReleaseGroup, now time.Time) bool {
+func ShouldMonitorReleaseGroup(rule domain.MonitoringRule, rg domain.ReleaseGroup, now time.Time) bool {
 	return domain.ShouldMonitorReleaseGroup(rule, rg, now)
 }
 
 // QualityProfileForRule performs QualityProfileForRule.
-func QualityProfileForRule(rule MonitoringRule) judge.QualityProfile {
+func QualityProfileForRule(rule domain.MonitoringRule) judge.QualityProfile {
 	var p judge.QualityProfile
 	switch strings.ToLower(strings.TrimSpace(rule.QualityProfile)) {
 	case "flac_only":
@@ -261,7 +258,7 @@ type ArtistRow struct {
 	RuleMode       string `json:"rule_mode,omitempty"`
 	RulePresetID   int64  `json:"rule_preset_id,omitempty"`
 	RulePresetName string `json:"rule_preset_name,omitempty"`
-	Rule           MonitoringRule
+	Rule           domain.MonitoringRule
 	AlbumCount     int
 	TrackCount     int
 }
@@ -618,7 +615,7 @@ type SettingsView struct {
 	CoverArt                 coverart.Config
 	LyricsConfig             lyrics.Config
 	PathRules                tagger.PathRulesConfig
-	DefaultRule              MonitoringRule
+	DefaultRule              domain.MonitoringRule
 	MonitoringPresets        []domain.MonitoringPreset
 	LegacyCustomRuleCount    int
 	LegacyScopeAllCount      int

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
 func TestExportArtistListRoundTripAndExtractErrorsJoin(t *testing.T) {
@@ -15,7 +17,7 @@ func TestExportArtistListRoundTripAndExtractErrorsJoin(t *testing.T) {
 			Monitored:      true,
 			RuleMode:       "custom",
 			RulePresetName: "",
-			Rule: MonitoringRule{
+			Rule: domain.MonitoringRule{
 				Scope:          "selected",
 				PrimaryTypes:   []string{"Album", "EP"},
 				SecondaryTypes: []string{"Live"},

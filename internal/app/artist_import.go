@@ -68,7 +68,7 @@ func parseArtistListJSON(raw []byte) []ArtistListEntry {
 			Monitored  *bool           `json:"monitored"`
 			RuleMode   string          `json:"rule_mode"`
 			PresetName string          `json:"preset_name"`
-			Rule       *MonitoringRule `json:"rule"`
+			Rule       *domain.MonitoringRule `json:"rule"`
 		}
 		if err := json.Unmarshal(it, &obj); err != nil {
 			continue
@@ -148,7 +148,7 @@ func parseDetailedArtistCSVCols(cols []string, name, mbid string) ArtistListEntr
 	if len(cols) <= 5 || cols[5] == "" {
 		return entry
 	}
-	r := MonitoringRule{Scope: strings.ToLower(strings.TrimSpace(cols[5]))}
+	r := domain.MonitoringRule{Scope: strings.ToLower(strings.TrimSpace(cols[5]))}
 	if len(cols) > 6 {
 		r.PrimaryTypes = splitPipeOrSemi(cols[6])
 	}
@@ -246,7 +246,7 @@ func DedupeArtistEntries(in []ArtistListEntry) []ArtistListEntry {
 	return out
 }
 
-func resolveImportedArtistAssignment(e ArtistListEntry, fallbackRule MonitoringRule, presetByName map[string]int64) domain.ArtistRuleAssignment {
+func resolveImportedArtistAssignment(e ArtistListEntry, fallbackRule domain.MonitoringRule, presetByName map[string]int64) domain.ArtistRuleAssignment {
 	switch strings.ToLower(strings.TrimSpace(e.RuleMode)) {
 	case domain.RuleModeDefault:
 		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
@@ -352,7 +352,7 @@ func ExportArtistList(artists []ArtistRow, format string, includeDetails bool) (
 // ImportArtistList adds parsed artist entries immediately when MBID+name are
 // present (or locally known) and queues remaining entries for async MusicBrainz
 // resolution using the deduped catalog fetcher.
-func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistListEntry, rule MonitoringRule) (ArtistListImportResult, error) {
+func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistListEntry, rule domain.MonitoringRule) (ArtistListImportResult, error) {
 	var res ArtistListImportResult
 	if len(entries) == 0 {
 		return res, nil
@@ -418,7 +418,7 @@ func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistLis
 	return res, nil
 }
 
-func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entries []ArtistListEntry, rule MonitoringRule) {
+func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entries []ArtistListEntry, rule domain.MonitoringRule) {
 	b.mu.RLock()
 	fetcher := b.catalog
 	b.mu.RUnlock()
@@ -438,7 +438,10 @@ func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entri
 			return
 		}
 		if domain.IsValidMBID(mbid) && name != "" {
-			_ = b.AddArtistWithRule(ctx, mbid, name, rule)
+			_ = b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{
+				Mode: domain.RuleModeCustom,
+				Rule: rule,
+			})
 		}
 	}
 }

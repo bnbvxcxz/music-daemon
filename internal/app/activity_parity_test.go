@@ -30,15 +30,13 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 	// 2. Missing tab filters strictly by per-artist and default monitoring rules and keeps counts consistent across tabs.
 	a1 := "11111111-1111-4111-8111-111111111111"
 	a2 := "22222222-2222-4222-8222-222222222222"
-	ruleAlbumOnly, _ := json.Marshal(MonitoringRule{Scope: "all", PrimaryTypes: []string{"Album"}})
-	defRuleJSON, _ := json.Marshal(MonitoringRule{Scope: "all", PrimaryTypes: []string{"Album", "EP"}})
+	defRuleJSON, _ := json.Marshal(domain.MonitoringRule{Scope: "all", PrimaryTypes: []string{"Album", "EP"}})
 
 	st := openAppStubStore(t, &appStubState{
 		onQuery: func(q string) ([]string, [][]driver.Value) {
 			switch {
 			case strings.Contains(q, "FROM daemon_state"):
 				return []string{"key", "value_json"}, [][]driver.Value{
-					{"artist_rule:" + a1, string(ruleAlbumOnly)},
 					{"default_monitoring_rule", string(defRuleJSON)},
 				}
 			case strings.Contains(q, "COUNT(*) FILTER"):
@@ -59,6 +57,12 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 	})
 
 	b := NewStoreBackend(context.Background(), st, nil, nil, nil)
+	b.mu.Lock()
+	b.artistAssignments[a1] = domain.ArtistRuleAssignment{
+		Mode: domain.RuleModeCustom,
+		Rule: domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}},
+	}
+	b.mu.Unlock()
 	missingView, err := b.GetActivity(context.Background(), "missing", "")
 	if err != nil {
 		t.Fatalf("GetActivity(missing): %v", err)

@@ -35,19 +35,19 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	type presetRec struct {
 		id   int64
 		name string
-		rule MonitoringRule
+		rule domain.MonitoringRule
 	}
 	type asgnRec struct {
 		mode     string
 		presetID int64
-		rule     MonitoringRule
+		rule     domain.MonitoringRule
 	}
 
 	var mu sync.Mutex
 	stateMap := make(map[string]string)
 	artistsMap := make(map[string]ArtistRow)
 	presetsMap := map[int64]presetRec{
-		1: {id: 1, name: "Album Only", rule: MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}, QualityProfile: "lossless_preferred"}},
+		1: {id: 1, name: "Album Only", rule: domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}, QualityProfile: "lossless_preferred"}},
 	}
 	nextPresetID := int64(2)
 	assignmentsMap := make(map[string]asgnRec)
@@ -98,7 +98,7 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 						cutoff, _ := args[6].Value.(string)
 						maxTier, _ := args[7].Value.(string)
 						tierOrder, _ := args[8].Value.(string)
-						presetsMap[p.id] = presetRec{id: p.id, name: p.name, rule: MonitoringRule{Scope: p.rule.Scope, PrimaryTypes: parsePGArrayArg(args[3].Value), SecondaryTypes: parsePGArrayArg(args[4].Value), QualityProfile: p.rule.QualityProfile, CutoffTier: cutoff, MaxTier: maxTier, TierOrder: tierOrder}}
+						presetsMap[p.id] = presetRec{id: p.id, name: p.name, rule: domain.MonitoringRule{Scope: p.rule.Scope, PrimaryTypes: parsePGArrayArg(args[3].Value), SecondaryTypes: parsePGArrayArg(args[4].Value), QualityProfile: p.rule.QualityProfile, CutoffTier: cutoff, MaxTier: maxTier, TierOrder: tierOrder}}
 						return []string{"id", "updated_at"}, [][]driver.Value{{p.id, time.Now().UTC()}}
 					}
 					name, _ := args[0].Value.(string)
@@ -119,7 +119,7 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 					presetsMap[foundID] = presetRec{
 						id:   foundID,
 						name: name,
-						rule: MonitoringRule{
+						rule: domain.MonitoringRule{
 							Scope:          args[1].Value.(string),
 							PrimaryTypes:   parsePGArrayArg(args[2].Value),
 							SecondaryTypes: parsePGArrayArg(args[3].Value),
@@ -190,7 +190,7 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 					assignmentsMap[mbid] = asgnRec{
 						mode:     mode,
 						presetID: pid,
-						rule: MonitoringRule{
+						rule: domain.MonitoringRule{
 							Scope:          args[3].Value.(string),
 							PrimaryTypes:   parsePGArrayArg(args[4].Value),
 							SecondaryTypes: parsePGArrayArg(args[5].Value),
@@ -219,18 +219,18 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	}
 	if err := b.AddArtistWithAssignment(ctx, customMBID, "Custom Artist", domain.ArtistRuleAssignment{
 		Mode: domain.RuleModeCustom,
-		Rule: MonitoringRule{Scope: "albums", QualityProfile: "flac_only"},
+		Rule: domain.MonitoringRule{Scope: "albums", QualityProfile: "flac_only"},
 	}); err != nil {
 		t.Fatalf("AddArtistWithAssignment custom: %v", err)
 	}
 
 	// Updating global default_monitoring_rule dynamically updates Default Artist, not Preset or Custom.
-	newDef := MonitoringRule{Scope: "future", PrimaryTypes: []string{"Album"}, QualityProfile: "320_or_better"}
+	newDef := domain.MonitoringRule{Scope: "future", PrimaryTypes: []string{"Album"}, QualityProfile: "320_or_better"}
 	if err := b.SavePathRules(ctx, tagger.DefaultPathRulesConfig(), newDef); err != nil {
 		t.Fatalf("SavePathRules: %v", err)
 	}
 	// Updating Preset #1 dynamically updates Preset Artist and round-trips all primary/secondary types and quality fields.
-	fullPresetRule := MonitoringRule{
+	fullPresetRule := domain.MonitoringRule{
 		Scope:          "selected",
 		PrimaryTypes:   append([]string(nil), domain.PrimaryReleaseTypes...),
 		SecondaryTypes: append([]string(nil), domain.SecondaryReleaseTypes...),

@@ -246,7 +246,7 @@ type BackupSnapshot struct {
 	Artists       []ArtistRow                `json:"artists"`
 	Wanted        []WantedRow                `json:"wanted_items"`
 	PathRules     tagger.PathRulesConfig     `json:"path_rules"`
-	DefaultRule   MonitoringRule             `json:"default_monitoring_rule"`
+	DefaultRule   domain.MonitoringRule      `json:"default_monitoring_rule"`
 	Presets       []domain.MonitoringPreset  `json:"monitoring_presets,omitempty"`
 	QueuePaused   bool                       `json:"queue_paused"`
 	Directories   *DirectoryConfig           `json:"directories,omitempty"`
@@ -267,7 +267,7 @@ type ArtistListEntry struct {
 	Monitored      *bool           `json:"monitored,omitempty"`
 	RuleMode       string          `json:"rule_mode,omitempty"`
 	RulePresetName string          `json:"preset_name,omitempty"`
-	Rule           *MonitoringRule `json:"rule,omitempty"`
+	Rule           *domain.MonitoringRule `json:"rule,omitempty"`
 }
 
 // ArtistListImportResult summarizes an artist list batch import.

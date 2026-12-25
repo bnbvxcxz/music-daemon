@@ -579,7 +579,7 @@ func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 			rgMap[domain.NormalizeMBID(r.MBID)] = r
 		}
 	}
-	ruleCache := make(map[string]MonitoringRule)
+	ruleCache := make(map[string]domain.MonitoringRule)
 	cancelByReason := make(map[string][]int64)
 	pruned := 0
 	for _, row := range rows {

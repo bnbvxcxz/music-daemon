@@ -17,7 +17,7 @@ import (
 )
 
 // SavePathRules implements SavePathRules.
-func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRulesConfig, defaultRule MonitoringRule) error {
+func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRulesConfig, defaultRule domain.MonitoringRule) error {
 	if err := tagger.ValidatePathRules(rules); err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func (b *StoreBackend) countLegacyMonitoringRules(ctx context.Context) (customCo
 	return customCount, scopeAllCount, albumEPCount
 }
 
-func isAlbumEPOnlyRule(r MonitoringRule) bool {
+func isAlbumEPOnlyRule(r domain.MonitoringRule) bool {
 	if len(r.SecondaryTypes) > 0 {
 		return false
 	}

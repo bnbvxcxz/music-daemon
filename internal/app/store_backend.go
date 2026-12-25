@@ -52,9 +52,8 @@ type StoreBackend struct {
 	labelSF           singleflight.Group
 	budget            *store.ProviderBudget
 	pathRules         tagger.PathRulesConfig
-	defaultRule       MonitoringRule
+	defaultRule       domain.MonitoringRule
 	defaultRuleLoaded bool
-	artistRules       map[string]MonitoringRule
 	artistAssignments map[string]domain.ArtistRuleAssignment
 	audit             *worker.AuditStore
 	scheduler         *worker.UsageScheduler
@@ -189,7 +188,6 @@ func NewStoreBackend(ctx context.Context, st *store.Store, queue worker.JobQueue
 		labelState:        make(map[string]LabelView),
 		pathRules:         tagger.DefaultPathRulesConfig(),
 		defaultRule:       DefaultMonitoringRule(),
-		artistRules:       make(map[string]MonitoringRule),
 		artistAssignments: make(map[string]domain.ArtistRuleAssignment),
 		audit:             worker.NewAuditStore(st),
 		scheduler:         worker.NewUsageScheduler(worker.DefaultSleepConfig(), time.Now()),
@@ -837,14 +835,14 @@ func (b *StoreBackend) ListArtists(ctx context.Context) ([]ArtistRow, error) {
 	return out, nil
 }
 
-func (b *StoreBackend) getDefaultRule(ctx context.Context) MonitoringRule {
+func (b *StoreBackend) getDefaultRule(ctx context.Context) domain.MonitoringRule {
 	b.mu.RLock()
 	def := b.defaultRule
 	loaded := b.defaultRuleLoaded
 	b.mu.RUnlock()
 	if !loaded && b.st != nil && b.st.HasDB() {
 		if raw, _, ok, err := b.st.State().Get(ctx, store.StateKeyDefaultRule); err == nil && ok && strings.TrimSpace(raw) != "" {
-			var dr MonitoringRule
+			var dr domain.MonitoringRule
 			if json.Unmarshal([]byte(raw), &dr) == nil && strings.TrimSpace(dr.Scope) != "" {
 				b.mu.Lock()
 				b.defaultRule = dr
@@ -860,7 +858,7 @@ func (b *StoreBackend) getDefaultRule(ctx context.Context) MonitoringRule {
 	return def
 }
 
-func resolveFromAssignment(asgn domain.ArtistRuleAssignment, def MonitoringRule) (MonitoringRule, string, int64, string) {
+func resolveFromAssignment(asgn domain.ArtistRuleAssignment, def domain.MonitoringRule) (domain.MonitoringRule, string, int64, string) {
 	mode := strings.ToLower(strings.TrimSpace(asgn.Mode))
 	switch mode {
 	case domain.RuleModeDefault, "":
@@ -883,12 +881,11 @@ func resolveFromAssignment(asgn domain.ArtistRuleAssignment, def MonitoringRule)
 	}
 }
 
-func (b *StoreBackend) resolveArtistRuleDetails(ctx context.Context, mbid string) (MonitoringRule, string, int64, string) {
+func (b *StoreBackend) resolveArtistRuleDetails(ctx context.Context, mbid string) (domain.MonitoringRule, string, int64, string) {
 	norm := domain.NormalizeMBID(mbid)
 	def := b.getDefaultRule(ctx)
 	b.mu.RLock()
 	asgn, hasAsgn := b.artistAssignments[norm]
-	legacyRule, hasLegacy := b.artistRules[norm]
 	b.mu.RUnlock()
 	if hasAsgn {
 		return resolveFromAssignment(asgn, def)
@@ -900,31 +897,11 @@ func (b *StoreBackend) resolveArtistRuleDetails(ctx context.Context, mbid string
 			b.mu.Unlock()
 			return resolveFromAssignment(storedAsgn, def)
 		}
-		if stored, found, err := b.st.Artists().GetArtistRule(ctx, norm); err == nil && found {
-			custom := domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: stored}
-			b.mu.Lock()
-			b.artistAssignments[norm] = custom
-			b.artistRules[norm] = stored
-			b.mu.Unlock()
-			return stored, domain.RuleModeCustom, 0, ""
-		}
-	}
-	if hasLegacy {
-		return legacyRule, domain.RuleModeCustom, 0, ""
-	}
-	var stored MonitoringRule
-	if found, err := b.getStateJSON(ctx, "artist_rule:"+norm, &stored); err == nil && found {
-		custom := domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: stored}
-		b.mu.Lock()
-		b.artistAssignments[norm] = custom
-		b.artistRules[norm] = stored
-		b.mu.Unlock()
-		return stored, domain.RuleModeCustom, 0, ""
 	}
 	return def, domain.RuleModeDefault, 0, ""
 }
 
-func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) MonitoringRule {
+func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) domain.MonitoringRule {
 	rule, _, _, _ := b.resolveArtistRuleDetails(ctx, mbid)
 	return rule
 }
@@ -941,7 +918,6 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 		}
 	}
 	b.mu.Lock()
-	delete(b.artistRules, mbid)
 	delete(b.artistAssignments, mbid)
 	delete(b.artistState, mbid)
 	b.mu.Unlock()
@@ -954,14 +930,6 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 // AddArtist implements AddArtist.
 func (b *StoreBackend) AddArtist(ctx context.Context, mbid, name string) error {
 	return b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault})
-}
-
-// AddArtistWithRule implements AddArtistWithRule.
-func (b *StoreBackend) AddArtistWithRule(ctx context.Context, mbid, name string, rule MonitoringRule) error {
-	return b.AddArtistWithAssignment(ctx, mbid, name, domain.ArtistRuleAssignment{
-		Mode: domain.RuleModeCustom,
-		Rule: rule,
-	})
 }
 
 // AddArtistWithAssignment adds or updates an artist with an explicit monitoring assignment (default, preset, or custom).
@@ -992,14 +960,6 @@ func (b *StoreBackend) AddArtistWithAssignment(ctx context.Context, mbid, name s
 	return nil
 }
 
-// UpdateArtistRule implements UpdateArtistRule.
-func (b *StoreBackend) UpdateArtistRule(ctx context.Context, mbid string, rule MonitoringRule) error {
-	return b.UpdateArtistRuleAssignment(ctx, mbid, domain.ArtistRuleAssignment{
-		Mode: domain.RuleModeCustom,
-		Rule: rule,
-	})
-}
-
 // UpdateArtistRuleAssignment updates an artist's monitoring assignment (default, preset, or custom).
 func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid string, assignment domain.ArtistRuleAssignment) error {
 	norm := domain.NormalizeMBID(mbid)
@@ -1020,11 +980,6 @@ func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid stri
 
 	b.mu.Lock()
 	b.artistAssignments[norm] = assignment
-	if mode == domain.RuleModeCustom {
-		b.artistRules[norm] = assignment.Rule
-	} else {
-		delete(b.artistRules, norm)
-	}
 	b.mu.Unlock()
 
 	if b.st.HasDB() {
@@ -1042,14 +997,6 @@ func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid stri
 		}
 	}
 	return nil
-}
-
-// BulkUpdateArtistRules implements BulkUpdateArtistRules.
-func (b *StoreBackend) BulkUpdateArtistRules(ctx context.Context, mbids []string, rule MonitoringRule) error {
-	return b.BulkUpdateArtistRuleAssignments(ctx, mbids, domain.ArtistRuleAssignment{
-		Mode: domain.RuleModeCustom,
-		Rule: rule,
-	})
 }
 
 // BulkUpdateArtistRuleAssignments updates multiple artists to the given monitoring assignment.

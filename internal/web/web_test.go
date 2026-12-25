@@ -359,9 +359,6 @@ func (f *fakeWebBackend) FooterStatus(context.Context) FooterStatus {
 }
 func (f *fakeWebBackend) ListArtists(context.Context) ([]ArtistRow, error) { return f.artists, nil }
 func (f *fakeWebBackend) AddArtist(context.Context, string, string) error  { return nil }
-func (f *fakeWebBackend) AddArtistWithRule(context.Context, string, string, MonitoringRule) error {
-	return nil
-}
 
 func (f *fakeWebBackend) AddArtistWithAssignment(context.Context, string, string, domain.ArtistRuleAssignment) error {
 	return nil
@@ -373,13 +370,7 @@ func (f *fakeWebBackend) ImportArtistList(_ context.Context, entries []ArtistLis
 
 func (f *fakeWebBackend) ToggleArtist(context.Context, string) error { return nil }
 
-func (f *fakeWebBackend) UpdateArtistRule(context.Context, string, MonitoringRule) error { return nil }
-
 func (f *fakeWebBackend) UpdateArtistRuleAssignment(context.Context, string, domain.ArtistRuleAssignment) error {
-	return nil
-}
-
-func (f *fakeWebBackend) BulkUpdateArtistRules(context.Context, []string, MonitoringRule) error {
 	return nil
 }
 

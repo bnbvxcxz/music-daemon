@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,8 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"database/sql"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
@@ -84,9 +81,9 @@ func (q *stubJobQueue) SweepExpiredLeases(context.Context) (int64, error) { retu
 func (q *stubJobQueue) IsQueuePaused(context.Context) (bool, error)       { return false, nil }
 func (q *stubJobQueue) SetQueuePaused(context.Context, bool) error        { return nil }
 
-func makeTrackRowValues(id int64, path, album, artist, releaseMBID string, disc, track int, readOnly bool) []driver.Value {
+func makeTrackRowValues(id int64, path, album, artist, releaseMBID string, disc, track int, readOnly bool) []any {
 	now := time.Now().UTC()
-	return []driver.Value{
+	return []any{
 		id, path, releaseMBID, "",
 		artist, album, "Track Title",
 		disc, track, 180000,
@@ -116,49 +113,45 @@ func TestResolveArtistRuleDetails_Characterization(t *testing.T) {
 	mbid1 := "11111111-1111-4111-8111-111111111111"
 	mbid2 := "22222222-2222-4222-8222-222222222222"
 	mbid3 := "33333333-3333-4333-8333-333333333333"
-	mbid4 := "44444444-4444-4444-8444-444444444444"
 	mbid5 := "55555555-5555-4555-8555-555555555555"
 
-	presetRule := MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}, QualityProfile: "lossless_only"}
-	dbCustomRule := MonitoringRule{Scope: "selected", PrimaryTypes: []string{"EP"}, QualityProfile: "any"}
-	memLegacyRule := MonitoringRule{Scope: "none", QualityProfile: "lossless_preferred"}
-	stateLegacyRule := MonitoringRule{Scope: "all", QualityProfile: "hi_res"}
+	presetRule := domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}, QualityProfile: "lossless_only"}
+	dbCustomRule := domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"EP"}, QualityProfile: "any"}
+	stateLegacyRule := domain.MonitoringRule{Scope: "all", QualityProfile: "hi_res"}
 
 	stateBytes, _ := json.Marshal(stateLegacyRule)
 
-	db := sql.OpenDB(&roundTripConnector{
-		onQuery: func(q string, args []driver.NamedValue) ([]string, [][]driver.Value) {
+	db := newStubDB(
+		func(q string, args []any) ([]string, [][]any) {
 			switch {
 			case strings.Contains(q, "FROM artist_monitoring_rules amr"):
-				mb, _ := args[0].Value.(string)
+				mb, _ := args[0].(string)
 				if mb == mbid2 {
 					prim, _ := pq.Array([]string{"Album"}).Value()
 					sec, _ := pq.Array([]string{}).Value()
 					return []string{"mode", "preset_id", "preset_name", "scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"},
-						[][]driver.Value{{"preset", int64(7), "Albums Only", presetRule.Scope, prim, sec, presetRule.QualityProfile, "", "", ""}}
+						[][]any{{"preset", int64(7), "Albums Only", presetRule.Scope, prim, sec, presetRule.QualityProfile, "", "", ""}}
 				}
-				return []string{"mode", "preset_id", "preset_name", "scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"}, nil
-			case strings.Contains(q, "FROM artist_monitoring_rules"):
-				mb, _ := args[0].Value.(string)
 				if mb == mbid3 {
 					prim, _ := pq.Array(dbCustomRule.PrimaryTypes).Value()
 					sec, _ := pq.Array([]string{}).Value()
-					return []string{"scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"},
-						[][]driver.Value{{dbCustomRule.Scope, prim, sec, dbCustomRule.QualityProfile, "", "", ""}}
+					return []string{"mode", "preset_id", "preset_name", "scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"},
+						[][]any{{"custom", int64(0), "", dbCustomRule.Scope, prim, sec, dbCustomRule.QualityProfile, "", "", ""}}
 				}
-				return []string{"scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"}, nil
+				return []string{"mode", "preset_id", "preset_name", "scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"}, nil
 			case strings.Contains(q, "FROM daemon_state"):
 				if len(args) == 1 {
-					k, _ := args[0].Value.(string)
+					k, _ := args[0].(string)
 					if k == "artist_rule:"+mbid5 {
-						return []string{"value", "updated_at"}, [][]driver.Value{{string(stateBytes), time.Now().UTC()}}
+						return []string{"value", "updated_at"}, [][]any{{string(stateBytes), time.Now().UTC()}}
 					}
 				}
 				return []string{"value", "updated_at"}, nil
 			}
 			return nil, nil
 		},
-	})
+		nil,
+	)
 	defer db.Close()
 
 	st := store.New(db)
@@ -166,9 +159,8 @@ func TestResolveArtistRuleDetails_Characterization(t *testing.T) {
 	b.mu.Lock()
 	b.artistAssignments[mbid1] = domain.ArtistRuleAssignment{
 		Mode: domain.RuleModeCustom,
-		Rule: MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Single"}, QualityProfile: "any"},
+		Rule: domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Single"}, QualityProfile: "any"},
 	}
-	b.artistRules[mbid4] = memLegacyRule
 	b.mu.Unlock()
 
 	// 1. Direct assignment in memory
@@ -183,29 +175,16 @@ func TestResolveArtistRuleDetails_Characterization(t *testing.T) {
 		t.Fatalf("mbid2 got (%+v, %q, %d, %q)", r, mode, pid, pname)
 	}
 
-	// 3. Legacy artist_monitoring_rules row without mode
+	// 3. Custom assignment from DB
 	r, mode, pid, _ = b.resolveArtistRuleDetails(ctx, mbid3)
 	if mode != domain.RuleModeCustom || pid != 0 || len(r.PrimaryTypes) != 1 || r.PrimaryTypes[0] != "EP" {
 		t.Fatalf("mbid3 got (%+v, %q, %d)", r, mode, pid)
 	}
 
-	// 4. Legacy in-memory artistRules map
-	r, mode, _, _ = b.resolveArtistRuleDetails(ctx, mbid4)
-	if mode != domain.RuleModeCustom || r.Scope != "none" {
-		t.Fatalf("mbid4 got (%+v, %q)", r, mode)
-	}
-
-	// 5. Legacy daemon_state artist_rule:<mbid>
-	r, mode, _, _ = b.resolveArtistRuleDetails(ctx, mbid5)
-	if mode != domain.RuleModeCustom || r.QualityProfile != "hi_res" {
-		t.Fatalf("mbid5 got (%+v, %q)", r, mode)
-	}
-
-	// 6. Default fallback for unknown artist
-	unknownMBID := "66666666-6666-4666-8666-666666666666"
-	r, mode, pid, pname = b.resolveArtistRuleDetails(ctx, unknownMBID)
+	// 4. Legacy daemon_state artist_rule:<mbid> is no longer consulted; falls back to default
+	r, mode, pid, pname = b.resolveArtistRuleDetails(ctx, mbid5)
 	if mode != domain.RuleModeDefault || pid != 0 || pname != "" || r.Scope == "" {
-		t.Fatalf("unknownMBID got (%+v, %q, %d, %q)", r, mode, pid, pname)
+		t.Fatalf("mbid5 should fall back to default, got (%+v, %q, %d, %q)", r, mode, pid, pname)
 	}
 }
 
@@ -232,31 +211,31 @@ func TestMergeAlbums_Characterization(t *testing.T) {
 	var execQueries []string
 	var failUpdate bool
 
-	db := sql.OpenDB(&roundTripConnector{
-		onQuery: func(q string, args []driver.NamedValue) ([]string, [][]driver.Value) {
+	db := newStubDB(
+		func(q string, args []any) ([]string, [][]any) {
 			switch {
 			case strings.Contains(q, "WHERE lt.id = $1"):
-				id, _ := args[0].Value.(int64)
+				id, _ := args[0].(int64)
 				if id == 1 {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(1, p1, "Album 1", "Artist", "", 1, 1, false)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(1, p1, "Album 1", "Artist", "", 1, 1, false)}
 				}
 				if id == 2 {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(2, p2, "Album 2", "Artist", "", 1, 1, false)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(2, p2, "Album 2", "Artist", "", 1, 1, false)}
 				}
 				return trackSelectColNames, nil
 			case strings.Contains(q, "FROM library_tracks lt") && strings.Contains(q, "LIKE"):
-				prefix, _ := args[0].Value.(string)
+				prefix, _ := args[0].(string)
 				if strings.Contains(prefix, "Album 1") {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(1, p1, "Album 1", "Artist", "", 1, 1, false)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(1, p1, "Album 1", "Artist", "", 1, 1, false)}
 				}
 				if strings.Contains(prefix, "Album 2") {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(2, p2, "Album 2", "Artist", "", 1, 1, false)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(2, p2, "Album 2", "Artist", "", 1, 1, false)}
 				}
 				return trackSelectColNames, nil
 			}
 			return nil, nil
 		},
-		onExec: func(q string, _ []driver.NamedValue) (int64, error) {
+		func(q string, _ []any) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			execQueries = append(execQueries, q)
@@ -265,7 +244,7 @@ func TestMergeAlbums_Characterization(t *testing.T) {
 			}
 			return 1, nil
 		},
-	})
+	)
 	defer db.Close()
 
 	st := store.New(db)
@@ -328,30 +307,31 @@ func TestReplaceAlbum_Characterization(t *testing.T) {
 	rwPath := filepath.Join(albDir, "01.flac")
 	roPath := filepath.Join(roAlbDir, "01.flac")
 
-	db := sql.OpenDB(&roundTripConnector{
-		onQuery: func(q string, args []driver.NamedValue) ([]string, [][]driver.Value) {
+	db := newStubDB(
+		func(q string, args []any) ([]string, [][]any) {
 			switch {
 			case strings.Contains(q, "WHERE lt.id = $1"):
-				id, _ := args[0].Value.(int64)
+				id, _ := args[0].(int64)
 				if id == 1 {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(1, rwPath, "Album", "Artist", "", 1, 1, false)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(1, rwPath, "Album", "Artist", "", 1, 1, false)}
 				}
 				if id == 2 {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(2, roPath, "ROAlbum", "Artist", "", 1, 1, true)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(2, roPath, "ROAlbum", "Artist", "", 1, 1, true)}
 				}
 				return trackSelectColNames, nil
 			case strings.Contains(q, "FROM library_tracks lt") && strings.Contains(q, "LIKE"):
-				prefix, _ := args[0].Value.(string)
+				prefix, _ := args[0].(string)
 				if strings.Contains(prefix, "ROAlbum") {
-					return trackSelectColNames, [][]driver.Value{makeTrackRowValues(2, roPath, "ROAlbum", "Artist", "", 1, 1, true)}
+					return trackSelectColNames, [][]any{makeTrackRowValues(2, roPath, "ROAlbum", "Artist", "", 1, 1, true)}
 				}
-				return trackSelectColNames, [][]driver.Value{makeTrackRowValues(1, rwPath, "Album", "Artist", "", 1, 1, false)}
+				return trackSelectColNames, [][]any{makeTrackRowValues(1, rwPath, "Album", "Artist", "", 1, 1, false)}
 			case strings.Contains(q, "INSERT INTO wanted_items"):
-				return []string{"id"}, [][]driver.Value{{int64(42)}}
+				return []string{"id"}, [][]any{{int64(42)}}
 			}
 			return nil, nil
 		},
-	})
+		nil,
+	)
 	defer db.Close()
 
 	st := store.New(db)
@@ -408,54 +388,54 @@ func TestWantedRetryCancelOverride_Characterization(t *testing.T) {
 	}
 	now := time.Now().UTC()
 
-	db := sql.OpenDB(&roundTripConnector{
-		onQuery: func(q string, args []driver.NamedValue) ([]string, [][]driver.Value) {
+	db := newStubDB(
+		func(q string, args []any) ([]string, [][]any) {
 			switch {
 			case strings.Contains(q, "FROM wanted_items") && strings.Contains(q, "WHERE ($1 = '' OR status = $1)"):
-				st, _ := args[0].Value.(string)
+				st, _ := args[0].(string)
 				if st == "failed" {
-					return wantedCols, [][]driver.Value{
+					return wantedCols, [][]any{
 						{int64(10), "release", relMBID, "", "", "Artist", "Alb", "failed", "", "", "", "{}", "err", "", now, now},
 						{int64(11), "release", relMBID, "", "", "Artist", "Alb2", "failed", "", "", "", "{}", "err", "", now, now},
 					}
 				}
 				if st == "pending" {
-					return wantedCols, [][]driver.Value{
+					return wantedCols, [][]any{
 						{int64(12), "release", relMBID, "", "", "Artist", "PendingAlb", "pending", "", "", "", "{}", "", "", now, now},
 					}
 				}
 				return wantedCols, nil
 			case strings.Contains(q, "FROM wanted_items") && strings.Contains(q, "WHERE id = $1"):
-				return wantedCols, [][]driver.Value{
+				return wantedCols, [][]any{
 					{int64(10), "release", relMBID, "", "", "Artist", "Alb", "downloading", "", "", "", "{}", "", "", now, now},
 				}
 			case strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "SET release_mbid = $1"):
-				id, _ := args[1].Value.(int64)
+				id, _ := args[1].(int64)
 				if id == 999 {
 					return []string{"artist_name", "title"}, nil
 				}
-				return []string{"artist_name", "title"}, [][]driver.Value{{"Artist", "Overridden Album"}}
+				return []string{"artist_name", "title"}, [][]any{{"Artist", "Overridden Album"}}
 			case strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "failed_peers"):
-				id, _ := args[0].Value.(int64)
+				id, _ := args[0].(int64)
 				if id == 20 {
 					return []string{"kind", "release_mbid", "recording_mbid", "artist_name", "title"},
-						[][]driver.Value{{"recording", "", recMBID, "Artist", "Track"}}
+						[][]any{{"recording", "", recMBID, "Artist", "Track"}}
 				}
 				return []string{"kind", "release_mbid", "recording_mbid", "artist_name", "title"},
-					[][]driver.Value{{"release", relMBID, "", "Artist", "Alb"}}
+					[][]any{{"release", relMBID, "", "Artist", "Alb"}}
 			}
 			return nil, nil
 		},
-		onExec: func(q string, args []driver.NamedValue) (int64, error) {
+		func(q string, args []any) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
 			case strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "SET status = 'pending'"):
-				id, _ := args[0].Value.(int64)
+				id, _ := args[0].(int64)
 				resetIDs = append(resetIDs, id)
 				return 1, nil
 			case strings.Contains(q, "DELETE FROM wanted_items WHERE id = $1"):
-				id, _ := args[0].Value.(int64)
+				id, _ := args[0].(int64)
 				deletedIDs = append(deletedIDs, id)
 				return 1, nil
 			case strings.Contains(q, "DELETE FROM wanted_items"):
@@ -464,7 +444,7 @@ func TestWantedRetryCancelOverride_Characterization(t *testing.T) {
 			}
 			return 1, nil
 		},
-	})
+	)
 	defer db.Close()
 
 	st := store.New(db)

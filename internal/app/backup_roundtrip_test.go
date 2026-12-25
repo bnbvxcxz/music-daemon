@@ -50,6 +50,43 @@ func (c *roundTripConn) QueryContext(_ context.Context, q string, args []driver.
 	return &appStubRows{}, nil
 }
 
+func newStubDB(
+	onQuery func(string, []any) ([]string, [][]any),
+	onExec func(string, []any) (int64, error),
+) *sql.DB {
+	return sql.OpenDB(&roundTripConnector{
+		onQuery: func(q string, args []driver.NamedValue) ([]string, [][]driver.Value) {
+			if onQuery == nil {
+				return nil, nil
+			}
+			plainArgs := make([]any, len(args))
+			for i, a := range args {
+				plainArgs[i] = a.Value
+			}
+			cols, rows := onQuery(q, plainArgs)
+			dRows := make([][]driver.Value, len(rows))
+			for i, r := range rows {
+				dr := make([]driver.Value, len(r))
+				for j, v := range r {
+					dr[j] = v
+				}
+				dRows[i] = dr
+			}
+			return cols, dRows
+		},
+		onExec: func(q string, args []driver.NamedValue) (int64, error) {
+			if onExec == nil {
+				return 1, nil
+			}
+			plainArgs := make([]any, len(args))
+			for i, a := range args {
+				plainArgs[i] = a.Value
+			}
+			return onExec(q, plainArgs)
+		},
+	})
+}
+
 func TestBackupExportImportRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
@@ -165,8 +202,8 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 
 	b1 := makeStubBackend()
 	artistMBID := "11111111-1111-4111-8111-111111111111"
-	artistRule := MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}, QualityProfile: "flac_only"}
-	defRule := MonitoringRule{Scope: "albums", PrimaryTypes: []string{"Album"}, QualityProfile: "lossless_preferred"}
+	artistRule := domain.MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album"}, QualityProfile: "flac_only"}
+	defRule := domain.MonitoringRule{Scope: "albums", PrimaryTypes: []string{"Album"}, QualityProfile: "lossless_preferred"}
 	pathRules := tagger.DefaultPathRulesConfig()
 	pathRules.StandardTemplate = "{{Album Artist}}/{{Album}} ({{Year}})/{{TrackNum}} - {{Title}}"
 
@@ -192,8 +229,8 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if err := b1.SaveExtendedSettings(ctx, worker.DefaultSleepConfig(), worker.HygieneConfig{}, worker.ReleasePreferences{}); err != nil {
 		t.Fatalf("SaveExtendedSettings: %v", err)
 	}
-	if err := b1.AddArtistWithRule(ctx, artistMBID, "RoundTrip Artist", artistRule); err != nil {
-		t.Fatalf("AddArtistWithRule: %v", err)
+	if err := b1.AddArtistWithAssignment(ctx, artistMBID, "RoundTrip Artist", domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: artistRule}); err != nil {
+		t.Fatalf("AddArtistWithAssignment: %v", err)
 	}
 	if err := b1.SetQueuePaused(ctx, true); err != nil {
 		t.Fatalf("SetQueuePaused: %v", err)

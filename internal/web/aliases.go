@@ -1,6 +1,9 @@
 package web
 
-import "github.com/bnbvxcxz/music-daemon/internal/app"
+import (
+	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+)
 
 type (
 	// AcquisitionService aliases app.AcquisitionService.
@@ -124,8 +127,8 @@ type (
 	MergePreview = app.MergePreview
 	// MissingItemRow aliases app.MissingItemRow.
 	MissingItemRow = app.MissingItemRow
-	// MonitoringRule aliases app.MonitoringRule.
-	MonitoringRule = app.MonitoringRule
+	// MonitoringRule aliases domain.MonitoringRule.
+	MonitoringRule = domain.MonitoringRule
 	// PageMeta aliases app.PageMeta.
 	PageMeta = app.PageMeta
 	// QuarantineItem aliases app.QuarantineItem.

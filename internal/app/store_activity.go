@@ -115,8 +115,8 @@ func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) 
 		return nil
 	}
 	now := time.Now().UTC()
-	ruleCache := make(map[string]MonitoringRule)
-	ruleForArtist := func(mbid string) MonitoringRule {
+	ruleCache := make(map[string]domain.MonitoringRule)
+	ruleForArtist := func(mbid string) domain.MonitoringRule {
 		norm := domain.NormalizeMBID(mbid)
 		if r, ok := ruleCache[norm]; ok {
 			return r

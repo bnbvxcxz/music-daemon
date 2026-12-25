@@ -97,7 +97,7 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		b.pathRules = r
 		b.mu.Unlock()
 	}
-	if dr, found, err := stateGet[MonitoringRule](ctx, b, states, store.StateKeyDefaultRule); err == nil && found {
+	if dr, found, err := stateGet[domain.MonitoringRule](ctx, b, states, store.StateKeyDefaultRule); err == nil && found {
 		b.mu.Lock()
 		b.defaultRule = dr
 		b.defaultRuleLoaded = true

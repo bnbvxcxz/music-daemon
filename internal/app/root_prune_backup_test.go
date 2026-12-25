@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
@@ -149,7 +150,7 @@ func TestExportImportBackupPreservesArtistsAndRulesWithoutTracks(t *testing.T) {
 	}
 	s := openAppStubStore(t, st)
 	b := NewStoreBackend(context.Background(), s, nil, nil, nil)
-	b.defaultRule = MonitoringRule{Scope: "all", PrimaryTypes: []string{"Album"}}
+	b.defaultRule = domain.MonitoringRule{Scope: "all", PrimaryTypes: []string{"Album"}}
 
 	snap, err := b.ExportBackup(context.Background())
 	if err != nil {
