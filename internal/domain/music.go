@@ -46,7 +46,73 @@ const (
 	WantedStatusStaged      WantedStatus = "staged"
 	WantedStatusImported    WantedStatus = "imported"
 	WantedStatusFailed      WantedStatus = "failed"
+	WantedStatusCanceled    WantedStatus = "canceled"
+	WantedStatusSkipped     WantedStatus = "skipped"
 )
+
+// AllWantedStatuses enumerates every valid wanted_items.status value in PostgreSQL.
+var AllWantedStatuses = []WantedStatus{
+	WantedStatusPending,
+	WantedStatusSearching,
+	WantedStatusDownloading,
+	WantedStatusStaged,
+	WantedStatusImported,
+	WantedStatusFailed,
+	WantedStatusCanceled,
+	WantedStatusSkipped,
+}
+
+// WantedActiveStatuses enumerates non-terminal wanted_items statuses.
+var WantedActiveStatuses = []WantedStatus{
+	WantedStatusPending,
+	WantedStatusSearching,
+	WantedStatusDownloading,
+	WantedStatusStaged,
+}
+
+// WantedTerminalStatuses enumerates terminal wanted_items statuses.
+var WantedTerminalStatuses = []WantedStatus{
+	WantedStatusImported,
+	WantedStatusFailed,
+	WantedStatusCanceled,
+	WantedStatusSkipped,
+}
+
+// WantedPrunableStatuses enumerates terminal wanted_items statuses pruned by history retention.
+var WantedPrunableStatuses = []WantedStatus{
+	WantedStatusImported,
+	WantedStatusCanceled,
+	WantedStatusSkipped,
+}
+
+// WantedStatusStrings converts a slice of WantedStatus values into strings for SQL array parameters.
+func WantedStatusStrings(statuses []WantedStatus) []string {
+	out := make([]string, len(statuses))
+	for i, s := range statuses {
+		out[i] = string(s)
+	}
+	return out
+}
+
+// IsTerminal reports whether the wanted status is a terminal state.
+func (s WantedStatus) IsTerminal() bool {
+	for _, ts := range WantedTerminalStatuses {
+		if s == ts {
+			return true
+		}
+	}
+	return false
+}
+
+// IsActive reports whether the wanted status is a non-terminal active state.
+func (s WantedStatus) IsActive() bool {
+	for _, as := range WantedActiveStatuses {
+		if s == as {
+			return true
+		}
+	}
+	return false
+}
 
 // JobStatus tracks lease-based background worker execution state.
 type JobStatus string
@@ -59,6 +125,14 @@ const (
 	JobStatusCompleted JobStatus = "completed"
 	JobStatusFailed    JobStatus = "failed"
 )
+
+// AllJobStatuses enumerates every valid jobs.status value in PostgreSQL.
+var AllJobStatuses = []JobStatus{
+	JobStatusPending,
+	JobStatusRunning,
+	JobStatusCompleted,
+	JobStatusFailed,
+}
 
 // LyricStatus records LRCLIB lookup outcomes to prevent repeated backfill loops on missing tracks.
 type LyricStatus string

@@ -1,12 +1,14 @@
 package musicdaemon_test
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -217,5 +219,181 @@ func TestDaemonStateAccessGuard(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/: %v", err)
+	}
+}
+
+func TestWebRouteMiddlewareParity(t *testing.T) {
+	webFiles, err := filepath.Glob(filepath.Join("internal", "web", "*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/web: %v", err)
+	}
+
+	routeRe := regexp.MustCompile(`mux\.HandleFunc\(\s*"(?:[A-Z]+\s+)?(/[^"]+)"`)
+	var routes []string
+	var routePatterns []*regexp.Regexp
+	for _, wf := range webFiles {
+		if strings.HasSuffix(wf, "_test.go") {
+			continue
+		}
+		raw, rErr := os.ReadFile(wf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", wf, rErr)
+		}
+		for _, m := range routeRe.FindAllStringSubmatch(string(raw), -1) {
+			pat := m[1]
+			if pat == "/{$}" {
+				pat = "/"
+			}
+			routes = append(routes, pat)
+			rePat := "^" + regexp.MustCompile(`\\\{[^}]+\\\}`).ReplaceAllString(regexp.QuoteMeta(pat), `[^/]+`) + "$"
+			routePatterns = append(routePatterns, regexp.MustCompile(rePat))
+		}
+	}
+	if len(routes) == 0 {
+		t.Fatal("no routes discovered in internal/web/*.go")
+	}
+
+	matchesAnyRoute := func(kind, lit string) bool {
+		for i, r := range routes {
+			switch kind {
+			case "exact":
+				if routePatterns[i].MatchString(lit) {
+					return true
+				}
+			case "prefix":
+				// Route or its static prefix starts with lit (or lit is a prefix of a parameterized route).
+				cleanR := strings.Split(r, "{")[0]
+				if strings.HasPrefix(r, lit) || strings.HasPrefix(cleanR, lit) || (strings.HasPrefix(lit, cleanR) && cleanR != "/") {
+					return true
+				}
+			case "suffix":
+				if strings.HasSuffix(r, lit) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	targetFuncs := map[string]bool{
+		"shouldCapRequestBody":    true,
+		"isSheddablePoll":         true,
+		"expensiveRouteTier":      true,
+		"isExcludedSlowPath":      true,
+		"shouldCompressHTTP":      true,
+		"isJSONETagCandidatePath": true,
+		"enforceSetupAndAuth":     true,
+	}
+
+	fset := token.NewFileSet()
+	checked := 0
+	for _, wf := range webFiles {
+		if strings.HasSuffix(wf, "_test.go") {
+			continue
+		}
+		f, pErr := parser.ParseFile(fset, wf, nil, 0)
+		if pErr != nil {
+			t.Fatalf("parse %s: %v", wf, pErr)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || !targetFuncs[fn.Name.Name] {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.BinaryExpr:
+					if x.Op == token.EQL {
+						for _, side := range []ast.Expr{x.X, x.Y} {
+							if bl, ok := side.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+								if lit, uErr := strconv.Unquote(bl.Value); uErr == nil && strings.HasPrefix(lit, "/") {
+									checked++
+									if !matchesAnyRoute("exact", lit) {
+										t.Errorf("%s (%s): exact middleware path %q does not match any registered route", wf, fn.Name.Name, lit)
+									}
+								}
+							}
+						}
+					}
+				case *ast.CallExpr:
+					sel, ok := x.Fun.(*ast.SelectorExpr)
+					if !ok || len(x.Args) != 2 {
+						return true
+					}
+					var kind string
+					switch sel.Sel.Name {
+					case "HasPrefix":
+						kind = "prefix"
+					case "HasSuffix":
+						kind = "suffix"
+					default:
+						return true
+					}
+					if bl, ok := x.Args[1].(*ast.BasicLit); ok && bl.Kind == token.STRING {
+						if lit, uErr := strconv.Unquote(bl.Value); uErr == nil && strings.HasPrefix(lit, "/") {
+							checked++
+							if !matchesAnyRoute(kind, lit) {
+								t.Errorf("%s (%s): %s(%q) does not match any registered route", wf, fn.Name.Name, sel.Sel.Name, lit)
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no middleware path checks inspected")
+	}
+}
+
+func TestNoRawWantedStatusLiterals(t *testing.T) {
+	bannedGoLiterals := []string{`"canceled"`, `"cancelled"`, `"rejected"`, `"skipped"`}
+	for _, dir := range []string{filepath.Join("internal", "store"), filepath.Join("internal", "app")} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatalf("glob %s: %v", dir, err)
+		}
+		for _, gf := range files {
+			if strings.HasSuffix(gf, "_test.go") {
+				continue
+			}
+			raw, rErr := os.ReadFile(gf)
+			if rErr != nil {
+				t.Fatalf("read %s: %v", gf, rErr)
+			}
+			src := string(raw)
+			if strings.Contains(src, "wantedTerminalStatusesSQL") {
+				t.Errorf("%s must use domain.WantedTerminalStatuses instead of wantedTerminalStatusesSQL", gf)
+			}
+			for _, bad := range bannedGoLiterals {
+				for lineNo, line := range strings.Split(src, "\n") {
+					if strings.Contains(line, "`json:") {
+						continue
+					}
+					if strings.Contains(line, bad) {
+						t.Errorf("%s:%d contains raw wanted status literal %s; use domain.WantedStatus* constant", gf, lineNo+1, bad)
+					}
+				}
+			}
+		}
+	}
+
+	tmplFiles, err := filepath.Glob(filepath.Join("internal", "web", "templates", "*.html"))
+	if err != nil {
+		t.Fatalf("glob templates: %v", err)
+	}
+	bannedTemplateStatuses := []string{`"canceled"`, `"cancelled"`, `"rejected"`, `"skipped"`, `"completed"`, `"imported"`, `"failed"`, `"pending"`, `"searching"`, `"downloading"`, `"staged"`}
+	for _, tf := range tmplFiles {
+		raw, rErr := os.ReadFile(tf)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", tf, rErr)
+		}
+		src := string(raw)
+		for _, bad := range bannedTemplateStatuses {
+			if strings.Contains(src, bad) {
+				t.Errorf("%s contains raw status literal %s; use typed Go view helper methods instead", tf, bad)
+			}
+		}
 	}
 }

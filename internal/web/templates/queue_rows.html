@@ -8,7 +8,7 @@
   </td>
   <td>
     <span class="badge">{{.Kind}}</span>
-    <span class="badge {{if eq .Status "imported"}}badge-ok{{else if eq .Status "failed"}}badge-err{{end}}">{{.Status}}</span>
+    <span class="badge {{.StatusBadgeClass}}">{{.Status}}</span>
   </td>
   <td>
     {{if .ActiveMBID}}
@@ -38,13 +38,9 @@
   </td>
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
-      {{if or (eq .Status "imported") (eq .Status "failed") (eq .Status "canceled") (eq .Status "skipped")}}
-        {{if eq .Status "failed"}}
-          {{if .SlskdUsername}}
-          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
-          {{else}}
-          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Retry</button>
-          {{end}}
+      {{if .IsTerminal}}
+        {{if .ShowRetryButton}}
+        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">{{.RetryButtonLabel}}</button>
         {{end}}
         {{if eq .Kind "release"}}
         <details class="queue-row-more">
@@ -58,10 +54,8 @@
         </details>
         {{end}}
       {{else}}
-        {{if .SlskdUsername}}
-        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
-        {{else if ne .Status "pending"}}
-        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Retry</button>
+        {{if .ShowRetryButton}}
+        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">{{.RetryButtonLabel}}</button>
         {{end}}
         {{if eq .Kind "recording"}}
         <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>

@@ -223,15 +223,7 @@
       <td style="white-space:nowrap;"><code>{{.Kind}}</code></td>
       <td>{{if .DetailURL}}<a href="{{.DetailURL}}"><strong>{{.Target}}</strong></a>{{else}}<strong>{{.Target}}</strong>{{end}}</td>
       <td>
-        {{if or (eq .Status "ready") (eq .Status "done") (eq .Status "completed")}}
-          <span class="badge badge-ok">{{.Status}}</span>
-        {{else if or (eq .Status "loading") (eq .Status "running") (eq .Status "pending") (eq .Status "queued") (eq .Status "leased")}}
-          <span class="badge badge-warn">{{.Status}}</span>
-        {{else if or (eq .Status "error") (eq .Status "failed") (eq .Status "not_found")}}
-          <span class="badge badge-err">{{.Status}}</span>
-        {{else}}
-          <span class="badge">{{.Status}}</span>
-        {{end}}
+        <span class="badge {{.StatusBadgeClass}}">{{.Status}}</span>
         {{if gt .Attempts 0}}<span class="muted">({{.Attempts}} attempts)</span>{{end}}
       </td>
       <td class="muted">{{if .Error}}<span class="badge badge-err">{{.Error}}</span>{{else}}—{{end}}</td>

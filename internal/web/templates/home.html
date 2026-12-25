@@ -78,7 +78,7 @@
       <tr>
         <td>{{.ArtistName}}</td>
         <td>{{.Title}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
-        <td><span class="badge {{if or (eq .Status "failed") (eq .Status "error")}}badge-err{{else if eq .Status "downloading"}}badge-ok{{else}}badge-warn{{end}}">{{.Status}}</span></td>
+        <td><span class="badge {{.HomeStatusBadgeClass}}">{{.Status}}</span></td>
       </tr>
       {{end}}
     </tbody>
