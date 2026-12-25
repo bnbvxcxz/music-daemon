@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
 func TestQuarantineArtifactCollisionAndEXDEVAndErrorPreservation(t *testing.T) {
@@ -100,7 +102,7 @@ func TestHygieneFFmpegPreservesVideoStreamAndFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := stripMetadataKeys(context.Background(), fakeFFmpeg, audio, []string{"COMMENT"}); err != nil {
+	if err := stripMetadataKeys(context.Background(), fakeFFmpeg, audio, []string{"COMMENT"}, tagger.NewPathGuard([]string{tmp}, nil)); err != nil {
 		t.Fatalf("stripMetadataKeys err: %v", err)
 	}
 	rawArgs, err := os.ReadFile(argsLog)
@@ -118,7 +120,7 @@ func TestHygieneFFmpegPreservesVideoStreamAndFileMode(t *testing.T) {
 		t.Fatalf("stripMetadataKeys mode = %o, want 0640", info.Mode().Perm())
 	}
 
-	if err := writeSingleMeta(context.Background(), fakeFFmpeg, audio, "REPLAYGAIN_TRACK_GAIN", "-5.00 dB"); err != nil {
+	if err := writeSingleMeta(context.Background(), fakeFFmpeg, audio, "REPLAYGAIN_TRACK_GAIN", "-5.00 dB", tagger.NewPathGuard([]string{tmp}, nil)); err != nil {
 		t.Fatalf("writeSingleMeta err: %v", err)
 	}
 	rawArgs, err = os.ReadFile(argsLog)

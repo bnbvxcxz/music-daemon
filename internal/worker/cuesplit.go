@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,12 +71,22 @@ func parseCUETimestamp(mmStr, ssStr, ffStr string) float64 {
 
 // ParseCueSheet performs ParseCueSheet.
 func ParseCueSheet(cuePath string) ([]CueTrack, error) {
-	raw, err := os.ReadFile(cuePath)
+	const maxCueBytes = 1 << 20 // 1 MiB
+	f, err := os.Open(cuePath)
 	if err != nil {
 		return nil, fmt.Errorf("read cue file: %w", err)
 	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxCueBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read cue file: %w", err)
+	}
+	if len(raw) > maxCueBytes {
+		return nil, fmt.Errorf("cue file exceeds %d bytes", maxCueBytes)
+	}
 
 	var tracks []CueTrack
+	seenNums := make(map[int]bool)
 	var cur *CueTrack
 	var curFile string
 	sc := bufio.NewScanner(strings.NewReader(decodeCUEBytes(raw)))
@@ -90,6 +101,13 @@ func ParseCueSheet(cuePath string) ([]CueTrack, error) {
 				tracks = append(tracks, *cur)
 			}
 			n, _ := strconv.Atoi(m[1])
+			if n <= 0 {
+				return nil, fmt.Errorf("invalid cue track number %d", n)
+			}
+			if seenNums[n] {
+				return nil, fmt.Errorf("duplicate cue track number %d", n)
+			}
+			seenNums[n] = true
 			cur = &CueTrack{Number: n, File: curFile}
 			continue
 		}
@@ -148,14 +166,20 @@ func SplitCueImage(ctx context.Context, ffmpegBin, cuePath, imagePath, outDir st
 		return nil, fmt.Errorf("mkdir cuesplit output: %w", err)
 	}
 	cueDir := filepath.Clean(filepath.Dir(cuePath))
+	realCueDir, err := filepath.EvalSymlinks(cueDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve cue dir: %w", err)
+	}
 	var outPaths []string
 	for _, tr := range tracks {
 		src := imagePath
 		if tr.File != "" {
 			cand := filepath.Clean(filepath.Join(cueDir, tr.File))
-			if rel, rErr := filepath.Rel(cueDir, cand); rErr == nil && !filepath.IsAbs(rel) && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				if _, sErr := os.Stat(cand); sErr == nil {
-					src = cand
+			if realCand, rErr := filepath.EvalSymlinks(cand); rErr == nil {
+				if rel, relErr := filepath.Rel(realCueDir, realCand); relErr == nil && !filepath.IsAbs(rel) && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					if info, sErr := os.Stat(realCand); sErr == nil && info.Mode().IsRegular() {
+						src = realCand
+					}
 				}
 			}
 		}

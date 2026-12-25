@@ -307,6 +307,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 
 	guard := tagger.NewPathGuard(writableRoots, readOnlyRoots)
 	tagBackend := worker.NewFFmpegTagBackend()
+	tagBackend.SetPathGuard(guard)
 	tgr := tagger.New(guard, tagBackend)
 	scn := scanner.New(scanner.RootConfig{
 		WritableRoots: []string{cfg.MusicRoot},
@@ -629,6 +630,7 @@ func runSubcommand(ctx context.Context, subcmd string, cfg appConfig, db *sql.DB
 	}
 	guard := tagger.NewPathGuard(writableRoots, readOnlyRoots)
 	tagBackend := worker.NewFFmpegTagBackend()
+	tagBackend.SetPathGuard(guard)
 	scn := scanner.New(scanner.RootConfig{
 		WritableRoots: []string{cfg.MusicRoot},
 		ReadOnlyRoots: readOnlyRoots,

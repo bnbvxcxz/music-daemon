@@ -297,3 +297,32 @@ func TestHandleDispatchErrorDoesNotDeferAfterFailOrExhausted(t *testing.T) {
 		t.Fatalf("non-exhausted disk space: failCalls=%d deferCalls=%d, want 2 and 0", q.failCalls, q.deferCalls)
 	}
 }
+
+func TestWorkerAlbumLockRefcountAndDeferCapAndNilGuard(t *testing.T) {
+	q := &deferSpyQueue{}
+	w := &Worker{queue: q}
+
+	// 1. lockAlbumDir refcounts and cleans up map entry on unlock.
+	unlock := w.lockAlbumDir("/music/Artist/Album")
+	if len(w.albumLocks) != 1 {
+		t.Fatalf("expected 1 active album lock, got %d", len(w.albumLocks))
+	}
+	unlock()
+	if len(w.albumLocks) != 0 {
+		t.Fatalf("expected 0 album locks after unlock, got %d", len(w.albumLocks))
+	}
+
+	// 2. deferOrFailJob caps deferrals and fails cleanly.
+	job := &Job{ID: 77, Kind: JobKindReleaseAcquire, Attempts: 1, MaxAttempts: 3}
+	for i := 0; i < maxJobDeferrals+1; i++ {
+		w.deferOrFailJob(context.Background(), job, time.Now().Add(time.Minute), ErrNoDownloaderConfigured)
+	}
+	if q.deferCalls != maxJobDeferrals || q.failCalls != 1 {
+		t.Fatalf("deferCalls=%d failCalls=%d, want %d and 1", q.deferCalls, q.failCalls, maxJobDeferrals)
+	}
+
+	// 3. applyFFmpegMetadata rejects nil PathGuard.
+	if err := applyFFmpegMetadata(context.Background(), "ffmpeg", "/tmp/a.flac", nil, nil, nil); err == nil {
+		t.Fatal("expected applyFFmpegMetadata with nil guard to fail")
+	}
+}

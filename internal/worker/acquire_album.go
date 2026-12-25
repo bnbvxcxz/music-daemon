@@ -136,7 +136,7 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 	if idxErr := w.indexImportedTracks(ctx, out); idxErr != nil {
 		log.Printf("WARN index cross-release tracks: %v", idxErr)
 	}
-	cleanupRollbackBackups(rollbacks)
+	w.cleanupRollbackAndSuperseded(ctx, rollbacks)
 	return out, nil
 }
 
@@ -628,7 +628,7 @@ func (w *Worker) attemptCandidateDownload(
 		w.recordCandidateFailure(ctx, p.WantedID, cand.folder.Username, targetRel.MBID, stageErr, quarantined)
 		return nil, cand.folder.Username, true, stageErr
 	}
-	cleanupRollbackBackups(rollbacks)
+	w.cleanupRollbackAndSuperseded(ctx, rollbacks)
 	var cleanedAt *time.Time
 	if hyg.CleanupSlskdDownloads {
 		cleanupSlskdTransfers(ctx, slskdCli, cand.folder.Username, ids)

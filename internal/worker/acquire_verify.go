@@ -83,6 +83,22 @@ func cleanupRollbackBackups(entries []rollbackEntry) {
 	}
 }
 
+func (w *Worker) cleanupRollbackAndSuperseded(ctx context.Context, entries []rollbackEntry) {
+	for _, ent := range entries {
+		if ent.backupPath != "" {
+			_ = os.Remove(ent.backupPath)
+		}
+		if ent.origPath != "" && w != nil && w.st != nil && w.st.HasDB() {
+			if err := w.st.Tracks().DeleteTrackByPath(ctx, ent.origPath); err != nil {
+				log.Printf("WARN acquire: delete superseded track %s: %v", ent.origPath, err)
+			}
+			if err := w.st.Tracks().DeleteTrackMetaByPaths(ctx, []string{ent.origPath}); err != nil {
+				log.Printf("WARN acquire: delete superseded track meta %s: %v", ent.origPath, err)
+			}
+		}
+	}
+}
+
 func (w *Worker) isTrackCutoffLocked(ctx context.Context, path, recordingMBID string) bool {
 	if !w.st.HasDB() {
 		return false
@@ -200,8 +216,6 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 	if !forceReplace && judge.RankTier(exTier, profile) <= inRank {
 		return
 	}
-	oldLRC := strings.TrimSuffix(oldPath, filepath.Ext(oldPath)) + ".lrc"
-	movedLRC := w.moveSidecarLRC(ctx, oldLRC, dstLRC)
 	if w.guard == nil {
 		return
 	}
@@ -223,6 +237,8 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 		}
 		return
 	}
+	oldLRC := strings.TrimSuffix(oldPath, filepath.Ext(oldPath)) + ".lrc"
+	movedLRC := w.moveSidecarLRC(ctx, oldLRC, dstLRC)
 	if rollbackBackups != nil {
 		ent := rollbackEntry{backupPath: backupPath, origPath: oldPath}
 		if movedLRC {
@@ -230,6 +246,7 @@ func (w *Worker) migrateSidecarAndDeleteOld(ctx context.Context, oldPath, dstLRC
 			ent.lrcDst = dstLRC
 		}
 		*rollbackBackups = append(*rollbackBackups, ent)
+		return
 	}
 	if w.st.HasDB() {
 		if err := w.st.Tracks().DeleteTrackByPath(ctx, oldPath); err != nil {

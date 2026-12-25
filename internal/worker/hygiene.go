@@ -277,7 +277,7 @@ func ApplyTrackHygieneWithOptions(ctx context.Context, path string, cfg HygieneC
 	if len(setMeta) == 0 && len(clearKeys) == 0 {
 		return nil
 	}
-	return applyFFmpegMetadata(ctx, ffmpegBin, resolved, setMeta, clearKeys)
+	return applyFFmpegMetadata(ctx, ffmpegBin, resolved, setMeta, clearKeys, guard)
 }
 
 // ApplyAlbumReplayGain computes track and album ReplayGain tags across a multi-track release
@@ -333,7 +333,7 @@ func ApplyAlbumReplayGainWithTracks(ctx context.Context, tracks store.TrackRepo,
 		if trkGain, trkPeak, tErr := ComputeReplayGainCachedWithTracks(ctx, tracks, ffmpegBin, p); tErr == nil {
 			setReplayGainTags(meta, ext, "TRACK", trkGain, trkPeak)
 		}
-		if err := applyFFmpegMetadata(ctx, ffmpegBin, p, meta, nil); err != nil {
+		if err := applyFFmpegMetadata(ctx, ffmpegBin, p, meta, nil, guard); err != nil {
 			return err
 		}
 	}
@@ -376,7 +376,10 @@ func genresEqual(a, b []string) bool {
 	return true
 }
 
-func applyFFmpegMetadata(ctx context.Context, ffmpegBin, path string, setMeta map[string]string, clearKeys []string) error {
+func applyFFmpegMetadata(ctx context.Context, ffmpegBin, path string, setMeta map[string]string, clearKeys []string, guard *tagger.PathGuard) error {
+	if guard == nil {
+		return fmt.Errorf("apply ffmpeg metadata: path guard is nil")
+	}
 	if ffmpegBin == "" {
 		ffmpegBin = "ffmpeg"
 	}
@@ -417,19 +420,19 @@ func applyFFmpegMetadata(ctx context.Context, ffmpegBin, path string, setMeta ma
 	if info, statErr := os.Stat(path); statErr == nil {
 		_ = os.Chmod(tmpPath, info.Mode().Perm())
 	}
-	if err := tagger.AtomicReplaceFile(tmpPath, path, nil); err != nil {
+	if err := tagger.AtomicReplaceFile(tmpPath, path, guard); err != nil {
 		return fmt.Errorf("replace hygiene file: %w", err)
 	}
 	cleanup = false
 	return nil
 }
 
-func stripMetadataKeys(ctx context.Context, ffmpegBin, path string, keys []string) error {
-	return applyFFmpegMetadata(ctx, ffmpegBin, path, nil, keys)
+func stripMetadataKeys(ctx context.Context, ffmpegBin, path string, keys []string, guard *tagger.PathGuard) error {
+	return applyFFmpegMetadata(ctx, ffmpegBin, path, nil, keys, guard)
 }
 
-func writeSingleMeta(ctx context.Context, ffmpegBin, path, key, val string) error {
-	return applyFFmpegMetadata(ctx, ffmpegBin, path, map[string]string{key: val}, nil)
+func writeSingleMeta(ctx context.Context, ffmpegBin, path, key, val string, guard *tagger.PathGuard) error {
+	return applyFFmpegMetadata(ctx, ffmpegBin, path, map[string]string{key: val}, nil, guard)
 }
 
 // FingerprintFile runs Chromaprint fpcalc when installed, returning duration and fingerprint.

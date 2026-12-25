@@ -21,6 +21,7 @@ import (
 type FFmpegTagBackend struct {
 	FFprobeBin string
 	FFmpegBin  string
+	guard      *tagger.PathGuard
 }
 
 // NewFFmpegTagBackend performs NewFFmpegTagBackend.
@@ -29,6 +30,20 @@ func NewFFmpegTagBackend() *FFmpegTagBackend {
 		FFprobeBin: "ffprobe",
 		FFmpegBin:  "ffmpeg",
 	}
+}
+
+// SetPathGuard configures the PathGuard used for atomic file replacements.
+func (b *FFmpegTagBackend) SetPathGuard(guard *tagger.PathGuard) {
+	if b != nil {
+		b.guard = guard
+	}
+}
+
+func (b *FFmpegTagBackend) guardFor(path string) *tagger.PathGuard {
+	if b != nil && b.guard != nil {
+		return b.guard
+	}
+	return tagger.NewPathGuard([]string{filepath.Dir(path)}, nil)
 }
 
 type ffprobeOutput struct {
@@ -166,7 +181,7 @@ func (b *FFmpegTagBackend) WriteTags(ctx context.Context, path string, patch tag
 	if info, statErr := os.Stat(path); statErr == nil {
 		_ = os.Chmod(tmpPath, info.Mode().Perm())
 	}
-	if err := tagger.AtomicReplaceFile(tmpPath, path, nil); err != nil {
+	if err := tagger.AtomicReplaceFile(tmpPath, path, b.guardFor(path)); err != nil {
 		return fmt.Errorf("replace tagged file %s: %w", path, err)
 	}
 	cleanup = false
@@ -446,7 +461,7 @@ func (b *FFmpegTagBackend) WriteTagsAndCover(ctx context.Context, path string, p
 	if info, statErr := os.Stat(path); statErr == nil {
 		_ = os.Chmod(tmpPath, info.Mode().Perm())
 	}
-	if err := tagger.AtomicReplaceFile(tmpPath, path, nil); err != nil {
+	if err := tagger.AtomicReplaceFile(tmpPath, path, b.guardFor(path)); err != nil {
 		return fmt.Errorf("replace cover file %s: %w", path, err)
 	}
 	cleanup = false

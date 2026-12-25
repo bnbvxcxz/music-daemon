@@ -212,10 +212,22 @@ type Worker struct {
 	onHygieneWrite        func()
 	upgradePassFn         func(context.Context) error
 	albumLockMu           sync.Mutex
-	albumLocks            map[string]*sync.Mutex
+	albumLocks            map[string]*albumLockEntry
+	deferMu               sync.Mutex
+	deferCounts           map[int64]deferTracker
 	active                *ActiveDownloadRegistry
 	wakeCh                chan struct{}
 	lastBreakerWarnUnix   atomic.Int64
+}
+
+type albumLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+type deferTracker struct {
+	count     int
+	firstSeen time.Time
 }
 
 // CancelWanted cancels an in-flight acquisition job for wantedID and cleans up its remote transfers.
@@ -249,16 +261,25 @@ func (w *Worker) lockAlbumDir(dir string) func() {
 	clean := filepath.Clean(dir)
 	w.albumLockMu.Lock()
 	if w.albumLocks == nil {
-		w.albumLocks = make(map[string]*sync.Mutex)
+		w.albumLocks = make(map[string]*albumLockEntry)
 	}
-	m, ok := w.albumLocks[clean]
+	ent, ok := w.albumLocks[clean]
 	if !ok {
-		m = &sync.Mutex{}
-		w.albumLocks[clean] = m
+		ent = &albumLockEntry{}
+		w.albumLocks[clean] = ent
 	}
+	ent.refs++
 	w.albumLockMu.Unlock()
-	m.Lock()
-	return m.Unlock
+	ent.mu.Lock()
+	return func() {
+		ent.mu.Unlock()
+		w.albumLockMu.Lock()
+		ent.refs--
+		if ent.refs <= 0 {
+			delete(w.albumLocks, clean)
+		}
+		w.albumLockMu.Unlock()
+	}
 }
 
 // NewWorker performs NewWorker.
@@ -443,14 +464,40 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	}
 }
 
-func (w *Worker) deferOrFailJob(ctx context.Context, job *Job, until time.Time, dispatchErr error) {
-	if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-		if err := deferrer.Defer(ctx, job.ID, until, dispatchErr.Error()); err != nil {
-			log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
-		}
-		return
+const (
+	maxJobDeferrals = 20
+	maxJobDeferAge  = 24 * time.Hour
+)
+
+func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
+	w.deferMu.Lock()
+	defer w.deferMu.Unlock()
+	if w.deferCounts == nil {
+		w.deferCounts = make(map[int64]deferTracker)
 	}
-	if err := w.queue.Fail(ctx, job.ID, dispatchErr); err != nil {
+	tr, ok := w.deferCounts[jobID]
+	if !ok {
+		tr = deferTracker{firstSeen: now}
+	}
+	tr.count++
+	w.deferCounts[jobID] = tr
+	if tr.count > maxJobDeferrals || (!tr.firstSeen.IsZero() && now.Sub(tr.firstSeen) > maxJobDeferAge) {
+		delete(w.deferCounts, jobID)
+		return true
+	}
+	return false
+}
+
+func (w *Worker) deferOrFailJob(ctx context.Context, job *Job, until time.Time, dispatchErr error) {
+	if !w.deferLimitExceeded(job.ID, time.Now().UTC()) {
+		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+			if err := deferrer.Defer(ctx, job.ID, until, dispatchErr.Error()); err != nil {
+				log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+			}
+			return
+		}
+	}
+	if err := w.queue.Fail(ctx, job.ID, fmt.Errorf("deferral limit exceeded: %w", dispatchErr)); err != nil {
 		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 	}
 }
