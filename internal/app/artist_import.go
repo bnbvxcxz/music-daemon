@@ -186,10 +186,10 @@ func splitArtistLineFields(line string) []string {
 	switch {
 	case strings.Contains(line, "\t"):
 		sep = '\t'
-	case strings.Contains(line, "|"):
-		sep = '|'
 	case strings.Contains(line, ","):
 		sep = ','
+	case strings.Contains(line, "|"):
+		sep = '|'
 	}
 	if sep == 0 {
 		return []string{strings.TrimSpace(line)}

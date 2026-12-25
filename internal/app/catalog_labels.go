@@ -119,7 +119,7 @@ func (b *StoreBackend) loadLabelReleaseStatusSets(ctx context.Context, releases 
 	}
 	if items, err := b.st.Wanted().ListWantedByReleaseMBIDs(ctx, mbids); err == nil {
 		for _, w := range items {
-			if w.ReleaseMBID != "" && w.Status != string(domain.WantedStatusImported) {
+			if w.ReleaseMBID != "" && domain.WantedStatus(w.Status).IsActive() {
 				wanted[domain.NormalizeMBID(w.ReleaseMBID)] = true
 			}
 		}

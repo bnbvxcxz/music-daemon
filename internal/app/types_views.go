@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/coverart"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
@@ -254,6 +255,9 @@ type BackupSnapshot struct {
 	ReleasePrefs  *worker.ReleasePreferences `json:"release_prefs,omitempty"`
 	UpgradePolicy *UpgradePolicy             `json:"upgrade_policy,omitempty"`
 	LyricsConfig  *lyrics.Config             `json:"lyrics_config,omitempty"`
+	CoverArt      *coverart.Config           `json:"coverart_config,omitempty"`
+	DailyBackup   *worker.DailyBackupConfig  `json:"daily_backup_config,omitempty"`
+	ImportLists   []ImportListRow            `json:"import_lists,omitempty"`
 }
 
 // ArtistListEntry represents a parsed artist list entry for batch monitoring import.

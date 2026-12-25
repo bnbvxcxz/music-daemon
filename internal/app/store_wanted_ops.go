@@ -26,22 +26,7 @@ func (b *StoreBackend) ListWanted(ctx context.Context, statusFilter string) ([]W
 	if err != nil {
 		return nil, err
 	}
-	out := make([]WantedRow, 0, len(rows))
-	for _, wr := range rows {
-		out = append(out, WantedRow{
-			ID:            wr.ID,
-			Kind:          domain.WantedKind(wr.Kind),
-			ReleaseMBID:   wr.ReleaseMBID,
-			RecordingMBID: wr.RecordingMBID,
-			ArtistName:    wr.ArtistName,
-			Title:         wr.Title,
-			Status:        domain.WantedStatus(wr.Status),
-			SlskdUsername: wr.SlskdUsername,
-			StagedPath:    wr.StagedPath,
-			FailedPeers:   wr.FailedPeers,
-			LastError:     wr.LastError,
-		})
-	}
+	out := wantedRowsFromStore(rows)
 	b.AttachSlskdProgress(ctx, out)
 	return out, nil
 }
@@ -166,7 +151,7 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 	var cancelActive bool
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "imported", "history":
-		statuses = []string{string(domain.WantedStatusImported)}
+		statuses = domain.WantedStatusStrings(domain.WantedPrunableStatuses)
 	case "failed":
 		statuses = []string{string(domain.WantedStatusFailed)}
 	case "active":
@@ -176,7 +161,12 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 		statuses = nil
 		cancelActive = true
 	default:
-		statuses = []string{string(domain.WantedStatusImported), string(domain.WantedStatusFailed)}
+		statuses = []string{
+			string(domain.WantedStatusImported),
+			string(domain.WantedStatusFailed),
+			string(domain.WantedStatusCanceled),
+			string(domain.WantedStatusSkipped),
+		}
 	}
 	if cancelActive {
 		b.mu.RLock()
@@ -605,4 +595,25 @@ func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 		pruned++
 	}
 	return pruned, nil
+}
+
+func wantedRowsFromStore(rows []store.WantedRow) []WantedRow {
+	out := make([]WantedRow, 0, len(rows))
+	for _, wr := range rows {
+		out = append(out, WantedRow{
+			ID:               wr.ID,
+			Kind:             domain.WantedKind(wr.Kind),
+			ReleaseMBID:      wr.ReleaseMBID,
+			ReleaseGroupMBID: wr.ReleaseGroupMBID,
+			RecordingMBID:    wr.RecordingMBID,
+			ArtistName:       wr.ArtistName,
+			Title:            wr.Title,
+			Status:           domain.WantedStatus(wr.Status),
+			SlskdUsername:    wr.SlskdUsername,
+			StagedPath:       wr.StagedPath,
+			FailedPeers:      wr.FailedPeers,
+			LastError:        wr.LastError,
+		})
+	}
+	return out
 }

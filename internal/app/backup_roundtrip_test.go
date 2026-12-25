@@ -115,11 +115,11 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 					var rows [][]driver.Value
 					for _, w := range wantedList {
 						rows = append(rows, []driver.Value{
-							w.id, w.kind, w.relID, w.recID, w.artist, w.title, w.status,
+							w.id, w.kind, w.relID, "", w.recID, w.artist, w.title, w.status,
 							"", "", "", "{}", "", "", now, now,
 						})
 					}
-					return []string{"id", "kind", "release_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"}, rows
+					return []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"}, rows
 				default:
 					return nil, nil
 				}

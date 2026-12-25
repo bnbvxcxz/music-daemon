@@ -18,25 +18,36 @@ import (
 
 // WantedRow represents WantedRow data.
 type WantedRow struct {
-	ID            int64
-	Kind          domain.WantedKind
-	ReleaseMBID   string
-	RecordingMBID string
-	ArtistName    string
-	Title         string
-	Status        domain.WantedStatus
-	SlskdUsername string
-	StagedPath    string
-	FailedPeers   []string
-	LastError     string
-	ProgressPct   int
-	ProgressLabel string
+	ID               int64
+	Kind             domain.WantedKind
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	RecordingMBID    string
+	ArtistName       string
+	Title            string
+	Status           domain.WantedStatus
+	SlskdUsername    string
+	StagedPath       string
+	FailedPeers      []string
+	LastError        string
+	ProgressPct      int
+	ProgressLabel    string
 }
 
 // ActiveMBID implements ActiveMBID.
 func (w WantedRow) ActiveMBID() string {
-	if w.Kind == domain.WantedKindRelease && w.ReleaseMBID != "" {
-		return w.ReleaseMBID
+	switch w.Kind {
+	case domain.WantedKindRelease:
+		if w.ReleaseMBID != "" {
+			return w.ReleaseMBID
+		}
+	case domain.WantedKindReleaseGroup:
+		if w.ReleaseGroupMBID != "" {
+			return w.ReleaseGroupMBID
+		}
+		if w.ReleaseMBID != "" {
+			return w.ReleaseMBID
+		}
 	}
 	return w.RecordingMBID
 }
@@ -66,10 +77,12 @@ func (w WantedRow) StatusBadgeClass() string {
 // HomeStatusBadgeClass returns the CSS badge modifier class for the home page active queue card.
 func (w WantedRow) HomeStatusBadgeClass() string {
 	switch w.Status {
-	case domain.WantedStatusFailed, domain.WantedStatus("error"):
+	case domain.WantedStatusFailed:
 		return "badge-err"
 	case domain.WantedStatusDownloading:
 		return "badge-ok"
+	case domain.WantedStatusCanceled, domain.WantedStatusSkipped:
+		return ""
 	default:
 		return "badge-warn"
 	}

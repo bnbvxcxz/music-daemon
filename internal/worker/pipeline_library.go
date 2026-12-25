@@ -528,9 +528,16 @@ func isExistingDir(dir string) bool {
 }
 
 func (w *Worker) buildDailyBackupSnapshot(ctx context.Context, now time.Time) map[string]any {
-	artists, _ := w.st.Artists().ListArtists(ctx, "")
-	assignments, _ := w.st.Artists().ListArtistRuleAssignments(ctx)
-	presets, _ := w.st.Artists().ListMonitoringPresets(ctx)
+	return BuildBackupSnapshotMap(ctx, w.st, now)
+}
+
+// BuildBackupSnapshotMap constructs a JSON-serializable backup snapshot from the
+// database state, including all artists, wanted items, monitoring presets, import lists,
+// and persisted settings (directories, sleep, hygiene, release prefs, upgrade, lyrics).
+func BuildBackupSnapshotMap(ctx context.Context, st *store.Store, now time.Time) map[string]any {
+	artists, _ := st.Artists().ListArtists(ctx, "")
+	assignments, _ := st.Artists().ListArtistRuleAssignments(ctx)
+	presets, _ := st.Artists().ListMonitoringPresets(ctx)
 	type backupArtist struct {
 		store.ArtistRow
 		RuleMode       string          `json:"rule_mode,omitempty"`
@@ -551,12 +558,12 @@ func (w *Worker) buildDailyBackupSnapshot(ctx context.Context, now time.Time) ma
 					ba.Rule = json.RawMessage(raw)
 				}
 			}
-		} else if rawRule, _, ok, err := w.st.State().Get(ctx, "artist_rule:"+norm); err == nil && ok && strings.TrimSpace(rawRule) != "" {
+		} else if rawRule, _, ok, err := st.State().Get(ctx, "artist_rule:"+norm); err == nil && ok && strings.TrimSpace(rawRule) != "" {
 			ba.Rule = json.RawMessage(rawRule)
 		}
 		artistPayloads = append(artistPayloads, ba)
 	}
-	wanted, _ := w.st.Wanted().ListWanted(ctx, "")
+	wanted, _ := st.Wanted().ListAllWanted(ctx)
 	snap := map[string]any{
 		"version":      1,
 		"exported_at":  now.Format(time.RFC3339),
@@ -566,14 +573,30 @@ func (w *Worker) buildDailyBackupSnapshot(ctx context.Context, now time.Time) ma
 	if len(presets) > 0 {
 		snap["monitoring_presets"] = presets
 	}
-	if rawDef, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(rawDef) != "" {
-		snap["default_monitoring_rule"] = json.RawMessage(rawDef)
+	if lists, err := st.State().ListImportLists(ctx); err == nil && len(lists) > 0 {
+		snap["import_lists"] = lists
 	}
-	if rawRules, _, ok, err := w.st.State().Get(ctx, "path_rules"); err == nil && ok && strings.TrimSpace(rawRules) != "" {
-		snap["path_rules"] = json.RawMessage(rawRules)
-	}
-	if rawPaused, _, ok, err := w.st.State().Get(ctx, "queue_paused"); err == nil && ok && strings.TrimSpace(rawPaused) != "" {
+	if rawPaused, _, ok, err := st.State().Get(ctx, store.StateKeyQueuePaused); err == nil && ok && strings.TrimSpace(rawPaused) != "" {
 		snap["queue_paused"] = strings.EqualFold(strings.TrimSpace(rawPaused), "true")
+	}
+	for _, spec := range []struct {
+		stateKey  string
+		jsonField string
+	}{
+		{store.StateKeyDefaultRule, "default_monitoring_rule"},
+		{store.StateKeyPathRules, "path_rules"},
+		{store.StateKeyDirectoryConfig, "directories"},
+		{store.StateKeySleepConfig, "sleep_config"},
+		{store.StateKeyHygieneConfig, "hygiene_config"},
+		{store.StateKeyReleasePrefs, "release_prefs"},
+		{store.StateKeyUpgradePolicy, "upgrade_policy"},
+		{store.StateKeyLyricsConfig, "lyrics_config"},
+		{store.StateKeyCoverArtConfig, "coverart_config"},
+		{"daily_backup_config", "daily_backup_config"},
+	} {
+		if raw, _, ok, err := st.State().Get(ctx, spec.stateKey); err == nil && ok && strings.TrimSpace(raw) != "" {
+			snap[spec.jsonField] = json.RawMessage(raw)
+		}
 	}
 	return snap
 }

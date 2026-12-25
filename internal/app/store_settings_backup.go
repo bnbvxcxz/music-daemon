@@ -32,7 +32,7 @@ func (b *StoreBackend) ExportBackup(ctx context.Context) (BackupSnapshot, error)
 	if err != nil {
 		return BackupSnapshot{}, err
 	}
-	wanted, err := b.ListWanted(ctx, "")
+	wanted, err := b.listAllWantedForBackup(ctx)
 	if err != nil {
 		return BackupSnapshot{}, err
 	}
@@ -54,6 +54,8 @@ func (b *StoreBackend) ExportBackup(ctx context.Context) (BackupSnapshot, error)
 	relPrefs := sv.ReleasePrefs
 	upgPol := sv.UpgradePolicy
 	lyrCfg := sv.LyricsConfig
+	covCfg := sv.CoverArt
+	dailyCfg := sv.DailyBackup
 	return BackupSnapshot{
 		Version:       1,
 		ExportedAt:    time.Now().UTC().Format(time.RFC3339),
@@ -69,7 +71,23 @@ func (b *StoreBackend) ExportBackup(ctx context.Context) (BackupSnapshot, error)
 		ReleasePrefs:  &relPrefs,
 		UpgradePolicy: &upgPol,
 		LyricsConfig:  &lyrCfg,
+		CoverArt:      &covCfg,
+		DailyBackup:   &dailyCfg,
+		ImportLists:   append([]ImportListRow(nil), sv.ImportLists...),
 	}, nil
+}
+
+func (b *StoreBackend) listAllWantedForBackup(ctx context.Context) ([]WantedRow, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return b.ListWanted(ctx, "")
+	}
+	rows, err := b.st.Wanted().ListAllWanted(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := wantedRowsFromStore(rows)
+	b.AttachSlskdProgress(ctx, out)
+	return out, nil
 }
 
 // ImportBackup implements ImportBackup.
@@ -185,20 +203,7 @@ func (b *StoreBackend) importBackupSettings(ctx context.Context, snap BackupSnap
 		}
 	}
 	if snap.SleepConfig != nil || snap.HygieneConfig != nil || snap.ReleasePrefs != nil {
-		sv, _ := b.GetSettings(ctx)
-		sleepCfg := sv.SleepConfig
-		if snap.SleepConfig != nil {
-			sleepCfg = *snap.SleepConfig
-		}
-		hygCfg := sv.HygieneConfig
-		if snap.HygieneConfig != nil {
-			hygCfg = *snap.HygieneConfig
-		}
-		relPrefs := sv.ReleasePrefs
-		if snap.ReleasePrefs != nil {
-			relPrefs = *snap.ReleasePrefs
-		}
-		if err := b.SaveExtendedSettings(ctx, sleepCfg, hygCfg, relPrefs); err != nil {
+		if err := b.importBackupExtendedSettings(ctx, snap); err != nil {
 			return err
 		}
 	}
@@ -212,6 +217,55 @@ func (b *StoreBackend) importBackupSettings(ctx context.Context, snap BackupSnap
 			return err
 		}
 	}
+	if snap.CoverArt != nil {
+		if err := b.SaveCoverArtConfig(ctx, *snap.CoverArt); err != nil {
+			return err
+		}
+	}
+	if snap.DailyBackup != nil {
+		if err := b.SaveDailyBackupConfig(ctx, *snap.DailyBackup); err != nil {
+			return err
+		}
+	}
+	if len(snap.ImportLists) > 0 && b.st != nil && b.st.HasDB() {
+		return b.importBackupImportLists(ctx, snap.ImportLists)
+	}
+	return nil
+}
+
+func (b *StoreBackend) importBackupExtendedSettings(ctx context.Context, snap BackupSnapshot) error {
+	sv, _ := b.GetSettings(ctx)
+	sleepCfg := sv.SleepConfig
+	if snap.SleepConfig != nil {
+		sleepCfg = *snap.SleepConfig
+	}
+	hygCfg := sv.HygieneConfig
+	if snap.HygieneConfig != nil {
+		hygCfg = *snap.HygieneConfig
+	}
+	relPrefs := sv.ReleasePrefs
+	if snap.ReleasePrefs != nil {
+		relPrefs = *snap.ReleasePrefs
+	}
+	return b.SaveExtendedSettings(ctx, sleepCfg, hygCfg, relPrefs)
+}
+
+func (b *StoreBackend) importBackupImportLists(ctx context.Context, lists []ImportListRow) error {
+	existing, _ := b.ListImportLists(ctx)
+	seen := make(map[string]bool, len(existing))
+	for _, ex := range existing {
+		seen[strings.ToLower(strings.TrimSpace(ex.Kind))+"\x00"+strings.TrimSpace(ex.Source)] = true
+	}
+	for _, il := range lists {
+		key := strings.ToLower(strings.TrimSpace(il.Kind)) + "\x00" + strings.TrimSpace(il.Source)
+		if strings.TrimSpace(il.Source) == "" || seen[key] {
+			continue
+		}
+		if err := b.AddImportList(ctx, il.Name, il.Kind, il.Source); err != nil {
+			return err
+		}
+		seen[key] = true
+	}
 	return nil
 }
 
@@ -222,10 +276,10 @@ func (b *StoreBackend) restoreWantedRow(ctx context.Context, w WantedRow) error 
 		return nil
 	}
 	kind := domain.WantedKind(strings.ToLower(strings.TrimSpace(string(w.Kind))))
-	if kind != domain.WantedKindRelease && kind != domain.WantedKindRecording {
+	if kind != domain.WantedKindRelease && kind != domain.WantedKindReleaseGroup && kind != domain.WantedKindRecording {
 		return nil
 	}
-	if w.Status != domain.WantedStatusImported && w.Status != domain.WantedStatusFailed {
+	if !w.Status.IsTerminal() {
 		_, err := b.AddWanted(ctx, kind, domain.NormalizeMBID(w.ActiveMBID()), artist, title)
 		return err
 	}
@@ -243,6 +297,15 @@ func (b *StoreBackend) restoreWantedRow(ctx context.Context, w WantedRow) error 
 		b.ensureReleaseRow(ctx, w.ReleaseMBID, "", title, artist)
 		ins.ReleaseMBID = domain.NormalizeMBID(w.ReleaseMBID)
 	}
+	if kind == domain.WantedKindReleaseGroup {
+		if domain.IsValidMBID(w.ReleaseGroupMBID) {
+			ins.ReleaseGroupMBID = domain.NormalizeMBID(w.ReleaseGroupMBID)
+		}
+		if domain.IsValidMBID(w.ReleaseMBID) {
+			b.ensureReleaseRow(ctx, w.ReleaseMBID, ins.ReleaseGroupMBID, title, artist)
+			ins.ReleaseMBID = domain.NormalizeMBID(w.ReleaseMBID)
+		}
+	}
 	if kind == domain.WantedKindRecording && domain.IsValidMBID(w.RecordingMBID) {
 		ins.RecordingMBID = domain.NormalizeMBID(w.RecordingMBID)
 	}
@@ -250,8 +313,8 @@ func (b *StoreBackend) restoreWantedRow(ctx context.Context, w WantedRow) error 
 	if err != nil {
 		return err
 	}
-	if w.Status == domain.WantedStatusFailed && w.LastError != "" {
-		_ = b.st.Wanted().UpdateWantedStatus(ctx, wid, string(domain.WantedStatusFailed), w.LastError)
+	if w.LastError != "" && w.Status != domain.WantedStatusImported {
+		_ = b.st.Wanted().UpdateWantedStatus(ctx, wid, string(w.Status), w.LastError)
 	}
 	return nil
 }

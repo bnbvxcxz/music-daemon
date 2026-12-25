@@ -70,9 +70,9 @@ func (s *ruleGateStub) query(query string, _ []driver.NamedValue) (driver.Rows, 
 		}, nil
 	case strings.Contains(query, "FROM wanted_items") && strings.Contains(query, "WHERE id = $1"):
 		return &sliceRows{
-			cols: []string{"id", "kind", "release_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"},
+			cols: []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"},
 			data: [][]driver.Value{{
-				int64(42), "release", "", "", "Artist", "Single", "pending", "", "", "", "{}", "", "artist_monitor", "", "",
+				int64(42), "release", "", "", "", "Artist", "Single", "pending", "", "", "", "{}", "", "artist_monitor", "", "",
 			}},
 		}, nil
 	default:

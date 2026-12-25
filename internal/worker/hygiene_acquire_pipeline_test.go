@@ -605,8 +605,8 @@ func TestWorkerConcurrencyLeaseAndStateMachine(t *testing.T) {
 	state := &workerStubState{
 		onQuery: func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
 			if strings.Contains(query, "FROM wanted_items") {
-				return []string{"id", "kind", "release_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"},
-					[][]driver.Value{{int64(77), "recording", "", "", "Artist", "Song", "downloading", "", "", "", "{}", "", "", time.Now().UTC(), time.Now().UTC()}}, nil
+				return []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"},
+					[][]driver.Value{{int64(77), "recording", "", "", "", "Artist", "Song", "downloading", "", "", "", "{}", "", "", time.Now().UTC(), time.Now().UTC()}}, nil
 			}
 			return []string{"id"}, nil, nil
 		},

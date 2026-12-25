@@ -70,11 +70,21 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("dry_run") == "1" || r.FormValue("dry_run") == "1" {
 		prev := &BackupPreview{
-			Artists:     len(snap.Artists),
-			Wanted:      len(snap.Wanted),
-			HasSettings: snap.PathRules.StandardTemplate != "" || snap.DefaultRule.Scope != "",
-			HasDirs:     false,
-			ExportedAt:  snap.ExportedAt,
+			Artists: len(snap.Artists),
+			Wanted:  len(snap.Wanted),
+			HasSettings: snap.PathRules.StandardTemplate != "" ||
+				snap.DefaultRule.Scope != "" ||
+				snap.SleepConfig != nil ||
+				snap.HygieneConfig != nil ||
+				snap.ReleasePrefs != nil ||
+				snap.UpgradePolicy != nil ||
+				snap.LyricsConfig != nil ||
+				snap.CoverArt != nil ||
+				snap.DailyBackup != nil ||
+				len(snap.Presets) > 0 ||
+				len(snap.ImportLists) > 0,
+			HasDirs:    snap.Directories != nil && (strings.TrimSpace(snap.Directories.MusicRoot) != "" || strings.TrimSpace(snap.Directories.StagingRoot) != ""),
+			ExportedAt: snap.ExportedAt,
 		}
 		if wantsJSON(r) {
 			writeJSON(w, http.StatusOK, prev)
@@ -87,12 +97,7 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		}
 		view.RestorePreview = prev
 		view.Message = "Backup restore dry-run preview (no changes applied)"
-		s.renderPage(w, r, "settings", map[string]any{
-			"Title":       "Settings",
-			"Nav":         "settings",
-			"Settings":    view,
-			"SettingsTab": "backup",
-		})
+		s.renderSettingsPage(w, r, "backup", view)
 		return
 	}
 	if err := s.backend.ImportBackup(r.Context(), snap); err != nil {

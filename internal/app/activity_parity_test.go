@@ -44,7 +44,7 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 			case strings.Contains(q, "COUNT(*) FILTER"):
 				return []string{"q", "h"}, [][]driver.Value{{int64(42), int64(17)}}
 			case strings.Contains(q, "FROM wanted_items"):
-				return []string{"id", "kind", "release_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"}, nil
+				return []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"}, nil
 			case strings.Contains(q, "NOT EXISTS"):
 				return []string{"mbid", "artist_mbid", "name", "title", "primary_type", "secondary_types", "first_release_date", "monitored"}, [][]driver.Value{
 					{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", a1, "Artist 1", "Allowed Album", "Album", "{}", "2024-01-01", true},
