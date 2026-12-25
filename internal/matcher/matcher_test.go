@@ -497,3 +497,16 @@ func TestIsImplausibleFileUsesFileExtNotParentDir(t *testing.T) {
 		t.Fatalf("expected 96kbps .flac to be implausible")
 	}
 }
+
+func TestIsDiscSubfolderLabel(t *testing.T) {
+	for _, yes := range []string{"Disc 1", "CD2", "Disc II", "LP1", "Side A", "Part 1", "ディスク1", "pt ii"} {
+		if !IsDiscSubfolderLabel(yes) {
+			t.Fatalf("expected IsDiscSubfolderLabel(%q) = true", yes)
+		}
+	}
+	for _, no := range []string{"Greatest Hits", "Album (2024)", "Sideways", "LP"} {
+		if IsDiscSubfolderLabel(no) {
+			t.Fatalf("expected IsDiscSubfolderLabel(%q) = false", no)
+		}
+	}
+}

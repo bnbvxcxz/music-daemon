@@ -71,3 +71,24 @@ func TestClassifySearchAPIError409(t *testing.T) {
 		t.Fatalf("unrecognized 409 = (%v, %v, %v), want 0 cooldown and non-ban/logout", cd2, isBan2, err2)
 	}
 }
+
+func TestSoulseekQueryTextNFCAndSingleRuneCJK(t *testing.T) {
+	// NFD combining accent must normalize to NFC before rune filtering.
+	if got := SoulseekQueryText("Bjo\u0308rk"); got != "Björk" {
+		t.Fatalf("SoulseekQueryText(NFD) = %q, want Björk", got)
+	}
+
+	// Single-rune CJK artist name must be preserved in BuildAlbumSearchTiers.
+	tiers := BuildAlbumSearchTiers(TrackSearchContext{ArtistName: "嵐", AlbumName: "Time"})
+	found := false
+	for _, tier := range tiers {
+		for _, q := range tier.Queries {
+			if q == "嵐 Time" || q == "嵐" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected 1-rune CJK artist query preserved, got %+v", tiers)
+	}
+}

@@ -424,3 +424,11 @@ func MatchEquivalent(a, b string) bool {
 	ra, rb := NormalizeText(KanaToRomaji(a)), NormalizeText(KanaToRomaji(b))
 	return ra != "" && ra == rb
 }
+
+var discSubfolderRe = regexp.MustCompile(`(?i)^(?:(?:disc|disk|cd|part|pt|lp|ディスク)\s*(?:\d+|[ivx]{1,4})|side\s*(?:[a-d]|\d+))$`)
+
+// IsDiscSubfolderLabel reports whether s is a multi-disc/side subfolder name
+// (e.g., "Disc 1", "CD2", "Disc II", "LP1", "Side A", "Part 1", "ディスク1").
+func IsDiscSubfolderLabel(s string) bool {
+	return discSubfolderRe.MatchString(strings.TrimSpace(s))
+}

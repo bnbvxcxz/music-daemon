@@ -251,15 +251,31 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		idleTTL = time.Duration(opts.IdleTimeoutMS) * time.Millisecond
 	}
 
-	deadline := time.Now().Add(totalTTL)
-	lastActivity := time.Now()
+	deadline := c.nowFn().Add(totalTTL)
+	lastActivity := c.nowFn()
 	lastCount := -1
+	consecPollErrs := 0
 
 	for {
 		search, err := c.GetSearch(ctx, searchID, true)
 		if err != nil {
-			return Search{}, err
+			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 2 {
+				return Search{}, err
+			}
+			consecPollErrs++
+			if !c.nowFn().Before(deadline) {
+				return Search{}, err
+			}
+			timer := time.NewTimer(pollInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return Search{}, ctx.Err()
+			case <-timer.C:
+			}
+			continue
 		}
+		consecPollErrs = 0
 		if len(search.Responses) == 0 && search.ResponseCount > 0 {
 			if resps, rErr := c.GetSearchResponses(ctx, searchID); rErr == nil {
 				search.Responses = resps
@@ -269,7 +285,7 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		curCount := len(search.Responses)
 		if curCount != lastCount {
 			lastCount = curCount
-			lastActivity = time.Now()
+			lastActivity = c.nowFn()
 		}
 
 		if search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed") {
@@ -279,7 +295,8 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 			}
 			return search, nil
 		}
-		if time.Now().After(deadline) || time.Since(lastActivity) >= idleTTL {
+		now := c.nowFn()
+		if now.After(deadline) || now.Sub(lastActivity) >= idleTTL {
 			domain.Debugf("slskd: search=%s idle/timeout state=%q responses=%d", searchID, search.State, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(cacheKey, search)

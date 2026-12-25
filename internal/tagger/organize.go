@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 )
 
 // PathRulesConfig holds configurable path templates and sidecar cleanup extensions.
@@ -102,7 +104,7 @@ func FormatPathTemplate(root, tmpl string, meta PathTemplateData, ext string) st
 		if clean == "" {
 			continue
 		}
-		if i < len(rawParts)-1 && isDiscSubfolderName(clean) {
+		if i < len(rawParts)-1 && matcher.IsDiscSubfolderLabel(clean) {
 			continue
 		}
 		parts = append(parts, clean)
@@ -497,32 +499,10 @@ func fallbackStr(vals ...string) string {
 // one level when the immediate parent folder is a disc subfolder (e.g. "Disc 1").
 func AlbumGroupDir(filePath string) string {
 	dir := filepath.Dir(filePath)
-	if isDiscSubfolderName(filepath.Base(dir)) {
+	if matcher.IsDiscSubfolderLabel(filepath.Base(dir)) {
 		return filepath.Dir(dir)
 	}
 	return dir
-}
-
-func isDiscSubfolderName(s string) bool {
-	low := strings.ToLower(strings.TrimSpace(s))
-	for _, pfx := range []string{"disc ", "disk ", "cd ", "disc", "disk", "cd"} {
-		if strings.HasPrefix(low, pfx) {
-			rest := strings.TrimSpace(strings.TrimPrefix(low, pfx))
-			if rest != "" {
-				allDigits := true
-				for _, r := range rest {
-					if r < '0' || r > '9' {
-						allDigits = false
-						break
-					}
-				}
-				if allDigits {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 var (

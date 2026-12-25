@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
@@ -51,6 +53,7 @@ type FolderCandidate struct {
 // SoulseekQueryText replaces non-letter/non-digit characters with spaces because
 // Soulseek tokenizes paths on punctuation.
 func SoulseekQueryText(s string) string {
+	s = norm.NFC.String(s)
 	var b strings.Builder
 	b.Grow(len(s))
 	lastSpace := true
@@ -227,32 +230,10 @@ func collapseDiscSubfolderDir(dir string) string {
 	if parent == "." || parent == "/" || parent == dir || strings.HasPrefix(path.Base(parent), "@@") {
 		return dir
 	}
-	if isDiscSubfolderLabel(base) {
+	if matcher.IsDiscSubfolderLabel(base) {
 		return parent
 	}
 	return dir
-}
-
-func isDiscSubfolderLabel(s string) bool {
-	low := strings.ToLower(strings.TrimSpace(s))
-	for _, pfx := range []string{"disc ", "disk ", "cd ", "disc", "disk", "cd"} {
-		if strings.HasPrefix(low, pfx) {
-			rest := strings.TrimSpace(strings.TrimPrefix(low, pfx))
-			if rest != "" {
-				allDigits := true
-				for _, r := range rest {
-					if r < '0' || r > '9' {
-						allDigits = false
-						break
-					}
-				}
-				if allDigits {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // CandidateFromSearchFile converts a SearchFile and username into a matcher.Candidate.
@@ -408,14 +389,19 @@ func orderTiers(tiers []SearchTier) []SearchTier {
 			if seen[key] {
 				continue
 			}
-			hasMultiChar := false
+			hasSignificantToken := false
 			for _, w := range strings.Fields(q) {
-				if len([]rune(w)) > 1 {
-					hasMultiChar = true
+				runes := []rune(w)
+				if len(runes) > 1 {
+					hasSignificantToken = true
+					break
+				}
+				if len(runes) == 1 && runes[0] > unicode.MaxASCII && unicode.IsLetter(runes[0]) {
+					hasSignificantToken = true
 					break
 				}
 			}
-			if !hasMultiChar {
+			if !hasSignificantToken {
 				continue
 			}
 			seen[key] = true
