@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,11 +56,12 @@ func (w *Worker) SyncAllImportLists(ctx context.Context) error {
 	hc := httpclient.NewSafeClient(20 * time.Second)
 	for _, r := range rows {
 		l := ImportList{ID: r.ID, Name: r.Name, Kind: r.Kind, Source: r.Source, BaseURL: dc.ListenBrainzURL, Enabled: r.Enabled}
-		var listHC *http.Client
-		if strings.TrimSpace(l.BaseURL) != "" && strings.EqualFold(strings.TrimSpace(l.Kind), "listenbrainz") {
-			listHC = httpclient.NewClient(20 * time.Second)
-		} else {
-			listHC = hc
+		listHC, err := selectImportListHTTPClient(l, hc)
+		if err != nil {
+			if w.st.HasDB() && l.ID > 0 {
+				_ = w.st.Wanted().UpdateImportListSync(ctx, l.ID, err.Error(), false)
+			}
+			continue
 		}
 		_, _ = SyncImportList(ctx, w.st, w.queue, l, listHC)
 	}
@@ -144,13 +146,36 @@ func ResolveListenBrainzURL(baseURL, source string) string {
 	return base + "/1/user/" + url.PathEscape(src) + "/listens?count=25"
 }
 
+func selectImportListHTTPClient(list ImportList, safeHC *http.Client) (*http.Client, error) {
+	if safeHC == nil {
+		safeHC = httpclient.NewSafeClient(20 * time.Second)
+	}
+	if !strings.EqualFold(strings.TrimSpace(list.Kind), "listenbrainz") || strings.TrimSpace(list.BaseURL) == "" {
+		return safeHC, nil
+	}
+	uBase, err := url.Parse(strings.TrimSpace(list.BaseURL))
+	if err != nil || (uBase.Scheme != "http" && uBase.Scheme != "https") || uBase.Host == "" {
+		return nil, fmt.Errorf("invalid listenbrainz base URL %q", list.BaseURL)
+	}
+	targetURL := ResolveListenBrainzURL(list.BaseURL, list.Source)
+	uTarget, err := url.Parse(targetURL)
+	if err != nil || (uTarget.Scheme != "http" && uTarget.Scheme != "https") || uTarget.Host == "" {
+		return nil, fmt.Errorf("invalid listenbrainz target URL %q", targetURL)
+	}
+	// Only bypass SSRF safe client for the exact configured ListenBrainz BaseURL origin.
+	if strings.EqualFold(uTarget.Scheme, uBase.Scheme) && strings.EqualFold(uTarget.Host, uBase.Host) {
+		return httpclient.NewClient(20 * time.Second), nil
+	}
+	return safeHC, nil
+}
+
 // FetchImportListEntries performs FetchImportListEntries.
 func FetchImportListEntries(ctx context.Context, list ImportList, hc *http.Client) ([]ImportEntry, error) {
 	if hc == nil {
-		if strings.TrimSpace(list.BaseURL) != "" && strings.EqualFold(strings.TrimSpace(list.Kind), "listenbrainz") {
-			hc = httpclient.NewClient(20 * time.Second)
-		} else {
-			hc = httpclient.NewSafeClient(20 * time.Second)
+		var err error
+		hc, err = selectImportListHTTPClient(list, nil)
+		if err != nil {
+			return nil, err
 		}
 	}
 	src := strings.TrimSpace(list.Source)
@@ -159,21 +184,12 @@ func FetchImportListEntries(ctx context.Context, list ImportList, hc *http.Clien
 	}
 	switch strings.ToLower(strings.TrimSpace(list.Kind)) {
 	case "listenbrainz":
-		targetURL := ResolveListenBrainzURL(list.BaseURL, src)
-		body, err := fetchURLBytes(ctx, hc, targetURL)
-		if err != nil {
-			return nil, err
-		}
-		return parseListenBrainzJSON(body)
+		return fetchListenBrainzEntries(ctx, hc, ResolveListenBrainzURL(list.BaseURL, src))
 	case "lastfm":
 		if !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
 			return nil, fmt.Errorf("lastfm source must be an http(s) RSS or API JSON URL")
 		}
-		body, err := fetchURLBytes(ctx, hc, src)
-		if err != nil {
-			return nil, err
-		}
-		return parseLastFMResponse(body)
+		return fetchLastFMEntries(ctx, hc, src)
 	case "m3u":
 		if !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
 			return nil, fmt.Errorf("m3u source must be an http(s) URL")
@@ -188,11 +204,7 @@ func FetchImportListEntries(ctx context.Context, list ImportList, hc *http.Clien
 		if apiURL == "" {
 			return nil, fmt.Errorf("invalid deezer playlist source %q", src)
 		}
-		body, err := fetchURLBytes(ctx, hc, apiURL)
-		if err != nil {
-			return nil, err
-		}
-		return parseDeezerPlaylistJSON(body)
+		return fetchDeezerEntries(ctx, hc, apiURL)
 	case "spotify":
 		embedURL := resolveSpotifyPlaylistEmbedURL(src)
 		if embedURL == "" {
@@ -230,53 +242,198 @@ func fetchURLBytes(ctx context.Context, hc *http.Client, targetURL string) ([]by
 	})
 }
 
-func parseListenBrainzJSON(data []byte) ([]ImportEntry, error) {
+const maxImportListPages = 5
+
+func checkJSONErrorEnvelope(data []byte) error {
 	var env struct {
-		Payload struct {
+		Error   any    `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil
+	}
+	switch v := env.Error.(type) {
+	case nil:
+		return nil
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return nil
+		}
+		if env.Message != "" {
+			return fmt.Errorf("upstream error: %s (%s)", v, env.Message)
+		}
+		return fmt.Errorf("upstream error: %s", v)
+	case bool:
+		if !v {
+			return nil
+		}
+		return fmt.Errorf("upstream error: %s", domain.FirstNonEmpty(env.Message, "true"))
+	default:
+		if env.Message != "" {
+			return fmt.Errorf("upstream error: %s (%v)", env.Message, v)
+		}
+		return fmt.Errorf("upstream error: %v", v)
+	}
+}
+
+func withQueryParam(rawURL, key, val string) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set(key, val)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func fetchListenBrainzEntries(ctx context.Context, hc *http.Client, baseTarget string) ([]ImportEntry, error) {
+	var all []ImportEntry
+	curURL := baseTarget
+	var prevMaxTS int64
+	for page := 0; page < maxImportListPages; page++ {
+		body, err := fetchURLBytes(ctx, hc, curURL)
+		if err != nil {
+			if page > 0 {
+				break
+			}
+			return nil, err
+		}
+		entries, minTS, err := parseListenBrainzPage(body)
+		if err != nil {
+			if page > 0 {
+				break
+			}
+			return nil, err
+		}
+		all = append(all, entries...)
+		if len(entries) == 0 || minTS <= 0 || (prevMaxTS > 0 && minTS >= prevMaxTS) {
+			break
+		}
+		prevMaxTS = minTS
+		nextURL, err := withQueryParam(baseTarget, "max_ts", strconv.FormatInt(minTS, 10))
+		if err != nil {
+			break
+		}
+		curURL = nextURL
+	}
+	return all, nil
+}
+
+func parseListenBrainzPage(data []byte) ([]ImportEntry, int64, error) {
+	if err := checkJSONErrorEnvelope(data); err != nil {
+		return nil, 0, fmt.Errorf("listenbrainz: %w", err)
+	}
+	var env struct {
+		Payload *struct {
 			Listens []struct {
+				ListenedAt    int64 `json:"listened_at"`
 				TrackMetadata struct {
 					ArtistName     string `json:"artist_name"`
 					TrackName      string `json:"track_name"`
 					AdditionalInfo struct {
 						RecordingMBID string `json:"recording_mbid"`
 					} `json:"additional_info"`
+					MBIDMapping struct {
+						RecordingMBID string `json:"recording_mbid"`
+					} `json:"mbid_mapping"`
 				} `json:"track_metadata"`
 			} `json:"listens"`
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, fmt.Errorf("parse listenbrainz json: %w", err)
+		return nil, 0, fmt.Errorf("parse listenbrainz json: %w", err)
+	}
+	if env.Payload == nil {
+		return nil, 0, fmt.Errorf("listenbrainz response missing payload")
 	}
 	var out []ImportEntry
+	var minTS int64
 	for _, l := range env.Payload.Listens {
+		if l.ListenedAt > 0 && (minTS == 0 || l.ListenedAt < minTS) {
+			minTS = l.ListenedAt
+		}
 		title := strings.TrimSpace(l.TrackMetadata.TrackName)
 		if title == "" {
 			continue
 		}
+		recMBID := domain.FirstNonEmpty(
+			strings.TrimSpace(l.TrackMetadata.AdditionalInfo.RecordingMBID),
+			strings.TrimSpace(l.TrackMetadata.MBIDMapping.RecordingMBID),
+		)
 		out = append(out, ImportEntry{
 			Artist:        strings.TrimSpace(l.TrackMetadata.ArtistName),
 			Title:         title,
-			RecordingMBID: strings.TrimSpace(l.TrackMetadata.AdditionalInfo.RecordingMBID),
+			RecordingMBID: recMBID,
 		})
 	}
-	return out, nil
+	return out, minTS, nil
+}
+
+func fetchLastFMEntries(ctx context.Context, hc *http.Client, baseTarget string) ([]ImportEntry, error) {
+	var all []ImportEntry
+	curURL := baseTarget
+	for page := 1; page <= maxImportListPages; page++ {
+		body, err := fetchURLBytes(ctx, hc, curURL)
+		if err != nil {
+			if page > 1 {
+				break
+			}
+			return nil, err
+		}
+		entries, curPage, totalPages, isJSON, err := parseLastFMPage(body)
+		if err != nil {
+			if page > 1 {
+				break
+			}
+			return nil, err
+		}
+		all = append(all, entries...)
+		if !isJSON || totalPages <= curPage || curPage <= 0 {
+			break
+		}
+		nextURL, err := withQueryParam(baseTarget, "page", strconv.Itoa(curPage+1))
+		if err != nil {
+			break
+		}
+		curURL = nextURL
+	}
+	return all, nil
 }
 
 func parseLastFMResponse(data []byte) ([]ImportEntry, error) {
+	entries, _, _, _, err := parseLastFMPage(data)
+	return entries, err
+}
+
+func parseLastFMPage(data []byte) ([]ImportEntry, int, int, bool, error) {
 	trimmed := strings.TrimSpace(string(data))
 	if strings.HasPrefix(trimmed, "{") {
+		if err := checkJSONErrorEnvelope(data); err != nil {
+			return nil, 0, 0, true, fmt.Errorf("lastfm: %w", err)
+		}
+		type lfmAttr struct {
+			NowPlaying string `json:"nowplaying"`
+		}
+		type lfmPageAttr struct {
+			Page       string `json:"page"`
+			TotalPages string `json:"totalPages"`
+		}
 		var env struct {
-			RecentTracks struct {
+			RecentTracks *struct {
+				Attr  lfmPageAttr `json:"@attr"`
 				Track []struct {
-					Name   string `json:"name"`
-					MBID   string `json:"mbid"`
+					Name   string  `json:"name"`
+					MBID   string  `json:"mbid"`
+					Attr   lfmAttr `json:"@attr"`
 					Artist struct {
 						Text string `json:"#text"`
 						Name string `json:"name"`
 					} `json:"artist"`
 				} `json:"track"`
 			} `json:"recenttracks"`
-			TopTracks struct {
+			TopTracks *struct {
+				Attr  lfmPageAttr `json:"@attr"`
 				Track []struct {
 					Name   string `json:"name"`
 					MBID   string `json:"mbid"`
@@ -287,26 +444,46 @@ func parseLastFMResponse(data []byte) ([]ImportEntry, error) {
 			} `json:"toptracks"`
 		}
 		if err := json.Unmarshal(data, &env); err != nil {
-			return nil, fmt.Errorf("parse lastfm json: %w", err)
+			return nil, 0, 0, true, fmt.Errorf("parse lastfm json: %w", err)
+		}
+		if env.RecentTracks == nil && env.TopTracks == nil {
+			return nil, 0, 0, true, fmt.Errorf("lastfm json missing recenttracks/toptracks")
 		}
 		var out []ImportEntry
-		for _, t := range env.RecentTracks.Track {
-			artist := strings.TrimSpace(t.Artist.Text)
-			if artist == "" {
-				artist = strings.TrimSpace(t.Artist.Name)
-			}
-			if t.Name != "" {
-				out = append(out, ImportEntry{Artist: artist, Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
+		var curPage, totalPages int
+		if env.RecentTracks != nil {
+			curPage, _ = strconv.Atoi(strings.TrimSpace(env.RecentTracks.Attr.Page))
+			totalPages, _ = strconv.Atoi(strings.TrimSpace(env.RecentTracks.Attr.TotalPages))
+			for _, t := range env.RecentTracks.Track {
+				if strings.EqualFold(strings.TrimSpace(t.Attr.NowPlaying), "true") {
+					continue
+				}
+				artist := strings.TrimSpace(t.Artist.Text)
+				if artist == "" {
+					artist = strings.TrimSpace(t.Artist.Name)
+				}
+				if t.Name != "" {
+					out = append(out, ImportEntry{Artist: artist, Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
+				}
 			}
 		}
-		for _, t := range env.TopTracks.Track {
-			if t.Name != "" {
-				out = append(out, ImportEntry{Artist: strings.TrimSpace(t.Artist.Name), Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
+		if env.TopTracks != nil {
+			if curPage == 0 {
+				curPage, _ = strconv.Atoi(strings.TrimSpace(env.TopTracks.Attr.Page))
+				totalPages, _ = strconv.Atoi(strings.TrimSpace(env.TopTracks.Attr.TotalPages))
+			}
+			for _, t := range env.TopTracks.Track {
+				if t.Name != "" {
+					out = append(out, ImportEntry{Artist: strings.TrimSpace(t.Artist.Name), Title: strings.TrimSpace(t.Name), RecordingMBID: strings.TrimSpace(t.MBID)})
+				}
 			}
 		}
-		return out, nil
+		return out, curPage, totalPages, true, nil
 	}
 
+	if !strings.Contains(strings.ToLower(trimmed), "<rss") {
+		return nil, 0, 0, false, fmt.Errorf("lastfm response is neither JSON nor RSS")
+	}
 	var rss struct {
 		Channel struct {
 			Items []struct {
@@ -315,7 +492,7 @@ func parseLastFMResponse(data []byte) ([]ImportEntry, error) {
 		} `xml:"channel"`
 	}
 	if err := xml.Unmarshal(data, &rss); err != nil {
-		return nil, fmt.Errorf("parse lastfm rss: %w", err)
+		return nil, 0, 0, false, fmt.Errorf("parse lastfm rss: %w", err)
 	}
 	var out []ImportEntry
 	for _, it := range rss.Channel.Items {
@@ -323,7 +500,7 @@ func parseLastFMResponse(data []byte) ([]ImportEntry, error) {
 			out = append(out, ImportEntry{Artist: a, Title: t})
 		}
 	}
-	return out, nil
+	return out, 1, 1, false, nil
 }
 
 func parseM3UEntries(content string) []ImportEntry {
@@ -368,11 +545,10 @@ func splitArtistTitle(raw string) (string, string) {
 }
 
 var (
-	deezerIDRe    = regexp.MustCompile(`(\d{4,})`)
-	spotifyIDRe   = regexp.MustCompile(`(?:playlist[/:])([A-Za-z0-9]{10,})`)
-	nextDataRe    = regexp.MustCompile(`(?s)<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
-	ytInitialRe   = regexp.MustCompile(`(?s)var ytInitialData\s*=\s*(\{.*?\});`)
-	ytMusicItemRe = regexp.MustCompile(`"title":\s*\{"runs":\s*\[\{"text":\s*"([^"]+)"`)
+	deezerIDRe  = regexp.MustCompile(`(\d{4,})`)
+	spotifyIDRe = regexp.MustCompile(`(?:playlist[/:])([A-Za-z0-9]{10,})`)
+	nextDataRe  = regexp.MustCompile(`(?s)<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
+	ytInitialRe = regexp.MustCompile(`(?s)var ytInitialData\s*=\s*(\{.*?\});\s*</script>`)
 )
 
 func resolveDeezerPlaylistURL(src string) string {
@@ -386,7 +562,39 @@ func resolveDeezerPlaylistURL(src string) string {
 	return ""
 }
 
+func fetchDeezerEntries(ctx context.Context, hc *http.Client, startURL string) ([]ImportEntry, error) {
+	var all []ImportEntry
+	curURL := startURL
+	for page := 0; page < maxImportListPages && curURL != ""; page++ {
+		body, err := fetchURLBytes(ctx, hc, curURL)
+		if err != nil {
+			if page > 0 {
+				break
+			}
+			return nil, err
+		}
+		entries, nextURL, err := parseDeezerPlaylistPage(body)
+		if err != nil {
+			if page > 0 {
+				break
+			}
+			return nil, err
+		}
+		all = append(all, entries...)
+		curURL = strings.TrimSpace(nextURL)
+	}
+	return all, nil
+}
+
 func parseDeezerPlaylistJSON(data []byte) ([]ImportEntry, error) {
+	entries, _, err := parseDeezerPlaylistPage(data)
+	return entries, err
+}
+
+func parseDeezerPlaylistPage(data []byte) ([]ImportEntry, string, error) {
+	if err := checkJSONErrorEnvelope(data); err != nil {
+		return nil, "", fmt.Errorf("deezer: %w", err)
+	}
 	var env struct {
 		Data []struct {
 			Title  string `json:"title"`
@@ -394,9 +602,13 @@ func parseDeezerPlaylistJSON(data []byte) ([]ImportEntry, error) {
 				Name string `json:"name"`
 			} `json:"artist"`
 		} `json:"data"`
+		Next string `json:"next"`
 	}
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, fmt.Errorf("parse deezer playlist json: %w", err)
+		return nil, "", fmt.Errorf("parse deezer playlist json: %w", err)
+	}
+	if env.Data == nil {
+		return nil, "", fmt.Errorf("deezer playlist response missing data")
 	}
 	var out []ImportEntry
 	for _, tr := range env.Data {
@@ -409,7 +621,7 @@ func parseDeezerPlaylistJSON(data []byte) ([]ImportEntry, error) {
 			Title:  title,
 		})
 	}
-	return out, nil
+	return out, env.Next, nil
 }
 
 func resolveSpotifyPlaylistEmbedURL(src string) string {
@@ -473,8 +685,11 @@ func resolveYTMusicPlaylistURL(src string) string {
 }
 
 func parseYTMusicPlaylistHTML(data []byte) ([]ImportEntry, error) {
-	raw := string(data)
-	if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+	raw := strings.TrimSpace(string(data))
+	if strings.HasPrefix(raw, "{") {
+		if err := checkJSONErrorEnvelope(data); err != nil {
+			return nil, fmt.Errorf("ytmusic: %w", err)
+		}
 		var env struct {
 			Entries []struct {
 				Title  string `json:"title"`
@@ -482,38 +697,122 @@ func parseYTMusicPlaylistHTML(data []byte) ([]ImportEntry, error) {
 				Artist string `json:"artist"`
 			} `json:"entries"`
 		}
-		if err := json.Unmarshal(data, &env); err == nil && len(env.Entries) > 0 {
-			var out []ImportEntry
-			for _, e := range env.Entries {
-				title := domain.FirstNonEmpty(e.Track, e.Title)
-				if title == "" {
-					continue
-				}
-				artist := strings.TrimSpace(e.Artist)
-				if artist == "" {
-					artist, title = splitArtistTitle(title)
-				}
-				out = append(out, ImportEntry{Artist: artist, Title: title})
-			}
-			return out, nil
+		if err := json.Unmarshal(data, &env); err != nil {
+			return nil, fmt.Errorf("parse ytmusic json: %w", err)
 		}
+		if env.Entries == nil {
+			return nil, fmt.Errorf("ytmusic json missing entries")
+		}
+		var out []ImportEntry
+		for _, e := range env.Entries {
+			title := domain.FirstNonEmpty(e.Track, e.Title)
+			if title == "" {
+				continue
+			}
+			artist := strings.TrimSpace(e.Artist)
+			if artist == "" {
+				artist, title = splitArtistTitle(title)
+			}
+			out = append(out, ImportEntry{Artist: artist, Title: title})
+		}
+		return out, nil
 	}
-	src := raw
-	if m := ytInitialRe.FindStringSubmatch(raw); len(m) == 2 {
-		src = m[1]
+
+	m := ytInitialRe.FindStringSubmatch(raw)
+	if len(m) < 2 {
+		return nil, fmt.Errorf("ytmusic playlist page missing ytInitialData")
+	}
+	var root any
+	if err := json.Unmarshal([]byte(m[1]), &root); err != nil {
+		return nil, fmt.Errorf("parse ytInitialData json: %w", err)
 	}
 	var out []ImportEntry
 	seen := make(map[string]bool)
-	for _, m := range ytMusicItemRe.FindAllStringSubmatch(src, -1) {
-		txt := strings.TrimSpace(m[1])
-		if txt == "" || seen[txt] {
-			continue
+	walkYTInitialRenderers(root, func(artist, title string) {
+		title = strings.TrimSpace(title)
+		artist = strings.TrimSpace(artist)
+		if title == "" {
+			return
 		}
-		seen[txt] = true
-		artist, title := splitArtistTitle(txt)
-		if title != "" {
-			out = append(out, ImportEntry{Artist: artist, Title: title})
+		if artist == "" {
+			artist, title = splitArtistTitle(title)
+		}
+		key := strings.ToLower(artist + "\x00" + title)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, ImportEntry{Artist: artist, Title: title})
+	})
+	return out, nil
+}
+
+func ytRunsText(node any) string {
+	m, ok := node.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if simple, ok := m["simpleText"].(string); ok && strings.TrimSpace(simple) != "" {
+		return strings.TrimSpace(simple)
+	}
+	runs, ok := m["runs"].([]any)
+	if !ok {
+		return ""
+	}
+	var sb strings.Builder
+	for _, r := range runs {
+		if rm, ok := r.(map[string]any); ok {
+			if txt, ok := rm["text"].(string); ok {
+				sb.WriteString(txt)
+			}
 		}
 	}
-	return out, nil
+	return strings.TrimSpace(sb.String())
+}
+
+func walkYTInitialRenderers(node any, emit func(artist, title string)) {
+	switch v := node.(type) {
+	case []any:
+		for _, item := range v {
+			walkYTInitialRenderers(item, emit)
+		}
+	case map[string]any:
+		if r, ok := v["musicResponsiveListItemRenderer"].(map[string]any); ok {
+			if cols, ok := r["flexColumns"].([]any); ok && len(cols) > 0 {
+				var title, artist string
+				if c0, ok := cols[0].(map[string]any); ok {
+					if fc, ok := c0["musicResponsiveListItemFlexColumnRenderer"].(map[string]any); ok {
+						title = ytRunsText(fc["text"])
+					}
+				}
+				if len(cols) > 1 {
+					if c1, ok := cols[1].(map[string]any); ok {
+						if fc, ok := c1["musicResponsiveListItemFlexColumnRenderer"].(map[string]any); ok {
+							artist = ytRunsText(fc["text"])
+						}
+					}
+				}
+				if title != "" {
+					emit(artist, title)
+				}
+			}
+		}
+		if r, ok := v["playlistVideoRenderer"].(map[string]any); ok {
+			title := ytRunsText(r["title"])
+			artist := domain.FirstNonEmpty(ytRunsText(r["shortBylineText"]), ytRunsText(r["longBylineText"]))
+			if title != "" {
+				emit(artist, title)
+			}
+		}
+		if r, ok := v["musicTwoRowItemRenderer"].(map[string]any); ok {
+			title := ytRunsText(r["title"])
+			artist := ytRunsText(r["subtitle"])
+			if title != "" {
+				emit(artist, title)
+			}
+		}
+		for _, child := range v {
+			walkYTInitialRenderers(child, emit)
+		}
+	}
 }
