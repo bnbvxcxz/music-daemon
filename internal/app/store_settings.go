@@ -167,29 +167,34 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		dailyBackup.RetainCount = 7
 	}
 	presets, _ := b.ListMonitoringPresets(ctx)
+	legacyCustomCount, legacyScopeAllCount, legacyAlbumEPCount := b.countLegacyMonitoringRules(ctx)
+
 	sv := SettingsView{
-		CoverArt:          coverCfg,
-		LyricsConfig:      lyricsCfg,
-		PathRules:         rules,
-		SleepConfig:       b.scheduler.Config(),
-		ScheduleMode:      string(b.scheduler.Mode(time.Now())),
-		HygieneConfig:     hyg,
-		ReleasePrefs:      prefs,
-		DefaultRule:       defRule,
-		MonitoringPresets: presets,
-		Health:            health,
-		WritableRoots:     writable,
-		ReadOnlyRoots:     readOnly,
-		PreviewStandard:   tagger.FormatPathTemplate("/library", rules.StandardTemplate, sample, ".flac"),
-		PreviewComp:       tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
-		PreviewSingle:     tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
-		Downloaders:       dlCfg,
-		Directories:       b.loadDirectoryConfigWithStates(ctx, states),
-		UpgradePolicy:     b.loadUpgradePolicyWithStates(ctx, states),
-		BelowCutoffCount:  belowCutoff,
-		RootStatuses:      rootStatuses,
-		DailyBackup:       dailyBackup,
-		ImportLists:       importLists,
+		CoverArt:                 coverCfg,
+		LyricsConfig:             lyricsCfg,
+		PathRules:                rules,
+		SleepConfig:              b.scheduler.Config(),
+		ScheduleMode:             string(b.scheduler.Mode(time.Now())),
+		HygieneConfig:            hyg,
+		ReleasePrefs:             prefs,
+		DefaultRule:              defRule,
+		MonitoringPresets:        presets,
+		LegacyCustomRuleCount:    legacyCustomCount,
+		LegacyScopeAllCount:      legacyScopeAllCount,
+		LegacyCustomAlbumEPCount: legacyAlbumEPCount,
+		Health:                   health,
+		WritableRoots:            writable,
+		ReadOnlyRoots:            readOnly,
+		PreviewStandard:          tagger.FormatPathTemplate("/library", rules.StandardTemplate, sample, ".flac"),
+		PreviewComp:              tagger.FormatPathTemplate("/library", rules.CompilationTemplate, sample, ".flac"),
+		PreviewSingle:            tagger.FormatPathTemplate("/library", rules.SingleTemplate, sample, ".flac"),
+		Downloaders:              dlCfg,
+		Directories:              b.loadDirectoryConfigWithStates(ctx, states),
+		UpgradePolicy:            b.loadUpgradePolicyWithStates(ctx, states),
+		BelowCutoffCount:         belowCutoff,
+		RootStatuses:             rootStatuses,
+		DailyBackup:              dailyBackup,
+		ImportLists:              importLists,
 	}
 	b.populateSlskdHealthFields(&sv)
 	b.settingsMu.Lock()
@@ -216,6 +221,72 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 		return err
 	}
 	return stateSet(ctx, b, "default_monitoring_rule", defaultRule)
+}
+
+func (b *StoreBackend) countLegacyMonitoringRules(ctx context.Context) (customCount, scopeAllCount, albumEPCount int) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, 0, 0
+	}
+	assignments, err := b.st.Artists().ListArtistRuleAssignments(ctx)
+	if err != nil {
+		return 0, 0, 0
+	}
+	for _, a := range assignments {
+		if strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeCustom) {
+			customCount++
+			if isAlbumEPOnlyRule(a.Rule) {
+				albumEPCount++
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(a.Rule.Scope), "all") && !strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeDefault) {
+			scopeAllCount++
+		}
+	}
+	return customCount, scopeAllCount, albumEPCount
+}
+
+func isAlbumEPOnlyRule(r MonitoringRule) bool {
+	if len(r.SecondaryTypes) > 0 {
+		return false
+	}
+	if len(r.PrimaryTypes) == 0 || len(r.PrimaryTypes) > 2 {
+		return false
+	}
+	for _, pt := range r.PrimaryTypes {
+		if !strings.EqualFold(strings.TrimSpace(pt), "Album") && !strings.EqualFold(strings.TrimSpace(pt), "EP") {
+			return false
+		}
+	}
+	return true
+}
+
+// ResetLegacyCustomArtistsToDefault switches legacy custom (or scope="all") artist rules to Default mode.
+func (b *StoreBackend) ResetLegacyCustomArtistsToDefault(ctx context.Context, albumEPOnly bool) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, nil
+	}
+	assignments, err := b.st.Artists().ListArtistRuleAssignments(ctx)
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for mbid, a := range assignments {
+		isCustom := strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeCustom)
+		isScopeAll := strings.EqualFold(strings.TrimSpace(a.Rule.Scope), "all") && !strings.EqualFold(strings.TrimSpace(a.Mode), domain.RuleModeDefault)
+		if albumEPOnly {
+			if !isCustom || !isAlbumEPOnlyRule(a.Rule) {
+				continue
+			}
+		} else if !isCustom && !isScopeAll {
+			continue
+		}
+		if err := b.UpdateArtistRuleAssignment(ctx, mbid, domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	b.invalidateSettingsCache()
+	return updated, nil
 }
 
 // PreviewOrganize implements PreviewOrganize.

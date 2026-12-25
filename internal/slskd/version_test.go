@@ -198,3 +198,35 @@ func TestGetSharesRejectsUnexpectedObjectShape(t *testing.T) {
 		t.Fatal("expected error for unrecognized /api/v0/shares object payload")
 	}
 }
+
+func TestReleaseCheckerFailureBackoff(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusGatewayTimeout)
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	rc := NewReleaseCheckerWithClient(srv.Client(), srv.URL, 12*time.Hour, func() time.Time { return now })
+
+	// 1st failure hits upstream and triggers 5m backoff.
+	if tag, ok := rc.LatestRelease(context.Background()); ok || tag != "" || hits.Load() != 1 {
+		t.Fatalf("expected 1st failure hit, got (%q, %v) hits=%d", tag, ok, hits.Load())
+	}
+	// 2m later: still within 5m backoff -> no upstream hit.
+	now = now.Add(2 * time.Minute)
+	if _, ok := rc.LatestRelease(context.Background()); ok || hits.Load() != 1 {
+		t.Fatalf("expected backoff to suppress retry at +2m, hits=%d", hits.Load())
+	}
+	// 6m later: backoff expired -> 2nd failure triggers 10m backoff.
+	now = now.Add(4 * time.Minute)
+	if _, ok := rc.LatestRelease(context.Background()); ok || hits.Load() != 2 {
+		t.Fatalf("expected retry after 5m backoff, hits=%d", hits.Load())
+	}
+	// 8m later: still within 10m backoff -> no upstream hit.
+	now = now.Add(8 * time.Minute)
+	if _, ok := rc.LatestRelease(context.Background()); ok || hits.Load() != 2 {
+		t.Fatalf("expected 10m backoff to suppress retry at +8m, hits=%d", hits.Load())
+	}
+}

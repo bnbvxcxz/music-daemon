@@ -81,6 +81,17 @@ type SlskdTransferHistoryRow struct {
 	CleanedAt        *time.Time
 }
 
+// WantedPruneRow represents a pending/searching auto-queued wanted item eligible for rule pruning.
+type WantedPruneRow struct {
+	ID               int64
+	Kind             string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	ArtistName       string
+	Title            string
+	RequestedBy      string
+}
+
 // WantedRepo encapsulates wanted_items, rejected_sources, slskd_peer_reputation, and import_lists SQL.
 type WantedRepo interface {
 	ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error)
@@ -111,6 +122,8 @@ type WantedRepo interface {
 	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) (string, string, string, string, string, error)
 	ResetRecordingForYtdlp(ctx context.Context, wantedID int64) (string, string, string, error)
 	ListWantedWithSearchIDs(ctx context.Context, statuses []string) ([]WantedRow, error)
+	ListPrunableAutoWanted(ctx context.Context) ([]WantedPruneRow, error)
+	CancelWantedWithReason(ctx context.Context, id int64, reason string) error
 	ResetWantedFailedToPending(ctx context.Context, id int64) error
 	HasNonFailedWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error)
 	HasAnyWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error)
@@ -1273,4 +1286,60 @@ func (r *pgWantedRepo) ListSlskdTransferHistory(ctx context.Context, wantedID in
 		return out, fmt.Errorf("ListSlskdTransferHistory rows: %w", err)
 	}
 	return out, nil
+}
+
+func (r *pgWantedRepo) ListPrunableAutoWanted(ctx context.Context) ([]WantedPruneRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT w.id, w.kind, COALESCE(w.release_mbid::text, ''),
+		       COALESCE(w.release_group_mbid::text, rel.release_group_mbid::text, ''),
+		       w.artist_name, w.title, COALESCE(w.requested_by, '')
+		FROM wanted_items w
+		LEFT JOIN releases rel ON rel.mbid = w.release_mbid
+		WHERE w.status IN ('pending', 'searching')
+		  AND w.kind IN ('release', 'release_group')
+		  AND COALESCE(w.requested_by, '') IN ('', 'artist_monitor', 'bulk_missing')
+		ORDER BY w.id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("ListPrunableAutoWanted: %w", err)
+	}
+	defer rows.Close()
+	return scanWantedPruneRows(rows)
+}
+
+func scanWantedPruneRows(rows *sql.Rows) ([]WantedPruneRow, error) {
+	var out []WantedPruneRow
+	for rows.Next() {
+		var row WantedPruneRow
+		if err := rows.Scan(&row.ID, &row.Kind, &row.ReleaseMBID, &row.ReleaseGroupMBID, &row.ArtistName, &row.Title, &row.RequestedBy); err != nil {
+			return out, fmt.Errorf("ListPrunableAutoWanted scan: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("ListPrunableAutoWanted rows: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgWantedRepo) CancelWantedWithReason(ctx context.Context, id int64, reason string) error {
+	if r.db == nil || id <= 0 {
+		return nil
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE wanted_items
+		SET status = 'canceled', last_error = NULLIF($2, ''), updated_at = NOW()
+		WHERE id = $1 AND status IN ('pending', 'searching')`, id, reason); err != nil {
+		return fmt.Errorf("CancelWantedWithReason wanted: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET status = 'failed', last_error = NULLIF($2, ''), updated_at = NOW()
+		WHERE status = 'pending'
+		  AND (payload->>'wanted_id')::bigint = $1`, id, reason); err != nil {
+		return fmt.Errorf("CancelWantedWithReason jobs: %w", err)
+	}
+	return nil
 }

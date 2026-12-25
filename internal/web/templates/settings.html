@@ -177,8 +177,11 @@
 
 <script>
 var ALL_TIERS = ["flac-hires","flac-standard","other-lossless","opus","mp3-320","m4a-320","mp3-v0","mp3-192"];
-function openTierEditorModal() {
-  const inp = document.getElementById("tier-order-input");
+var activeTierOrderInput = null;
+function openTierEditorModal(btn) {
+  const form = btn ? btn.closest("form") : null;
+  const inp = (form && form.querySelector('input[name="tier_order"]')) || document.getElementById("tier-order-input") || document.querySelector('input[name="tier_order"]');
+  activeTierOrderInput = inp;
   const cur = (inp ? inp.value : "").split(",").map(s => s.trim()).filter(Boolean);
   const active = new Set(cur.length ? cur : ALL_TIERS);
   const ordered = cur.length ? [...cur, ...ALL_TIERS.filter(t => !active.has(t))] : [...ALL_TIERS];
@@ -203,7 +206,7 @@ function moveTierRow(btn, dir) {
 }
 function applyTierEditorModal() {
   const checked = Array.from(document.querySelectorAll("#tier-editor-list input[type=checkbox]:checked")).map(c => c.value);
-  document.getElementById("tier-order-input").value = checked.join(",");
+  if (activeTierOrderInput) activeTierOrderInput.value = checked.join(",");
   document.getElementById("tier-editor-modal").classList.remove("open");
 }
 function addAliasRow(k, v) {

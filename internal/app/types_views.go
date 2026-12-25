@@ -142,6 +142,7 @@ type LibraryView struct {
 	Albums            []LibraryAlbumRow
 	Artists           []LibraryArtistRow
 	MergeSuggestions  []ArtistMergeSuggestion
+	MergeCandidates   []MergeCandidateGroup
 	Tracks            []LibraryTrackRow
 	Genres            []LibraryGenreRow
 	Folders           []LibraryFolderRow

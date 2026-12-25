@@ -18,6 +18,7 @@
   <a href="/library?tab=genres" {{if eq .Library.Query.Tab "genres"}}class="active"{{end}}>Genres ({{.Library.GenreCount}})</a>
   <a href="/library?tab=tracks" {{if eq .Library.Query.Tab "tracks"}}class="active"{{end}}>Tracks ({{.Library.TrackCount}})</a>
   <a href="/library?tab=folders" {{if eq .Library.Query.Tab "folders"}}class="active"{{end}}>Folders</a>
+  <a href="/library?tab=merge_candidates" {{if eq .Library.Query.Tab "merge_candidates"}}class="active"{{end}}>Merge Candidates{{if .Library.MergeCandidates}} ({{len .Library.MergeCandidates}}){{end}}</a>
 </div>
 
 <div class="card">
@@ -286,6 +287,53 @@
     {{end}}
   </tbody>
 </table></div>
+
+{{else if eq .Library.Query.Tab "merge_candidates"}}
+<div class="card" style="margin-bottom:0.75rem;">
+  <div class="muted">Likely duplicate or split local albums grouped by matching Release MBID, same artist + normalized title, split multi-disc folders, or mixed matched + unmatched editions.</div>
+</div>
+{{range .Library.MergeCandidates}}
+<div class="card" style="flex-direction:column;align-items:stretch;gap:0.65rem;margin-bottom:0.75rem;">
+  <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+    <div>
+      <strong>{{.Artist}} — {{.Title}}</strong>
+      <span class="badge badge-warn">{{.Reason}}</span>
+      {{if .SuggestedMBID}}<span class="badge badge-ok">Target MBID: <code>{{.SuggestedMBID}}</code></span>{{end}}
+    </div>
+    <div class="actions">
+      <button type="button" data-ui-action="open-merge-candidate" data-album-ids="{{.AlbumIDsCSV}}" data-title="{{.SuggestedTitle}}" data-artist="{{.SuggestedArtist}}" data-mbid="{{.SuggestedMBID}}" data-auto-discs="{{if .AutoDiscs}}1{{else}}0{{end}}">Preview &amp; Merge</button>
+      <form method="post" action="/library/merge" class="inline" data-confirm="Merge these {{len .Albums}} album entries into &quot;{{.SuggestedTitle}}&quot;?">
+        <input type="hidden" name="album_ids" value="{{.AlbumIDsCSV}}">
+        <input type="hidden" name="target_title" value="{{.SuggestedTitle}}">
+        <input type="hidden" name="target_album_artist" value="{{.SuggestedArtist}}">
+        <input type="hidden" name="target_release_mbid" value="{{.SuggestedMBID}}">
+        {{if .AutoDiscs}}<input type="hidden" name="auto_discs" value="1">{{end}}
+        <input type="hidden" name="redirect" value="/library?tab=merge_candidates">
+        <button type="submit" class="btn-primary">Quick Merge</button>
+      </form>
+    </div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Album Title</th><th>Tracks</th><th>Format / Quality</th><th>Release MBID</th><th>Folder Path</th></tr></thead>
+    <tbody>
+      {{range .Albums}}
+      <tr>
+        <td>
+          <strong><a href="/albums/local/{{.FirstTrackID}}">{{.Title}}</a></strong>
+          {{if .ReadOnly}}<span class="badge">Read-Only</span>{{end}}
+        </td>
+        <td>{{.TrackCount}} tracks{{if gt .DiscCount 1}} ({{.DiscCount}} discs){{end}}</td>
+        <td>{{if .Quality}}<span class="badge">{{.Quality}}</span>{{else}}<span class="muted">-</span>{{end}}</td>
+        <td>{{if .ReleaseMBID}}<code>{{.ReleaseMBID}}</code>{{else}}<span class="badge badge-warn">Unmatched</span>{{end}}</td>
+        <td class="muted"><code>{{or .DirPath "-"}}</code></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table></div>
+</div>
+{{else}}
+<div class="card"><span class="muted">No album merge candidates detected.</span></div>
+{{end}}
 
 {{else if eq .Library.Query.Tab "folders"}}
 <div class="card" style="margin-bottom:0.75rem;display:flex;align-items:center;flex-wrap:wrap;gap:0.35rem;">

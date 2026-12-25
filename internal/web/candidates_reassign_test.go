@@ -23,6 +23,10 @@ type stubChunkBBackend struct {
 }
 
 func (s *stubChunkBBackend) RootsWritableStatus(_ context.Context) (bool, string) { return true, "" }
+func (s *stubChunkBBackend) PruneDisallowedWanted(context.Context) (int, error)   { return 0, nil }
+func (s *stubChunkBBackend) ResetLegacyCustomArtistsToDefault(context.Context, bool) (int, error) {
+	return 0, nil
+}
 
 func (s *stubChunkBBackend) SearchReplaceCandidates(_ context.Context, _ int64) ([]ReplaceCandidate, error) {
 	return s.candidates, nil

@@ -539,39 +539,42 @@ type DirectoryConfig struct {
 
 // SettingsView represents SettingsView data.
 type SettingsView struct {
-	CoverArt             coverart.Config
-	LyricsConfig         lyrics.Config
-	PathRules            tagger.PathRulesConfig
-	DefaultRule          MonitoringRule
-	MonitoringPresets    []domain.MonitoringPreset
-	OrganizePlan         *tagger.OrganizePlan
-	Health               []HealthCheckItem
-	WritableRoots        []string
-	ReadOnlyRoots        []string
-	PreviewStandard      string
-	PreviewComp          string
-	PreviewSingle        string
-	Message              string
-	Error                string
-	SleepConfig          worker.SleepConfig
-	ScheduleMode         string
-	HygieneConfig        worker.HygieneConfig
-	ReleasePrefs         worker.ReleasePreferences
-	Downloaders          DownloaderConfig
-	Directories          DirectoryConfig
-	UpgradePolicy        UpgradePolicy
-	BelowCutoffCount     int
-	SlskdConfigured      bool
-	SlskdReachable       bool
-	SlskdNotSharing      bool
-	SlskdSharedFiles     int
-	SlskdShareAutoRescan bool
-	SlskdUploadThrottled bool
-	RootStatuses         []RootStatus
-	RestorePreview       *BackupPreview
-	DailyBackup          worker.DailyBackupConfig
-	ImportLists          []ImportListRow
-	Users                []UserRow
+	CoverArt                 coverart.Config
+	LyricsConfig             lyrics.Config
+	PathRules                tagger.PathRulesConfig
+	DefaultRule              MonitoringRule
+	MonitoringPresets        []domain.MonitoringPreset
+	LegacyCustomRuleCount    int
+	LegacyScopeAllCount      int
+	LegacyCustomAlbumEPCount int
+	OrganizePlan             *tagger.OrganizePlan
+	Health                   []HealthCheckItem
+	WritableRoots            []string
+	ReadOnlyRoots            []string
+	PreviewStandard          string
+	PreviewComp              string
+	PreviewSingle            string
+	Message                  string
+	Error                    string
+	SleepConfig              worker.SleepConfig
+	ScheduleMode             string
+	HygieneConfig            worker.HygieneConfig
+	ReleasePrefs             worker.ReleasePreferences
+	Downloaders              DownloaderConfig
+	Directories              DirectoryConfig
+	UpgradePolicy            UpgradePolicy
+	BelowCutoffCount         int
+	SlskdConfigured          bool
+	SlskdReachable           bool
+	SlskdNotSharing          bool
+	SlskdSharedFiles         int
+	SlskdShareAutoRescan     bool
+	SlskdUploadThrottled     bool
+	RootStatuses             []RootStatus
+	RestorePreview           *BackupPreview
+	DailyBackup              worker.DailyBackupConfig
+	ImportLists              []ImportListRow
+	Users                    []UserRow
 }
 
 // ImportListRow represents ImportListRow data.

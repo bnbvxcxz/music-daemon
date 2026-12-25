@@ -293,10 +293,12 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 				continue
 			}
 			wantedID, err := w.st.Wanted().InsertWanted(ctx, store.WantedInsert{
-				Kind:       "release",
-				ArtistName: p.ArtistName,
-				Title:      rg.Title,
-				Status:     "pending",
+				Kind:             "release",
+				ReleaseGroupMBID: rg.MBID,
+				ArtistName:       p.ArtistName,
+				Title:            rg.Title,
+				Status:           "pending",
+				RequestedBy:      "artist_monitor",
 			})
 			if err != nil {
 				return fmt.Errorf("insert wanted_item for rg %s: %w", rg.MBID, err)
@@ -306,6 +308,8 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 				ReleaseGroupMBID: rg.MBID,
 				ArtistName:       p.ArtistName,
 				Title:            rg.Title,
+				Origin:           "artist_monitor",
+				AutoQueued:       true,
 			}, "release_group_mbid", rg.MBID, time.Now().UTC())
 			if err != nil {
 				return err

@@ -92,128 +92,91 @@
         <div class="muted">Disable only if you intentionally omit Artist/Album directories.</div>
       </div>
     </div>
-    <input type="hidden" name="monitoring_submitted" value="1">
-    <div class="form-grid">
-      <div>
-        <label class="muted">Default Scope</label>
-        <select name="scope">
-          <option value="selected" {{if eq .Settings.DefaultRule.Scope "selected"}}selected{{end}}>Selected Categories</option>
-          <option value="all" {{if eq .Settings.DefaultRule.Scope "all"}}selected{{end}}>All Releases</option>
-          <option value="future" {{if eq .Settings.DefaultRule.Scope "future"}}selected{{end}}>Future Releases Only</option>
-          <option value="albums" {{if eq .Settings.DefaultRule.Scope "albums"}}selected{{end}}>Albums Only</option>
-          <option value="none" {{if eq .Settings.DefaultRule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
-        </select>
-      </div>
-      <div>
-        <label class="muted">Default Quality</label>
-        <select name="quality_profile">
-          <option value="lossless_preferred" {{if eq .Settings.DefaultRule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
-          <option value="flac_only" {{if eq .Settings.DefaultRule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
-          <option value="320_or_better" {{if eq .Settings.DefaultRule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
-          <option value="any_acceptable" {{if eq .Settings.DefaultRule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
-        </select>
-      </div>
-      <div>
-        <label class="muted">Cutoff Quality Tier</label>
-        <select name="cutoff_tier">
-          <option value="" {{if eq .Settings.DefaultRule.CutoffTier ""}}selected{{end}}>Auto (from Quality Profile)</option>
-          <option value="flac-hires" {{if eq .Settings.DefaultRule.CutoffTier "flac-hires"}}selected{{end}}>FLAC Hi-Res (24-bit)</option>
-          <option value="flac-standard" {{if eq .Settings.DefaultRule.CutoffTier "flac-standard"}}selected{{end}}>FLAC Standard (16-bit)</option>
-          <option value="opus" {{if eq .Settings.DefaultRule.CutoffTier "opus"}}selected{{end}}>Opus</option>
-          <option value="mp3-320" {{if eq .Settings.DefaultRule.CutoffTier "mp3-320"}}selected{{end}}>MP3 320kbps</option>
-          <option value="mp3-v0" {{if eq .Settings.DefaultRule.CutoffTier "mp3-v0"}}selected{{end}}>MP3 V0</option>
-          <option value="mp3-192" {{if eq .Settings.DefaultRule.CutoffTier "mp3-192"}}selected{{end}}>MP3 192kbps</option>
-        </select>
-      </div>
-      <div>
-        <label class="muted">Max Quality Cap</label>
-        <select name="max_tier">
-          <option value="" {{if eq .Settings.DefaultRule.MaxTier ""}}selected{{end}}>No Cap (24-bit Allowed)</option>
-          <option value="flac-standard" {{if eq .Settings.DefaultRule.MaxTier "flac-standard"}}selected{{end}}>16-bit FLAC Max (Exclude 24-bit)</option>
-          <option value="opus" {{if eq .Settings.DefaultRule.MaxTier "opus"}}selected{{end}}>Opus Max</option>
-          <option value="mp3-320" {{if eq .Settings.DefaultRule.MaxTier "mp3-320"}}selected{{end}}>MP3 320kbps Max</option>
-        </select>
-      </div>
-      <div>
-        <label class="muted">Ordered Tiers</label>
-        <div class="actions"><input id="tier-order-input" type="text" name="tier_order" value="{{.Settings.DefaultRule.TierOrder}}" placeholder="flac-standard,opus,mp3-320" style="flex:1;"><button type="button" data-ui-action="open-tier-editor">Edit Tiers...</button></div>
-      </div>
-      <div>
-        <label class="muted">Default Primary Types</label>
-        <div style="display:flex;flex-wrap:wrap;gap:0.6rem;padding-top:0.3rem;">
-          <label><input type="checkbox" name="primary_types" value="Album" {{if containsFold .Settings.DefaultRule.PrimaryTypes "Album"}}checked{{end}}> Album</label>
-          <label><input type="checkbox" name="primary_types" value="EP" {{if containsFold .Settings.DefaultRule.PrimaryTypes "EP"}}checked{{end}}> EP</label>
-          <label><input type="checkbox" name="primary_types" value="Single" {{if containsFold .Settings.DefaultRule.PrimaryTypes "Single"}}checked{{end}}> Single</label>
-          <label><input type="checkbox" name="primary_types" value="Other" {{if containsFold .Settings.DefaultRule.PrimaryTypes "Other"}}checked{{end}}> Other</label>
-        </div>
-      </div>
-      <div>
-        <label class="muted">Default Secondary Types</label>
-        <div style="display:flex;flex-wrap:wrap;gap:0.6rem;padding-top:0.3rem;">
-          <label><input type="checkbox" name="secondary_types" value="Compilation" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Compilation"}}checked{{end}}> Compilation</label>
-          <label><input type="checkbox" name="secondary_types" value="Live" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Live"}}checked{{end}}> Live</label>
-          <label><input type="checkbox" name="secondary_types" value="Soundtrack" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Soundtrack"}}checked{{end}}> Soundtrack</label>
-          <label><input type="checkbox" name="secondary_types" value="Remix" {{if containsFold .Settings.DefaultRule.SecondaryTypes "Remix"}}checked{{end}}> Remix</label>
-        </div>
-      </div>
-    </div>
-    <div class="actions" style="margin-top:0.75rem;justify-content:flex-end;">
+    {{template "monitoring_rule_editor" (dict "Rule" .Settings.DefaultRule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
+    <div class="actions" style="margin-top:0.75rem;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+      <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items after saving</label>
       <button type="submit">Save Path &amp; Monitoring Defaults</button>
     </div>
   </form>
 </div>
 
+<div class="card" style="flex-direction:column;align-items:stretch;gap:0.65rem;">
+  <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+    <div>
+      <h3 style="margin:0 0 0.25rem 0;">Queue &amp; Legacy Rule Hygiene</h3>
+      <div class="muted">
+        Artists on <code>custom</code> rule: <strong>{{.Settings.LegacyCustomRuleCount}}</strong>
+        ({{.Settings.LegacyCustomAlbumEPCount}} Album+EP) ·
+        Artists on <code>scope: all</code>: <strong>{{.Settings.LegacyScopeAllCount}}</strong>
+      </div>
+    </div>
+    <div class="actions" style="flex-wrap:wrap;gap:0.5rem;">
+      {{if gt .Settings.LegacyCustomAlbumEPCount 0}}
+      <form method="post" action="/settings/monitoring/reset-legacy" class="inline">
+        <input type="hidden" name="album_ep_only" value="1">
+        <button type="submit">Switch Album+EP Custom Artists to Default ({{.Settings.LegacyCustomAlbumEPCount}})</button>
+      </form>
+      {{end}}
+      {{if or (gt .Settings.LegacyCustomRuleCount 0) (gt .Settings.LegacyScopeAllCount 0)}}
+      <form method="post" action="/settings/monitoring/reset-legacy" class="inline" data-confirm="Switch all custom and scope=all artists to Default monitoring?">
+        <input type="hidden" name="album_ep_only" value="0">
+        <button type="submit">Switch All Custom / Scope-All Artists to Default</button>
+      </form>
+      {{end}}
+      <form method="post" action="/activity/prune-disallowed" class="inline">
+        <input type="hidden" name="redirect" value="/settings?tab=roots">
+        <button type="submit">Prune Disallowed Queued Items</button>
+      </form>
+    </div>
+  </div>
+</div>
+
 <div class="card" style="flex-direction:column;align-items:stretch;">
   <h3 style="margin:0 0 0.5rem 0;">Monitoring Presets</h3>
   <div class="muted" style="margin-bottom:0.65rem;">Reusable monitoring presets stored in PostgreSQL. Editing a preset updates all artists assigned to it.</div>
+  <div style="display:flex;flex-direction:column;gap:0.65rem;">
   {{range .Settings.MonitoringPresets}}
-  <form method="post" action="/settings/presets" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;padding:0.5rem 0;border-bottom:1px solid var(--border);">
-    <input type="hidden" name="preset_id" value="{{.ID}}">
-    <input type="hidden" name="monitoring_submitted" value="1">
-    <input type="text" name="preset_name" value="{{.Name}}" required style="min-width:160px;">
-    <select name="scope">
-      <option value="selected" {{if eq .Rule.Scope "selected"}}selected{{end}}>Selected Categories</option>
-      <option value="all" {{if eq .Rule.Scope "all"}}selected{{end}}>All Releases</option>
-      <option value="future" {{if eq .Rule.Scope "future"}}selected{{end}}>Future Releases Only</option>
-      <option value="albums" {{if eq .Rule.Scope "albums"}}selected{{end}}>Albums Only</option>
-      <option value="none" {{if eq .Rule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
-    </select>
-    <select name="quality_profile">
-      <option value="lossless_preferred" {{if eq .Rule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
-      <option value="flac_only" {{if eq .Rule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
-      <option value="320_or_better" {{if eq .Rule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
-      <option value="any_acceptable" {{if eq .Rule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
-    </select>
-    <label><input type="checkbox" name="primary_types" value="Album" {{if containsFold .Rule.PrimaryTypes "Album"}}checked{{end}}> Album</label>
-    <label><input type="checkbox" name="primary_types" value="EP" {{if containsFold .Rule.PrimaryTypes "EP"}}checked{{end}}> EP</label>
-    <label><input type="checkbox" name="primary_types" value="Single" {{if containsFold .Rule.PrimaryTypes "Single"}}checked{{end}}> Single</label>
-    <label><input type="checkbox" name="primary_types" value="Other" {{if containsFold .Rule.PrimaryTypes "Other"}}checked{{end}}> Other</label>
-    <button type="submit">Save</button>
-    <button type="submit" formaction="/settings/presets/{{.ID}}/delete" formmethod="post">Delete</button>
-  </form>
+  <details class="card" style="margin:0;flex-direction:column;align-items:stretch;">
+    <summary style="cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.5rem;font-weight:600;">
+      <span>{{.Name}}</span>
+      <span class="actions" style="font-weight:normal;">
+        <span class="badge">{{or .Rule.Scope "selected"}}</span>
+        <span class="badge">{{or .Rule.QualityProfile "lossless_preferred"}}</span>
+        {{range .Rule.PrimaryTypes}}<span class="badge badge-ok">{{.}}</span>{{end}}
+        {{range .Rule.SecondaryTypes}}<span class="badge">{{.}}</span>{{end}}
+      </span>
+    </summary>
+    <form method="post" action="/settings/presets" style="display:flex;flex-direction:column;gap:0.65rem;padding-top:0.75rem;margin-top:0.65rem;border-top:1px solid var(--border);">
+      <input type="hidden" name="preset_id" value="{{.ID}}">
+      <div>
+        <label class="muted">Preset Name</label>
+        <input type="text" name="preset_name" value="{{.Name}}" required style="min-width:220px;">
+      </div>
+      {{template "monitoring_rule_editor" (dict "Rule" .Rule "PrimaryTypes" $.PrimaryTypes "SecondaryTypes" $.SecondaryTypes)}}
+      <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+        <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items</label>
+        <div class="actions">
+          <button type="submit">Save Preset</button>
+          <button type="submit" formaction="/settings/presets/{{.ID}}/delete" formmethod="post" data-confirm="Delete preset {{.Name}}? Assigned artists will revert to Default.">Delete</button>
+        </div>
+      </div>
+    </form>
+  </details>
   {{end}}
-  <form method="post" action="/settings/presets" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;padding-top:0.65rem;">
-    <input type="hidden" name="monitoring_submitted" value="1">
-    <input type="text" name="preset_name" placeholder="New preset name..." required style="min-width:160px;">
-    <select name="scope">
-      <option value="selected" selected>Selected Categories</option>
-      <option value="all">All Releases</option>
-      <option value="future">Future Releases Only</option>
-      <option value="albums">Albums Only</option>
-      <option value="none">Unmonitored / Catalog Only</option>
-    </select>
-    <select name="quality_profile">
-      <option value="lossless_preferred" selected>Lossless Preferred</option>
-      <option value="flac_only">FLAC Only</option>
-      <option value="320_or_better">320kbps or Better</option>
-      <option value="any_acceptable">Any Acceptable</option>
-    </select>
-    <label><input type="checkbox" name="primary_types" value="Album" checked> Album</label>
-    <label><input type="checkbox" name="primary_types" value="EP" checked> EP</label>
-    <label><input type="checkbox" name="primary_types" value="Single"> Single</label>
-    <label><input type="checkbox" name="primary_types" value="Other"> Other</label>
-    <button type="submit">Add Preset</button>
-  </form>
+  </div>
+  <details class="card" style="margin:0.75rem 0 0 0;flex-direction:column;align-items:stretch;">
+    <summary style="cursor:pointer;font-weight:600;">+ Add New Monitoring Preset</summary>
+    <form method="post" action="/settings/presets" style="display:flex;flex-direction:column;gap:0.65rem;padding-top:0.75rem;margin-top:0.65rem;border-top:1px solid var(--border);">
+      <div>
+        <label class="muted">New Preset Name</label>
+        <input type="text" name="preset_name" placeholder="e.g. Studio Albums Only" required style="min-width:220px;">
+      </div>
+      {{template "monitoring_rule_editor" (dict "Rule" .Settings.DefaultRule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="submit">Add Preset</button>
+      </div>
+    </form>
+  </details>
 </div>
 
 <div class="card">

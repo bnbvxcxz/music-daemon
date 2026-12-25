@@ -345,6 +345,7 @@ func (f *fakeWebBackend) AddReleaseWanted(context.Context, string, string, strin
 }
 func (f *fakeWebBackend) OverrideReleaseMBID(context.Context, int64, string) error { return nil }
 func (f *fakeWebBackend) BlacklistPeerAndRetry(context.Context, int64) error       { return nil }
+func (f *fakeWebBackend) PruneDisallowedWanted(context.Context) (int, error)       { return 0, nil }
 func (f *fakeWebBackend) GrabViaYtdlp(context.Context, int64) error                { return nil }
 func (f *fakeWebBackend) IsQueuePaused(context.Context) (bool, error)              { return f.paused, nil }
 
@@ -528,6 +529,9 @@ func (f *fakeWebBackend) SaveMonitoringPreset(_ context.Context, p domain.Monito
 }
 
 func (f *fakeWebBackend) DeleteMonitoringPreset(context.Context, int64) error { return nil }
+func (f *fakeWebBackend) ResetLegacyCustomArtistsToDefault(context.Context, bool) (int, error) {
+	return 0, nil
+}
 
 func (f *fakeWebBackend) PreviewOrganize(context.Context) (tagger.OrganizePlan, error) {
 	return tagger.OrganizePlan{}, nil
@@ -1162,6 +1166,14 @@ func (nopExtendedServices) SearchReplaceCandidates(context.Context, int64) ([]Re
 
 func (nopExtendedServices) SearchAlbumReplaceCandidates(context.Context, string, int64, string) ([]AlbumReplaceCandidate, error) {
 	return nil, nil
+}
+
+func (nopExtendedServices) PruneDisallowedWanted(context.Context) (int, error) {
+	return 0, nil
+}
+
+func (nopExtendedServices) ResetLegacyCustomArtistsToDefault(context.Context, bool) (int, error) {
+	return 0, nil
 }
 
 func (nopExtendedServices) ReplaceAlbum(context.Context, string, int64, AlbumReplaceInput) (string, error) {

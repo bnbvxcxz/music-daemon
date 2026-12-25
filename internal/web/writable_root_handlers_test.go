@@ -20,6 +20,11 @@ type stubChunk3Backend struct {
 	lastReplace TrackReplaceInput
 }
 
+func (s *stubChunk3Backend) PruneDisallowedWanted(context.Context) (int, error) { return 0, nil }
+func (s *stubChunk3Backend) ResetLegacyCustomArtistsToDefault(context.Context, bool) (int, error) {
+	return 0, nil
+}
+
 func (s *stubChunk3Backend) RootsWritableStatus(_ context.Context) (bool, string) {
 	if s.rootsOK {
 		return true, ""

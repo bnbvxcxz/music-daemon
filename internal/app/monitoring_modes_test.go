@@ -95,7 +95,10 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 						p.name, _ = args[1].Value.(string)
 						p.rule.Scope, _ = args[2].Value.(string)
 						p.rule.QualityProfile, _ = args[5].Value.(string)
-						presetsMap[p.id] = presetRec{id: p.id, name: p.name, rule: MonitoringRule{Scope: p.rule.Scope, PrimaryTypes: parsePGArrayArg(args[3].Value), SecondaryTypes: parsePGArrayArg(args[4].Value), QualityProfile: p.rule.QualityProfile}}
+						cutoff, _ := args[6].Value.(string)
+						maxTier, _ := args[7].Value.(string)
+						tierOrder, _ := args[8].Value.(string)
+						presetsMap[p.id] = presetRec{id: p.id, name: p.name, rule: MonitoringRule{Scope: p.rule.Scope, PrimaryTypes: parsePGArrayArg(args[3].Value), SecondaryTypes: parsePGArrayArg(args[4].Value), QualityProfile: p.rule.QualityProfile, CutoffTier: cutoff, MaxTier: maxTier, TierOrder: tierOrder}}
 						return []string{"id", "updated_at"}, [][]driver.Value{{p.id, time.Now().UTC()}}
 					}
 					name, _ := args[0].Value.(string)
@@ -110,6 +113,9 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 						foundID = nextPresetID
 						nextPresetID++
 					}
+					cutoff, _ := args[5].Value.(string)
+					maxTier, _ := args[6].Value.(string)
+					tierOrder, _ := args[7].Value.(string)
 					presetsMap[foundID] = presetRec{
 						id:   foundID,
 						name: name,
@@ -118,6 +124,9 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 							PrimaryTypes:   parsePGArrayArg(args[2].Value),
 							SecondaryTypes: parsePGArrayArg(args[3].Value),
 							QualityProfile: args[4].Value.(string),
+							CutoffTier:     cutoff,
+							MaxTier:        maxTier,
+							TierOrder:      tierOrder,
 						},
 					}
 					return []string{"id", "updated_at"}, [][]driver.Value{{foundID, time.Now().UTC()}}
@@ -220,11 +229,20 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	if err := b.SavePathRules(ctx, tagger.DefaultPathRulesConfig(), newDef); err != nil {
 		t.Fatalf("SavePathRules: %v", err)
 	}
-	// Updating Preset #1 dynamically updates Preset Artist.
+	// Updating Preset #1 dynamically updates Preset Artist and round-trips all primary/secondary types and quality fields.
+	fullPresetRule := MonitoringRule{
+		Scope:          "selected",
+		PrimaryTypes:   append([]string(nil), domain.PrimaryReleaseTypes...),
+		SecondaryTypes: append([]string(nil), domain.SecondaryReleaseTypes...),
+		QualityProfile: "flac_only",
+		CutoffTier:     "flac-hires",
+		MaxTier:        "flac-standard",
+		TierOrder:      "flac-standard,opus,mp3-320",
+	}
 	if _, err := b.SaveMonitoringPreset(ctx, domain.MonitoringPreset{
 		ID:   1,
 		Name: "Album Only",
-		Rule: MonitoringRule{Scope: "selected", PrimaryTypes: []string{"Album", "Single"}, QualityProfile: "flac_only"},
+		Rule: fullPresetRule,
 	}); err != nil {
 		t.Fatalf("SaveMonitoringPreset: %v", err)
 	}
@@ -240,8 +258,8 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	if byMBID[defMBID].RuleMode != domain.RuleModeDefault || byMBID[defMBID].Rule.Scope != "future" {
 		t.Fatalf("expected Default Artist to follow updated default rule, got %+v", byMBID[defMBID])
 	}
-	if byMBID[presetMBID].RuleMode != domain.RuleModePreset || byMBID[presetMBID].Rule.QualityProfile != "flac_only" || len(byMBID[presetMBID].Rule.PrimaryTypes) != 2 {
-		t.Fatalf("expected Preset Artist to follow updated preset, got %+v", byMBID[presetMBID])
+	if byMBID[presetMBID].RuleMode != domain.RuleModePreset || byMBID[presetMBID].Rule.QualityProfile != "flac_only" || len(byMBID[presetMBID].Rule.PrimaryTypes) != len(domain.PrimaryReleaseTypes) || len(byMBID[presetMBID].Rule.SecondaryTypes) != len(domain.SecondaryReleaseTypes) || byMBID[presetMBID].Rule.CutoffTier != "flac-hires" || byMBID[presetMBID].Rule.MaxTier != "flac-standard" || byMBID[presetMBID].Rule.TierOrder != "flac-standard,opus,mp3-320" {
+		t.Fatalf("expected Preset Artist to follow updated preset with all fields, got %+v", byMBID[presetMBID])
 	}
 	if byMBID[customMBID].RuleMode != domain.RuleModeCustom || byMBID[customMBID].Rule.Scope != "albums" {
 		t.Fatalf("expected Custom Artist to keep custom rule, got %+v", byMBID[customMBID])
@@ -286,8 +304,8 @@ func TestMonitoringModesDynamicResolutionAndBackupRoundTrip(t *testing.T) {
 	if byMBID2[defMBID].RuleMode != domain.RuleModeDefault {
 		t.Fatalf("expected Default Artist mode preserved, got %+v", byMBID2[defMBID])
 	}
-	if byMBID2[presetMBID].RuleMode != domain.RuleModePreset || byMBID2[presetMBID].RulePresetName != "Album Only" {
-		t.Fatalf("expected Preset Artist mode & name preserved, got %+v", byMBID2[presetMBID])
+	if byMBID2[presetMBID].RuleMode != domain.RuleModePreset || byMBID2[presetMBID].RulePresetName != "Album Only" || len(byMBID2[presetMBID].Rule.PrimaryTypes) != len(domain.PrimaryReleaseTypes) || len(byMBID2[presetMBID].Rule.SecondaryTypes) != len(domain.SecondaryReleaseTypes) || byMBID2[presetMBID].Rule.MaxTier != "flac-standard" || byMBID2[presetMBID].Rule.TierOrder != "flac-standard,opus,mp3-320" {
+		t.Fatalf("expected Preset Artist mode, name & all rule fields preserved after backup/restore, got %+v", byMBID2[presetMBID])
 	}
 	if byMBID2[customMBID].RuleMode != domain.RuleModeCustom || byMBID2[customMBID].Rule.Scope != "albums" {
 		t.Fatalf("expected Custom Artist mode & rule preserved, got %+v", byMBID2[customMBID])

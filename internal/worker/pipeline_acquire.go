@@ -40,10 +40,21 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 	profile := w.liveQualityProfile(ctx)
 	domain.Debugf("acquire: start wanted=%d release_mbid=%s rg_mbid=%s artist=%q title=%q force_replace=%t", p.WantedID, p.ReleaseMBID, p.ReleaseGroupMBID, p.ArtistName, p.Title, p.ForceReplace)
 
+	if w.shouldSkipDisallowedAutoAcquire(ctx, p, domain.Release{}) {
+		return nil
+	}
+
 	rel, officialTitle, err := w.resolveReleaseForAcquire(ctx, p)
 	if err != nil {
+		if _, deferMB := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); deferMB || isTransientSlskdErr(err) {
+			return err
+		}
 		w.markWantedFailed(ctx, p.WantedID, "", err)
 		return err
+	}
+
+	if w.shouldSkipDisallowedAutoAcquire(ctx, p, rel) {
+		return nil
 	}
 
 	prefs := w.liveReleasePrefs(ctx)
@@ -398,4 +409,62 @@ func isTransientSlskdErr(err error) bool {
 		errors.Is(err, slskd.ErrRateLimited) ||
 		slskd.IsConnectingError(err) ||
 		slskd.IsBanOrLogoutError(err)
+}
+
+func (w *Worker) isAutoQueuedAcquire(ctx context.Context, p ReleaseAcquirePayload) bool {
+	if p.Manual || strings.EqualFold(strings.TrimSpace(p.Origin), "manual") {
+		return false
+	}
+	if p.AutoQueued {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Origin)) {
+	case "artist_monitor", "bulk_missing":
+		return true
+	}
+	if p.WantedID > 0 && w.st.HasDB() {
+		if row, ok, err := w.st.Wanted().GetWanted(ctx, p.WantedID); err == nil && ok {
+			req := strings.ToLower(strings.TrimSpace(row.RequestedBy))
+			return req == "" || req == "artist_monitor" || req == "bulk_missing"
+		}
+	}
+	return false
+}
+
+func (w *Worker) shouldSkipDisallowedAutoAcquire(ctx context.Context, p ReleaseAcquirePayload, rel domain.Release) bool {
+	if !w.st.HasDB() || !w.isAutoQueuedAcquire(ctx, p) {
+		return false
+	}
+	rgMBID := domain.NormalizeMBID(domain.FirstNonEmpty(rel.ReleaseGroupMBID, p.ReleaseGroupMBID))
+	if !domain.IsValidMBID(rgMBID) {
+		return false
+	}
+	rgRow, ok, err := w.st.Artists().GetReleaseGroup(ctx, rgMBID)
+	if err != nil || !ok {
+		return false
+	}
+	artistMBID := domain.NormalizeMBID(rgRow.ArtistMBID)
+	if !domain.IsValidMBID(artistMBID) && len(rel.ArtistMBIDs) > 0 {
+		artistMBID = domain.NormalizeMBID(rel.ArtistMBIDs[0])
+	}
+	rg := domain.ReleaseGroup{
+		MBID:             rgRow.MBID,
+		ArtistMBID:       artistMBID,
+		Title:            rgRow.Title,
+		PrimaryType:      rgRow.PrimaryType,
+		SecondaryTypes:   rgRow.SecondaryTypes,
+		FirstReleaseDate: rgRow.FirstReleaseDate,
+	}
+	if w.shouldMonitorRG(ctx, artistMBID, rg) {
+		return false
+	}
+	reason := fmt.Sprintf("skipped by monitoring rule (%s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"))
+	if len(rg.SecondaryTypes) > 0 {
+		reason = fmt.Sprintf("skipped by monitoring rule (%s / %s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"), strings.Join(rg.SecondaryTypes, ", "))
+	}
+	domain.Debugf("acquire: %s wanted=%d rg=%s artist=%s", reason, p.WantedID, rgMBID, artistMBID)
+	if p.WantedID > 0 {
+		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, "canceled", reason)
+	}
+	return true
 }

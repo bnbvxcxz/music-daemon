@@ -198,6 +198,8 @@ window.OverlayManager = (function() {
     if (!el) return;
     if (el.id === "cover-lightbox-modal" && typeof closeCoverLightbox === "function") { closeCoverLightbox(); return; }
     if (el.id === "cover-picker-modal" && typeof closeCoverModal === "function") { closeCoverModal(); return; }
+    if (el.id === "match-artist-modal" && typeof window.cancelArtistModalSearch === "function") { window.cancelArtistModalSearch("match-artist-mb-results"); }
+    if (el.id === "artist-merge-modal" && typeof window.cancelArtistModalSearch === "function") { window.cancelArtistModalSearch("artist-merge-mb-results"); }
     if (el.id === "album-ctx-menu") { closeCtx(); return; }
     if (el.tagName === "DETAILS") { el.removeAttribute("open"); return; }
     el.classList.remove("open");
@@ -1094,9 +1096,44 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("htmx:afterRequest", clearHtmxInflight);
   document.body.addEventListener("htmx:sendError", clearHtmxInflight);
 
-  // Visibility-gated /ping RTT + Server-Timing measurement for the status footer.
+  // Visibility-gated /ping RTT + Server-Timing measurement + live artist refresh on library mutations.
   let lastPingText = "";
   let lastPingAt = 0;
+  let lastLibrarySeq = null;
+  let pendingArtistRefresh = false;
+
+  const hasOpenInteractiveOverlay = () => {
+    return !!document.querySelector(".modal-backdrop.open, #album-ctx-menu.open, details.menu[open]");
+  };
+
+  const refreshArtistPageInPlace = () => {
+    const path = window.location.pathname || "";
+    if (!path.startsWith("/artists/mbz/") && !path.startsWith("/artists/local")) return;
+    if (document.visibilityState !== "visible") return;
+    if (hasOpenInteractiveOverlay()) {
+      pendingArtistRefresh = true;
+      return;
+    }
+    pendingArtistRefresh = false;
+    fetch(window.location.href, { headers: { "X-Requested-With": "md-live-refresh" }, credentials: "same-origin" })
+      .then((r) => r.ok ? r.text() : "")
+      .then((html) => {
+        if (!html || hasOpenInteractiveOverlay()) return;
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        for (const id of ["artist-header-counts", "artist-mismatched-albums", "artist-discography", "artist-local-albums"]) {
+          const nextEl = doc.getElementById(id);
+          const curEl = document.getElementById(id);
+          if (nextEl && curEl && curEl.innerHTML !== nextEl.innerHTML) {
+            curEl.innerHTML = nextEl.innerHTML;
+            if (window.htmx && typeof window.htmx.process === "function") window.htmx.process(curEl);
+            bindCoverFallbacks(curEl);
+          }
+        }
+        if (typeof highlightPlayingRow === "function") highlightPlayingRow();
+      })
+      .catch(() => {});
+  };
+
   const measureFooterPing = (force) => {
     if (document.visibilityState !== "visible") return;
     const now = Date.now();
@@ -1112,9 +1149,21 @@ document.addEventListener("DOMContentLoaded", () => {
         lastPingText = appMs !== null ? ("RTT " + rtt + "ms · app " + appMs + "ms") : ("RTT " + rtt + "ms");
         const el = document.getElementById("footer-rtt");
         if (el) el.textContent = lastPingText;
+        const seq = resp.headers.get("X-Library-Seq");
+        if (seq !== null && seq !== "") {
+          if (lastLibrarySeq !== null && lastLibrarySeq !== seq) {
+            refreshArtistPageInPlace();
+          }
+          lastLibrarySeq = seq;
+        }
       })
       .catch(() => {});
   };
+  document.addEventListener("click", () => {
+    if (pendingArtistRefresh && !hasOpenInteractiveOverlay()) {
+      setTimeout(refreshArtistPageInPlace, 50);
+    }
+  });
   setInterval(() => measureFooterPing(true), 15000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") measureFooterPing(false);
@@ -1330,6 +1379,10 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "clear-album-sel" && typeof window.clearAlbumSelection === "function") window.clearAlbumSelection();
     else if (act === "select-all-albums" && typeof window.selectAllAlbums === "function") window.selectAllAlbums();
     else if (act === "open-merge-modal" && typeof window.openMergeModal === "function") window.openMergeModal();
+    else if (act === "open-merge-candidate" && typeof window.openMergeModalForIDs === "function") {
+      const ids = (actBtn.dataset.albumIds || "").split(",").filter(Boolean);
+      window.openMergeModalForIDs(ids, actBtn.dataset.title || "", actBtn.dataset.artist || "", actBtn.dataset.mbid || "", actBtn.dataset.autoDiscs === "1");
+    }
     else if (act === "album-batch" && typeof window.submitAlbumBatch === "function") window.submitAlbumBatch(actBtn.dataset.batchAction || "", actBtn.dataset.confirmBatch === "1");
     else if (act === "export-album-m3u" && typeof window.exportAlbumBatchM3U === "function") window.exportAlbumBatchM3U();
     else if (act === "push-navidrome" && typeof window.pushBatchToNavidrome === "function") window.pushBatchToNavidrome(actBtn.dataset.kind || "");
@@ -1351,7 +1404,7 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "merge-selected-artists" && typeof window.openSelectedArtistsMergeModal === "function") window.openSelectedArtistsMergeModal();
     else if (act === "copy-mbid" && typeof window.copyMBID === "function") window.copyMBID(actBtn.dataset.mbid || "", actBtn);
     else if (act === "dir-browser" && typeof window.openDirBrowser === "function") window.openDirBrowser(actBtn.dataset.inputId || "", actBtn.dataset.appendComma === "1");
-    else if (act === "open-tier-editor" && typeof window.openTierEditorModal === "function") window.openTierEditorModal();
+    else if (act === "open-tier-editor" && typeof window.openTierEditorModal === "function") window.openTierEditorModal(actBtn);
     else if (act === "open-alias-editor" && typeof window.openAliasEditorModal === "function") window.openAliasEditorModal();
     else if (act === "fs-up" && typeof window.loadFSBrowse === "function") window.loadFSBrowse(actBtn.dataset.parent || "/");
     else if (act === "fs-select-current" && typeof window.selectFSBrowseCurrent === "function") window.selectFSBrowseCurrent();

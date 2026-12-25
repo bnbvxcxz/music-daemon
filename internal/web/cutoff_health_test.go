@@ -20,6 +20,11 @@ func (s *stubChunk5Backend) ToggleTrackCutoffLock(_ context.Context, _ int64) (b
 	return s.locked, nil
 }
 
+func (s *stubChunk5Backend) PruneDisallowedWanted(context.Context) (int, error) { return 0, nil }
+func (s *stubChunk5Backend) ResetLegacyCustomArtistsToDefault(context.Context, bool) (int, error) {
+	return 0, nil
+}
+
 func (s *stubChunk5Backend) ToggleTrackIgnoreMBMatching(_ context.Context, _ int64) (bool, error) {
 	return false, nil
 }

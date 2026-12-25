@@ -139,8 +139,13 @@ func TestQueueRowsBlacklistButtonVisibility(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "failed without peer shows blacklist",
+			name: "failed without peer hides blacklist and shows retry",
 			row:  WantedRow{ID: 3, Kind: domain.WantedKindRelease, Status: domain.WantedStatusFailed},
+			want: false,
+		},
+		{
+			name: "failed with peer shows blacklist",
+			row:  WantedRow{ID: 5, Kind: domain.WantedKindRelease, Status: domain.WantedStatusFailed, SlskdUsername: "peer1"},
 			want: true,
 		},
 		{

@@ -125,6 +125,9 @@ type ReleaseAcquirePayload struct {
 	PreferredDir     string                 `json:"preferred_dir,omitempty"`
 	ForceReplace     bool                   `json:"force_replace,omitempty"`
 	FallbackTracks   []domain.TrackManifest `json:"fallback_tracks,omitempty"`
+	Origin           string                 `json:"origin,omitempty"`
+	AutoQueued       bool                   `json:"auto_queued,omitempty"`
+	Manual           bool                   `json:"manual,omitempty"`
 }
 
 // RecordingAcquirePayload represents RecordingAcquirePayload data.

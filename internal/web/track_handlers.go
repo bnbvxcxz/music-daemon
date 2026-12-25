@@ -169,16 +169,41 @@ type artistMatchCandidate struct {
 
 func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWriter, q, albumsParam string) {
 	if q == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"artists": []artistMatchCandidate{}, "unambiguous": false})
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "artists": []artistMatchCandidate{}, "unambiguous": false})
 		return
 	}
 	view, err := s.backend.GetSearch(ctx, q)
-	if err == nil && (view.Status == "idle" || len(view.Result.Artists) == 0) {
+	if err == nil && view.Status == "idle" {
 		_ = s.backend.RefreshSearch(ctx, q)
 		view, err = s.backend.GetSearch(ctx, q)
 	}
+	if err == nil && (view.Status == "loading" || view.Status == "idle") {
+		deadline := time.Now().Add(4500 * time.Millisecond)
+		for (view.Status == "loading" || view.Status == "idle") && time.Now().Before(deadline) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(150 * time.Millisecond):
+			}
+			view, err = s.backend.GetSearch(ctx, q)
+			if err != nil {
+				break
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search unavailable: "+err.Error())
+		return
+	}
+	if view.Status == "error" {
+		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search failed: "+domain.FirstNonEmpty(view.Error, "upstream error"))
+		return
+	}
+	if view.Status == "loading" || view.Status == "idle" {
+		writeJSON(w, http.StatusAccepted, map[string]any{"status": "loading", "artists": []artistMatchCandidate{}, "unambiguous": false})
 		return
 	}
 	albumSet := make(map[string]struct{})
@@ -192,6 +217,7 @@ func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWri
 		candidates, unambiguous = s.mergeSplitArtistFallback(ctx, q, albumSet, candidates, unambiguous)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "ready",
 		"artists":     candidates,
 		"unambiguous": unambiguous,
 	})

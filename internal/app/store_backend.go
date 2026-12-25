@@ -469,6 +469,12 @@ func (b *StoreBackend) enqueueReleaseJob(ctx context.Context, wantedID int64, mb
 	if b.queue == nil {
 		return nil
 	}
+	actor := domain.ActorFromContext(ctx)
+	isBulk := strings.EqualFold(strings.TrimSpace(actor), "bulk_missing")
+	origin := "manual"
+	if isBulk {
+		origin = "bulk_missing"
+	}
 	if isRelease {
 		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, mbid, artist, title, false)
 	}
@@ -477,6 +483,9 @@ func (b *StoreBackend) enqueueReleaseJob(ctx context.Context, wantedID int64, mb
 		ReleaseGroupMBID: mbid,
 		ArtistName:       artist,
 		Title:            title,
+		Origin:           origin,
+		AutoQueued:       isBulk,
+		Manual:           !isBulk,
 	}, "release_group_mbid", mbid, time.Now().UTC())
 	return err
 }
@@ -532,11 +541,20 @@ func (b *StoreBackend) enqueueWantedJob(ctx context.Context, kind string, wanted
 		return nil
 	}
 	if kind == worker.JobKindReleaseAcquire {
+		actor := domain.ActorFromContext(ctx)
+		isBulk := strings.EqualFold(strings.TrimSpace(actor), "bulk_missing")
+		origin := "manual"
+		if isBulk {
+			origin = "bulk_missing"
+		}
 		_, err := b.queue.EnqueueIdempotent(ctx, worker.JobKindReleaseAcquire, worker.ReleaseAcquirePayload{
 			WantedID:    wantedID,
 			ReleaseMBID: mbid,
 			ArtistName:  artist,
 			Title:       title,
+			Origin:      origin,
+			AutoQueued:  isBulk,
+			Manual:      !isBulk,
 		}, "release_mbid", mbid, time.Now().UTC())
 		return err
 	}

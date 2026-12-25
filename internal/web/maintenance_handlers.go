@@ -211,7 +211,13 @@ func (s *Server) handleSavePathRules(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	redirectWithFlash(w, r, "/settings?tab=roots", "Settings saved")
+	msg := "Settings saved"
+	if r.FormValue("prune_disallowed") == "1" {
+		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
+			msg = fmt.Sprintf("Settings saved · Pruned %d disallowed queued item(s)", n)
+		}
+	}
+	redirectWithFlash(w, r, "/settings?tab=roots", msg)
 }
 
 func (s *Server) handleSaveMonitoringPreset(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +243,41 @@ func (s *Server) handleSaveMonitoringPreset(w http.ResponseWriter, r *http.Reque
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, "/settings?tab=roots", "Saved monitoring preset "+name)
+	msg := "Saved monitoring preset " + name
+	if r.FormValue("prune_disallowed") == "1" {
+		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
+			msg = fmt.Sprintf("%s · Pruned %d disallowed queued item(s)", msg, n)
+		}
+	}
+	redirectWithFlash(w, r, "/settings?tab=roots", msg)
+}
+
+func (s *Server) handlePruneDisallowedWanted(w http.ResponseWriter, r *http.Request) {
+	n, err := s.backend.PruneDisallowedWanted(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity?tab=queue"), fmt.Sprintf("Pruned %d disallowed queued item(s)", n))
+}
+
+func (s *Server) handleResetLegacyMonitoringRules(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	albumEPOnly := r.FormValue("album_ep_only") == "1"
+	n, err := s.backend.ResetLegacyCustomArtistsToDefault(r.Context(), albumEPOnly)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	pruned, _ := s.backend.PruneDisallowedWanted(r.Context())
+	msg := fmt.Sprintf("Switched %d artist(s) to Default monitoring", n)
+	if pruned > 0 {
+		msg = fmt.Sprintf("%s · Pruned %d disallowed queued item(s)", msg, pruned)
+	}
+	redirectWithFlash(w, r, "/settings?tab=roots", msg)
 }
 
 func (s *Server) handleDeleteMonitoringPreset(w http.ResponseWriter, r *http.Request) {

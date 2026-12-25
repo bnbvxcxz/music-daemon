@@ -251,30 +251,65 @@ func (s *Server) handleServeArtistCover(w http.ResponseWriter, r *http.Request) 
 	http.NotFound(w, r)
 }
 
-func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
+func parseAlbumIDsForm(values []string) []int64 {
+	seen := make(map[int64]bool, len(values))
 	var ids []int64
-	for _, raw := range r.Form["album_ids"] {
-		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
-			ids = append(ids, id)
+	for _, raw := range values {
+		for _, part := range strings.Split(raw, ",") {
+			if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && id > 0 && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
 		}
 	}
+	return ids
+}
+
+func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeUserError(w, http.StatusBadRequest, err)
+		return
+	}
+	ids := parseAlbumIDsForm(r.Form["album_ids"])
 	if len(ids) == 0 {
-		http.Redirect(w, r, "/library?tab=albums&msg=Select+albums+to+merge", http.StatusSeeOther)
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, "select at least one album to merge")
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Select at least one album to merge")
+		return
+	}
+	targetTitle := strings.TrimSpace(r.FormValue("target_title"))
+	targetMBID := strings.TrimSpace(r.FormValue("target_release_mbid"))
+	if targetTitle == "" && targetMBID == "" {
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, "target album title or Release MBID is required")
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: target album title or Release MBID is required")
+		return
+	}
+	if targetMBID != "" && !domain.IsValidMBID(targetMBID) {
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, "invalid target Release MBID")
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: invalid target Release MBID")
 		return
 	}
 	var n int
 	var err error
 	if r.FormValue("auto_discs") == "1" {
-		n, err = s.backend.MergeAlbumsEx(r.Context(), ids, r.FormValue("target_title"), r.FormValue("target_album_artist"), r.FormValue("target_release_mbid"), true)
+		n, err = s.backend.MergeAlbumsEx(r.Context(), ids, targetTitle, r.FormValue("target_album_artist"), targetMBID, true)
 	} else {
-		n, err = s.backend.MergeAlbums(r.Context(), ids, r.FormValue("target_title"), r.FormValue("target_album_artist"), r.FormValue("target_release_mbid"))
+		n, err = s.backend.MergeAlbums(r.Context(), ids, targetTitle, r.FormValue("target_album_artist"), targetMBID)
 	}
 	if err != nil {
-		handlePathGuardError(w, err, true)
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, FormatUserError(err))
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: "+FormatUserError(err))
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), fmt.Sprintf("Merged %d track(s)", n))
@@ -282,29 +317,40 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBatchAlbums(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	var ids []int64
-	for _, raw := range r.Form["album_ids"] {
-		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		http.Error(w, "select at least one album", http.StatusBadRequest)
+		writeUserError(w, http.StatusBadRequest, err)
 		return
 	}
 	action := strings.TrimSpace(r.FormValue("action"))
 	switch action {
-	case "organize", "delete", "backfill_lyrics":
+	case "sync", "lyrics", "backfill_lyrics":
+	case "organize", "delete":
 		if !s.requireWritableRoots(w, r) {
 			return
 		}
+	default:
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("unknown batch album action %q", action))
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), fmt.Sprintf("Unknown batch action %q", action))
+		return
+	}
+	ids := parseAlbumIDsForm(r.Form["album_ids"])
+	if len(ids) == 0 {
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, "select at least one album")
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Select at least one album first")
+		return
 	}
 	n, err := s.backend.BatchAlbumAction(r.Context(), ids, action)
 	if err != nil {
-		writeUserError(w, http.StatusBadRequest, err)
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, FormatUserError(err))
+			return
+		}
+		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Batch action failed: "+FormatUserError(err))
 		return
 	}
 	msg := fmt.Sprintf("Batch %s completed (%d updated)", action, n)

@@ -38,8 +38,12 @@
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
       {{if or (eq .Status "imported") (eq .Status "failed") (eq .Status "canceled") (eq .Status "rejected")}}
-        {{if and (eq .Status "failed") (or .SlskdUsername (ne .Status "pending"))}}
-        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
+        {{if eq .Status "failed"}}
+          {{if .SlskdUsername}}
+          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
+          {{else}}
+          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Retry</button>
+          {{end}}
         {{end}}
         {{if eq .Kind "release"}}
         <details class="queue-row-more">
@@ -53,8 +57,10 @@
         </details>
         {{end}}
       {{else}}
-        {{if or .SlskdUsername (ne .Status "pending")}}
+        {{if .SlskdUsername}}
         <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
+        {{else if ne .Status "pending"}}
+        <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Retry</button>
         {{end}}
         {{if eq .Kind "recording"}}
         <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>

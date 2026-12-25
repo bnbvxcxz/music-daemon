@@ -35,6 +35,12 @@
       <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
       <button type="submit">Retry Failed</button>
     </form>
+    {{if eq .Activity.Tab "queue"}}
+    <form method="post" action="/activity/prune-disallowed" class="inline">
+      <input type="hidden" name="redirect" value="/activity?tab=queue">
+      <button type="submit">Prune Disallowed Queued Items</button>
+    </form>
+    {{end}}
     <form method="post" action="/queue/clear" class="inline" data-confirm="Clear all imported and failed items from the wanted list?">
       <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
       <input type="hidden" name="scope" value="{{.Activity.Tab}}">

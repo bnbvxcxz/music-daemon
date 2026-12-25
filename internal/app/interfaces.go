@@ -32,6 +32,7 @@ type HealthQueueBackend interface {
 	AddReleaseWanted(ctx context.Context, mbid, artistName, title, mode string) (int64, error)
 	OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) error
 	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) error
+	PruneDisallowedWanted(ctx context.Context) (int, error)
 	GrabViaYtdlp(ctx context.Context, wantedID int64) error
 	IsQueuePaused(ctx context.Context) (bool, error)
 	SetQueuePaused(ctx context.Context, paused bool) error
@@ -110,6 +111,7 @@ type SettingsBackend interface {
 	ListMonitoringPresets(ctx context.Context) ([]domain.MonitoringPreset, error)
 	SaveMonitoringPreset(ctx context.Context, preset domain.MonitoringPreset) (domain.MonitoringPreset, error)
 	DeleteMonitoringPreset(ctx context.Context, id int64) error
+	ResetLegacyCustomArtistsToDefault(ctx context.Context, albumEPOnly bool) (int, error)
 	PreviewOrganize(ctx context.Context) (tagger.OrganizePlan, error)
 	ExecuteOrganize(ctx context.Context) (int, error)
 	ExportBackup(ctx context.Context) (BackupSnapshot, error)

@@ -142,3 +142,37 @@ func TestOrganizePathsSelectiveMove(t *testing.T) {
 		t.Fatalf("selected file src1 should have moved")
 	}
 }
+
+func TestBatchAndMergeFastValidation(t *testing.T) {
+	tmp := t.TempDir()
+	guard := tagger.NewPathGuard([]string{tmp, tmp}, nil)
+	be := &stubBatchOrganizeBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, guard)}
+	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// Invalid batch action fails fast with JSON 400 without calling BatchAlbumAction.
+	badBatch := url.Values{"action": {"bogus_action"}, "album_ids": {"10", "20"}}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/albums/batch", strings.NewReader(badBatch.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || be.albumAction != "" {
+		t.Fatalf("expected fast 400 without calling backend, got code=%d action=%q", rec.Code, be.albumAction)
+	}
+
+	// Merge with invalid MBID fails fast with JSON 400.
+	badMerge := url.Values{"album_ids": {"10,20"}, "target_release_mbid": {"not-a-uuid"}}
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/merge", strings.NewReader(badMerge.Encode()))
+	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req2.Header.Set("Accept", "application/json")
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("expected fast 400 on invalid target_release_mbid, got code=%d", rec2.Code)
+	}
+}

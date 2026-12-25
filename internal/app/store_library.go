@@ -198,6 +198,11 @@ func (b *StoreBackend) currentLibrarySeq() uint64 {
 	return 0
 }
 
+// LibrarySeq returns the monotonic library mutation sequence counter.
+func (b *StoreBackend) LibrarySeq() uint64 {
+	return b.currentLibrarySeq()
+}
+
 func (b *StoreBackend) peekLibrarySnapshot() *librarySnapshot {
 	if b == nil {
 		return nil
@@ -335,6 +340,15 @@ func (b *StoreBackend) getLibraryDBView(ctx context.Context, q LibraryQuery, sca
 	switch q.Tab {
 	case "tracks":
 		return b.getLibraryTracksPageSQL(ctx, q, scan)
+	case "merge_candidates":
+		view, ok, err := b.getLibraryAggPageSQL(ctx, q, scan)
+		if err != nil {
+			return view, ok, err
+		}
+		if cands, cErr := b.loadAlbumMergeCandidates(ctx, q.Query); cErr == nil {
+			view.MergeCandidates = cands
+		}
+		return view, true, nil
 	case "overview", "albums", "artists", "genres":
 		return b.getLibraryAggPageSQL(ctx, q, scan)
 	case "search":

@@ -61,16 +61,20 @@ func (b *StoreBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, select
 	primaryMBID := b.GetPrimaryReleaseGroupEdition(ctx, rgMBID)
 	chosenMBID := selectReleaseGroupEdition(selectedReleaseMBID, primaryMBID, editions, inLib)
 
+	var rgSyncing bool
 	if len(editions) == 0 || stale {
-		syncing := b.triggerReleaseGroupSyncAsync(ctx, rgMBID)
+		rgSyncing = b.triggerReleaseGroupSyncAsync(ctx, rgMBID)
 		if chosenMBID == "" {
-			return b.buildEmptyReleaseGroupView(ctx, rgMBID, editions, inLib, syncing), nil
+			return b.buildEmptyReleaseGroupView(ctx, rgMBID, editions, inLib, rgSyncing), nil
 		}
 	}
 
 	detail, err := b.GetReleaseDetail(ctx, chosenMBID)
 	if err != nil {
 		return ReleaseDetailView{}, err
+	}
+	if rgSyncing {
+		detail.Syncing = true
 	}
 	detail.IsReleaseGroupView = true
 	detail.ReleaseGroupMBID = rgMBID
@@ -98,7 +102,13 @@ func (b *StoreBackend) loadReleaseGroupEditions(ctx context.Context, rgMBID stri
 	} else {
 		_, _ = b.getStateJSON(ctx, "mb_rg_editions:"+rgMBID, &editions)
 	}
-	if len(editions) > 0 || b.st == nil || !b.st.HasDB() {
+	if len(editions) > 0 {
+		if editionsNeedMetadataRefresh(editions) {
+			stale = true
+		}
+		return editions, stale
+	}
+	if b.st == nil || !b.st.HasDB() {
 		return editions, stale
 	}
 	dbRels, err := b.st.Artists().ListEditionsByReleaseGroup(ctx, rgMBID)
@@ -120,7 +130,23 @@ func (b *StoreBackend) loadReleaseGroupEditions(ctx context.Context, rgMBID stri
 			TrackCount:       rr.TrackCount,
 		})
 	}
+	if len(editions) > 0 && editionsNeedMetadataRefresh(editions) {
+		stale = true
+	}
 	return editions, stale
+}
+
+func editionsNeedMetadataRefresh(editions []domain.Release) bool {
+	for _, ed := range editions {
+		if strings.TrimSpace(ed.ReleaseDate) == "" &&
+			strings.TrimSpace(ed.Country) == "" &&
+			strings.TrimSpace(ed.Format) == "" &&
+			ed.TrackCount == 0 &&
+			len(ed.Tracks) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *StoreBackend) loadOwnedReleaseMBIDSet(ctx context.Context) map[string]bool {
@@ -239,6 +265,13 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 		if err != nil || len(eds) == 0 {
 			return
 		}
+		for i := range eds {
+			eds[i].MBID = domain.NormalizeMBID(eds[i].MBID)
+			if b.st != nil && b.st.HasDB() && domain.IsValidMBID(eds[i].MBID) {
+				_ = b.st.Artists().UpsertRelease(ctx, eds[i], rgMBID)
+			}
+		}
+		eds = mb.SortReleasesByPriority(eds)
 		_ = b.setStateJSON(ctx, "mb_rg_editions:"+rgMBID, eds)
 		_ = store.PutEntityCacheJSON(ctx, b.st, "release_group", rgMBID, eds)
 		if best, ok := mb.SelectBestRelease(eds); ok {

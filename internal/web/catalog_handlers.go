@@ -610,27 +610,8 @@ func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) 
 	} else if ap.Filter == "owned" || ap.Filter == "monitored" || ap.Filter == "all" {
 		filter = ap.Filter
 	}
-	if filter == "owned" || filter == "monitored" {
-		filterCards := func(cards []DiscographyCard) []DiscographyCard {
-			var out []DiscographyCard
-			for _, c := range cards {
-				isOwned := c.OwnedTracks > 0 || c.StatusLabel == "Owned" || strings.HasPrefix(c.StatusLabel, "Partial")
-				if filter == "owned" && isOwned {
-					out = append(out, c)
-				} else if filter == "monitored" && c.ReleaseGroup.Monitored {
-					out = append(out, c)
-				}
-			}
-			return out
-		}
-		detail.Albums = filterCards(detail.Albums)
-		detail.SinglesEPs = filterCards(detail.SinglesEPs)
-		detail.Compilations = filterCards(detail.Compilations)
-		detail.LiveBootlegs = filterCards(detail.LiveBootlegs)
-		detail.AppearsOn = filterCards(detail.AppearsOn)
-	} else {
-		filter = "all"
-	}
+	filter = normalizeArtistFilter(filter)
+	filterArtistDetailCards(&detail, filter)
 	if strings.TrimSpace(r.URL.Query().Get("show_mb")) == "0" && title != "" {
 		http.Redirect(w, r, "/artists/local?name="+url.QueryEscape(title), http.StatusSeeOther)
 		return
@@ -767,6 +748,38 @@ func (s *Server) handleDeleteArtist(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Stopped monitoring artist")
 }
 
+func normalizeArtistFilter(filter string) string {
+	switch strings.ToLower(strings.TrimSpace(filter)) {
+	case "owned", "monitored":
+		return strings.ToLower(strings.TrimSpace(filter))
+	default:
+		return "all"
+	}
+}
+
+func filterArtistDetailCards(detail *ArtistDetailView, filter string) {
+	if detail == nil || (filter != "owned" && filter != "monitored") {
+		return
+	}
+	filterCards := func(cards []DiscographyCard) []DiscographyCard {
+		var out []DiscographyCard
+		for _, c := range cards {
+			isOwned := c.OwnedTracks > 0 || c.StatusLabel == "Owned" || strings.HasPrefix(c.StatusLabel, "Partial")
+			if filter == "owned" && isOwned {
+				out = append(out, c)
+			} else if filter == "monitored" && c.ReleaseGroup.Monitored {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	detail.Albums = filterCards(detail.Albums)
+	detail.SinglesEPs = filterCards(detail.SinglesEPs)
+	detail.Compilations = filterCards(detail.Compilations)
+	detail.LiveBootlegs = filterCards(detail.LiveBootlegs)
+	detail.AppearsOn = filterCards(detail.AppearsOn)
+}
+
 func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {
@@ -777,6 +790,8 @@ func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Re
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	filter := normalizeArtistFilter(r.URL.Query().Get("filter"))
+	filterArtistDetailCards(&detail, filter)
 	roOK, _ := s.rootsWritable(r.Context())
 	t := s.templates["artist_detail"]
 	if t == nil {
@@ -786,6 +801,7 @@ func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Re
 	renderPartialTemplate(w, t, "artist_discography", map[string]any{
 		"Detail":            detail,
 		"View":              resolveViewMode(w, r),
+		"Filter":            filter,
 		"RootsReadOnlyMode": !roOK,
 	})
 }
@@ -815,6 +831,12 @@ func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) 
 	if err := s.backend.UpdateArtistRuleAssignment(r.Context(), mbid, asgn); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
+	}
+	if r.FormValue("prune_disallowed") == "1" {
+		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
+			redirectWithFlash(w, r, "/artists/mbz/"+mbid, fmt.Sprintf("Saved monitoring rules · Pruned %d disallowed queued item(s)", n))
+			return
+		}
 	}
 	http.Redirect(w, r, "/artists/mbz/"+mbid, http.StatusSeeOther)
 }

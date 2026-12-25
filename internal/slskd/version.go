@@ -15,18 +15,21 @@ const (
 	// DefaultLatestReleaseURL points to the upstream slskd GitHub releases endpoint.
 	DefaultLatestReleaseURL = "https://api.github.com/repos/slskd/slskd/releases/latest"
 	defaultReleaseCheckTTL  = 12 * time.Hour
+	baseReleaseFailBackoff  = 5 * time.Minute
 )
 
 // ReleaseChecker caches periodic checks for the latest upstream slskd release tag.
 type ReleaseChecker struct {
-	mu         sync.Mutex
-	fetchMu    sync.Mutex
-	client     *http.Client
-	releaseURL string
-	ttl        time.Duration
-	now        func() time.Time
-	lastCheck  time.Time
-	cachedTag  string
+	mu                  sync.Mutex
+	fetchMu             sync.Mutex
+	client              *http.Client
+	releaseURL          string
+	ttl                 time.Duration
+	now                 func() time.Time
+	lastCheck           time.Time
+	lastFailureAt       time.Time
+	consecutiveFailures int
+	cachedTag           string
 }
 
 // NewReleaseChecker constructs a ReleaseChecker using an SSRF-safe HTTP client and 12h TTL.
@@ -61,14 +64,31 @@ func NewReleaseCheckerWithClient(client *http.Client, releaseURL string, ttl tim
 	}
 }
 
+func (r *ReleaseChecker) isFreshLocked(now time.Time) bool {
+	if !r.lastCheck.IsZero() && now.Sub(r.lastCheck) < r.ttl {
+		return true
+	}
+	if r.consecutiveFailures > 0 && !r.lastFailureAt.IsZero() {
+		backoff := baseReleaseFailBackoff << min(r.consecutiveFailures-1, 7)
+		if backoff > r.ttl {
+			backoff = r.ttl
+		}
+		if now.Sub(r.lastFailureAt) < backoff {
+			return true
+		}
+	}
+	return false
+}
+
 // LatestRelease returns the cached or freshly fetched latest slskd release tag,
-// failing silently when offline or rate-limited.
+// failing silently with exponential backoff when offline, timed out, or rate-limited.
 func (r *ReleaseChecker) LatestRelease(ctx context.Context) (string, bool) {
 	if r == nil {
 		return "", false
 	}
+	now := r.now()
 	r.mu.Lock()
-	if !r.lastCheck.IsZero() && r.now().Sub(r.lastCheck) < r.ttl {
+	if r.isFreshLocked(now) {
 		tag := r.cachedTag
 		r.mu.Unlock()
 		return tag, tag != ""
@@ -78,25 +98,33 @@ func (r *ReleaseChecker) LatestRelease(ctx context.Context) (string, bool) {
 	r.fetchMu.Lock()
 	defer r.fetchMu.Unlock()
 
+	now = r.now()
 	r.mu.Lock()
-	if !r.lastCheck.IsZero() && r.now().Sub(r.lastCheck) < r.ttl {
+	if r.isFreshLocked(now) {
 		tag := r.cachedTag
 		r.mu.Unlock()
 		return tag, tag != ""
 	}
-	prev := r.cachedTag
 	r.mu.Unlock()
 
 	tag := r.fetchLatestTag(ctx)
 	if ctx.Err() != nil {
+		r.mu.Lock()
+		prev := r.cachedTag
+		r.mu.Unlock()
 		return prev, prev != ""
 	}
+	now = r.now()
 
 	r.mu.Lock()
-	r.lastCheck = r.now()
 	if tag != "" {
 		r.cachedTag = tag
+		r.lastCheck = now
+		r.consecutiveFailures = 0
+		r.lastFailureAt = time.Time{}
 	} else {
+		r.consecutiveFailures++
+		r.lastFailureAt = now
 		tag = r.cachedTag
 	}
 	r.mu.Unlock()

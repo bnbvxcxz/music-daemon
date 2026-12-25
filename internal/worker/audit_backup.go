@@ -112,20 +112,31 @@ func StageDelete(ctx context.Context, targetPath, stagingRoot string, guard *tag
 			return FileRestorePayload{}, false, err
 		}
 	}
-	data, err := os.ReadFile(resolved)
-	if err != nil {
+	if _, err := os.Stat(resolved); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return FileRestorePayload{}, false, nil
 		}
-		return FileRestorePayload{}, false, fmt.Errorf("read file before delete %s: %w", resolved, err)
+		return FileRestorePayload{}, false, fmt.Errorf("stat file before delete %s: %w", resolved, err)
 	}
 	trashDir := AuditTrashDir(stagingRoot, guard)
 	backupPath := nextAuditSnapshotPath(trashDir, resolved, ".del")
-	if err := tagger.AtomicWriteFile(ctx, backupPath, data, 0o600, guard); err != nil {
-		return FileRestorePayload{}, false, fmt.Errorf("stage delete snapshot %s: %w", backupPath, err)
+	if guard != nil {
+		var err error
+		backupPath, err = guard.AssertWritablePath(backupPath)
+		if err != nil {
+			return FileRestorePayload{}, false, err
+		}
 	}
-	if err := os.Remove(resolved); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return FileRestorePayload{}, false, fmt.Errorf("remove %s after staging backup: %w", resolved, err)
+	if err := os.MkdirAll(filepath.Dir(backupPath), 0o755); err != nil {
+		return FileRestorePayload{}, false, fmt.Errorf("create trash dir %s: %w", filepath.Dir(backupPath), err)
+	}
+	if err := os.Rename(resolved, backupPath); err != nil {
+		if err := copyFileToPath(ctx, resolved, backupPath); err != nil {
+			return FileRestorePayload{}, false, fmt.Errorf("stage delete snapshot %s: %w", backupPath, err)
+		}
+		if err := os.Remove(resolved); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return FileRestorePayload{}, false, fmt.Errorf("remove %s after staging backup: %w", resolved, err)
+		}
 	}
 	_ = tagger.SyncDir(filepath.Dir(resolved))
 	return FileRestorePayload{
@@ -133,6 +144,36 @@ func StageDelete(ctx context.Context, targetPath, stagingRoot string, guard *tag
 		BackupPath:    backupPath,
 		ExistedBefore: true,
 	}, true, nil
+}
+
+func copyFileToPath(ctx context.Context, srcPath, dstPath string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("copy %s: %w", srcPath, err)
+	}
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", srcPath, err)
+	}
+	defer in.Close()
+	tmpPath := dstPath + ".tmp"
+	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", tmpPath, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("copy %s to %s: %w", srcPath, tmpPath, err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("rename %s to %s: %w", tmpPath, dstPath, err)
+	}
+	return nil
 }
 
 func verifyExpectedHash(path, expectedSHA256 string) error {

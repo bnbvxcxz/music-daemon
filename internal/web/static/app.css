@@ -167,10 +167,11 @@ body.has-audio-preview .floating-bulk-bar { bottom: 5.5rem; }
 .tabs a:hover { color: var(--fg); }
 table { width: 100%; border-collapse: collapse; background: transparent; border: 1px solid var(--hairline); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 0.52rem 0.7rem; border-bottom: 1px solid var(--hairline); vertical-align: middle; font-size: 0.88rem; min-width: 0; }
-td:not(.col-actions), td:not(.col-actions) code { overflow-wrap: anywhere; word-break: break-word; }
+td:not(.col-actions):not(.col-track-num), td:not(.col-actions):not(.col-track-num) code { overflow-wrap: anywhere; word-break: break-word; }
 code { overflow-wrap: anywhere; word-break: break-word; }
 th { color: var(--muted); font-weight: 600; }
 .col-check { width: 2.5rem; cursor: pointer; user-select: none; }
+.col-track-num { width: 4.75rem; min-width: 4.75rem; white-space: nowrap; }
 .picker-row { cursor: pointer; }
 .col-artist { min-width: 10rem; max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .col-actions { width: auto; min-width: 8.5rem; white-space: nowrap; }

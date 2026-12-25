@@ -21,6 +21,11 @@ type stubChunk8Backend struct {
 	syncedID    int64
 }
 
+func (s *stubChunk8Backend) PruneDisallowedWanted(context.Context) (int, error) { return 0, nil }
+func (s *stubChunk8Backend) ResetLegacyCustomArtistsToDefault(context.Context, bool) (int, error) {
+	return 0, nil
+}
+
 func (s *stubChunk8Backend) GetLibrary(_ context.Context, q LibraryQuery) (LibraryView, error) {
 	s.lastQuery = q
 	return LibraryView{Query: q}, nil

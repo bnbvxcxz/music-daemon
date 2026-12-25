@@ -4,7 +4,7 @@
     <h2>{{if .Detail.Artist.Name}}{{.Detail.Artist.Name}}{{else}}{{.Detail.Profile.Name}}{{end}}</h2>
     <p class="page-subtitle">
       {{if .Detail.IsLocalOnly}}Local Artist Profile{{else if .Detail.Artist.Monitored}}Monitored MusicBrainz Artist{{else}}MusicBrainz Artist Profile{{end}}
-      · {{len .Detail.LocalAlbums}} local album(s) · {{.Detail.TrackCount}} track(s)
+      <span id="artist-header-counts">· {{len .Detail.LocalAlbums}} local album(s) · {{.Detail.TrackCount}} track(s)</span>
       {{if .Detail.Profile.Country}} · {{.Detail.Profile.Country}}{{end}}
     </p>
   </div>
@@ -92,6 +92,7 @@
   </div>
 </div>
 
+<div id="artist-mismatched-albums">
 {{if .Detail.MismatchedAlbums}}
 <div class="card" style="flex-direction:column;align-items:stretch;border-color:var(--warn);">
   <strong>Mismatched / Alternate Release Groups ({{len .Detail.MismatchedAlbums}})</strong>
@@ -110,8 +111,10 @@
   </table></div>
 </div>
 {{end}}
+</div>
 
 {{if .Detail.IsLocalOnly}}
+  <div id="artist-local-albums">
   {{$artName := or .Detail.Artist.Name .Detail.Profile.Name}}
   {{template "local_album_section" (dict "Title" "Albums" "Items" .Detail.LocalAlbumsMain "ArtistName" $artName)}}
   {{template "local_album_section" (dict "Title" "EPs" "Items" .Detail.LocalEPs "ArtistName" $artName)}}
@@ -127,6 +130,7 @@
     {{end}}
   </div>
   {{end}}
+  </div>
   {{if .Detail.ShowRemoteMB}}
     {{if eq .Detail.Status "loading"}}
     <div id="artist-remote-discography" class="card" hx-get="/artists/local?name={{urlquery .Detail.Artist.Name}}&show_mb=1" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#artist-remote-discography" hx-target="this" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap">
@@ -167,32 +171,9 @@
       <option value="custom" {{if eq $mode "custom"}}selected{{end}}>Custom Rule</option>
     </select>
     <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
-      <select name="scope">
-        <option value="selected" {{if eq .Detail.Artist.Rule.Scope "selected"}}selected{{end}}>Selected Categories</option>
-        <option value="all" {{if eq .Detail.Artist.Rule.Scope "all"}}selected{{end}}>All Releases</option>
-        <option value="future" {{if eq .Detail.Artist.Rule.Scope "future"}}selected{{end}}>Future Releases Only</option>
-        <option value="albums" {{if eq .Detail.Artist.Rule.Scope "albums"}}selected{{end}}>Albums Only</option>
-        <option value="none" {{if eq .Detail.Artist.Rule.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
-      </select>
-      <select name="quality_profile">
-        <option value="lossless_preferred" {{if eq .Detail.Artist.Rule.QualityProfile "lossless_preferred"}}selected{{end}}>Lossless Preferred</option>
-        <option value="flac_only" {{if eq .Detail.Artist.Rule.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
-        <option value="320_or_better" {{if eq .Detail.Artist.Rule.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
-        <option value="any_acceptable" {{if eq .Detail.Artist.Rule.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
-      </select>
-      {{$pt := .Detail.Artist.Rule.PrimaryTypes}}
-      {{$st := .Detail.Artist.Rule.SecondaryTypes}}
-      {{$isDefaultTypes := and (eq (len $st) 0) (hasItem $pt "Album") (hasItem $pt "EP") (le (len $pt) 2)}}
-      <label><input type="checkbox" name="use_default_types" value="1" {{if $isDefaultTypes}}checked{{end}} onchange="toggleArtistCustomTypes(this)"> Default (Albums &amp; EPs)</label>
-      <div id="artist-custom-types" style="display:{{if $isDefaultTypes}}none{{else}}flex{{end}};flex-wrap:wrap;gap:0.5rem;width:100%;">
-        {{range .PrimaryTypes}}
-          <label><input type="checkbox" name="primary_types" value="{{.}}" {{if hasItem $pt .}}checked{{end}}> {{.}}</label>
-        {{end}}
-        {{range .SecondaryTypes}}
-          <label><input type="checkbox" name="secondary_types" value="{{.}}" {{if hasItem $st .}}checked{{end}}> {{.}}</label>
-        {{end}}
-      </div>
+      {{template "monitoring_rule_editor" (dict "Rule" .Detail.Artist.Rule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
     </div>
+    <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items</label>
     <button type="submit">Save Rules</button>
   </form>
   <script>
@@ -302,7 +283,7 @@
 {{end}}
 
 {{define "artist_discography"}}
-<div id="artist-discography" {{if eq .Detail.Status "loading"}}hx-get="/artists/mbz/{{.Detail.Artist.MBID}}/discography?view={{.View}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+<div id="artist-discography" {{if eq .Detail.Status "loading"}}hx-get="/artists/mbz/{{.Detail.Artist.MBID}}/discography?view={{.View}}&filter={{or .Filter "all"}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
   {{if eq .Detail.Status "loading"}}
   <div class="card"><span class="badge badge-warn"><span class="md-spinner"></span>Loading MusicBrainz discography &amp; bio...</span></div>
   {{end}}

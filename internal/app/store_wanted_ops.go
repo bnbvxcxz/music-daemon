@@ -350,15 +350,16 @@ func (b *StoreBackend) GrabAllMissing(ctx context.Context) (int, error) {
 	}
 	items := b.loadActivityMissingItems(ctx, "")
 	queued := 0
+	bulkCtx := domain.WithActor(ctx, "bulk_missing")
 	for _, item := range items {
 		if item.Partial && item.ReleaseMBID != "" {
-			if n, err := b.GrabMissingReleaseTracks(ctx, item.ReleaseMBID); err == nil && n > 0 {
+			if n, err := b.GrabMissingReleaseTracks(bulkCtx, item.ReleaseMBID); err == nil && n > 0 {
 				queued++
 			}
 			continue
 		}
 		if item.ReleaseGroupMBID != "" {
-			if _, err := b.AddWanted(ctx, domain.WantedKindReleaseGroup, item.ReleaseGroupMBID, item.ArtistName, item.Title); err == nil {
+			if _, err := b.AddWanted(bulkCtx, domain.WantedKindReleaseGroup, item.ReleaseGroupMBID, item.ArtistName, item.Title); err == nil {
 				queued++
 			}
 		}
@@ -556,4 +557,52 @@ func (b *StoreBackend) recoverQuarantineFile(ctx context.Context, resolved, rele
 		_ = b.TriggerLibraryScan(ctx)
 	}
 	return nil
+}
+
+// PruneDisallowedWanted cancels pending/queued auto-added wanted items whose release groups
+// no longer match their artist's current effective monitoring rule.
+func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, nil
+	}
+	rows, err := b.st.Wanted().ListPrunableAutoWanted(ctx)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	ruleCache := make(map[string]MonitoringRule)
+	pruned := 0
+	for _, row := range rows {
+		rgMBID := domain.NormalizeMBID(row.ReleaseGroupMBID)
+		if !domain.IsValidMBID(rgMBID) {
+			continue
+		}
+		rgRow, ok, err := b.st.Artists().GetReleaseGroup(ctx, rgMBID)
+		if err != nil || !ok {
+			continue
+		}
+		artistMBID := domain.NormalizeMBID(rgRow.ArtistMBID)
+		rule, cached := ruleCache[artistMBID]
+		if !cached {
+			rule = b.getArtistRule(ctx, artistMBID)
+			ruleCache[artistMBID] = rule
+		}
+		rg := domain.ReleaseGroup{
+			MBID:             rgRow.MBID,
+			ArtistMBID:       artistMBID,
+			Title:            rgRow.Title,
+			PrimaryType:      rgRow.PrimaryType,
+			SecondaryTypes:   rgRow.SecondaryTypes,
+			FirstReleaseDate: rgRow.FirstReleaseDate,
+		}
+		if ShouldMonitorReleaseGroup(rule, rg, now) {
+			continue
+		}
+		reason := fmt.Sprintf("pruned: disallowed by monitoring rule (%s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"))
+		if err := b.st.Wanted().CancelWantedWithReason(ctx, row.ID, reason); err != nil {
+			return pruned, err
+		}
+		pruned++
+	}
+	return pruned, nil
 }

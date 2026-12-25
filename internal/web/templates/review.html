@@ -31,7 +31,11 @@
       <td class="muted">{{.FailedPeersJoined}}</td>
       <td>
         <div class="actions">
+          {{if .SlskdUsername}}
           <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
+          {{else}}
+          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Retry</button>
+          {{end}}
           {{if or (eq .Kind "release") (eq .Kind "recording")}}
           <details class="menu">
             <summary title="More options">⋯</summary>

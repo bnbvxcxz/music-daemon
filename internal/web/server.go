@@ -402,6 +402,9 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if seqProvider, ok := s.backend.(interface{ LibrarySeq() uint64 }); ok {
+			w.Header().Set("X-Library-Seq", strconv.FormatUint(seqProvider.LibrarySeq(), 10))
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /status/footer", s.handleFooterStatus)
@@ -433,6 +436,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /queue/clear", s.handleClearWanted)
 	mux.HandleFunc("POST /queue/retry-failed", s.handleRetryFailedWanted)
 	mux.HandleFunc("POST /activity/missing/grab-all", s.handleGrabAllMissing)
+	mux.HandleFunc("POST /activity/prune-disallowed", s.handlePruneDisallowedWanted)
 	mux.HandleFunc("POST /wanted", s.requireWritable(s.handleAddWanted))
 	mux.HandleFunc("POST /wanted/tracks", s.requireWritable(s.handleAddWantedTracks))
 	mux.HandleFunc("POST /wanted/{id}/release-mbid", s.requireWritable(s.handleOverrideReleaseMBID))
@@ -591,6 +595,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/import-lists/{id}/sync", s.requireWritable(s.handleSyncImportList))
 	mux.HandleFunc("POST /settings/presets", s.handleSaveMonitoringPreset)
 	mux.HandleFunc("POST /settings/presets/{id}/delete", s.handleDeleteMonitoringPreset)
+	mux.HandleFunc("POST /settings/monitoring/reset-legacy", s.handleResetLegacyMonitoringRules)
 	mux.HandleFunc("GET /api/preferences", s.handleGetUserPreferences)
 	mux.HandleFunc("POST /api/preferences", s.handleSaveUserPreferences)
 	mux.HandleFunc("PUT /api/preferences", s.handleSaveUserPreferences)

@@ -67,27 +67,27 @@
             {{if $.Detail.IsReleaseGroupView}}
             <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
               <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
-                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else}}Standard{{end}}</strong>
+                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
                 <span>
                   {{if eq .MBID $.Detail.PrimaryEditionMBID}}<span class="badge">Primary</span>{{end}}
                   {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
                   {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
                 </span>
               </div>
-              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}</span>
+              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
             </a>
             {{else}}
             <form method="post" action="/releases/mbz/{{$.Detail.Release.MBID}}/switch-edition" style="margin:0;">
               <input type="hidden" name="target_release_mbid" value="{{.MBID}}">
               <button type="submit" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}#2a3140{{else}}transparent{{end}};border:none;width:100%;">
                 <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
-                  <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else}}Standard{{end}}</strong>
+                  <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
                   <span>
                     {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
                     {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
                   </span>
                 </div>
-                <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}</span>
+                <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
               </button>
             </form>
             {{end}}
@@ -208,7 +208,7 @@
   <thead>
     <tr>
       <th class="col-check"><input type="checkbox" id="select-all-tracks" aria-label="Select all tracks"></th>
-      <th style="width:4rem;">#</th>
+      <th class="col-track-num">#</th>
       <th>Track</th>
       <th class="col-artist">Artist</th>
       <th style="width:5.5rem;">Duration</th>

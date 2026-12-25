@@ -98,20 +98,36 @@ function openMergeModal() {
   const bar = document.getElementById("album-bulk-bar");
   const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
   if (!ids.length) return;
+  openMergeModalForIDs(ids, bar.dataset.firstTitle || "", bar.dataset.firstArtist || "", bar.dataset.firstMbid || "", false);
+}
+
+function openMergeModalForIDs(ids, title, artist, mbid, autoDiscs) {
+  if (!ids || !ids.length) return;
   const box = document.getElementById("merge-modal-ids");
+  if (!box) return;
   box.innerHTML = "";
   for (const id of ids) {
     const inp = document.createElement("input");
     inp.type = "hidden"; inp.name = "album_ids"; inp.value = id;
     box.appendChild(inp);
   }
-  document.getElementById("merge-target-title").value = bar.dataset.firstTitle || "";
-  document.getElementById("merge-target-artist").value = bar.dataset.firstArtist || "";
-  document.getElementById("merge-target-mbid").value = bar.dataset.firstMbid || "";
-  document.getElementById("merge-modal-redirect").value = window.location.pathname + window.location.search;
-  document.getElementById("merge-modal").classList.add("open");
-  loadMergePreview(ids, "");
+  const titleEl = document.getElementById("merge-target-title");
+  if (titleEl) titleEl.value = title || "";
+  const artistEl = document.getElementById("merge-target-artist");
+  if (artistEl) artistEl.value = artist || "";
+  const mbidEl = document.getElementById("merge-target-mbid");
+  if (mbidEl) mbidEl.value = mbid || "";
+  const form = document.getElementById("merge-modal-form");
+  const autoCb = form ? form.querySelector('input[name="auto_discs"]') : null;
+  if (autoCb) autoCb.checked = !!autoDiscs;
+  const redirEl = document.getElementById("merge-modal-redirect");
+  if (redirEl) redirEl.value = window.location.pathname + window.location.search;
+  const modal = document.getElementById("merge-modal");
+  if (window.OverlayManager) window.OverlayManager.openModal(modal);
+  else if (modal) modal.classList.add("open");
+  loadMergePreview(ids, mbid || "");
 }
+window.openMergeModalForIDs = openMergeModalForIDs;
 
 function openSplitModal() {
   const bar = document.getElementById("track-bulk-bar");
@@ -137,9 +153,28 @@ function collectLocalAlbumContext() {
   return Array.from(seen).join("|");
 }
 
+function cancelArtistModalSearch(resultsId) {
+  const resEl = document.getElementById(resultsId || "match-artist-mb-results");
+  if (!resEl) return;
+  const prevTimer = mdArtistSearchTimers.get(resEl);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    mdArtistSearchTimers.delete(resEl);
+  }
+  const prevCtrl = mdArtistSearchControllers.get(resEl);
+  if (prevCtrl) {
+    try { prevCtrl.abort(); } catch (_) {}
+    mdArtistSearchControllers.delete(resEl);
+  }
+  const seq = (parseInt(resEl.dataset.mdArtistSeq || "0", 10) || 0) + 1;
+  resEl.dataset.mdArtistSeq = String(seq);
+}
+window.cancelArtistModalSearch = cancelArtistModalSearch;
+
 function openMatchArtistModal(artistName, albumsStr) {
   const modal = document.getElementById("match-artist-modal");
   if (!modal) return;
+  cancelArtistModalSearch("match-artist-mb-results");
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
   const cleanName = /^unknown artist$/i.test((artistName || "").trim()) ? "" : artistName;
   setVal("match-artist-current", artistName);
@@ -222,29 +257,22 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
   const qEl = document.getElementById(queryInputId);
   const resEl = document.getElementById(resultsId);
   if (!qEl || !resEl) return;
-  const prevTimer = mdArtistSearchTimers.get(resEl);
-  if (prevTimer) {
-    clearTimeout(prevTimer);
-    mdArtistSearchTimers.delete(resEl);
-  }
-  const prevCtrl = mdArtistSearchControllers.get(resEl);
-  if (prevCtrl) {
-    try { prevCtrl.abort(); } catch (_) {}
-    mdArtistSearchControllers.delete(resEl);
-  }
+  cancelArtistModalSearch(resultsId);
   const q = (qEl.value || "").trim();
   if (!q || /^unknown artist$/i.test(q)) {
     resEl.innerHTML = "<span class='muted'>Enter an artist name to search MusicBrainz.</span>";
     return;
   }
-  const seq = (parseInt(resEl.dataset.mdArtistSeq || "0", 10) || 0) + 1;
-  resEl.dataset.mdArtistSeq = String(seq);
+  const seq = parseInt(resEl.dataset.mdArtistSeq || "1", 10) || 1;
   const modal = resEl.closest(".modal-backdrop");
   const albums = (opts && opts.albums) || (modal && modal.dataset.albums) || "";
-  resEl.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching MusicBrainz...</span>';
+  const attempt = (opts && opts.attempt) || 0;
+  resEl.innerHTML = attempt > 0
+    ? '<span class="muted"><span class="md-spinner"></span>Queued — waiting on MusicBrainz…</span>'
+    : '<span class="muted"><span class="md-spinner"></span>Searching MusicBrainz…</span>';
   const ctrl = typeof AbortController === "function" ? new AbortController() : null;
   if (ctrl) mdArtistSearchControllers.set(resEl, ctrl);
-  const debounceMs = Math.max(350, Number(opts && opts.debounceMs) || 350);
+  const debounceMs = attempt > 0 ? 900 : Math.max(250, Number(opts && opts.debounceMs) || 250);
   const timer = setTimeout(() => {
     mdArtistSearchTimers.delete(resEl);
     if (resEl.dataset.mdArtistSeq !== String(seq)) return;
@@ -253,11 +281,18 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
     const fetchOpts = ctrl ? { signal: ctrl.signal } : {};
     fetch(url, fetchOpts)
       .then(async r => {
-        if (!r.ok) throw new Error(await mdExtractFetchError(r));
+        if (!r.ok && r.status !== 202) throw new Error(await mdExtractFetchError(r));
         return r.json();
       })
       .then(data => {
         if (resEl.dataset.mdArtistSeq !== String(seq)) return;
+        if (data && data.status === "loading") {
+          if (attempt >= 12) {
+            throw new Error("MusicBrainz search timed out while queued.");
+          }
+          searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId, Object.assign({}, opts, { attempt: attempt + 1 }));
+          return;
+        }
         const items = (data && data.artists) || [];
         if (!items.length) {
           resEl.innerHTML = "<span class='muted'>No MusicBrainz artist matches found.</span>";
@@ -333,7 +368,18 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
       .catch((err) => {
         if ((err && err.name === "AbortError") || resEl.dataset.mdArtistSeq !== String(seq)) return;
         const msg = (err && err.message) ? err.message : "MusicBrainz search failed.";
-        resEl.innerHTML = "<span class='badge badge-err'>" + escHtml(msg) + "</span>";
+        resEl.innerHTML = "";
+        const errSpan = document.createElement("span");
+        errSpan.className = "badge badge-err";
+        errSpan.textContent = msg;
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.textContent = "Retry";
+        retryBtn.style.marginLeft = "0.5rem";
+        retryBtn.addEventListener("click", () => {
+          searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId, Object.assign({}, opts, { attempt: 0, debounceMs: 50 }));
+        });
+        resEl.append(errSpan, retryBtn);
       });
   }, debounceMs);
   mdArtistSearchTimers.set(resEl, timer);

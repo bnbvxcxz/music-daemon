@@ -5,18 +5,22 @@ package domain
 import "strings"
 
 // PrimaryReleaseTypes enumerates the canonical MusicBrainz primary release group types.
-var PrimaryReleaseTypes = []string{"Album", "EP", "Single"}
+var PrimaryReleaseTypes = []string{"Album", "EP", "Single", "Broadcast", "Other"}
 
 // SecondaryReleaseTypes enumerates MusicBrainz secondary release group types excluded by default monitoring.
 var SecondaryReleaseTypes = []string{
-	"Live",
-	"Remix",
 	"Compilation",
-	"Demo",
-	"Broadcast",
+	"Live",
 	"Soundtrack",
+	"Remix",
+	"DJ-mix",
+	"Mixtape/Street",
+	"Demo",
 	"Spokenword",
-	"Other",
+	"Interview",
+	"Audiobook",
+	"Audio drama",
+	"Field recording",
 }
 
 // WantedKind distinguishes full-album releases from standalone recordings (loosies).
