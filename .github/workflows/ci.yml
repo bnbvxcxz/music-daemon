@@ -24,17 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.4.0
         with:
           go-version-file: go.mod
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v7.0.0
         with:
-          version: latest
+          version: v2.16.0
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
   test-and-fuzz:
     runs-on: ubuntu-latest
@@ -55,15 +58,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.4.0
         with:
           go-version-file: go.mod
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.3.0
         with:
           node-version: "22"
 
@@ -85,6 +88,10 @@ jobs:
           go test -run='^$' -fuzz=FuzzSplitAndCrossScript -fuzztime=5s ./internal/matcher
           go test -run='^$' -fuzz=FuzzParseCueSheet -fuzztime=5s ./internal/worker
           go test -run='^$' -fuzz=FuzzPathGuardAndSanitize -fuzztime=5s ./internal/tagger
+          go test -run='^$' -fuzz=FuzzExtractZipSafe -fuzztime=5s ./internal/app
+          go test -run='^$' -fuzz=FuzzExtractTarSafe -fuzztime=5s ./internal/app
+          go test -run='^$' -fuzz=FuzzSanitizeUploadRelPath -fuzztime=5s ./internal/app
+          go test -run='^$' -fuzz=FuzzParseArtistListInput -fuzztime=5s ./internal/app
 
   e2e:
     runs-on: ubuntu-latest
@@ -105,15 +112,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.4.0
         with:
           go-version-file: go.mod
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.3.0
         with:
           node-version: "22"
 
@@ -126,13 +133,14 @@ jobs:
         run: |
           if [ -f scripts/e2e/package-lock.json ]; then
             npm ci --prefix scripts/e2e
+            npm audit --prefix scripts/e2e --omit=dev --audit-level=high
           else
             npm install --prefix scripts/e2e
           fi
 
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v4.2.3
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('scripts/e2e/package-lock.json', 'scripts/e2e/package.json') }}

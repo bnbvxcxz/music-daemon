@@ -103,6 +103,7 @@ func readCoverSubmission(r *http.Request) ([]byte, string, bool, error) {
 		data, ext, err := fetchCoverURL(r.Context(), rawURL)
 		return data, ext, embed, err
 	}
+	r.Body = http.MaxBytesReader(nil, r.Body, 20<<20)
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
 		return nil, "", false, fmt.Errorf("invalid multipart form")
 	}

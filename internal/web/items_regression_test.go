@@ -301,7 +301,7 @@ func TestWebSecurityHardeningRound2(t *testing.T) {
 	impReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore", oversized)
 	impReq.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
 	impRec := httptest.NewRecorder()
-	srv.handleImportBackup(impRec, impReq)
+	srv.Handler().ServeHTTP(impRec, impReq)
 	if impRec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized multipart restore status = %d, want 400", impRec.Code)
 	}

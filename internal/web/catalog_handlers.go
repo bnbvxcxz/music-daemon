@@ -518,6 +518,7 @@ func (s *Server) handleAddArtist(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleImportArtistList(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
 		if err := r.ParseMultipartForm(2 << 20); err != nil {
 			http.Error(w, "invalid upload form", http.StatusBadRequest)
 			return

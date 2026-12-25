@@ -540,6 +540,7 @@ func parseReplaceTrackInput(r *http.Request) (TrackReplaceInput, func(), int, er
 		in.Filename = strings.TrimSpace(r.FormValue("filename"))
 		return in, nil, 0, nil
 	}
+	r.Body = http.MaxBytesReader(nil, r.Body, 512<<20)
 	if err := r.ParseMultipartForm(256 << 20); err != nil {
 		return in, nil, http.StatusBadRequest, fmt.Errorf("invalid multipart form")
 	}

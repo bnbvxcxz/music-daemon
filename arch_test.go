@@ -138,7 +138,7 @@ func TestSummaryRollupSyncCoverage(t *testing.T) {
 			t.Errorf("missing method %s in track_repo_write.go", fn)
 			continue
 		}
-		if !strings.Contains(body, "refreshSummariesIfStandalone") && !strings.Contains(body, "refreshLibrarySummariesTx") {
+		if !strings.Contains(body, "refreshSummariesIfStandalone") && !strings.Contains(body, "refreshLibrarySummariesTx") && !strings.Contains(body, "scheduleSummaryRefresh") {
 			t.Errorf("track_repo_write.go:%s must sync library summaries when standalone", fn)
 		}
 	}
@@ -188,7 +188,7 @@ func TestSummaryRollupSyncCoverage(t *testing.T) {
 			if !hasDelete && (!hasUpdate || nonRollupUpdateAllowlist[name]) {
 				continue
 			}
-			if !strings.Contains(body, "refreshSummariesIfStandalone") && !strings.Contains(body, "refreshLibrarySummariesTx") {
+			if !strings.Contains(body, "refreshSummariesIfStandalone") && !strings.Contains(body, "refreshLibrarySummariesTx") && !strings.Contains(body, "scheduleSummaryRefresh") {
 				t.Errorf("%s:%s mutates library_tracks without calling refreshSummariesIfStandalone", rf, name)
 			}
 		}
@@ -530,5 +530,146 @@ func TestSQLDriverStubRatchet(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/: %v", err)
+	}
+}
+
+func TestNoNilPathGuardInWriteCalls(t *testing.T) {
+	callRe := regexp.MustCompile(`\b(?:tagger\.)?(?:AtomicReplaceFile|MoveFile|MoveFileOverwrite)\s*\(([^)]*)\)`)
+	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return walkErr
+		}
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return rErr
+		}
+		for _, m := range callRe.FindAllStringSubmatch(string(raw), -1) {
+			args := strings.Split(m[1], ",")
+			if len(args) > 0 && strings.TrimSpace(args[len(args)-1]) == "nil" {
+				t.Errorf("%s passes nil PathGuard to %s", filepath.ToSlash(path), m[0])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/: %v", err)
+	}
+}
+
+func TestMultipartHandlersUseMaxBytesReader(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("internal", "web", "*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/web: %v", err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", path, rErr)
+		}
+		src := string(raw)
+		if strings.Contains(src, "ParseMultipartForm(") && !strings.Contains(src, "http.MaxBytesReader(") {
+			t.Errorf("%s calls ParseMultipartForm without http.MaxBytesReader", filepath.ToSlash(path))
+		}
+	}
+}
+
+func TestNoRawNewClientInExternalURLPaths(t *testing.T) {
+	raw, err := os.ReadFile("internal/worker/scheduler.go")
+	if err != nil {
+		t.Fatalf("read scheduler.go: %v", err)
+	}
+	if strings.Contains(string(raw), "httpclient.NewClient(") {
+		t.Errorf("internal/worker/scheduler.go uses httpclient.NewClient instead of NewSafeClient for external URLs")
+	}
+	for _, path := range []string{"internal/worker/import_lists.go", "internal/web/stream_handlers.go"} {
+		b, rErr := os.ReadFile(path)
+		if rErr != nil {
+			t.Fatalf("read %s: %v", path, rErr)
+		}
+		if !strings.Contains(string(b), "httpclient.NewSafeClient(") {
+			t.Errorf("%s must instantiate httpclient.NewSafeClient for user-configured external URLs", path)
+		}
+	}
+}
+
+func TestMutatingRoutesRequireWritableParity(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("internal", "web", "server_routes.go"))
+	if err != nil {
+		t.Fatalf("read server_routes.go: %v", err)
+	}
+	diskMutatingSuffixes := []string{
+		"/tags",
+		"/cover",
+		"/replace",
+		"/organize/execute",
+		"/duplicates/delete",
+		"/duplicates/bulk-delete",
+		"/quarantine/purge",
+		"/quarantine/retry",
+		"/quarantine/force-import",
+		"/audit/{id}/undo",
+		"/audit/revert-actor",
+		"/tracks/{id}/delete",
+		"/releases/mbz/{mbid}/delete",
+		"/releases/{mbid}/delete",
+		"/upload/session/{id}/chunk",
+		"/upload/session/{id}/extract",
+		"/upload/session/{id}/import",
+		"/upload/session/{id}/remove-album",
+	}
+	routeRe := regexp.MustCompile(`mux\.HandleFunc\("(POST|PUT|DELETE)\s+([^"]+)",\s*(.+)\)`)
+	for _, line := range strings.Split(string(raw), "\n") {
+		m := routeRe.FindStringSubmatch(line)
+		if len(m) != 4 {
+			continue
+		}
+		route, rhs := m[2], m[3]
+		if strings.Contains(rhs, "s.requireWritable(") {
+			continue
+		}
+		for _, suf := range diskMutatingSuffixes {
+			if strings.HasSuffix(route, suf) {
+				t.Errorf("disk-mutating route %s %s does not wrap handler with s.requireWritable(...)", m[1], route)
+			}
+		}
+	}
+}
+
+func TestWebNonAppImportsRatchet(t *testing.T) {
+	allowed := map[string]bool{
+		"github.com/bnbvxcxz/music-daemon/internal/app":        true,
+		"github.com/bnbvxcxz/music-daemon/internal/coverart":   true,
+		"github.com/bnbvxcxz/music-daemon/internal/domain":     true,
+		"github.com/bnbvxcxz/music-daemon/internal/httpclient": true,
+		"github.com/bnbvxcxz/music-daemon/internal/lyrics":     true,
+		"github.com/bnbvxcxz/music-daemon/internal/matcher":    true,
+		"github.com/bnbvxcxz/music-daemon/internal/mb":         true,
+		"github.com/bnbvxcxz/music-daemon/internal/subsonic":   true,
+		"github.com/bnbvxcxz/music-daemon/internal/tagger":     true,
+		"github.com/bnbvxcxz/music-daemon/internal/worker":     true,
+		"github.com/bnbvxcxz/music-daemon/internal/ytdlp":      true,
+	}
+	fset := token.NewFileSet()
+	files, err := filepath.Glob(filepath.Join("internal", "web", "*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/web: %v", err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, pErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if pErr != nil {
+			t.Fatalf("parse %s: %v", path, pErr)
+		}
+		for _, imp := range f.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			if strings.HasPrefix(p, "github.com/bnbvxcxz/music-daemon/") && !allowed[p] {
+				t.Errorf("%s introduces new internal/web dependency %s", filepath.ToSlash(path), p)
+			}
+		}
 	}
 }
