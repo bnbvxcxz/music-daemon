@@ -441,12 +441,12 @@ func cancelUnstartedForArtistExec(ctx context.Context, exec sqlExecer, mbid stri
 		  AND (
 			payload->>'artist_mbid' = $1
 			OR payload->>'release_group_mbid' IN (
-				SELECT mbid::text FROM release_groups WHERE artist_mbid = $1
+				SELECT mbid::text FROM release_groups WHERE artist_mbid = $1::uuid
 			)
 			OR payload->>'release_mbid' IN (
 				SELECT r.mbid::text FROM releases r
 				JOIN release_groups rg ON rg.mbid = r.release_group_mbid
-				WHERE rg.artist_mbid = $1
+				WHERE rg.artist_mbid = $1::uuid
 			)
 		  )`, mbid); err != nil {
 		return err

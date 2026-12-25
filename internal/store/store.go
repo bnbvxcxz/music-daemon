@@ -38,11 +38,12 @@ var ErrNotFound = errors.New("record not found")
 
 // Store wraps the PostgreSQL connection pool and exposes domain-oriented repositories.
 type Store struct {
-	db           *sql.DB
-	tx           *sql.Tx
-	librarySeq   *atomic.Uint64
-	summarySched *summaryScheduler
-	nowFn        func() time.Time
+	db                    *sql.DB
+	tx                    *sql.Tx
+	librarySeq            *atomic.Uint64
+	summarySched          *summaryScheduler
+	pendingSummaryRefresh *atomic.Bool
+	nowFn                 func() time.Time
 }
 
 type summaryScheduler struct {
@@ -157,9 +158,28 @@ func (s *Store) InTx(ctx context.Context, op string, fn func(txStore *Store) err
 	if s == nil || s.db == nil || s.tx != nil {
 		return fn(s)
 	}
-	return withTx(ctx, s.db, op, func(tx *sql.Tx) error {
-		return fn(&Store{db: s.db, tx: tx, librarySeq: s.librarySeq, summarySched: s.summarySched})
-	})
+	pendingSummary := &atomic.Bool{}
+	if err := withTx(ctx, s.db, op, func(tx *sql.Tx) error {
+		return fn(&Store{
+			db:                    s.db,
+			tx:                    tx,
+			librarySeq:            s.librarySeq,
+			summarySched:          s.summarySched,
+			pendingSummaryRefresh: pendingSummary,
+		})
+	}); err != nil {
+		return err
+	}
+	if pendingSummary.Load() && s.summarySched != nil && s.db != nil {
+		bgRepo := &pgTrackRepo{db: s.db, rawDB: s.db, librarySeq: s.librarySeq}
+		baseCtx := context.WithoutCancel(ctx)
+		s.summarySched.schedule(func() {
+			bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			defer cancel()
+			_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+		})
+	}
+	return nil
 }
 
 // Ping verifies connectivity to the underlying PostgreSQL database.
@@ -190,7 +210,14 @@ func (s *Store) Wanted() WantedRepo { return &pgWantedRepo{db: s.db} }
 
 // Tracks returns the TrackRepo backed by this Store.
 func (s *Store) Tracks() TrackRepo {
-	return &pgTrackRepo{db: s.conn(), rawDB: s.db, inTx: s.tx, librarySeq: s.librarySeq, summarySched: s.summarySched}
+	return &pgTrackRepo{
+		db:                    s.conn(),
+		rawDB:                 s.db,
+		inTx:                  s.tx,
+		librarySeq:            s.librarySeq,
+		summarySched:          s.summarySched,
+		pendingSummaryRefresh: s.pendingSummaryRefresh,
+	}
 }
 
 // EntityCache returns the EntityCacheRepo backed by this Store.

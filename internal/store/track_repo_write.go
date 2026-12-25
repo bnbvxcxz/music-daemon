@@ -994,6 +994,11 @@ func (r *pgTrackRepo) PruneMissingTracks(ctx context.Context, paths []string) (i
 		return n, fmt.Errorf("prune missing loudness_cache: %w", err)
 	}
 	r.bumpSeq()
+	if n > 0 {
+		if refErr := r.refreshSummariesIfStandalone(ctx); refErr != nil {
+			return n, refErr
+		}
+	}
 	return n, nil
 }
 
@@ -1024,6 +1029,11 @@ func (r *pgTrackRepo) PruneMissingTracksForRoot(ctx context.Context, root string
 		return n, fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
 	}
 	r.bumpSeq()
+	if n > 0 {
+		if refErr := r.refreshSummariesIfStandalone(ctx); refErr != nil {
+			return n, refErr
+		}
+	}
 	return n, nil
 }
 
@@ -1062,6 +1072,9 @@ func (r *pgTrackRepo) PruneTracksOutsideRoots(ctx context.Context, roots []strin
 	}
 	if n > 0 {
 		r.bumpSeq()
+		if refErr := r.refreshSummariesIfStandalone(ctx); refErr != nil {
+			return n, refErr
+		}
 	}
 	return n, nil
 }

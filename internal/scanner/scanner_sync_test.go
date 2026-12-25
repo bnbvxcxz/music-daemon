@@ -98,7 +98,7 @@ func TestPruneMissingTracksAndPersistTrackMeta(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("PruneMissingTracks = (%d, %v), want (2, nil)", n, err)
 	}
-	if len(state.execs) != 3 || !strings.Contains(state.execs[0], "DELETE FROM library_tracks WHERE NOT (path = ANY($1))") || !strings.Contains(state.execs[2], "DELETE FROM loudness_cache WHERE NOT (path = ANY($1))") {
+	if len(state.execs) < 4 || !strings.Contains(state.execs[0], "DELETE FROM library_tracks WHERE NOT (path = ANY($1))") || !strings.Contains(state.execs[2], "DELETE FROM loudness_cache WHERE NOT (path = ANY($1))") {
 		t.Fatalf("unexpected prune execs: %+v", state.execs)
 	}
 	if arr, ok := state.args[0][0].Value.(string); !ok || arr != `{"/music/a.flac"}` {

@@ -17,7 +17,7 @@ const (
 	StateKeyQueuePaused      = "queue_paused"
 	StateKeyDirectoryConfig  = "directory_config"
 	StateKeyPathRules        = "path_rules"
-	StateKeyDefaultRule      = "default_rule"
+	StateKeyDefaultRule      = "default_monitoring_rule"
 	StateKeyUpgradePolicy    = "upgrade_policy"
 	StateKeyDownloaderConfig = "downloader_config"
 	StateKeySleepConfig      = "sleep_config"

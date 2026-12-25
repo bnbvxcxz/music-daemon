@@ -56,7 +56,7 @@ func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (d
 		}
 	}
 	var defRule *domain.MonitoringRule
-	if raw, _, ok, err := w.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && raw != "" {
+	if raw, _, ok, err := w.st.State().Get(ctx, store.StateKeyDefaultRule); err == nil && ok && raw != "" {
 		var dr domain.MonitoringRule
 		if json.Unmarshal([]byte(raw), &dr) == nil {
 			defRule = &dr

@@ -14,21 +14,22 @@ import (
 
 // WantedRow represents a row in wanted_items.
 type WantedRow struct {
-	ID            int64
-	Kind          string
-	ReleaseMBID   string
-	RecordingMBID string
-	ArtistName    string
-	Title         string
-	Status        string
-	SlskdSearchID string
-	SlskdUsername string
-	StagedPath    string
-	FailedPeers   []string
-	LastError     string
-	RequestedBy   string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID               int64
+	Kind             string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	RecordingMBID    string
+	ArtistName       string
+	Title            string
+	Status           string
+	SlskdSearchID    string
+	SlskdUsername    string
+	StagedPath       string
+	FailedPeers      []string
+	LastError        string
+	RequestedBy      string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // WantedInsert describes a new wanted_items row to insert.
@@ -95,6 +96,7 @@ type WantedPruneRow struct {
 // WantedRepo encapsulates wanted_items, rejected_sources, slskd_peer_reputation, and import_lists SQL.
 type WantedRepo interface {
 	ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error)
+	ListAllWanted(ctx context.Context) ([]WantedRow, error)
 	ListWantedByReleaseMBIDs(ctx context.Context, mbids []string) ([]WantedRow, error)
 	ListDistinctActiveWantedReleaseMBIDs(ctx context.Context) ([]string, error)
 	ListWantedReleaseGroupStatuses(ctx context.Context) (map[string]string, error)
@@ -160,7 +162,7 @@ type WantedRepo interface {
 type pgWantedRepo struct{ db *sql.DB }
 
 const wantedSelectCols = `
-	id, kind, COALESCE(release_mbid::text, ''), COALESCE(recording_mbid::text, ''),
+	id, kind, COALESCE(release_mbid::text, ''), COALESCE(release_group_mbid::text, ''), COALESCE(recording_mbid::text, ''),
 	artist_name, title, status, COALESCE(slskd_search_id, ''), COALESCE(slskd_username, ''),
 	COALESCE(staged_path, ''), COALESCE(failed_peers, '{}'), COALESCE(last_error, ''),
 	COALESCE(requested_by, ''), created_at, updated_at`
@@ -182,11 +184,16 @@ func (r *pgWantedRepo) ListWanted(ctx context.Context, statusFilter string) ([]W
 	return r.queryWanted(ctx, "ListWanted", `WHERE ($1 = '' OR status = $1) ORDER BY id DESC LIMIT 200`, sf)
 }
 
+func (r *pgWantedRepo) ListAllWanted(ctx context.Context) ([]WantedRow, error) {
+	return r.queryWanted(ctx, "ListAllWanted", `ORDER BY id DESC`)
+}
+
 func (r *pgWantedRepo) ListActiveOrFailedWanted(ctx context.Context, limit int) ([]WantedRow, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 20
 	}
-	return r.queryWanted(ctx, "ListActiveOrFailedWanted", `WHERE status IN ('pending','queued','searching','downloading','failed','error') ORDER BY updated_at DESC, id DESC LIMIT $1`, limit)
+	statuses := append(domain.WantedStatusStrings(domain.WantedActiveStatuses), string(domain.WantedStatusFailed))
+	return r.queryWanted(ctx, "ListActiveOrFailedWanted", `WHERE status = ANY($1) ORDER BY updated_at DESC, id DESC LIMIT $2`, pq.Array(statuses), limit)
 }
 
 func (r *pgWantedRepo) ListWantedByReleaseMBIDs(ctx context.Context, mbids []string) ([]WantedRow, error) {
@@ -251,7 +258,7 @@ func (r *pgWantedRepo) ListWantedReleaseGroupStatuses(ctx context.Context) (map[
 func scanOneWanted(s rowScanner) (WantedRow, error) {
 	var w WantedRow
 	if err := s.Scan(
-		&w.ID, &w.Kind, &w.ReleaseMBID, &w.RecordingMBID,
+		&w.ID, &w.Kind, &w.ReleaseMBID, &w.ReleaseGroupMBID, &w.RecordingMBID,
 		&w.ArtistName, &w.Title, &w.Status, &w.SlskdSearchID, &w.SlskdUsername,
 		&w.StagedPath, pq.Array(&w.FailedPeers), &w.LastError,
 		&w.RequestedBy, &w.CreatedAt, &w.UpdatedAt,
@@ -259,6 +266,7 @@ func scanOneWanted(s rowScanner) (WantedRow, error) {
 		return WantedRow{}, fmt.Errorf("scan wanted item: %w", err)
 	}
 	w.ReleaseMBID = domain.NormalizeMBID(w.ReleaseMBID)
+	w.ReleaseGroupMBID = domain.NormalizeMBID(w.ReleaseGroupMBID)
 	w.RecordingMBID = domain.NormalizeMBID(w.RecordingMBID)
 	return w, nil
 }

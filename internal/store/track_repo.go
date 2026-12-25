@@ -381,11 +381,12 @@ type TrackRepo interface {
 }
 
 type pgTrackRepo struct {
-	db           dbConn
-	rawDB        *sql.DB
-	inTx         *sql.Tx
-	librarySeq   *atomic.Uint64
-	summarySched *summaryScheduler
+	db                    dbConn
+	rawDB                 *sql.DB
+	inTx                  *sql.Tx
+	librarySeq            *atomic.Uint64
+	summarySched          *summaryScheduler
+	pendingSummaryRefresh *atomic.Bool
 }
 
 func (r *pgTrackRepo) bumpSeq() {

@@ -236,6 +236,10 @@ func (r *pgTrackRepo) RefreshLibrarySummaries(ctx context.Context) error {
 	if r.db == nil {
 		return nil
 	}
+	if r.inTx != nil && r.pendingSummaryRefresh != nil && r.summarySched != nil && r.rawDB != nil {
+		r.pendingSummaryRefresh.Store(true)
+		return nil
+	}
 	return r.runTx(ctx, "RefreshLibrarySummaries", func(tx dbConn) error {
 		return refreshLibrarySummariesTx(ctx, tx)
 	})
@@ -282,8 +286,16 @@ func loadCoveredAlbumKeys(ctx context.Context, tx dbConn) []string {
 
 func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 	coveredKeys := loadCoveredAlbumKeys(ctx, tx)
-	if _, err := tx.ExecContext(ctx, `TRUNCATE library_album_summaries, library_artist_summaries, library_genre_summaries, library_quality_summaries, library_stats_rollup`); err != nil {
-		return fmt.Errorf("truncate library summaries: %w", err)
+	for _, tbl := range []string{
+		"library_album_summaries",
+		"library_artist_summaries",
+		"library_genre_summaries",
+		"library_quality_summaries",
+		"library_stats_rollup",
+	} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+tbl); err != nil {
+			return fmt.Errorf("clear %s: %w", tbl, err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 			INSERT INTO library_album_summaries (

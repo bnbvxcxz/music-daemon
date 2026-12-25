@@ -31,7 +31,7 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 	if err := stateSet(ctx, b, store.StateKeyPathRules, rules); err != nil {
 		return err
 	}
-	return stateSet(ctx, b, "default_monitoring_rule", defaultRule)
+	return stateSet(ctx, b, store.StateKeyDefaultRule, defaultRule)
 }
 
 func (b *StoreBackend) countLegacyMonitoringRules(ctx context.Context) (customCount, scopeAllCount, albumEPCount int) {
