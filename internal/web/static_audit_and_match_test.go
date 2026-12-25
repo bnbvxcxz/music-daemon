@@ -13,6 +13,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
 func TestStaticAuditFixesWeb(t *testing.T) {
@@ -66,7 +67,7 @@ func TestStaticAuditFixesWeb(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &stubChunk3Backend{fakeWebBackend: &fakeWebBackend{}, rootsOK: false}
-	srv, err := NewServer(b, nil)
+	srv, err := NewServer(b, tagger.NewPathGuard([]string{root}, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

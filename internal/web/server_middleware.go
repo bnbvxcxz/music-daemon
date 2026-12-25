@@ -466,7 +466,7 @@ func (s *Server) enforceSetupAndAuth(w http.ResponseWriter, r *http.Request, nee
 		return true
 	}
 	if needSetup {
-		if p == "/setup" || p == "/api/fs/browse" {
+		if p == "/setup" {
 			return true
 		}
 		redirectOrHTMX(w, r, "/setup", "setup required")

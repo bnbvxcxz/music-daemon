@@ -152,7 +152,7 @@ func TestSecuritySSRFAndPathGuardFixes(t *testing.T) {
 	guard := tagger.NewPathGuard([]string{musicDir, stageDir}, nil)
 	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
 	sb.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stageDir})
-	// 1. /api/fs/browse and /static/* assets must work during /setup.
+	// 1. /api/fs/browse must NOT be exempted during /setup, while /static/* assets must work.
 	setupSrv, err := NewServer(sb, guard)
 	if err != nil {
 		t.Fatal(err)
@@ -160,8 +160,8 @@ func TestSecuritySSRFAndPathGuardFixes(t *testing.T) {
 	setupSrv.EnableSetupPrompt()
 	rec := httptest.NewRecorder()
 	setupSrv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+musicDir, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/fs/browse during setup = %d (%s), want 200", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("GET /api/fs/browse during setup = %d (%s), want 303 redirect to /setup", rec.Code, rec.Body.String())
 	}
 	for _, asset := range []string{"/static/htmx.min.js", "/static/app.css", "/static/core.js", "/static/search.js", "/static/upload.js", "/static/player.js", "/static/modals_tags.js", "/static/modals_match.js", "/static/modals_context.js"} {
 		aRec := httptest.NewRecorder()

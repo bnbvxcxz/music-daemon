@@ -14,32 +14,45 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-func TestSetupAllowsFSBrowseJSON(t *testing.T) {
+func TestSetupRedirectsFSBrowseAndRestrictsOutsideRoots(t *testing.T) {
 	dir := t.TempDir()
+	outside := t.TempDir()
 	fb := &fakeWebBackend{}
-	srv, err := NewServer(fb, nil)
-	if err == nil {
-		srv.setupPrompt = true
-	}
+	guard := tagger.NewPathGuard([]string{dir}, nil)
+	srv, err := NewServer(fb, guard)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	srv.setupPrompt = true
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+dir, nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect during needSetup, got %d (%s)", rec.Code, rec.Body.String())
+	}
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 JSON during needSetup, got %d (%s)", rec.Code, rec.Body.String())
+	// Once setup is complete, allowed root succeeds and outside root is 403.
+	srv.setupPrompt = false
+	recOK := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recOK, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+dir, nil))
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for allowed root, got %d (%s)", recOK.Code, recOK.Body.String())
 	}
 	var payload struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("expected valid JSON from /api/fs/browse, got error %v: %s", err, rec.Body.String())
+	if err := json.Unmarshal(recOK.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode fsBrowseResponse: %v", err)
 	}
 	if payload.Path != dir {
 		t.Fatalf("expected current=%q, got %q", dir, payload.Path)
+	}
+
+	recOut := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recOut, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+outside, nil))
+	if recOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for outside root, got %d (%s)", recOut.Code, recOut.Body.String())
 	}
 }
 

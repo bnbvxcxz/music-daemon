@@ -2,7 +2,6 @@
 package web
 
 import (
-	"bufio"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"golang.org/x/sys/unix"
 )
 
 // ErrInvalidDirectoryConfig holds the ErrInvalidDirectoryConfig value.
@@ -38,8 +38,11 @@ type fsBrowseResponse struct {
 func validateDirectoryConfig(cfg DirectoryConfig) error { return app.ValidateDirectoryConfig(cfg) }
 
 func isDirWritable(path string) bool {
-	rs := ProbeRootStatus(path, "rw")
-	return rs.Exists && rs.Writable
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	return unix.Access(path, unix.W_OK) == nil
 }
 
 func detectMountQuickJumps(extraRoots []string) []fsQuickJump {
@@ -64,40 +67,57 @@ func detectMountQuickJumps(extraRoots []string) []fsQuickJump {
 		})
 	}
 
-	add("/", "/")
 	for _, r := range extraRoots {
 		add(r, r)
 	}
 	for _, c := range []string{"/music", "/staging", "/downloads", "/mnt", "/media"} {
 		add(c, c)
 	}
+	return out
+}
 
-	if f, err := os.Open("/proc/mounts"); err == nil {
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		skipFS := map[string]bool{
-			"proc": true, "sysfs": true, "devpts": true, "devtmpfs": true,
-			"cgroup": true, "cgroup2": true, "pstore": true, "bpf": true,
-			"securityfs": true, "debugfs": true, "tracefs": true, "hugetlbfs": true,
-			"mqueue": true, "fusectl": true, "configfs": true, "ramfs": true,
-			"autofs": true, "rpc_pipefs": true, "nsfs": true,
+func (s *Server) allowedBrowseRoots() ([]string, []string) {
+	var rawRoots []string
+	if s.guard != nil {
+		wRoots, rRoots := s.guard.Roots()
+		rawRoots = append(rawRoots, wRoots...)
+		rawRoots = append(rawRoots, rRoots...)
+	}
+	var allowed []string
+	seen := make(map[string]bool)
+	addRoot := func(p string) {
+		clean := filepath.Clean(strings.TrimSpace(p))
+		if clean == "" || clean == "." || clean == "/" {
+			return
 		}
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			if len(fields) < 3 {
-				continue
-			}
-			mp, fstype := fields[1], fields[2]
-			if skipFS[fstype] || strings.HasPrefix(mp, "/proc") || strings.HasPrefix(mp, "/sys") || strings.HasPrefix(mp, "/dev") {
-				continue
-			}
-			if fstype == "tmpfs" && !strings.HasPrefix(mp, "/tmp") && !strings.HasPrefix(mp, "/staging") && !strings.HasPrefix(mp, "/downloads") {
-				continue
-			}
-			add(mp, mp)
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+			clean = resolved
+		}
+		if !seen[clean] {
+			seen[clean] = true
+			allowed = append(allowed, clean)
 		}
 	}
-	return out
+	for _, r := range rawRoots {
+		addRoot(r)
+	}
+	for _, c := range []string{"/music", "/staging", "/downloads", "/mnt", "/media"} {
+		addRoot(c)
+	}
+	return allowed, rawRoots
+}
+
+func isWithinAllowedBrowseRoots(realPath string, allowedRoots []string) bool {
+	for _, root := range allowedRoots {
+		if realPath == root {
+			return true
+		}
+		rel, err := filepath.Rel(root, realPath)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasDotDotSegment(raw string) bool {
@@ -110,9 +130,19 @@ func hasDotDotSegment(raw string) bool {
 }
 
 func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
+	allowedRoots, extraRoots := s.allowedBrowseRoots()
 	raw := strings.TrimSpace(r.URL.Query().Get("path"))
 	if raw == "" {
-		raw = "/"
+		for _, r := range allowedRoots {
+			if info, err := os.Stat(r); err == nil && info.IsDir() {
+				raw = r
+				break
+			}
+		}
+		if raw == "" {
+			http.Error(w, "no configured browse roots available", http.StatusForbidden)
+			return
+		}
 	}
 	if hasDotDotSegment(raw) {
 		http.Error(w, "invalid path traversal", http.StatusBadRequest)
@@ -123,7 +153,16 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "path must be absolute", http.StatusBadRequest)
 		return
 	}
-	info, err := os.Stat(clean)
+	realClean, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		writeUserError(w, http.StatusNotFound, err)
+		return
+	}
+	if !isWithinAllowedBrowseRoots(realClean, allowedRoots) {
+		http.Error(w, "path is outside allowed browse roots", http.StatusForbidden)
+		return
+	}
+	info, err := os.Stat(realClean)
 	if err != nil {
 		writeUserError(w, http.StatusNotFound, err)
 		return
@@ -133,7 +172,7 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dirEntries, err := os.ReadDir(clean)
+	dirEntries, err := os.ReadDir(realClean)
 	if err != nil {
 		writeUserError(w, http.StatusForbidden, err)
 		return
@@ -141,10 +180,7 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 
 	const maxBrowseEntries = 500
 	entries := make([]fsBrowseEntry, 0, min(len(dirEntries), maxBrowseEntries))
-	seenReal := make(map[string]bool)
-	if realClean, rErr := filepath.EvalSymlinks(clean); rErr == nil {
-		seenReal[realClean] = true
-	}
+	seenReal := map[string]bool{realClean: true}
 	for _, de := range dirEntries {
 		if len(entries) >= maxBrowseEntries {
 			break
@@ -155,7 +191,7 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 		if !de.IsDir() {
 			continue
 		}
-		full := filepath.Join(clean, de.Name())
+		full := filepath.Join(realClean, de.Name())
 		if realFull, rErr := filepath.EvalSymlinks(full); rErr == nil {
 			if seenReal[realFull] {
 				continue
@@ -171,22 +207,15 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
 
-	parent := filepath.Dir(clean)
-	if clean == "/" {
-		parent = "/"
-	}
-
-	var extraRoots []string
-	if s.guard != nil {
-		wRoots, rRoots := s.guard.Roots()
-		extraRoots = append(extraRoots, wRoots...)
-		extraRoots = append(extraRoots, rRoots...)
+	parent := filepath.Dir(realClean)
+	if realClean == "/" || !isWithinAllowedBrowseRoots(parent, allowedRoots) {
+		parent = realClean
 	}
 
 	writeJSON(w, http.StatusOK, fsBrowseResponse{
-		Path:       clean,
+		Path:       realClean,
 		Parent:     parent,
-		Writable:   isDirWritable(clean),
+		Writable:   isDirWritable(realClean),
 		Entries:    entries,
 		QuickJumps: detectMountQuickJumps(extraRoots),
 	})
