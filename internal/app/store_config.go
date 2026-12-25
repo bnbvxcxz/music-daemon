@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -106,10 +107,22 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 	return norm
 }
 
+func validateHTTPURLField(name, raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s must be a valid http or https URL", name)
+	}
+	return nil
+}
+
 // SaveDownloaderConfig implements SaveDownloaderConfig.
 func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderConfig) error {
 	b.mu.RLock()
-	forbidden := []string{b.directoryCfg.MusicRoot, b.directoryCfg.StagingRoot, b.quarantineDir}
+	forbidden := []string{b.directoryCfg.MusicRoot, b.directoryCfg.StagingRoot, b.quarantineDir, b.UploadRoot(ctx)}
 	b.mu.RUnlock()
 	if strings.TrimSpace(cfg.YtdlpBin) != "" {
 		validated, err := ytdlp.ValidateBinaryPath(cfg.YtdlpBin, forbidden...)
@@ -118,33 +131,52 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 		}
 		cfg.YtdlpBin = validated
 	}
-	if !cfg.IsSourceEnabled("slskd") && b.health != nil {
-		b.health.SetSlskd(domain.SlskdHealthSnapshot{Configured: false})
+	if strings.TrimSpace(cfg.YtdlpCookies) != "" {
+		validatedCookies, err := ytdlp.ValidateCookiesPath(cfg.YtdlpCookies, forbidden...)
+		if err != nil {
+			return err
+		}
+		cfg.YtdlpCookies = validatedCookies
+	}
+	for _, pair := range []struct {
+		name string
+		val  string
+	}{
+		{"slskd_url", cfg.SlskdURL},
+		{"subsonic_url", cfg.SubsonicURL},
+		{"listenbrainz_url", cfg.ListenBrainzURL},
+	} {
+		if err := validateHTTPURLField(pair.name, pair.val); err != nil {
+			return err
+		}
 	}
 	cfg = NormalizeDownloaderConfig(cfg)
-	b.mu.Lock()
-	b.downloaderCfg = cfg
-	cb := b.onDownloaderChange
-	b.mu.Unlock()
-	b.invalidateSettingsCache()
 	toSave := cfg
 	if key := b.secretKeyBytes(); len(key) == 32 {
-		if enc, err := store.EncryptSecret(key, toSave.SlskdAPIKey); err == nil {
-			toSave.SlskdAPIKey = enc
+		var err error
+		if toSave.SlskdAPIKey, err = store.EncryptSecret(key, toSave.SlskdAPIKey); err != nil {
+			return fmt.Errorf("encrypt slskd api key: %w", err)
 		}
-		if enc, err := store.EncryptSecret(key, toSave.AcoustIDAPIKey); err == nil {
-			toSave.AcoustIDAPIKey = enc
+		if toSave.AcoustIDAPIKey, err = store.EncryptSecret(key, toSave.AcoustIDAPIKey); err != nil {
+			return fmt.Errorf("encrypt acoustid api key: %w", err)
 		}
-		if enc, err := store.EncryptSecret(key, toSave.YtdlpCookies); err == nil {
-			toSave.YtdlpCookies = enc
+		if toSave.YtdlpCookies, err = store.EncryptSecret(key, toSave.YtdlpCookies); err != nil {
+			return fmt.Errorf("encrypt ytdlp cookies: %w", err)
 		}
-		if enc, err := store.EncryptSecret(key, toSave.SubsonicPass); err == nil {
-			toSave.SubsonicPass = enc
+		if toSave.SubsonicPass, err = store.EncryptSecret(key, toSave.SubsonicPass); err != nil {
+			return fmt.Errorf("encrypt subsonic password: %w", err)
 		}
 	}
 	if err := stateSet(ctx, b, store.StateKeyDownloaderConfig, toSave); err != nil {
 		return err
 	}
+	if !cfg.IsSourceEnabled("slskd") && b.health != nil {
+		b.health.SetSlskd(domain.SlskdHealthSnapshot{Configured: false})
+	}
+	b.mu.Lock()
+	b.downloaderCfg = cfg
+	cb := b.onDownloaderChange
+	b.mu.Unlock()
 	b.invalidateSettingsCache()
 	if cb != nil {
 		cb(cfg)

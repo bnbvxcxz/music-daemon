@@ -71,4 +71,28 @@ func TestValidateBinaryPath(t *testing.T) {
 			}
 		})
 	}
+
+	// Symlink into writable dir must be rejected.
+	symlinkInside := filepath.Join(safeDir, "yt-dlp")
+	_ = os.Remove(symlinkInside)
+	if err := os.Symlink(insideWritable, symlinkInside); err == nil {
+		if _, err := ValidateBinaryPath(symlinkInside, writableDir); !errors.Is(err, ErrInvalidBinary) {
+			t.Fatalf("expected symlink into writable dir to be rejected, got %v", err)
+		}
+	}
+
+	// Cookies validation: regular file outside writable allowed, inside writable or dir rejected.
+	cookiesOK := filepath.Join(safeDir, "cookies.txt")
+	_ = os.WriteFile(cookiesOK, []byte("# Netscape"), 0o600)
+	if got, err := ValidateCookiesPath(cookiesOK, writableDir); err != nil || got != cookiesOK {
+		t.Fatalf("ValidateCookiesPath(valid) = (%q, %v)", got, err)
+	}
+	cookiesWritable := filepath.Join(writableDir, "cookies.txt")
+	_ = os.WriteFile(cookiesWritable, []byte("# Netscape"), 0o600)
+	if _, err := ValidateCookiesPath(cookiesWritable, writableDir); err == nil {
+		t.Fatal("expected cookies inside writable dir to be rejected")
+	}
+	if _, err := ValidateCookiesPath(safeDir, writableDir); err == nil {
+		t.Fatal("expected directory as cookies path to be rejected")
+	}
 }

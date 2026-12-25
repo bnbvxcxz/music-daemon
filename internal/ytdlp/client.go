@@ -177,10 +177,43 @@ func ValidateBinaryPath(raw string, forbiddenDirs ...string) (string, error) {
 	if info.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("%w: file is not executable", ErrInvalidBinary)
 	}
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		if isInsideAnyDir(resolved, forbiddenDirs) {
-			return "", fmt.Errorf("%w: symlink target cannot be inside a writable library or upload directory", ErrInvalidBinary)
-		}
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve symlinks: %w", ErrInvalidBinary, err)
+	}
+	if isInsideAnyDir(resolved, forbiddenDirs) {
+		return "", fmt.Errorf("%w: symlink target cannot be inside a writable library or upload directory", ErrInvalidBinary)
+	}
+	return cleaned, nil
+}
+
+// ValidateCookiesPath validates that a configured yt-dlp cookies file path is an
+// absolute regular file outside any forbidden writable or upload directories.
+func ValidateCookiesPath(raw string, forbiddenDirs ...string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("yt-dlp cookies path must be absolute")
+	}
+	cleaned := filepath.Clean(p)
+	if isInsideAnyDir(cleaned, forbiddenDirs) {
+		return "", fmt.Errorf("yt-dlp cookies path cannot be inside a writable library or upload directory")
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("yt-dlp cookies path: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("yt-dlp cookies path must be a regular file")
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("yt-dlp cookies path: resolve symlinks: %w", err)
+	}
+	if isInsideAnyDir(resolved, forbiddenDirs) {
+		return "", fmt.Errorf("yt-dlp cookies symlink target cannot be inside a writable library or upload directory")
 	}
 	return cleaned, nil
 }

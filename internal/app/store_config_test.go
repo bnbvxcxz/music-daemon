@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/coverart"
@@ -111,5 +113,44 @@ func TestSaveExtendedSettingsRejectsLoopbackWebhookURL(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected SaveExtendedSettings(%q) to reject invalid/private webhook URL", badURL)
 		}
+	}
+}
+
+func TestSaveDownloaderConfigHardening(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	musicRoot := filepath.Join(tmp, "music")
+	stagingRoot := filepath.Join(tmp, "staging")
+	_ = os.MkdirAll(musicRoot, 0o755)
+	_ = os.MkdirAll(stagingRoot, 0o755)
+
+	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
+	b := NewStoreBackend(ctx, nil, nil, nil, guard)
+	_ = b.SaveDirectoryConfig(ctx, DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
+
+	// 1. Binary inside UploadRoot must be rejected.
+	uploadBin := filepath.Join(b.UploadRoot(ctx), "yt-dlp")
+	_ = os.MkdirAll(filepath.Dir(uploadBin), 0o755)
+	_ = os.WriteFile(uploadBin, []byte("#!/bin/sh\n"), 0o755)
+	if err := b.SaveDownloaderConfig(ctx, DownloaderConfig{YtdlpBin: uploadBin}); err == nil {
+		t.Fatal("expected yt-dlp binary inside UploadRoot to be rejected")
+	}
+
+	// 2. Non-http(s) URL schemes must be rejected.
+	if err := b.SaveDownloaderConfig(ctx, DownloaderConfig{SlskdURL: "ftp://slskd:5030"}); err == nil {
+		t.Fatal("expected ftp:// SlskdURL to be rejected")
+	}
+	if err := b.SaveDownloaderConfig(ctx, DownloaderConfig{SubsonicURL: "file:///etc/passwd"}); err == nil {
+		t.Fatal("expected file:// SubsonicURL to be rejected")
+	}
+	if err := b.SaveDownloaderConfig(ctx, DownloaderConfig{ListenBrainzURL: "javascript:alert(1)"}); err == nil {
+		t.Fatal("expected javascript: ListenBrainzURL to be rejected")
+	}
+
+	// 3. Cookies inside StagingRoot must be rejected.
+	badCookies := filepath.Join(stagingRoot, "cookies.txt")
+	_ = os.WriteFile(badCookies, []byte("cookies"), 0o600)
+	if err := b.SaveDownloaderConfig(ctx, DownloaderConfig{YtdlpCookies: badCookies}); err == nil {
+		t.Fatal("expected YtdlpCookies inside stagingRoot to be rejected")
 	}
 }
