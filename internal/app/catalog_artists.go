@@ -207,9 +207,9 @@ func discographyCardStatus(owned, total int, wantedStatus string) string {
 		return fmt.Sprintf("Partial %d/%d", owned, total)
 	case owned > 0:
 		return "Owned"
-	case wantedStatus == "downloading" || wantedStatus == "searching" || wantedStatus == "pending":
+	case wantedStatus == string(domain.WantedStatusDownloading) || wantedStatus == string(domain.WantedStatusSearching) || wantedStatus == string(domain.WantedStatusPending):
 		return "Downloading"
-	case wantedStatus == "failed":
+	case wantedStatus == string(domain.WantedStatusFailed):
 		return "Failed"
 	default:
 		return "Not Downloaded"

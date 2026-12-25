@@ -812,7 +812,7 @@ func (b *StoreBackend) queueTrackReplacement(ctx context.Context, row store.Libr
 		RecordingMBID: row.RecordingMBID,
 		ArtistName:    artist,
 		Title:         title,
-		Status:        "pending",
+		Status:        string(domain.WantedStatusPending),
 		RequestedBy:   domain.ActorFromContext(ctx),
 	})
 	if err != nil {

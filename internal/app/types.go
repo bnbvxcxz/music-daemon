@@ -46,6 +46,68 @@ func (w WantedRow) FailedPeersJoined() string {
 	return strings.Join(w.FailedPeers, ", ")
 }
 
+// IsTerminal reports whether the wanted item is in a terminal status.
+func (w WantedRow) IsTerminal() bool {
+	return w.Status.IsTerminal()
+}
+
+// StatusBadgeClass returns the CSS badge modifier class for queue/activity rows.
+func (w WantedRow) StatusBadgeClass() string {
+	switch w.Status {
+	case domain.WantedStatusImported:
+		return "badge-ok"
+	case domain.WantedStatusFailed:
+		return "badge-err"
+	default:
+		return ""
+	}
+}
+
+// HomeStatusBadgeClass returns the CSS badge modifier class for the home page active queue card.
+func (w WantedRow) HomeStatusBadgeClass() string {
+	switch w.Status {
+	case domain.WantedStatusFailed, domain.WantedStatus("error"):
+		return "badge-err"
+	case domain.WantedStatusDownloading:
+		return "badge-ok"
+	default:
+		return "badge-warn"
+	}
+}
+
+// WantedRetryDecision returns whether the retry action should be shown and its button label.
+func WantedRetryDecision(status domain.WantedStatus, slskdUsername string) (show bool, label string) {
+	hasPeer := strings.TrimSpace(slskdUsername) != ""
+	if status.IsTerminal() {
+		if status != domain.WantedStatusFailed {
+			return false, ""
+		}
+		if hasPeer {
+			return true, "Blacklist Peer & Retry"
+		}
+		return true, "Retry"
+	}
+	if hasPeer {
+		return true, "Blacklist Peer & Retry"
+	}
+	if status != domain.WantedStatusPending {
+		return true, "Retry"
+	}
+	return false, ""
+}
+
+// ShowRetryButton reports whether the retry/blacklist-retry button should render for this row.
+func (w WantedRow) ShowRetryButton() bool {
+	show, _ := WantedRetryDecision(w.Status, w.SlskdUsername)
+	return show
+}
+
+// RetryButtonLabel returns the label for the retry/blacklist-retry button.
+func (w WantedRow) RetryButtonLabel() string {
+	_, label := WantedRetryDecision(w.Status, w.SlskdUsername)
+	return label
+}
+
 // MonitoringRule aliases domain.MonitoringRule.
 type MonitoringRule = domain.MonitoringRule
 

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -113,6 +114,23 @@ func localAlbumURL(fallbackTrackID int64) string {
 		return fmt.Sprintf("/albums/local/%d", fallbackTrackID)
 	}
 	return "/library?tab=albums"
+}
+
+// CanonicalArtistURL returns the canonical route for an artist (MBZ profile when MBID is valid, else local).
+func CanonicalArtistURL(artistMBID, artistName string) string {
+	norm := domain.NormalizeMBID(artistMBID)
+	if domain.IsValidMBID(norm) {
+		return "/artists/mbz/" + norm
+	}
+	if name := strings.TrimSpace(artistName); name != "" {
+		return "/artists/local?name=" + url.QueryEscape(name)
+	}
+	return "/artists"
+}
+
+// CanonicalAlbumURL returns the canonical route for an album/release-group/release with local fallback.
+func CanonicalAlbumURL(rgMBID, relMBID string, fallbackTrackID int64) string {
+	return canonicalAlbumURL(rgMBID, relMBID, fallbackTrackID)
 }
 
 func canonicalAlbumURL(rgMBID, relMBID string, fallbackTrackID int64) string {

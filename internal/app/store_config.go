@@ -134,6 +134,7 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 	if err := stateSet(ctx, b, store.StateKeyDownloaderConfig, toSave); err != nil {
 		return err
 	}
+	b.invalidateSettingsCache()
 	if cb != nil {
 		cb(cfg)
 	}

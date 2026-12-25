@@ -172,7 +172,7 @@ func (b *StoreBackend) ReplaceAlbum(ctx context.Context, releaseMBID string, fir
 		ReleaseMBID: relMBID,
 		ArtistName:  artist,
 		Title:       title,
-		Status:      "pending",
+		Status:      string(domain.WantedStatusPending),
 		RequestedBy: domain.ActorFromContext(ctx),
 	})
 	if wErr != nil {

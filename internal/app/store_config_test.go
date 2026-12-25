@@ -74,3 +74,26 @@ func TestLoadDownloaderAndCoverArtConfig_ClearedFieldsAuthoritative(t *testing.T
 		t.Fatalf("expected cleared coverart secrets to stay empty, got fanart=%q deezer=%q", gotCA.FanartTVAPIKey, gotCA.DeezerARL)
 	}
 }
+
+func TestFooterStatusClearsNoDownloaderBannerImmediatelyOnSave(t *testing.T) {
+	ctx := context.Background()
+	b := NewStoreBackend(ctx, nil, nil, nil, nil)
+	b.SetDownloaderConfig(DownloaderConfig{
+		SlskdURL:       "http://slskd:5030",
+		EnabledSources: map[string]bool{"slskd": false, "ytdlp": false},
+		Priority:       []string{"slskd", "ytdlp"},
+	})
+	if !b.FooterStatus(ctx).NoDownloaderConfigured {
+		t.Fatal("expected NoDownloaderConfigured=true when both downloaders are disabled")
+	}
+	if err := b.SaveDownloaderConfig(ctx, DownloaderConfig{
+		SlskdURL:       "http://slskd:5030",
+		EnabledSources: map[string]bool{"slskd": true, "ytdlp": false},
+		Priority:       []string{"slskd", "ytdlp"},
+	}); err != nil {
+		t.Fatalf("SaveDownloaderConfig: %v", err)
+	}
+	if b.FooterStatus(ctx).NoDownloaderConfigured {
+		t.Fatal("expected NoDownloaderConfigured=false immediately after re-enabling downloader")
+	}
+}

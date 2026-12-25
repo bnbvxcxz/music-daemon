@@ -179,6 +179,20 @@ type MBZSyncRow struct {
 	UpdatedAt string
 }
 
+// StatusBadgeClass returns the CSS badge modifier class for MBZ sync status.
+func (r MBZSyncRow) StatusBadgeClass() string {
+	switch r.Status {
+	case "ready", "done", string(domain.JobStatusCompleted):
+		return "badge-ok"
+	case "loading", string(domain.JobStatusRunning), string(domain.JobStatusPending), "queued", "leased":
+		return "badge-warn"
+	case "error", string(domain.JobStatusFailed), "not_found":
+		return "badge-err"
+	default:
+		return ""
+	}
+}
+
 // CutoffAlbumGroup groups below-cutoff tracks by album for Activity -> Cutoff Unmet.
 type CutoffAlbumGroup struct {
 	Key              string

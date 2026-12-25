@@ -343,6 +343,9 @@ func (b *StoreBackend) invalidateSettingsCache() {
 	b.dlCfgValid = false
 	b.dirCfgValid = false
 	b.settingsMu.Unlock()
+	b.homeCacheMu.Lock()
+	b.footerCachedAt = time.Time{}
+	b.homeCacheMu.Unlock()
 }
 
 // SetTagBackend implements SetTagBackend.

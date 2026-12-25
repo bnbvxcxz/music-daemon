@@ -101,10 +101,9 @@ func splitActivityWantedItems(allWanted []WantedRow, fl string) (queueItems, his
 			!strings.Contains(strings.ToLower(string(item.Status)), fl) {
 			continue
 		}
-		switch item.Status {
-		case domain.WantedStatusImported, domain.WantedStatusFailed, domain.WantedStatus("canceled"), domain.WantedStatus("skipped"):
+		if item.Status.IsTerminal() {
 			historyItems = append(historyItems, item)
-		default:
+		} else {
 			queueItems = append(queueItems, item)
 		}
 	}
@@ -338,9 +337,9 @@ func (b *StoreBackend) groupCutoffTracksByAlbum(tracks []LibraryTrackRow) []Cuto
 		if !exists {
 			detailURL := ""
 			if tr.ID > 0 {
-				detailURL = fmt.Sprintf("/albums/local/%d", tr.ID)
+				detailURL = localAlbumURL(tr.ID)
 			} else if relMBID != "" {
-				detailURL = "/releases/mbz/" + relMBID
+				detailURL = CanonicalAlbumURL("", relMBID, 0)
 			}
 			groups = append(groups, CutoffAlbumGroup{
 				Key:              key,

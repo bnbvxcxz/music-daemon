@@ -166,24 +166,24 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 	var cancelActive bool
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "imported", "history":
-		statuses = []string{"imported"}
+		statuses = []string{string(domain.WantedStatusImported)}
 	case "failed":
-		statuses = []string{"failed"}
+		statuses = []string{string(domain.WantedStatusFailed)}
 	case "active":
-		statuses = []string{"pending", "searching", "downloading", "staged"}
+		statuses = domain.WantedStatusStrings(domain.WantedActiveStatuses)
 		cancelActive = true
 	case "all":
 		statuses = nil
 		cancelActive = true
 	default:
-		statuses = []string{"imported", "failed"}
+		statuses = []string{string(domain.WantedStatusImported), string(domain.WantedStatusFailed)}
 	}
 	if cancelActive {
 		b.mu.RLock()
 		onCancel := b.onCancelWanted
 		b.mu.RUnlock()
 		if onCancel != nil {
-			for _, st := range []string{"pending", "searching", "downloading", "staged"} {
+			for _, st := range domain.WantedStatusStrings(domain.WantedActiveStatuses) {
 				if rows, lErr := b.st.Wanted().ListWanted(ctx, st); lErr == nil {
 					for _, r := range rows {
 						onCancel(r.ID)
@@ -204,7 +204,7 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 	if !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
 	}
-	rows, err := b.st.Wanted().ListWanted(ctx, "failed")
+	rows, err := b.st.Wanted().ListWanted(ctx, string(domain.WantedStatusFailed))
 	if err != nil {
 		return 0, err
 	}
@@ -297,7 +297,7 @@ func (b *StoreBackend) AddWanted(ctx context.Context, kind domain.WantedKind, mb
 		RecordingMBID: mbid,
 		ArtistName:    artistName,
 		Title:         title,
-		Status:        "pending",
+		Status:        string(domain.WantedStatusPending),
 		RequestedBy:   actor,
 	})
 	if err != nil {
@@ -320,7 +320,7 @@ func (b *StoreBackend) addWantedRelease(ctx context.Context, kind domain.WantedK
 		Kind:        string(kind),
 		ArtistName:  artistName,
 		Title:       title,
-		Status:      "pending",
+		Status:      string(domain.WantedStatusPending),
 		RequestedBy: actor,
 	}
 	if isRelease {
