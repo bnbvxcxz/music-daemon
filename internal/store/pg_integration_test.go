@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,9 @@ func openTestPostgres(t *testing.T) *Store {
 		dsn = strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	}
 	if dsn == "" {
+		if strings.TrimSpace(os.Getenv("REQUIRE_PG_TESTS")) == "1" {
+			t.Fatal("REQUIRE_PG_TESTS=1 but PG_TEST_DSN / TEST_DATABASE_URL is not set")
+		}
 		t.Skip("PG_TEST_DSN / TEST_DATABASE_URL not set")
 	}
 	db, err := sql.Open("postgres", dsn)
@@ -1388,5 +1392,209 @@ func TestPostgresWantedTerminalStatusesAndAtomicEnqueue(t *testing.T) {
 		} else if id != firstID {
 			t.Fatalf("concurrent EnqueueIdempotent returned different IDs: %d vs %d", firstID, id)
 		}
+	}
+}
+
+func TestPostgresPruneCompletedHistoryAllStatuses(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	idsByStatus := make(map[domain.WantedStatus]int64, len(domain.AllWantedStatuses))
+	for _, status := range domain.AllWantedStatuses {
+		id, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+			Kind:       string(domain.WantedKindRelease),
+			ArtistName: "Prune Artist",
+			Title:      "Album " + string(status),
+			Status:     string(status),
+		})
+		if err != nil {
+			t.Fatalf("InsertWanted(%s): %v", status, err)
+		}
+		idsByStatus[status] = id
+	}
+	if _, err := st.DB().ExecContext(ctx, `UPDATE wanted_items SET updated_at = NOW() - INTERVAL '40 days'`); err != nil {
+		t.Fatalf("age wanted_items: %v", err)
+	}
+
+	pruned, err := st.Wanted().PruneCompletedHistory(ctx, 7*24*time.Hour, 0)
+	if err != nil {
+		t.Fatalf("PruneCompletedHistory: %v", err)
+	}
+	if pruned != int64(len(domain.WantedPrunableStatuses)) {
+		t.Fatalf("PruneCompletedHistory pruned = %d, want %d", pruned, len(domain.WantedPrunableStatuses))
+	}
+
+	prunableSet := make(map[domain.WantedStatus]bool, len(domain.WantedPrunableStatuses))
+	for _, s := range domain.WantedPrunableStatuses {
+		prunableSet[s] = true
+	}
+	for _, status := range domain.AllWantedStatuses {
+		var count int
+		if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wanted_items WHERE id = $1`, idsByStatus[status]).Scan(&count); err != nil {
+			t.Fatalf("query status %s: %v", status, err)
+		}
+		if prunableSet[status] && count != 0 {
+			t.Errorf("status %s should have been pruned, but still exists", status)
+		}
+		if !prunableSet[status] && count != 1 {
+			t.Errorf("status %s should have been kept, got count=%d", status, count)
+		}
+	}
+}
+
+func TestPostgresEnqueueIdempotentTwoConnectionsRace(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	dsn := strings.TrimSpace(os.Getenv("PG_TEST_DSN"))
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	}
+	db1, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open db1: %v", err)
+	}
+	defer func() { _ = db1.Close() }()
+	db2, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open db2: %v", err)
+	}
+	defer func() { _ = db2.Close() }()
+
+	stores := []*Store{New(db1), New(db2)}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	ids := make([]int64, 2)
+	errs := make([]error, 2)
+	const entityMBID = "66666666-6666-4666-8666-666666666666"
+	payload := []byte(`{"release_group_mbid":"` + entityMBID + `"}`)
+
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			ids[idx], errs[idx] = stores[idx].Jobs().EnqueueIdempotent(ctx, "release_acquire", payload, "release_group_mbid", entityMBID, time.Now().UTC())
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, e := range errs {
+		if e != nil {
+			t.Fatalf("goroutine %d EnqueueIdempotent failed: %v", i, e)
+		}
+	}
+	if ids[0] == 0 || ids[0] != ids[1] {
+		t.Fatalf("expected identical non-zero job IDs from 2 connections, got %v", ids)
+	}
+
+	var activeCount int
+	if err := st.DB().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM jobs
+		WHERE kind = 'release_acquire'
+		  AND status IN ('pending', 'running')
+		  AND payload->>'release_group_mbid' = $1`, entityMBID).Scan(&activeCount); err != nil {
+		t.Fatalf("count active jobs: %v", err)
+	}
+	if activeCount != 1 {
+		t.Fatalf("active jobs count = %d, want 1", activeCount)
+	}
+}
+
+func TestPostgresEnumContractMatchesDomain(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	readCheckValues := func(table, constraintName string) map[string]bool {
+		var def string
+		err := st.DB().QueryRowContext(ctx, `
+			SELECT pg_get_constraintdef(c.oid)
+			FROM pg_constraint c
+			JOIN pg_class t ON t.oid = c.conrelid
+			WHERE t.relname = $1 AND c.conname = $2`, table, constraintName).Scan(&def)
+		if err != nil {
+			t.Fatalf("query pg_constraint %s.%s: %v", table, constraintName, err)
+		}
+		re := regexp.MustCompile(`'([^']+)'`)
+		matches := re.FindAllStringSubmatch(def, -1)
+		if len(matches) == 0 {
+			t.Fatalf("no enum literals found in constraint %s.%s: %q", table, constraintName, def)
+		}
+		out := make(map[string]bool, len(matches))
+		for _, m := range matches {
+			out[m[1]] = true
+		}
+		return out
+	}
+
+	cases := []struct {
+		name           string
+		table          string
+		constraintName string
+		goValues       []string
+		verifyInsert   func(t *testing.T, val string)
+	}{
+		{
+			name:           "wanted_items.status",
+			table:          "wanted_items",
+			constraintName: "wanted_items_status_check",
+			goValues:       domain.WantedStatusStrings(domain.AllWantedStatuses),
+			verifyInsert: func(t *testing.T, val string) {
+				if _, err := st.Wanted().InsertWanted(ctx, WantedInsert{
+					Kind:       string(domain.WantedKindRelease),
+					ArtistName: "Contract Artist",
+					Title:      "Contract " + val,
+					Status:     val,
+				}); err != nil {
+					t.Errorf("DB rejected Go WantedStatus %q: %v", val, err)
+				}
+			},
+		},
+		{
+			name:           "jobs.status",
+			table:          "jobs",
+			constraintName: "jobs_status_check",
+			goValues: func() []string {
+				out := make([]string, len(domain.AllJobStatuses))
+				for i, s := range domain.AllJobStatuses {
+					out[i] = string(s)
+				}
+				return out
+			}(),
+			verifyInsert: func(t *testing.T, val string) {
+				if _, err := st.DB().ExecContext(ctx, `INSERT INTO jobs (kind, payload, status) VALUES ('contract_test', '{}'::jsonb, $1)`, val); err != nil {
+					t.Errorf("DB rejected Go JobStatus %q: %v", val, err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dbAllowed := readCheckValues(tc.table, tc.constraintName)
+			goSet := make(map[string]bool, len(tc.goValues))
+			for _, gv := range tc.goValues {
+				goSet[gv] = true
+				if !dbAllowed[gv] {
+					t.Errorf("Go constant %q missing from DB constraint %s.%s", gv, tc.table, tc.constraintName)
+				}
+				tc.verifyInsert(t, gv)
+			}
+			for dv := range dbAllowed {
+				if !goSet[dv] {
+					t.Errorf("DB constraint %s.%s allows %q which is missing from Go domain slice", tc.table, tc.constraintName, dv)
+				}
+			}
+		})
 	}
 }

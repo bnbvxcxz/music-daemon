@@ -6,7 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
 func TestSlskdErrorClassification(t *testing.T) {
@@ -28,5 +32,131 @@ func TestSlskdErrorClassification(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("status %d: err = %v, want errors.Is(%v)", tc.status, err, tc.want)
 		}
+	}
+}
+
+func TestClassifyHTTPErrorPureTable(t *testing.T) {
+	cases := []struct {
+		name           string
+		ctxErr         error
+		endpoint       string
+		err            error
+		wantSentinel   error
+		wantConnecting bool
+		wantBanLogout  bool
+		wantSubstring  string
+	}{
+		{
+			name:         "401 unauthorized",
+			endpoint:     "/api/v0/application",
+			err:          &httpclient.HTTPStatusError{StatusCode: http.StatusUnauthorized, Body: []byte("Unauthorized")},
+			wantSentinel: ErrUnauthorized,
+		},
+		{
+			name:         "403 forbidden",
+			endpoint:     "/api/v0/searches",
+			err:          &httpclient.HTTPStatusError{StatusCode: http.StatusForbidden, Body: []byte("Forbidden")},
+			wantSentinel: ErrUnauthorized,
+		},
+		{
+			name:         "429 rate limited",
+			endpoint:     "/api/v0/searches",
+			err:          &httpclient.HTTPStatusError{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"15"}}},
+			wantSentinel: ErrRateLimited,
+		},
+		{
+			name:         "502 bad gateway",
+			endpoint:     "/api/v0/searches",
+			err:          &httpclient.HTTPStatusError{StatusCode: http.StatusBadGateway},
+			wantSentinel: ErrTransientOutage,
+		},
+		{
+			name:         "503 service unavailable",
+			endpoint:     "/api/v0/searches",
+			err:          &httpclient.HTTPStatusError{StatusCode: http.StatusServiceUnavailable},
+			wantSentinel: ErrTransientOutage,
+		},
+		{
+			name:         "504 gateway timeout",
+			endpoint:     "/api/v0/searches",
+			err:          &httpclient.HTTPStatusError{StatusCode: http.StatusGatewayTimeout},
+			wantSentinel: ErrTransientOutage,
+		},
+		{
+			name:           "409 connecting log wording",
+			endpoint:       "/api/v0/searches",
+			err:            &httpclient.HTTPStatusError{StatusCode: http.StatusConflict, Body: []byte("The server connection is not logged in (currently: Connecting)")},
+			wantConnecting: true,
+		},
+		{
+			name:           "409 logging in log wording",
+			endpoint:       "/api/v0/searches",
+			err:            &httpclient.HTTPStatusError{StatusCode: http.StatusConflict, Body: []byte("The server connection is currently: LoggingIn")},
+			wantConnecting: true,
+		},
+		{
+			name:          "409 banned log wording",
+			endpoint:      "/api/v0/searches",
+			err:           &httpclient.HTTPStatusError{StatusCode: http.StatusConflict, Body: []byte("You are banned from the Soulseek server")},
+			wantBanLogout: true,
+		},
+		{
+			name:          "409 logged out log wording",
+			endpoint:      "/api/v0/searches",
+			err:           &httpclient.HTTPStatusError{StatusCode: http.StatusConflict, Body: []byte("The server connection is not logged in")},
+			wantBanLogout: true,
+		},
+		{
+			name:          "decode json error preserves endpoint context",
+			endpoint:      "/api/v0/transfers/downloads",
+			err:           errors.New("decode json: unexpected EOF"),
+			wantSubstring: "decode /api/v0/transfers/downloads response",
+		},
+		{
+			name:          "canceled context wraps as request canceled",
+			ctxErr:        context.Canceled,
+			endpoint:      "/api/v0/searches",
+			err:           context.Canceled,
+			wantSentinel:  context.Canceled,
+			wantSubstring: "slskd request canceled",
+		},
+		{
+			name:         "transport dial error wraps ErrTransientOutage",
+			endpoint:     "/api/v0/application",
+			err:          errors.New("dial tcp 127.0.0.1:5030: connection refused"),
+			wantSentinel: ErrTransientOutage,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClassifyHTTPError(tc.ctxErr, tc.endpoint, tc.err)
+			var apiErr *APIError
+			if errors.As(got, &apiErr) && (tc.wantConnecting || tc.wantBanLogout) {
+				_, _, got = ClassifySearchAPIError(apiErr)
+			}
+			if tc.wantSentinel != nil && !errors.Is(got, tc.wantSentinel) {
+				t.Fatalf("got %v, want errors.Is(%v)", got, tc.wantSentinel)
+			}
+			if IsConnectingError(got) != tc.wantConnecting {
+				t.Fatalf("IsConnectingError(%v) = %v, want %v", got, IsConnectingError(got), tc.wantConnecting)
+			}
+			if IsBanOrLogoutError(got) != tc.wantBanLogout {
+				t.Fatalf("IsBanOrLogoutError(%v) = %v, want %v", got, IsBanOrLogoutError(got), tc.wantBanLogout)
+			}
+			if tc.wantSubstring != "" && !strings.Contains(got.Error(), tc.wantSubstring) {
+				t.Fatalf("got %q, want substring %q", got.Error(), tc.wantSubstring)
+			}
+		})
+	}
+
+	// Verify RetryAfter is preserved on APIError.
+	got := ClassifyHTTPError(nil, "/api/v0/searches", &httpclient.HTTPStatusError{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Retry-After": []string{"12"}},
+	})
+	var apiErr *APIError
+	if !errors.As(got, &apiErr) || apiErr.RetryAfter != 12*time.Second {
+		t.Fatalf("expected APIError with RetryAfter=12s, got %#v", got)
 	}
 }

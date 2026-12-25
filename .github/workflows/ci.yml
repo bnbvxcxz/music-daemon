@@ -75,6 +75,7 @@ jobs:
       - name: Run check.sh, PG integration, and drift_check.sh
         env:
           PG_TEST_DSN: postgres://music:music@127.0.0.1:5432/music_test?sslmode=disable
+          REQUIRE_PG_TESTS: "1"
         run: |
           ./scripts/check.sh --no-lint
           ./scripts/drift_check.sh
