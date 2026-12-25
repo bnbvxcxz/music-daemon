@@ -246,10 +246,15 @@ func extractZipSafe(zipPath, dstDir string) error {
 			return fmt.Errorf("archive exceeds max extracted size")
 		}
 		n, err := io.Copy(out, io.LimitReader(rc, maxTotal-written+1))
-		_ = out.Close()
+		closeErr := out.Close()
 		_ = rc.Close()
 		if err != nil {
+			_ = os.Remove(target)
 			return fmt.Errorf("extract zip entry: %w", err)
+		}
+		if closeErr != nil {
+			_ = os.Remove(target)
+			return fmt.Errorf("close zip entry: %w", closeErr)
 		}
 		if written+n > maxTotal {
 			_ = os.Remove(target)
@@ -305,29 +310,42 @@ func ExtractTarSafe(tarPath, dstDir string, gz bool) error {
 		case tar.TypeDir:
 			_ = os.MkdirAll(target, 0o755)
 		case tar.TypeReg:
-			if written >= maxTotal {
-				return fmt.Errorf("archive exceeds max extracted size")
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("mkdir tar target: %w", err)
-			}
-			out, err := os.Create(target)
+			n, err := extractTarRegEntry(tr, target, maxTotal-written)
 			if err != nil {
-				return fmt.Errorf("create extracted tar file: %w", err)
-			}
-			n, err := io.Copy(out, io.LimitReader(tr, maxTotal-written+1))
-			_ = out.Close()
-			if err != nil {
-				return fmt.Errorf("extract tar entry: %w", err)
-			}
-			if written+n > maxTotal {
-				_ = os.Remove(target)
-				return fmt.Errorf("archive exceeds max extracted size")
+				return err
 			}
 			written += n
 		}
 	}
 	return nil
+}
+
+func extractTarRegEntry(tr *tar.Reader, target string, remaining int64) (int64, error) {
+	if remaining <= 0 {
+		return 0, fmt.Errorf("archive exceeds max extracted size")
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return 0, fmt.Errorf("mkdir tar target: %w", err)
+	}
+	out, err := os.Create(target)
+	if err != nil {
+		return 0, fmt.Errorf("create extracted tar file: %w", err)
+	}
+	n, err := io.Copy(out, io.LimitReader(tr, remaining+1))
+	closeErr := out.Close()
+	if err != nil {
+		_ = os.Remove(target)
+		return 0, fmt.Errorf("extract tar entry: %w", err)
+	}
+	if closeErr != nil {
+		_ = os.Remove(target)
+		return 0, fmt.Errorf("close tar entry: %w", closeErr)
+	}
+	if n > remaining {
+		_ = os.Remove(target)
+		return 0, fmt.Errorf("archive exceeds max extracted size")
+	}
+	return n, nil
 }
 
 func extractUploadArchives(rawDir, extDir string) error {

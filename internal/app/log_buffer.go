@@ -177,7 +177,7 @@ func (w *RotatingFileWriter) openCurrent() error {
 	return nil
 }
 
-func (w *RotatingFileWriter) rotateLocked() {
+func (w *RotatingFileWriter) rotateLocked() error {
 	if w.file != nil {
 		_ = w.file.Close()
 		w.file = nil
@@ -195,7 +195,7 @@ func (w *RotatingFileWriter) rotateLocked() {
 		}
 		_ = os.Rename(src, dst)
 	}
-	_ = w.openCurrent()
+	return w.openCurrent()
 }
 
 // Write appends p to the active log file, rotating when maxBytes is reached.
@@ -211,7 +211,12 @@ func (w *RotatingFileWriter) Write(p []byte) (int, error) {
 		}
 	}
 	if w.size+int64(len(p)) > w.maxBytes && w.size > 0 {
-		w.rotateLocked()
+		if err := w.rotateLocked(); err != nil {
+			return 0, err
+		}
+	}
+	if w.file == nil {
+		return 0, fmt.Errorf("log file is not open")
 	}
 	n, err := w.file.Write(p)
 	w.size += int64(n)

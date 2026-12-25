@@ -101,6 +101,7 @@ type StoreBackend struct {
 	onDirectoryChange  func(DirectoryConfig)
 	onCancelWanted     func(int64)
 	subsonicNotifier   worker.SubsonicNotifier
+	onMutationWrite    func()
 	acoustIDBaseURL    string
 
 	binDiagMu       sync.Mutex
@@ -374,7 +375,24 @@ func (b *StoreBackend) SetSubsonicNotifier(n worker.SubsonicNotifier) {
 	b.mu.Unlock()
 }
 
+// SetOnMutationWrite registers a callback invoked on disk-mutating user actions.
+func (b *StoreBackend) SetOnMutationWrite(fn func()) {
+	b.mu.Lock()
+	b.onMutationWrite = fn
+	b.mu.Unlock()
+}
+
+func (b *StoreBackend) notifyMutationWrite() {
+	b.mu.RLock()
+	fn := b.onMutationWrite
+	b.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 func (b *StoreBackend) triggerSubsonicScan(ctx context.Context) {
+	b.notifyMutationWrite()
 	dc := b.loadDownloaderConfig(ctx)
 	if !dc.IsSourceEnabled("subsonic") {
 		return
@@ -823,7 +841,7 @@ func (b *StoreBackend) getDefaultRule(ctx context.Context) MonitoringRule {
 	loaded := b.defaultRuleLoaded
 	b.mu.RUnlock()
 	if !loaded && b.st != nil && b.st.HasDB() {
-		if raw, _, ok, err := b.st.State().Get(ctx, "default_monitoring_rule"); err == nil && ok && strings.TrimSpace(raw) != "" {
+		if raw, _, ok, err := b.st.State().Get(ctx, store.StateKeyDefaultRule); err == nil && ok && strings.TrimSpace(raw) != "" {
 			var dr MonitoringRule
 			if json.Unmarshal([]byte(raw), &dr) == nil && strings.TrimSpace(dr.Scope) != "" {
 				b.mu.Lock()
@@ -1012,9 +1030,13 @@ func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid stri
 			return err
 		}
 		monitored := !strings.EqualFold(effRule.Scope, "none") && !strings.EqualFold(effRule.Scope, "unmonitored")
-		_ = b.st.Artists().SetArtistMonitored(ctx, norm, monitored)
+		if err := b.st.Artists().SetArtistMonitored(ctx, norm, monitored); err != nil {
+			return err
+		}
 		if !monitored {
-			_ = b.st.Artists().CancelUnstartedForArtist(ctx, norm)
+			if err := b.st.Artists().CancelUnstartedForArtist(ctx, norm); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

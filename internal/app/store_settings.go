@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
 const settingsCacheTTL = 30 * time.Second
@@ -52,8 +54,8 @@ func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[st
 	go func(ctx context.Context) {
 		defer wg.Done()
 		states = b.getStatesMap(ctx, []string{
-			"path_rules",
-			"default_monitoring_rule",
+			store.StateKeyPathRules,
+			store.StateKeyDefaultRule,
 			store.StateKeySleepConfig,
 			"hygiene_config",
 			"release_prefs",
@@ -95,7 +97,7 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		b.pathRules = r
 		b.mu.Unlock()
 	}
-	if dr, found, err := stateGet[MonitoringRule](ctx, b, states, "default_monitoring_rule"); err == nil && found {
+	if dr, found, err := stateGet[MonitoringRule](ctx, b, states, store.StateKeyDefaultRule); err == nil && found {
 		b.mu.Lock()
 		b.defaultRule = dr
 		b.defaultRuleLoaded = true
@@ -201,6 +203,13 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 
 // SaveExtendedSettings implements SaveExtendedSettings.
 func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker.SleepConfig, hygieneCfg worker.HygieneConfig, prefs worker.ReleasePreferences) error {
+	if err := errors.Join(
+		stateSet(ctx, b, store.StateKeySleepConfig, sleepCfg),
+		stateSet(ctx, b, store.StateKeyHygieneConfig, hygieneCfg),
+		stateSet(ctx, b, store.StateKeyReleasePrefs, prefs),
+	); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	b.hygiene = hygieneCfg
 	b.releasePrefs = prefs
@@ -208,9 +217,6 @@ func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker
 	if b.scheduler != nil {
 		b.scheduler.UpdateConfig(sleepCfg)
 	}
-	_ = stateSet(ctx, b, store.StateKeySleepConfig, sleepCfg)
-	_ = stateSet(ctx, b, store.StateKeyHygieneConfig, hygieneCfg)
-	_ = stateSet(ctx, b, store.StateKeyReleasePrefs, prefs)
 	b.invalidateSettingsCache()
 	_, _ = b.audit.Record(ctx, "settings_update", "extended", "updated sleep/hygiene/release preferences", "", nil)
 	return nil
@@ -234,8 +240,12 @@ func (b *StoreBackend) TriggerReplayGainPass(ctx context.Context) (int, error) {
 // ToggleSleepMode implements ToggleSleepMode.
 func (b *StoreBackend) ToggleSleepMode(ctx context.Context, manualSleep bool) error {
 	if b.scheduler != nil {
+		cfg := b.scheduler.Config()
+		cfg.ManualSleep = manualSleep
+		if err := stateSet(ctx, b, store.StateKeySleepConfig, cfg); err != nil {
+			return err
+		}
 		b.scheduler.SetManualSleep(manualSleep)
-		_ = stateSet(ctx, b, store.StateKeySleepConfig, b.scheduler.Config())
 	}
 	b.invalidateSettingsCache()
 	_, _ = b.audit.Record(ctx, "sleep_toggle", "scheduler", fmt.Sprintf("manual_sleep=%t", manualSleep), "", nil)
@@ -325,7 +335,7 @@ func (b *StoreBackend) TestConnections(ctx context.Context) []HealthCheckItem {
 	sv, _ := b.GetSettings(ctx)
 	checks := append([]HealthCheckItem(nil), sv.Health...)
 	dc := b.loadDownloaderConfig(ctx)
-	probe := func(name, rawURL, hdrKey, hdrVal string) {
+	probe := func(name, rawURL, hdrKey, hdrVal string, safe bool) {
 		u := strings.TrimSpace(rawURL)
 		if u == "" {
 			checks = append(checks, HealthCheckItem{Name: name, OK: false, Detail: "not configured"})
@@ -342,7 +352,11 @@ func (b *StoreBackend) TestConnections(ctx context.Context) []HealthCheckItem {
 		if hdrKey != "" && hdrVal != "" {
 			req.Header.Set(hdrKey, hdrVal)
 		}
-		resp, err := httpclient.NewClient(2 * time.Second).Do(req)
+		cli := httpclient.NewClient(2 * time.Second)
+		if safe {
+			cli = httpclient.NewSafeClient(2 * time.Second)
+		}
+		resp, err := cli.Do(req)
 		if err != nil {
 			checks = append(checks, HealthCheckItem{Name: name, OK: false, Detail: err.Error()})
 			return
@@ -352,15 +366,17 @@ func (b *StoreBackend) TestConnections(ctx context.Context) []HealthCheckItem {
 		checks = append(checks, HealthCheckItem{Name: name, OK: ok, Detail: fmt.Sprintf("HTTP %d", resp.StatusCode)})
 	}
 	if strings.TrimSpace(dc.SlskdURL) != "" {
-		probe("service:slskd", strings.TrimRight(dc.SlskdURL, "/")+"/api/v0/application", "X-API-Key", dc.SlskdAPIKey)
+		probe("service:slskd", strings.TrimRight(dc.SlskdURL, "/")+"/api/v0/application", "X-API-Key", dc.SlskdAPIKey, false)
 	} else {
-		probe("service:slskd", "", "", "")
+		probe("service:slskd", "", "", "", false)
 	}
-	ytBin := strings.TrimSpace(dc.YtdlpBin)
-	if ytBin == "" {
-		ytBin = "yt-dlp"
-	}
-	if _, lpErr := exec.LookPath(ytBin); lpErr != nil {
+	b.mu.RLock()
+	forbidden := []string{b.directoryCfg.MusicRoot, b.directoryCfg.StagingRoot, b.quarantineDir}
+	b.mu.RUnlock()
+	ytBin, ytErr := ytdlp.ValidateBinaryPath(dc.YtdlpBin, forbidden...)
+	if ytErr != nil {
+		checks = append(checks, HealthCheckItem{Name: "service:ytdlp", OK: false, Detail: ytErr.Error()})
+	} else if _, lpErr := exec.LookPath(ytBin); lpErr != nil {
 		checks = append(checks, HealthCheckItem{Name: "service:ytdlp", OK: false, Detail: lpErr.Error()})
 	} else {
 		checks = append(checks, HealthCheckItem{Name: "service:ytdlp", OK: true, Detail: "binary found (" + ytBin + ")"})
@@ -368,7 +384,7 @@ func (b *StoreBackend) TestConnections(ctx context.Context) []HealthCheckItem {
 	if strings.TrimSpace(dc.SubsonicURL) != "" {
 		checks = append(checks, probeSubsonicHealth(ctx, dc))
 	} else {
-		probe("service:opensubsonic", "", "", "")
+		probe("service:opensubsonic", "", "", "", false)
 	}
 	if strings.TrimSpace(dc.AcoustIDAPIKey) != "" {
 		checks = append(checks, HealthCheckItem{Name: "service:acoustid", OK: true, Detail: "API key configured"})
@@ -379,8 +395,8 @@ func (b *StoreBackend) TestConnections(ctx context.Context) []HealthCheckItem {
 	if lbBase == "" {
 		lbBase = "https://api.listenbrainz.org"
 	}
-	probe("service:listenbrainz", lbBase+"/1/stats/sitewide/artists?count=1", "", "")
-	probe("service:musicbrainz", "https://musicbrainz.org/ws/2/", "", "")
+	probe("service:listenbrainz", lbBase+"/1/stats/sitewide/artists?count=1", "", "", true)
+	probe("service:musicbrainz", "https://musicbrainz.org/ws/2/", "", "", true)
 	return checks
 }
 
@@ -485,8 +501,9 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 	stagingRoot := strings.TrimSpace(b.directoryCfg.StagingRoot)
 	quarantineDir := strings.TrimSpace(b.quarantineDir)
 	b.mu.RUnlock()
-	if ytdlpBin == "" {
-		ytdlpBin = "yt-dlp"
+	ytdlpBin, ytErr := ytdlp.ValidateBinaryPath(ytdlpBin, musicRoot, stagingRoot, quarantineDir)
+	if ytErr != nil {
+		ytdlpBin = ""
 	}
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -573,6 +590,10 @@ func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string)
 			wg.Add(1)
 			go func(idx int, name, arg string) {
 				defer wg.Done()
+				if name == "" {
+					out[idx] = BinaryVersionInfo{Name: "yt-dlp", Available: false}
+					return
+				}
 				out[idx] = probeBinaryVersion(ctx, name, arg)
 			}(i, sp.name, sp.arg)
 		}

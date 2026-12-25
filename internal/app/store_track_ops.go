@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -69,6 +70,9 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 	if err != nil {
 		return err
 	}
+	if domain.IsValidMBID(upd.ReleaseMBID) {
+		b.ensureReleaseRow(ctx, upd.ReleaseMBID, "", upd.AlbumTitle, upd.ArtistCredit)
+	}
 	if err := b.st.InTx(ctx, "update_track_tags tx", func(txSt *store.Store) error {
 		if !diff.IsEmpty() {
 			b.recordTagAudit(ctx, txSt, "tag_write", path, "track tag update", prev)
@@ -78,9 +82,6 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 				return err
 			}
 			if domain.IsValidMBID(upd.ReleaseMBID) || domain.IsValidMBID(upd.RecordingMBID) {
-				if domain.IsValidMBID(upd.ReleaseMBID) {
-					b.ensureReleaseRow(ctx, upd.ReleaseMBID, "", upd.AlbumTitle, upd.ArtistCredit)
-				}
 				if err := txSt.Tracks().MatchTrackMBIDs(ctx, trackID, upd.RecordingMBID, upd.ReleaseMBID); err != nil {
 					return err
 				}
@@ -671,16 +672,24 @@ func (b *StoreBackend) SplitTracksToAlbum(ctx context.Context, trackIDs []int64,
 	}
 	tgr := tagger.New(b.guard, b.tagBackend)
 	empty := ""
+	var errs []error
 	for _, id := range trackIDs {
 		if p, pErr := b.trackPathByID(ctx, id); pErr == nil && b.tagBackend != nil {
 			if ro, _ := b.guard.IsReadOnlyPath(p); !ro {
-				_, _ = tgr.ApplyTags(ctx, p, tagger.TagPatch{ReleaseMBID: &empty}, tagger.ApplyOptions{})
+				if _, tErr := tgr.ApplyTags(ctx, p, tagger.TagPatch{ReleaseMBID: &empty}, tagger.ApplyOptions{}); tErr != nil {
+					errs = append(errs, fmt.Errorf("clear release_mbid tag %s: %w", p, tErr))
+				}
 			}
 		}
-		_ = b.st.Tracks().ClearTrackReleaseMBID(ctx, id)
+		if cErr := b.st.Tracks().ClearTrackReleaseMBID(ctx, id); cErr != nil {
+			errs = append(errs, fmt.Errorf("clear release_mbid db track %d: %w", id, cErr))
+		}
 	}
 	if len(trackIDs) > 0 {
 		b.triggerSubsonicScan(ctx)
+	}
+	if len(errs) > 0 {
+		return 0, errors.Join(errs...)
 	}
 	return len(trackIDs), nil
 }
@@ -846,7 +855,9 @@ func (b *StoreBackend) replaceTrackFromUpload(ctx context.Context, trackID int64
 		return "", err
 	}
 	if dstPath != row.Path {
-		migrateAndDeleteOldTrackFile(ctx, b.st.Tracks(), row.Path, dstPath)
+		if err := migrateAndDeleteOldTrackFile(ctx, b.st.Tracks(), row.Path, dstPath); err != nil {
+			return "", err
+		}
 	}
 	var newDur, newBps, newDepth, newSR int
 	if b.tagBackend != nil {
@@ -854,8 +865,12 @@ func (b *StoreBackend) replaceTrackFromUpload(ctx context.Context, trackID int64
 			newDur, newBps, newDepth, newSR = t.DurationMS, t.BitrateKbps, t.BitDepth, t.SampleRate
 		}
 	}
-	_ = b.st.Tracks().UpdateTrackReplaced(ctx, trackID, dstPath, newDur)
-	_ = b.st.Tracks().UpsertTrackMetaAudio(ctx, dstPath, newBps, newDepth, newSR)
+	if err := b.st.Tracks().UpdateTrackReplaced(ctx, trackID, dstPath, newDur); err != nil {
+		return "", fmt.Errorf("update replaced track: %w", err)
+	}
+	if err := b.st.Tracks().UpsertTrackMetaAudio(ctx, dstPath, newBps, newDepth, newSR); err != nil {
+		return "", fmt.Errorf("update replaced track audio meta: %w", err)
+	}
 	b.triggerSubsonicScan(ctx)
 	return fmt.Sprintf("Replaced %s with %s", filepath.Base(row.Path), filepath.Base(dstPath)), nil
 }
@@ -900,7 +915,7 @@ func (b *StoreBackend) validateAndTagReplacementUpload(ctx context.Context, row 
 	return b.tagBackend.WriteTags(ctx, uploadPath, patch)
 }
 
-func migrateAndDeleteOldTrackFile(ctx context.Context, tracks store.TrackRepo, oldPath, dstPath string) {
+func migrateAndDeleteOldTrackFile(ctx context.Context, tracks store.TrackRepo, oldPath, dstPath string) error {
 	oldLRC := strings.TrimSuffix(oldPath, filepath.Ext(oldPath)) + ".lrc"
 	newLRC := strings.TrimSuffix(dstPath, filepath.Ext(dstPath)) + ".lrc"
 	if data, rErr := readLRCToMigrate(oldLRC, newLRC); rErr == nil {
@@ -908,8 +923,16 @@ func migrateAndDeleteOldTrackFile(ctx context.Context, tracks store.TrackRepo, o
 			_ = os.Remove(oldLRC)
 		}
 	}
-	_ = os.Remove(oldPath)
-	_ = tracks.DeleteTrackMetaByPaths(ctx, []string{oldPath})
+	var errs []error
+	if err := os.Remove(oldPath); err != nil && !os.IsNotExist(err) {
+		log.Printf("WARN remove old track file %s: %v", oldPath, err)
+		errs = append(errs, fmt.Errorf("remove old track file %s: %w", oldPath, err))
+	}
+	if err := tracks.DeleteTrackMetaByPaths(ctx, []string{oldPath}); err != nil {
+		log.Printf("WARN delete old track meta %s: %v", oldPath, err)
+		errs = append(errs, fmt.Errorf("delete old track meta %s: %w", oldPath, err))
+	}
+	return errors.Join(errs...)
 }
 
 func readLRCToMigrate(oldLRC, newLRC string) ([]byte, error) {

@@ -222,6 +222,7 @@ func initStore(ctx context.Context, cfg appConfig, db *sql.DB) (*store.Store, er
 
 type daemonRuntime struct {
 	wrk         *worker.Worker
+	webBackend  *app.StoreBackend
 	webSrv      *web.Server
 	queue       worker.JobQueue
 	scanRoots   []string
@@ -412,6 +413,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	}
 	return &daemonRuntime{
 		wrk:         wrk,
+		webBackend:  webBackend,
 		webSrv:      webSrv,
 		queue:       queue,
 		scanRoots:   append([]string{cfg.MusicRoot}, readOnlyRoots...),
@@ -556,6 +558,11 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	rt.wrk.SetOnHygieneWrite(func() {
 		watcher.SuppressFor(5 * time.Second)
 	})
+	if rt.webBackend != nil {
+		rt.webBackend.SetOnMutationWrite(func() {
+			watcher.SuppressFor(5 * time.Second)
+		})
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

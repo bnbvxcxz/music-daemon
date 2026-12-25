@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -931,26 +932,38 @@ func (b *StoreBackend) OrganizePaths(ctx context.Context, paths []string) (int, 
 	if err != nil {
 		return moved, err
 	}
-	if b.st != nil && b.st.HasDB() {
-		for _, act := range filtered.Actions {
-			if _, statErr := os.Stat(act.Dst); statErr == nil {
-				_ = b.st.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst)
-				_ = b.st.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst)
-				if b.audit != nil {
-					hash, _ := worker.FileSHA256(act.Dst)
-					_, _ = b.audit.Record(ctx, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
-						CurrentPath:    act.Dst,
-						OriginalPath:   act.Src,
-						ExpectedSHA256: hash,
-					})
-				}
-			}
-		}
-	}
+	dbErr := b.recordOrganizeDBUpdates(ctx, filtered.Actions)
 	if moved > 0 {
 		b.triggerSubsonicScan(ctx)
 	}
-	return moved, nil
+	return moved, dbErr
+}
+
+func (b *StoreBackend) recordOrganizeDBUpdates(ctx context.Context, actions []tagger.OrganizeAction) error {
+	if b.st == nil || !b.st.HasDB() {
+		return nil
+	}
+	var dbErrs []error
+	for _, act := range actions {
+		if _, statErr := os.Stat(act.Dst); statErr != nil {
+			continue
+		}
+		if uErr := b.st.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst); uErr != nil {
+			dbErrs = append(dbErrs, fmt.Errorf("update track path %s -> %s: %w", act.Src, act.Dst, uErr))
+		}
+		if mErr := b.st.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); mErr != nil {
+			dbErrs = append(dbErrs, fmt.Errorf("update track meta path %s -> %s: %w", act.Src, act.Dst, mErr))
+		}
+		if b.audit != nil {
+			hash, _ := worker.FileSHA256(act.Dst)
+			_, _ = b.audit.Record(ctx, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
+				CurrentPath:    act.Dst,
+				OriginalPath:   act.Src,
+				ExpectedSHA256: hash,
+			})
+		}
+	}
+	return errors.Join(dbErrs...)
 }
 
 // GrabMissingReleaseTracks implements GrabMissingReleaseTracks.

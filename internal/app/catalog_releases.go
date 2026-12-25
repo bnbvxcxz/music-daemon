@@ -255,16 +255,23 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), 20*time.Second)
 		defer cancel()
+		synced := false
 		defer func() {
 			b.relSyncMu.Lock()
 			delete(b.relSyncRunning, key)
-			b.relSyncChecked[key] = time.Now()
+			if synced {
+				b.relSyncChecked[key] = time.Now()
+			} else {
+				const relSyncErrorBackoff = 2 * time.Minute
+				b.relSyncChecked[key] = time.Now().Add(-(rgEntityCacheTTL - relSyncErrorBackoff))
+			}
 			b.relSyncMu.Unlock()
 		}()
 		eds, err := b.catalog.GetReleaseGroupReleases(ctx, rgMBID)
 		if err != nil || len(eds) == 0 {
 			return
 		}
+		synced = true
 		for i := range eds {
 			eds[i].MBID = domain.NormalizeMBID(eds[i].MBID)
 			if b.st != nil && b.st.HasDB() && domain.IsValidMBID(eds[i].MBID) {
@@ -727,10 +734,16 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), 15*time.Second)
 		defer cancel()
+		synced := false
 		defer func() {
 			b.relSyncMu.Lock()
 			delete(b.relSyncRunning, mbid)
-			b.relSyncChecked[mbid] = time.Now()
+			if synced {
+				b.relSyncChecked[mbid] = time.Now()
+			} else {
+				const relSyncErrorBackoff = 2 * time.Minute
+				b.relSyncChecked[mbid] = time.Now().Add(-(releaseCacheTTL - relSyncErrorBackoff))
+			}
 			b.relSyncMu.Unlock()
 		}()
 
@@ -742,7 +755,7 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 			store.DefaultRefreshLeaseTTL,
 			store.DefaultRefreshLeaseRenewInterval,
 			func(leaseCtx context.Context) error {
-				b.runReleaseSync(leaseCtx, mbid)
+				synced = b.runReleaseSync(leaseCtx, mbid)
 				return nil
 			},
 		)
@@ -750,7 +763,7 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 	return true
 }
 
-func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) {
+func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 	var rel domain.Release
 	if r, err := b.catalog.GetRelease(ctx, mbid); err == nil && r.MBID != "" {
 		rel = r
@@ -790,6 +803,7 @@ func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) {
 		_ = b.setStateJSON(ctx, "mb_rg_editions:"+rel.ReleaseGroupMBID, eds)
 		_ = store.PutEntityCacheJSON(ctx, b.st, "release_group", rel.ReleaseGroupMBID, eds)
 	}
+	return rel.MBID != ""
 }
 
 // RefreshReleaseDetail implements RefreshReleaseDetail.

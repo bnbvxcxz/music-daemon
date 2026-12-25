@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -486,15 +487,22 @@ func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artist
 	}
 	tgr := tagger.New(b.guard, b.tagBackend)
 	mbids := []string{mbid}
+	var tagErrs []error
 	for _, tr := range matched {
 		if ro, _ := b.guard.IsReadOnlyPath(tr.Path); !ro && b.tagBackend != nil {
 			patch := tagger.TagPatch{ArtistMBIDs: &mbids, AlbumArtistMBIDs: &mbids}
 			if canonicalName != "" && matcher.ArtistNamesEquivalent(tr.AlbumArtist, currentName) {
 				patch.AlbumArtist = &canonicalName
 			}
-			_, _ = tgr.ApplyTags(ctx, tr.Path, patch, tagger.ApplyOptions{})
+			if _, err := tgr.ApplyTags(ctx, tr.Path, patch, tagger.ApplyOptions{}); err != nil {
+				tagErrs = append(tagErrs, fmt.Errorf("apply tags %s: %w", tr.Path, err))
+			}
 		}
 	}
+	if len(tagErrs) > 0 {
+		return errors.Join(tagErrs...)
+	}
+	b.notifyMutationWrite()
 	if err := b.st.InTx(ctx, "match_local_artist tx", func(txSt *store.Store) error {
 		if err := txSt.Artists().UpsertArtist(ctx, mbid, canonicalName, false); err != nil {
 			return err
@@ -539,23 +547,11 @@ func (b *StoreBackend) MergeArtists(ctx context.Context, sourceArtists []string,
 	if err != nil {
 		return 0, 0, err
 	}
-	tgr := tagger.New(b.guard, b.tagBackend)
-	skippedRO := 0
-	for _, tr := range matched {
-		if ro, _ := b.guard.IsReadOnlyPath(tr.Path); ro {
-			skippedRO++
-			continue
-		}
-		if b.tagBackend != nil {
-			patch := tagger.TagPatch{AlbumArtist: &targetName}
-			if domain.IsValidMBID(targetMBID) {
-				mbids := []string{targetMBID}
-				patch.AlbumArtistMBIDs = &mbids
-				patch.ArtistMBIDs = &mbids
-			}
-			_, _ = tgr.ApplyTags(ctx, tr.Path, patch, tagger.ApplyOptions{})
-		}
+	skippedRO, err := b.applyMergeArtistTags(ctx, matched, targetName, targetMBID)
+	if err != nil {
+		return 0, skippedRO, err
 	}
+	b.notifyMutationWrite()
 	if err := b.st.InTx(ctx, "merge_artists tx", func(txSt *store.Store) error {
 		if domain.IsValidMBID(targetMBID) {
 			if err := txSt.Artists().UpsertArtist(ctx, targetMBID, targetName, false); err != nil {
@@ -566,6 +562,11 @@ func (b *StoreBackend) MergeArtists(ctx context.Context, sourceArtists []string,
 			if err := txSt.Tracks().UpsertTrackAlbumArtist(ctx, tr.Path, targetName); err != nil {
 				return err
 			}
+			if domain.IsValidMBID(targetMBID) {
+				if err := txSt.Tracks().UpsertTrackArtistMBIDs(ctx, tr.Path, targetMBID, targetMBID); err != nil {
+					return err
+				}
+			}
 		}
 		return txSt.Tracks().RefreshLibrarySummaries(ctx)
 	}); err != nil {
@@ -574,6 +575,31 @@ func (b *StoreBackend) MergeArtists(ctx context.Context, sourceArtists []string,
 	_, _ = b.audit.Record(ctx, "merge_artists", targetName, fmt.Sprintf("merged %d track(s) from %v (%d read-only DB-only)", len(matched), sources, skippedRO), "", nil)
 	b.InvalidateCatalogCaches()
 	return len(matched), skippedRO, nil
+}
+
+func (b *StoreBackend) applyMergeArtistTags(ctx context.Context, matched []LibraryTrackRow, targetName, targetMBID string) (int, error) {
+	tgr := tagger.New(b.guard, b.tagBackend)
+	skippedRO := 0
+	var tagErrs []error
+	for _, tr := range matched {
+		if ro, _ := b.guard.IsReadOnlyPath(tr.Path); ro {
+			skippedRO++
+			continue
+		}
+		if b.tagBackend == nil {
+			continue
+		}
+		patch := tagger.TagPatch{AlbumArtist: &targetName}
+		if domain.IsValidMBID(targetMBID) {
+			mbids := []string{targetMBID}
+			patch.AlbumArtistMBIDs = &mbids
+			patch.ArtistMBIDs = &mbids
+		}
+		if _, err := tgr.ApplyTags(ctx, tr.Path, patch, tagger.ApplyOptions{}); err != nil {
+			tagErrs = append(tagErrs, fmt.Errorf("apply tags %s: %w", tr.Path, err))
+		}
+	}
+	return skippedRO, errors.Join(tagErrs...)
 }
 
 func matchArtistMBIDOnRelease(rel domain.Release, artistName string) string {
@@ -603,22 +629,19 @@ func (b *StoreBackend) tryResolveLocalArtistRemote(ctx context.Context, name str
 	}
 	wantExact := matcher.ArtistExactFoldKey(name)
 	hasSymbols := strings.ContainsAny(name, "+!&/_")
+	var candidates []mb.ArtistSearchHit
 	for _, hit := range sv.Result.Artists {
 		if !domain.IsValidMBID(hit.MBID) {
 			continue
 		}
 		exactMatch := matcher.ArtistExactFoldKey(hit.Name) == wantExact
 		equivMatch := !hasSymbols && matcher.ArtistNamesEquivalent(hit.Name, name)
-		if !exactMatch && !equivMatch {
-			continue
+		if exactMatch || equivMatch {
+			candidates = append(candidates, hit)
 		}
-		if detail, dErr := b.GetArtistDetail(ctx, hit.MBID); dErr == nil {
-			if detail.Artist.Name == "" {
-				detail.Artist.Name = name
-			}
-			detail.ShowRemoteMB = true
-			return detail, true
-		}
+	}
+	if detail, ok := b.resolveSingleOrOverlapArtist(ctx, name, candidates, view); ok {
+		return detail, true
 	}
 	switch sv.Status {
 	case "idle":
@@ -632,6 +655,65 @@ func (b *StoreBackend) tryResolveLocalArtistRemote(ctx context.Context, name str
 		}
 	}
 	return ArtistDetailView{}, false
+}
+
+func (b *StoreBackend) resolveSingleOrOverlapArtist(ctx context.Context, name string, candidates []mb.ArtistSearchHit, view *ArtistDetailView) (ArtistDetailView, bool) {
+	if len(candidates) == 1 {
+		detail, err := b.GetArtistDetail(ctx, candidates[0].MBID)
+		if err != nil {
+			return ArtistDetailView{}, false
+		}
+		if detail.Artist.Name == "" {
+			detail.Artist.Name = name
+		}
+		detail.ShowRemoteMB = true
+		return detail, true
+	}
+	if len(candidates) < 2 || view == nil || len(view.LocalAlbums) == 0 {
+		return ArtistDetailView{}, false
+	}
+	localTitles := make(map[string]bool, len(view.LocalAlbums))
+	for _, alb := range view.LocalAlbums {
+		if k := matcher.NormalizeText(alb.Title); k != "" {
+			localTitles[k] = true
+		}
+	}
+	var bestDetail ArtistDetailView
+	bestOverlap, runnerUp := 0, 0
+	for _, hit := range candidates {
+		detail, err := b.GetArtistDetail(ctx, hit.MBID)
+		if err != nil {
+			continue
+		}
+		overlap := countArtistAlbumOverlap(detail, localTitles)
+		if overlap > bestOverlap {
+			runnerUp = bestOverlap
+			bestOverlap = overlap
+			bestDetail = detail
+		} else if overlap > runnerUp {
+			runnerUp = overlap
+		}
+	}
+	if bestOverlap == 0 || bestOverlap <= runnerUp {
+		return ArtistDetailView{}, false
+	}
+	if bestDetail.Artist.Name == "" {
+		bestDetail.Artist.Name = name
+	}
+	bestDetail.ShowRemoteMB = true
+	return bestDetail, true
+}
+
+func countArtistAlbumOverlap(detail ArtistDetailView, localTitles map[string]bool) int {
+	overlap := 0
+	for _, cards := range [][]DiscographyCard{detail.Albums, detail.SinglesEPs, detail.Compilations, detail.LiveBootlegs} {
+		for _, card := range cards {
+			if localTitles[matcher.NormalizeText(card.ReleaseGroup.Title)] {
+				overlap++
+			}
+		}
+	}
+	return overlap
 }
 
 func uniqueNonEmptyStrings(vals ...string) []string {
