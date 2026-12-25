@@ -76,7 +76,7 @@ func BypassBannedArtistTerm(name string) string {
 	for i, w := range words {
 		runes := []rune(w)
 		if len(runes) >= 3 && runes[0] != '*' {
-			words[i] = "*" + string(runes[1:])
+			words[i] = "*" + w
 		}
 	}
 	return strings.Join(words, " ")

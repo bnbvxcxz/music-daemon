@@ -1,0 +1,94 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+type spyMBReleaseClient struct {
+	errMBClient
+	getReleaseCalls int
+}
+
+func (s *spyMBReleaseClient) GetRelease(context.Context, string) (domain.Release, error) {
+	s.getReleaseCalls++
+	return domain.Release{}, errors.New("should not call MusicBrainz while slskd is unavailable")
+}
+
+func TestReleaseAcquireDefersWhenSlskdConnectingWithoutCallingMB(t *testing.T) {
+	tmp := t.TempDir()
+	musicDir := filepath.Join(tmp, "music")
+	stagingDir := filepath.Join(tmp, "staging")
+	if err := os.MkdirAll(musicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	payload, _ := json.Marshal(ReleaseAcquirePayload{
+		WantedID:    42,
+		ReleaseMBID: "11111111-1111-4111-8111-111111111111",
+		ArtistName:  "Test Artist",
+		Title:       "Test Album",
+	})
+	q := &deferSpyQueue{
+		jobs: []*Job{
+			{ID: 1, Kind: JobKindReleaseAcquire, Payload: payload, Attempts: 1, MaxAttempts: 5},
+		},
+	}
+	mbSpy := &spyMBReleaseClient{}
+	fakeSlskd := &fakeProbeSlskd{
+		st: slskd.ApplicationStatus{ServerState: "Connecting", IsConnected: false, IsLoggedIn: false, Version: "0.22.3"},
+	}
+	reg := domain.NewServiceHealthRegistry()
+	reg.SetSlskd(domain.SlskdHealthSnapshot{
+		Configured: true,
+		Reachable:  true,
+		Connecting: true,
+		Detail:     "Connecting",
+	})
+
+	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
+	wrk := NewWorker(
+		Config{MusicRoot: musicDir, StagingRoot: stagingDir, MinFreeDiskBytes: -1},
+		nil,
+		q,
+		mbSpy,
+		fakeSlskd,
+		nil,
+		tagger.New(guard, nil),
+		guard,
+		nil,
+		nil,
+		nil,
+	)
+	wrk.SetHealthRegistry(reg)
+
+	worked, err := wrk.RunOnce(context.Background())
+	if !worked || err == nil {
+		t.Fatalf("expected worked=true and deferral error, got worked=%v err=%v", worked, err)
+	}
+	if q.deferCalls != 1 || q.failCalls != 0 {
+		t.Fatalf("expected deferCalls=1 failCalls=0, got defer=%d fail=%d", q.deferCalls, q.failCalls)
+	}
+	if mbSpy.getReleaseCalls != 0 {
+		t.Fatalf("expected 0 MusicBrainz GetRelease calls while slskd connecting, got %d", mbSpy.getReleaseCalls)
+	}
+
+	// Once slskd probe reports Connected + LoggedIn, health recovers automatically.
+	fakeSlskd.st = slskd.ApplicationStatus{ServerState: "Connected, LoggedIn", IsConnected: true, IsLoggedIn: true, Version: "0.22.3"}
+	wrk.ProbeServicesNow(context.Background())
+	snap := reg.Slskd()
+	if !snap.Reachable || snap.Connecting || snap.Disconnected {
+		t.Fatalf("expected recovered slskd snapshot, got %+v", snap)
+	}
+}

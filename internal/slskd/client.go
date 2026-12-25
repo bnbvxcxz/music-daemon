@@ -38,14 +38,15 @@ const (
 // Sentinel errors returned by the slskd client.
 var (
 	// ErrSoulseekLoggedOut holds the ErrSoulseekLoggedOut value.
-	ErrSoulseekLoggedOut = errors.New("slskd is not logged in to Soulseek")
-	ErrSoulseekBanned    = errors.New("slskd is banned or disconnected from Soulseek")
-	ErrTransferStalled   = errors.New("slskd transfer stalled without progress")
-	ErrTransferFailed    = errors.New("slskd transfer failed")
-	ErrPeerRejected      = errors.New("slskd peer rejected or cancelled transfer")
-	ErrUnauthorized      = errors.New("slskd unauthorized")
-	ErrRateLimited       = errors.New("slskd rate limited")
-	ErrTransientOutage   = errors.New("slskd transient outage")
+	ErrSoulseekLoggedOut  = errors.New("slskd is not logged in to Soulseek")
+	ErrSoulseekConnecting = errors.New("slskd is connecting to Soulseek")
+	ErrSoulseekBanned     = errors.New("slskd is banned or disconnected from Soulseek")
+	ErrTransferStalled    = errors.New("slskd transfer stalled without progress")
+	ErrTransferFailed     = errors.New("slskd transfer failed")
+	ErrPeerRejected       = errors.New("slskd peer rejected or cancelled transfer")
+	ErrUnauthorized       = errors.New("slskd unauthorized")
+	ErrRateLimited        = errors.New("slskd rate limited")
+	ErrTransientOutage    = errors.New("slskd transient outage")
 )
 
 // APIError represents APIError data.
@@ -176,6 +177,23 @@ func IsSoulseekBanText(s string) bool {
 // IsBanOrLogoutError reports whether err reflects a Soulseek ban, logout, or forced server disconnect.
 func IsBanOrLogoutError(err error) bool {
 	return errors.Is(err, ErrSoulseekBanned) || errors.Is(err, ErrSoulseekLoggedOut)
+}
+
+// IsConnectingError reports whether err reflects a transient Soulseek connecting or login state.
+func IsConnectingError(err error) bool {
+	return errors.Is(err, ErrSoulseekConnecting)
+}
+
+func isConnectingBody(body string) bool {
+	if IsSoulseekBanText(body) {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(body))
+	return strings.Contains(low, "currently: connecting") ||
+		strings.Contains(low, "currently: loggingin") ||
+		strings.Contains(low, "currently: logging in") ||
+		strings.Contains(low, "is currently connecting") ||
+		strings.Contains(low, "is currently logging in")
 }
 
 // IsConnecting reports whether slskd is in a transient Soulseek connecting or login state.
@@ -638,6 +656,11 @@ func (c *Client) classifyCreateSearchError(err error) error {
 		return banErr
 	}
 	if apiErr.StatusCode == http.StatusConflict {
+		if isConnectingBody(apiErr.Body) {
+			connErr := fmt.Errorf("%w: %s", ErrSoulseekConnecting, apiErr.Body)
+			domain.Debugf("slskd: search deferred while Soulseek connecting: %s", strings.TrimSpace(apiErr.Body))
+			return connErr
+		}
 		loggedOutErr := fmt.Errorf("%w: %s", ErrSoulseekLoggedOut, apiErr.Body)
 		c.pauseSearches(defaultSearchBanCooldown, loggedOutErr)
 		log.Printf("ERROR slskd Soulseek logged out / disconnected (cooling down %s): %v", defaultSearchBanCooldown, loggedOutErr)
@@ -664,7 +687,9 @@ func (c *Client) GetSearchResponses(ctx context.Context, searchID string) ([]Sea
 		domain.Debugf("slskd: search=%s responses err=%v", searchID, err)
 		return nil, err
 	}
-	domain.Debugf("slskd: search=%s responses=%d", searchID, len(out))
+	if len(out) > 0 {
+		domain.Debugf("slskd: search=%s responses=%d", searchID, len(out))
+	}
 	return out, nil
 }
 
@@ -746,12 +771,14 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		}
 
 		if search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed") {
+			domain.Debugf("slskd: search=%s completed state=%q responses=%d", searchID, search.State, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(searchText, search)
 			}
 			return search, nil
 		}
 		if time.Now().After(deadline) || time.Since(lastActivity) >= idleTTL {
+			domain.Debugf("slskd: search=%s idle/timeout state=%q responses=%d", searchID, search.State, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(searchText, search)
 			}

@@ -309,7 +309,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	defer sweepTicker.Stop()
 	cadenceTicker := time.NewTicker(1 * time.Minute)
 	defer cadenceTicker.Stop()
-	healthTicker := time.NewTicker(30 * time.Second)
+	healthTicker := time.NewTicker(10 * time.Second)
 	defer healthTicker.Stop()
 
 	if w.queue != nil {
@@ -417,6 +417,17 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 			return
 		}
 	}
+	if job.Kind == JobKindReleaseAcquire || job.Kind == JobKindRecordingAcquire {
+		if runAt, ok := slskdUnavailableDeferUntil(dispatchErr, time.Now().UTC()); ok {
+			if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+				_ = deferrer.Defer(failCtx, job.ID, runAt, dispatchErr.Error())
+			} else {
+				_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
+			}
+			domain.Debugf("worker deferred %s until %s (job_id=%d): %v", job.Kind, runAt.UTC().Format(time.RFC3339), job.ID, dispatchErr)
+			return
+		}
+	}
 	if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
@@ -461,6 +472,40 @@ func (w *Worker) checkAcquisitionDiskSpace(dirs ...string) error {
 		if err := tagger.CheckMinFreeSpace(clean, minBytes); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ErrSlskdUnavailable indicates slskd is offline, connecting, or disconnected and acquire jobs should defer.
+var ErrSlskdUnavailable = errors.New("slskd unavailable")
+
+func slskdUnavailableDeferUntil(err error, now time.Time) (time.Time, bool) {
+	if err == nil {
+		return time.Time{}, false
+	}
+	if slskd.IsConnectingError(err) {
+		return now.Add(20 * time.Second), true
+	}
+	if errors.Is(err, ErrSlskdUnavailable) || errors.Is(err, slskd.ErrTransientOutage) {
+		return now.Add(30 * time.Second), true
+	}
+	return time.Time{}, false
+}
+
+func (w *Worker) slskdUnavailableForAcquire() error {
+	reg := w.HealthRegistry()
+	if reg == nil {
+		return nil
+	}
+	snap := reg.Slskd()
+	if !snap.Configured {
+		return nil
+	}
+	if snap.Connecting {
+		return fmt.Errorf("%w: %w (%s)", ErrSlskdUnavailable, slskd.ErrSoulseekConnecting, snap.Detail)
+	}
+	if !snap.Reachable || snap.Disconnected {
+		return fmt.Errorf("%w: %w (%s)", ErrSlskdUnavailable, slskd.ErrTransientOutage, snap.Detail)
 	}
 	return nil
 }
@@ -905,6 +950,7 @@ func (w *Worker) ProbeServicesNow(ctx context.Context) {
 
 const (
 	defaultSlskdProbeTimeout       = 15 * time.Second
+	slskdProbeHealthyInterval      = 30 * time.Second
 	slskdProbeTimeoutBaseBackoff   = 30 * time.Second
 	slskdProbeMaxConnectingStrikes = 3
 )
@@ -977,6 +1023,9 @@ func (w *Worker) probeServices(ctx context.Context) {
 	}
 
 	snap := w.buildSlskdProbeSnapshot(ctx, slskdCli, st, err)
+	if err == nil && !snap.Connecting && !snap.Disconnected {
+		w.probeNextAllowedAt = w.probeNow().Add(slskdProbeHealthyInterval)
+	}
 
 	// Re-check that the active client wasn't swapped or cleared while probing.
 	curCli, _, _ := w.liveClients()

@@ -34,6 +34,9 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 	if w.mb == nil || slskdCli == nil || w.tagger == nil {
 		return fmt.Errorf("release_acquire dependencies not configured")
 	}
+	if err := w.slskdUnavailableForAcquire(); err != nil {
+		return err
+	}
 	profile := w.liveQualityProfile(ctx)
 	domain.Debugf("acquire: start wanted=%d release_mbid=%s rg_mbid=%s artist=%q title=%q force_replace=%t", p.WantedID, p.ReleaseMBID, p.ReleaseGroupMBID, p.ArtistName, p.Title, p.ForceReplace)
 
@@ -393,5 +396,6 @@ func (w *Worker) sweepSlskdStageDir(slskdStageDir string, cutoff time.Time, acti
 func isTransientSlskdErr(err error) bool {
 	return errors.Is(err, slskd.ErrTransientOutage) ||
 		errors.Is(err, slskd.ErrRateLimited) ||
+		slskd.IsConnectingError(err) ||
 		slskd.IsBanOrLogoutError(err)
 }

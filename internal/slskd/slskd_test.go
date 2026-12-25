@@ -535,6 +535,63 @@ func TestSearchSpacingBanDetectionAndWildcardLastResort(t *testing.T) {
 	}
 }
 
+func TestConnecting409DoesNotTriggerBanCooldownAndWildcardPreservesWords(t *testing.T) {
+	// 1. BypassBannedArtistTerm prefixes >=3 char words with '*' without stripping first char.
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"LCD Soundsystem", "*LCD *Soundsystem"},
+		{"DJ Mukem", "DJ *Mukem"},
+		{"evilgiane xaviersobased nettspend", "*evilgiane *xaviersobased *nettspend"},
+		{"A", "A"},
+	}
+	for _, tc := range cases {
+		if got := BypassBannedArtistTerm(tc.in); got != tc.want {
+			t.Fatalf("BypassBannedArtistTerm(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// 2. 409 Connecting / LoggingIn returns ErrSoulseekConnecting, does NOT arm 30m cooldown,
+	//    and recovers immediately on the next search once connected.
+	var mu sync.Mutex
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v0/searches" {
+			calls++
+			switch calls {
+			case 1:
+				http.Error(w, "The server connection must be connected and logged in to perform a search (currently: Connecting)", http.StatusConflict)
+				return
+			case 2:
+				http.Error(w, "The server connection must be connected and logged in to perform a search (currently: LoggingIn)", http.StatusConflict)
+				return
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"s-ok"}`))
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, WithRateLimiter(rate.NewLimiter(rate.Inf, 10)), WithSearchSpacing(time.Millisecond))
+	ctx := context.Background()
+
+	if _, err := c.CreateSearch(ctx, "q1", SearchOptions{}); !IsConnectingError(err) || IsBanOrLogoutError(err) {
+		t.Fatalf("expected IsConnectingError and !IsBanOrLogoutError on Connecting 409, got %v", err)
+	}
+	if _, err := c.CreateSearch(ctx, "q2", SearchOptions{}); !IsConnectingError(err) || IsBanOrLogoutError(err) {
+		t.Fatalf("expected IsConnectingError and !IsBanOrLogoutError on LoggingIn 409, got %v", err)
+	}
+	id, err := c.CreateSearch(ctx, "q3", SearchOptions{})
+	if err != nil || id != "s-ok" {
+		t.Fatalf("expected immediate recovery after Connecting/LoggingIn without 30m cooldown, got id=%q err=%v", id, err)
+	}
+}
+
 func TestPeerCooldownPruning(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	c := NewClient("http://127.0.0.1:5030")
