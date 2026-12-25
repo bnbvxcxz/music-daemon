@@ -134,15 +134,23 @@ func (r *pgTrackRepo) UpdateTrackReleaseAndGroupMBIDByPath(ctx context.Context, 
 		return nil
 	}
 	relArg := nullableUUIDVal(releaseMBID)
-	rgArg := nullableUUIDVal(releaseGroupMBID)
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE library_tracks
 		SET release_mbid = COALESCE($1::uuid, release_mbid),
-		    release_group_mbid = COALESCE($2::uuid, release_group_mbid),
 		    updated_at = NOW()
-		WHERE path = $3`, relArg, rgArg, path)
+		WHERE path = $2`, relArg, path)
 	if err != nil {
 		return fmt.Errorf("UpdateTrackReleaseAndGroupMBIDByPath: %w", err)
+	}
+	if rgNorm := domain.NormalizeMBID(releaseGroupMBID); domain.IsValidMBID(rgNorm) {
+		if _, err := r.db.ExecContext(ctx, `
+			INSERT INTO library_track_meta (path, release_group_mbid, updated_at)
+			VALUES ($1, $2, NOW())
+			ON CONFLICT (path) DO UPDATE SET
+				release_group_mbid = EXCLUDED.release_group_mbid,
+				updated_at = NOW()`, path, rgNorm); err != nil {
+			return fmt.Errorf("UpdateTrackReleaseAndGroupMBIDByPath meta: %w", err)
+		}
 	}
 	r.bumpSeq()
 	return r.refreshSummariesIfStandalone(ctx)

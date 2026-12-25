@@ -1247,3 +1247,73 @@ func TestPostgresWorkerRetryAndCrashRecovery(t *testing.T) {
 		t.Fatalf("expected failed/'lease expired after max attempts', got %q/%q", status, lastErr)
 	}
 }
+
+func TestPostgresUpdateTrackReleaseAndGroupMBIDByPath(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	const (
+		artistMBID = "11111111-1111-4111-8111-111111111111"
+		rgMBID     = "22222222-2222-4222-8222-222222222222"
+		relMBID1   = "33333333-3333-4333-8333-333333333333"
+		relMBID2   = "44444444-4444-4444-8444-444444444444"
+		trackPath  = "/tmp/music/Match Artist/Unmatched Album/01 - Track.flac"
+	)
+
+	if err := st.Artists().UpsertArtist(ctx, artistMBID, "Match Artist", false); err != nil {
+		t.Fatalf("UpsertArtist: %v", err)
+	}
+	if err := st.Artists().UpsertReleaseGroup(ctx, domain.ReleaseGroup{MBID: rgMBID, Title: "Matched Album", PrimaryType: "Album"}, artistMBID, false); err != nil {
+		t.Fatalf("UpsertReleaseGroup: %v", err)
+	}
+	if err := st.Artists().UpsertRelease(ctx, domain.Release{MBID: relMBID1, Title: "Matched Album", ArtistCredit: "Match Artist"}, rgMBID); err != nil {
+		t.Fatalf("UpsertRelease 1: %v", err)
+	}
+	if err := st.Artists().UpsertRelease(ctx, domain.Release{MBID: relMBID2, Title: "Matched Album (Alt)", ArtistCredit: "Match Artist"}, rgMBID); err != nil {
+		t.Fatalf("UpsertRelease 2: %v", err)
+	}
+
+	if err := st.Tracks().PersistScannedTracks(ctx, []ScannedTrackInput{{
+		Path:         trackPath,
+		ArtistCredit: "Match Artist",
+		AlbumArtist:  "Match Artist",
+		AlbumTitle:   "Unmatched Album",
+		TrackTitle:   "Track",
+		DiscNumber:   1,
+		TrackNumber:  1,
+		DurationMS:   180000,
+		Format:       "flac",
+	}}); err != nil {
+		t.Fatalf("PersistScannedTracks: %v", err)
+	}
+
+	if err := st.Tracks().UpdateTrackReleaseAndGroupMBIDByPath(ctx, trackPath, relMBID1, rgMBID); err != nil {
+		t.Fatalf("UpdateTrackReleaseAndGroupMBIDByPath: %v", err)
+	}
+	var gotRel, gotRG string
+	if err := st.DB().QueryRowContext(ctx, `SELECT COALESCE(release_mbid::text, '') FROM library_tracks WHERE path = $1`, trackPath).Scan(&gotRel); err != nil {
+		t.Fatalf("query release_mbid: %v", err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT COALESCE(release_group_mbid, '') FROM library_track_meta WHERE path = $1`, trackPath).Scan(&gotRG); err != nil {
+		t.Fatalf("query release_group_mbid: %v", err)
+	}
+	if gotRel != relMBID1 || gotRG != rgMBID {
+		t.Fatalf("expected (%s, %s), got (%s, %s)", relMBID1, rgMBID, gotRel, gotRG)
+	}
+
+	if err := st.Tracks().UpdateTrackReleaseMBIDByPath(ctx, trackPath, relMBID2); err != nil {
+		t.Fatalf("UpdateTrackReleaseMBIDByPath: %v", err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT COALESCE(release_mbid::text, '') FROM library_tracks WHERE path = $1`, trackPath).Scan(&gotRel); err != nil {
+		t.Fatalf("query updated release_mbid: %v", err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `SELECT COALESCE(release_group_mbid, '') FROM library_track_meta WHERE path = $1`, trackPath).Scan(&gotRG); err != nil {
+		t.Fatalf("query preserved release_group_mbid: %v", err)
+	}
+	if gotRel != relMBID2 || gotRG != rgMBID {
+		t.Fatalf("expected (%s, %s), got (%s, %s)", relMBID2, rgMBID, gotRel, gotRG)
+	}
+}
