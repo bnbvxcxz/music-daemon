@@ -59,10 +59,12 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 		}
 	}
 	if errors.Is(err, tagger.ErrInsufficientDiskSpace) {
+		exhausted := maxAttempts > 0 && attempts >= maxAttempts
 		return AcquireErrorDecision{
 			Action:             AcquireActionFail,
 			DeferUntil:         now.Add(5 * time.Minute),
-			MarkWantedDeferred: true,
+			MarkWantedDeferred: !exhausted,
+			MarkExhaustedFail:  exhausted,
 			Reason:             "insufficient_disk_space",
 		}
 	}

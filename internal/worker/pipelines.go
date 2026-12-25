@@ -436,13 +436,6 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	if err := w.queue.Fail(failCtx, job.ID, dispatchErr); err != nil {
 		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 	}
-	if !dec.DeferUntil.IsZero() {
-		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-			if err := deferrer.Defer(failCtx, job.ID, dec.DeferUntil, dispatchErr.Error()); err != nil {
-				log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
-			}
-		}
-	}
 	if dec.MarkWantedDeferred {
 		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
 	} else if dec.MarkExhaustedFail {

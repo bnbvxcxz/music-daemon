@@ -357,6 +357,12 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 	if err := st.Jobs().Fail(ctx, 42, "boom", time.Now()); err != nil {
 		t.Fatalf("Jobs().Fail returned unexpected error: %v", err)
 	}
+	if err := st.Jobs().Complete(ctx, 42); err != nil {
+		t.Fatalf("Jobs().Complete returned unexpected error: %v", err)
+	}
+	if err := st.Jobs().Defer(ctx, 42, time.Now().Add(time.Minute), "defer"); err != nil {
+		t.Fatalf("Jobs().Defer returned unexpected error: %v", err)
+	}
 
 	// HasActiveWantedForRecording returns (true, nil) when recording_mbid exists, and uses kind = 'recording'.
 	boolResult = true
@@ -376,9 +382,14 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec int
+	var sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing int
 	for _, c := range calls {
 		switch {
+		case strings.Contains(c.query, "UPDATE jobs") && strings.Contains(c.query, "status = 'running'"):
+			sawJobFencing++
+			if strings.Contains(c.query, "attempts - 1") && !strings.Contains(c.query, "attempts < max_attempts") {
+				t.Fatalf("Defer missing attempts < max_attempts guard: %s", c.query)
+			}
 		case strings.Contains(c.query, "INSERT INTO artists"):
 			if strings.Contains(c.query, "sort_name") {
 				t.Fatalf("artists insert still references sort_name: %s", c.query)
@@ -411,9 +422,9 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 			sawKindRec++
 		}
 	}
-	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 {
-		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d",
-			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec)
+	if sawArtistsNoSort == 0 || sawRGArray == 0 || sawReleasesTrackCount == 0 || sawJoinMeta == 0 || sawBatchMeta == 0 || sawKindRec < 3 || sawJobFencing < 3 {
+		t.Fatalf("missing expected query checks: artists=%d rg=%d rel=%d join=%d batch=%d kindRec=%d jobFencing=%d",
+			sawArtistsNoSort, sawRGArray, sawReleasesTrackCount, sawJoinMeta, sawBatchMeta, sawKindRec, sawJobFencing)
 	}
 }
 

@@ -194,7 +194,7 @@ func (r *pgJobRepo) Complete(ctx context.Context, jobID int64) error {
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE jobs
 		SET status = 'completed', lease_expires_at = NULL, updated_at = NOW()
-		WHERE id = $1`, jobID)
+		WHERE id = $1 AND status = 'running'`, jobID)
 	if err != nil {
 		return fmt.Errorf("complete job: %w", err)
 	}
@@ -205,25 +205,14 @@ func (r *pgJobRepo) Fail(ctx context.Context, jobID int64, errMsg string, retryA
 	if r.db == nil {
 		return nil
 	}
-	var attempts, maxAttempts int
-	err := r.db.QueryRowContext(ctx, `SELECT attempts, max_attempts FROM jobs WHERE id = $1`, jobID).Scan(&attempts, &maxAttempts)
-	if err != nil {
-		return fmt.Errorf("claim next job: %w", err)
-	}
-	if attempts >= maxAttempts {
-		_, err = r.db.ExecContext(ctx, `
-			UPDATE jobs
-			SET status = 'failed', lease_expires_at = NULL, last_error = $2, updated_at = NOW()
-			WHERE id = $1`, jobID, errMsg)
-		if err != nil {
-			return fmt.Errorf("fail job: %w", err)
-		}
-		return nil
-	}
-	_, err = r.db.ExecContext(ctx, `
+	_, err := r.db.ExecContext(ctx, `
 		UPDATE jobs
-		SET status = 'pending', lease_expires_at = NULL, run_at = $2, last_error = $3, updated_at = NOW()
-		WHERE id = $1`, jobID, retryAt, errMsg)
+		SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END,
+		    lease_expires_at = NULL,
+		    run_at = CASE WHEN attempts >= max_attempts THEN run_at ELSE $2 END,
+		    last_error = $3,
+		    updated_at = NOW()
+		WHERE id = $1 AND status = 'running'`, jobID, retryAt, errMsg)
 	if err != nil {
 		return fmt.Errorf("fail job: %w", err)
 	}
@@ -267,7 +256,11 @@ func (r *pgJobRepo) FailWithBackoff(ctx context.Context, jobID int64, errMsg str
 	}
 	return withTx(ctx, r.db, "fail tx", func(tx *sql.Tx) error {
 		var attempts, maxAttempts int
-		if err := tx.QueryRowContext(ctx, `SELECT attempts, max_attempts FROM jobs WHERE id = $1 FOR UPDATE`, jobID).Scan(&attempts, &maxAttempts); err != nil {
+		err := tx.QueryRowContext(ctx, `SELECT attempts, max_attempts FROM jobs WHERE id = $1 AND status = 'running' FOR UPDATE`, jobID).Scan(&attempts, &maxAttempts)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return fmt.Errorf("load job %d attempts: %w", jobID, err)
 		}
 		if attempts < maxAttempts {
@@ -275,7 +268,7 @@ func (r *pgJobRepo) FailWithBackoff(ctx context.Context, jobID int64, errMsg str
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE jobs
 				SET status = 'pending', lease_expires_at = NULL, run_at = $1, last_error = $2, updated_at = NOW()
-				WHERE id = $3`, nextRun, errMsg, jobID); err != nil {
+				WHERE id = $3 AND status = 'running'`, nextRun, errMsg, jobID); err != nil {
 				return fmt.Errorf("requeue job %d: %w", jobID, err)
 			}
 			return nil
@@ -283,7 +276,7 @@ func (r *pgJobRepo) FailWithBackoff(ctx context.Context, jobID int64, errMsg str
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE jobs
 			SET status = 'failed', lease_expires_at = NULL, last_error = $1, updated_at = NOW()
-			WHERE id = $2`, errMsg, jobID); err != nil {
+			WHERE id = $2 AND status = 'running'`, errMsg, jobID); err != nil {
 			return fmt.Errorf("fail job %d: %w", jobID, err)
 		}
 		return nil
@@ -302,7 +295,7 @@ func (r *pgJobRepo) Defer(ctx context.Context, jobID int64, runAt time.Time, err
 		    run_at = $1,
 		    last_error = $2,
 		    updated_at = NOW()
-		WHERE id = $3`, runAt.UTC(), errMsg, jobID); err != nil {
+		WHERE id = $3 AND status = 'running' AND attempts < max_attempts`, runAt.UTC(), errMsg, jobID); err != nil {
 		return fmt.Errorf("defer job %d: %w", jobID, err)
 	}
 	return nil

@@ -270,3 +270,30 @@ func TestCoverArtFetcherSeam(t *testing.T) {
 		t.Fatalf("got (%q, %q, %v), want (img, .png, nil)", string(data), ext, err)
 	}
 }
+
+func TestHandleDispatchErrorDoesNotDeferAfterFailOrExhausted(t *testing.T) {
+	q := &deferSpyQueue{}
+	w := &Worker{queue: q}
+
+	// Exhausted ErrInsufficientDiskSpace must call Fail once and never Defer.
+	w.handleDispatchError(context.Background(), &Job{
+		ID:          1,
+		Kind:        JobKindReleaseAcquire,
+		Attempts:    3,
+		MaxAttempts: 3,
+	}, time.Millisecond, tagger.ErrInsufficientDiskSpace)
+	if q.failCalls != 1 || q.deferCalls != 0 {
+		t.Fatalf("exhausted disk space: failCalls=%d deferCalls=%d, want 1 and 0", q.failCalls, q.deferCalls)
+	}
+
+	// Non-exhausted ErrInsufficientDiskSpace calls Fail and does not also Defer.
+	w.handleDispatchError(context.Background(), &Job{
+		ID:          2,
+		Kind:        JobKindReleaseAcquire,
+		Attempts:    1,
+		MaxAttempts: 3,
+	}, time.Millisecond, tagger.ErrInsufficientDiskSpace)
+	if q.failCalls != 2 || q.deferCalls != 0 {
+		t.Fatalf("non-exhausted disk space: failCalls=%d deferCalls=%d, want 2 and 0", q.failCalls, q.deferCalls)
+	}
+}
