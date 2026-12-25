@@ -11,6 +11,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
 // SetSecretKey configures the 32-byte AES-256-GCM key used to encrypt/decrypt stored secrets.
@@ -107,6 +108,16 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 
 // SaveDownloaderConfig implements SaveDownloaderConfig.
 func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderConfig) error {
+	b.mu.RLock()
+	forbidden := []string{b.directoryCfg.MusicRoot, b.directoryCfg.StagingRoot, b.quarantineDir}
+	b.mu.RUnlock()
+	if strings.TrimSpace(cfg.YtdlpBin) != "" {
+		validated, err := ytdlp.ValidateBinaryPath(cfg.YtdlpBin, forbidden...)
+		if err != nil {
+			return err
+		}
+		cfg.YtdlpBin = validated
+	}
 	if !cfg.IsSourceEnabled("slskd") && b.health != nil {
 		b.health.SetSlskd(domain.SlskdHealthSnapshot{Configured: false})
 	}

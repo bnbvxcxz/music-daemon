@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
 func saveLibraryPrefsCookie(w http.ResponseWriter, qp url.Values, prefs libraryPrefs, tab, artistMode, sortBy, dir, genre, albumView string, groupRG bool) {
@@ -229,6 +229,10 @@ func (s *Server) handleSaveDownloaders(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg = NormalizeDownloaderConfig(cfg)
 	if err := s.backend.SaveDownloaderConfig(r.Context(), cfg); err != nil {
+		if errors.Is(err, ytdlp.ErrInvalidBinary) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -262,14 +266,7 @@ func (s *Server) handleSaveDirectories(w http.ResponseWriter, r *http.Request) {
 			view.Directories = cfg
 			view.Error = err.Error()
 			w.WriteHeader(http.StatusBadRequest)
-			s.renderPage(w, r, "settings", map[string]any{
-				"Title":          "Settings",
-				"SettingsTab":    "roots",
-				"Nav":            "settings",
-				"Settings":       view,
-				"PrimaryTypes":   domain.PrimaryReleaseTypes,
-				"SecondaryTypes": domain.SecondaryReleaseTypes,
-			})
+			s.renderSettingsPage(w, r, "roots", view)
 			return
 		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)

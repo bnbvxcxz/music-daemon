@@ -37,6 +37,7 @@ var (
 	ErrForbidden         = errors.New("youtube returned HTTP 403 forbidden")
 	ErrBotCheck          = errors.New("youtube requires cookies authentication")
 	ErrNoSelectableMatch = errors.New("no selectable yt-dlp match found")
+	ErrInvalidBinary     = errors.New("invalid yt-dlp binary")
 
 	rateLimitRe  = regexp.MustCompile(`rate-limited by YouTube|HTTP Error 429`)
 	forbiddenRe  = regexp.MustCompile(`(?i)HTTP Error 403|403:? Forbidden`)
@@ -146,6 +147,64 @@ func WithTimeout(d time.Duration) Option {
 			c.timeout = d
 		}
 	}
+}
+
+// ValidateBinaryPath validates a configured yt-dlp binary. It allows only the
+// bare basename "yt-dlp" or an absolute path to a regular executable named
+// "yt-dlp" outside any forbidden writable directories.
+func ValidateBinaryPath(raw string, forbiddenDirs ...string) (string, error) {
+	bin := strings.TrimSpace(raw)
+	if bin == "" || bin == defaultBinary {
+		return defaultBinary, nil
+	}
+	if !filepath.IsAbs(bin) {
+		return "", fmt.Errorf("%w: must be %q or an absolute path", ErrInvalidBinary, defaultBinary)
+	}
+	cleaned := filepath.Clean(bin)
+	if filepath.Base(cleaned) != defaultBinary {
+		return "", fmt.Errorf("%w: binary name must be %q", ErrInvalidBinary, defaultBinary)
+	}
+	if isInsideAnyDir(cleaned, forbiddenDirs) {
+		return "", fmt.Errorf("%w: path cannot be inside a writable library or upload directory", ErrInvalidBinary)
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidBinary, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: must be a regular file", ErrInvalidBinary)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("%w: file is not executable", ErrInvalidBinary)
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		if isInsideAnyDir(resolved, forbiddenDirs) {
+			return "", fmt.Errorf("%w: symlink target cannot be inside a writable library or upload directory", ErrInvalidBinary)
+		}
+	}
+	return cleaned, nil
+}
+
+func isInsideAnyDir(target string, dirs []string) bool {
+	targetClean := filepath.Clean(target)
+	for _, d := range dirs {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		dClean := filepath.Clean(d)
+		if resolved, err := filepath.EvalSymlinks(dClean); err == nil {
+			dClean = resolved
+		}
+		rel, err := filepath.Rel(dClean, targetClean)
+		if err != nil {
+			continue
+		}
+		if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)) {
+			return true
+		}
+	}
+	return false
 }
 
 // NewClient performs NewClient.
@@ -552,7 +611,11 @@ func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
 	}
 	finalArgs = append(finalArgs, args...)
 
-	cmd := exec.CommandContext(runCtx, c.binary, finalArgs...)
+	bin, err := ValidateBinaryPath(c.binary)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(runCtx, bin, finalArgs...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
