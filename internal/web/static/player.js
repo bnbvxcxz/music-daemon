@@ -770,9 +770,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const raw = localStorage.getItem(PLAYER_STORAGE_KEY);
     if (raw) {
       const saved = JSON.parse(raw);
-      if (saved && Array.isArray(saved.queue) && saved.queue.length) {
-        playerState = saved;
-        renderPlayerTrack(false, saved.time || 0, false);
+      const validQueue = saved && Array.isArray(saved.queue) ? saved.queue.filter(it => it && typeof it.url === "string" && it.url.trim() !== "") : [];
+      const idx = Math.max(0, Math.min(Number(saved && saved.index) || 0, validQueue.length - 1));
+      const curItem = validQueue[idx];
+      if (curItem && (saved.playing || (Number(saved.time) || 0) > 0)) {
+        playerState = Object.assign({}, saved, { queue: validQueue, index: idx });
+        renderPlayerTrack(false, Number(saved.time) || 0, false);
+      } else {
+        localStorage.removeItem(PLAYER_STORAGE_KEY);
+        document.body.classList.remove("has-audio-preview");
       }
     }
   } catch (_) {}

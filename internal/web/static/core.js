@@ -514,8 +514,13 @@ function wireBulk(allId, itemCls, countId) {
   const selectAll = document.getElementById(allId);
   const getChecks = () => Array.from(document.querySelectorAll("." + itemCls));
   const updateCount = () => {
+    const cnt = getChecks().filter(c => c.checked).length;
     const el = document.getElementById(countId);
-    if (el) el.textContent = getChecks().filter(c => c.checked).length + " selected";
+    if (el) {
+      el.textContent = cnt + " selected";
+      const bar = el.closest(".bulk-toolbar");
+      if (bar) bar.style.display = cnt > 0 ? "flex" : "none";
+    }
   };
   if (!window.__mdBulkWired) window.__mdBulkWired = {};
   if (!window.__mdBulkWired[itemCls]) {
@@ -948,6 +953,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (targetEl && targetEl.id === "main-content") {
       for (const m of document.querySelectorAll(".modal-backdrop.open")) m.classList.remove("open");
       if (typeof window.openAlbumTagsIfHash === "function") window.openAlbumTagsIfHash();
+    }
+    if (!window.__mdRuleScopeWired) {
+      window.__mdRuleScopeWired = true;
+      document.addEventListener("change", (ev) => {
+        const sel = ev.target && ev.target.closest && ev.target.closest(".js-rule-scope-select");
+        if (!sel) return;
+        const form = sel.closest("form") || sel.parentElement;
+        if (!form) return;
+        const ignored = sel.value === "all" || sel.value === "albums" || sel.value === "none" || sel.value === "unmonitored";
+        for (const box of form.querySelectorAll(".md-rule-types")) {
+          box.classList.toggle("is-ignored", ignored);
+        }
+      });
     }
     if (!fromHistory && targetEl && targetEl.id === "main-content" && !window.location.hash) {
       window.scrollTo(0, 0);

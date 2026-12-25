@@ -191,6 +191,8 @@ var (
 	DefaultMonitoringRule = app.DefaultMonitoringRule
 	// DefaultUpgradePolicy aliases app.DefaultUpgradePolicy.
 	DefaultUpgradePolicy = app.DefaultUpgradePolicy
+	// ExportArtistList aliases app.ExportArtistList.
+	ExportArtistList = app.ExportArtistList
 	// MeetsQualityCutoff aliases app.MeetsQualityCutoff.
 	MeetsQualityCutoff = app.MeetsQualityCutoff
 	// MergeUnifiedSearch aliases app.MergeUnifiedSearch.

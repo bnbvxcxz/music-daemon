@@ -58,11 +58,11 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
       <option value="custom">Custom</option>
     </select>
     <select name="scope" title="Monitoring Scope">
-      <option value="selected">Selected Categories</option>
-      <option value="all">All Releases</option>
-      <option value="future">Future Releases Only</option>
-      <option value="albums">Albums Only</option>
-      <option value="none">Unmonitored / Catalog Only</option>
+      <option value="selected">Checked Types Below</option>
+      <option value="all">All Releases (ignore type checkboxes)</option>
+      <option value="future">Future Releases Only (checked types)</option>
+      <option value="albums">Albums Only (no secondary types)</option>
+      <option value="none">Unmonitored</option>
     </select>
     <select name="quality_profile" title="Quality Profile">
       <option value="lossless_preferred">Lossless Preferred</option>
@@ -82,18 +82,19 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
     <a href="/artists?view=grid{{if .Query}}&q={{urlquery .Query}}{{end}}"><button type="button">Grid</button></a>
   </div>
   {{if .ImportNotice}}<div class="badge badge-ok" style="margin-top:0.5rem;">{{.ImportNotice}}</div>{{end}}
-  <details class="drawer" style="margin-top:0.75rem;">
+  <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:0.75rem;align-items:flex-start;">
+  <details class="drawer" style="flex:1 1 320px;">
     <summary class="muted">Import Formatted Artist List (.txt / .csv / .json)</summary>
     <form method="post" action="/artists/import-file" enctype="multipart/form-data" style="margin-top:0.5rem;display:flex;flex-direction:column;gap:0.5rem;">
-      <div class="muted" style="font-size:0.8rem;">One entry per line (<code>Artist Name</code> or <code>Artist Name,MBID</code>, lines starting with <code>#</code> ignored) or JSON array of artist names/objects.</div>
+      <div class="muted" style="font-size:0.8rem;">One entry per line (<code>Artist Name</code>, <code>Artist Name,MBID</code>, or exported detailed CSV/JSON; lines starting with <code>#</code> ignored).</div>
       <div class="actions">
         <input type="file" name="artist_file" accept=".txt,.csv,.tsv,.json,.list">
         <select name="scope" title="Monitoring Scope">
-          <option value="selected">Selected Categories</option>
-          <option value="all">All Releases</option>
-          <option value="future">Future Releases Only</option>
-          <option value="albums">Albums Only</option>
-          <option value="none">Unmonitored / Catalog Only</option>
+          <option value="selected">Checked Types Below</option>
+          <option value="all">All Releases (ignore type checkboxes)</option>
+          <option value="future">Future Releases Only (checked types)</option>
+          <option value="albums">Albums Only (no secondary types)</option>
+          <option value="none">Unmonitored</option>
         </select>
         <select name="quality_profile" title="Quality Profile">
           <option value="lossless_preferred">Lossless Preferred</option>
@@ -108,6 +109,24 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
       </div>
     </form>
   </details>
+  <details class="drawer" style="flex:1 1 280px;">
+    <summary class="muted">Export Artist List (.txt / .csv / .json)</summary>
+    <form method="get" action="/artists/export" hx-boost="false" style="margin-top:0.5rem;display:flex;flex-direction:column;gap:0.5rem;">
+      <div class="muted" style="font-size:0.8rem;">Download tracked artists for backup or re-import.</div>
+      <div class="actions" style="flex-wrap:wrap;">
+        <select name="format" title="Export Format">
+          <option value="txt">.txt (Lines / CSV)</option>
+          <option value="csv">.csv (Spreadsheet)</option>
+          <option value="json">.json (Structured)</option>
+        </select>
+        <label class="muted"><input type="checkbox" name="details" value="1" checked> Include monitoring rules &amp; paused state</label>
+      </div>
+      <div class="actions">
+        <button type="submit">Download Export</button>
+      </div>
+    </form>
+  </details>
+  </div>
 </div>
 
 <form method="post" action="/artists/bulk-monitoring">
@@ -171,7 +190,7 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
 {{end}}
 
 {{if .Artists}}
-<div class="bulk-toolbar">
+<div class="bulk-toolbar" style="display:none;">
   <span id="artist-selected-count" class="muted">0 selected</span>
   <div class="actions">
     <select name="rule_mode" title="Monitoring Mode">
@@ -182,11 +201,11 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
       <option value="custom">Custom</option>
     </select>
     <select name="scope">
-      <option value="selected">Selected Categories</option>
-      <option value="all">All Releases</option>
-      <option value="future">Future Releases Only</option>
-      <option value="albums">Albums Only</option>
-      <option value="none">Unmonitored / Catalog Only</option>
+      <option value="selected">Checked Types Below</option>
+      <option value="all">All Releases (ignore type checkboxes)</option>
+      <option value="future">Future Releases Only (checked types)</option>
+      <option value="albums">Albums Only (no secondary types)</option>
+      <option value="none">Unmonitored</option>
     </select>
     <select name="quality_profile">
       <option value="lossless_preferred">Lossless Preferred</option>

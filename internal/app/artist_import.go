@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -59,11 +60,15 @@ func parseArtistListJSON(raw []byte) []ArtistListEntry {
 			continue
 		}
 		var obj struct {
-			Name       string `json:"name"`
-			Artist     string `json:"artist"`
-			ArtistName string `json:"artist_name"`
-			MBID       string `json:"mbid"`
-			ID         string `json:"id"`
+			Name       string          `json:"name"`
+			Artist     string          `json:"artist"`
+			ArtistName string          `json:"artist_name"`
+			MBID       string          `json:"mbid"`
+			ID         string          `json:"id"`
+			Monitored  *bool           `json:"monitored"`
+			RuleMode   string          `json:"rule_mode"`
+			PresetName string          `json:"preset_name"`
+			Rule       *MonitoringRule `json:"rule"`
 		}
 		if err := json.Unmarshal(it, &obj); err != nil {
 			continue
@@ -74,7 +79,14 @@ func parseArtistListJSON(raw []byte) []ArtistListEntry {
 			mbid = ""
 		}
 		if name != "" || mbid != "" {
-			out = append(out, ArtistListEntry{Name: strings.TrimSpace(name), MBID: mbid})
+			out = append(out, ArtistListEntry{
+				Name:           strings.TrimSpace(name),
+				MBID:           mbid,
+				Monitored:      obj.Monitored,
+				RuleMode:       strings.ToLower(strings.TrimSpace(obj.RuleMode)),
+				RulePresetName: strings.TrimSpace(obj.PresetName),
+				Rule:           obj.Rule,
+			})
 		}
 	}
 	return out
@@ -104,7 +116,59 @@ func parseArtistListLine(line string, firstLine bool) (ArtistListEntry, bool) {
 	if mbid == "" && name == "" {
 		return ArtistListEntry{}, false
 	}
-	return ArtistListEntry{Name: name, MBID: mbid}, true
+	entry := ArtistListEntry{Name: name, MBID: mbid}
+	if len(cols) >= 6 {
+		entry = parseDetailedArtistCSVCols(cols, name, mbid)
+	}
+	return entry, true
+}
+
+func splitPipeOrSemi(raw string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(raw, func(r rune) bool { return r == '|' || r == ';' }) {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func parseDetailedArtistCSVCols(cols []string, name, mbid string) ArtistListEntry {
+	entry := ArtistListEntry{Name: name, MBID: mbid}
+	if len(cols) > 2 && cols[2] != "" {
+		v := strings.EqualFold(cols[2], "true") || cols[2] == "1" || strings.EqualFold(cols[2], "monitored")
+		entry.Monitored = &v
+	}
+	if len(cols) > 3 {
+		entry.RuleMode = strings.ToLower(strings.TrimSpace(cols[3]))
+	}
+	if len(cols) > 4 {
+		entry.RulePresetName = strings.TrimSpace(cols[4])
+	}
+	if len(cols) <= 5 || cols[5] == "" {
+		return entry
+	}
+	r := MonitoringRule{Scope: strings.ToLower(strings.TrimSpace(cols[5]))}
+	if len(cols) > 6 {
+		r.PrimaryTypes = splitPipeOrSemi(cols[6])
+	}
+	if len(cols) > 7 {
+		r.SecondaryTypes = splitPipeOrSemi(cols[7])
+	}
+	if len(cols) > 8 {
+		r.QualityProfile = strings.TrimSpace(cols[8])
+	}
+	if len(cols) > 9 {
+		r.CutoffTier = strings.TrimSpace(cols[9])
+	}
+	if len(cols) > 10 {
+		r.MaxTier = strings.TrimSpace(cols[10])
+	}
+	if len(cols) > 11 {
+		r.TierOrder = strings.TrimSpace(cols[11])
+	}
+	entry.Rule = &r
+	return entry
 }
 
 func isArtistHeaderRow(cols []string) bool {
@@ -170,9 +234,119 @@ func DedupeArtistEntries(in []ArtistListEntry) []ArtistListEntry {
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, ArtistListEntry{Name: name, MBID: mbid})
+		out = append(out, ArtistListEntry{
+			Name:           name,
+			MBID:           mbid,
+			Monitored:      e.Monitored,
+			RuleMode:       e.RuleMode,
+			RulePresetName: e.RulePresetName,
+			Rule:           e.Rule,
+		})
 	}
 	return out
+}
+
+func resolveImportedArtistAssignment(e ArtistListEntry, fallbackRule MonitoringRule, presetByName map[string]int64) domain.ArtistRuleAssignment {
+	switch strings.ToLower(strings.TrimSpace(e.RuleMode)) {
+	case domain.RuleModeDefault:
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	case domain.RuleModePreset:
+		if id, ok := presetByName[strings.ToLower(strings.TrimSpace(e.RulePresetName))]; ok && id > 0 {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModePreset, PresetID: id, PresetName: e.RulePresetName}
+		}
+		if e.Rule != nil && strings.TrimSpace(e.Rule.Scope) != "" {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: *e.Rule}
+		}
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	case domain.RuleModeCustom:
+		if e.Rule != nil && strings.TrimSpace(e.Rule.Scope) != "" {
+			return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: *e.Rule}
+		}
+	}
+	if e.Rule != nil && strings.TrimSpace(e.Rule.Scope) != "" {
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: *e.Rule}
+	}
+	if strings.TrimSpace(fallbackRule.Scope) != "" {
+		return domain.ArtistRuleAssignment{Mode: domain.RuleModeCustom, Rule: fallbackRule}
+	}
+	return domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+}
+
+// ExportArtistList formats tracked artists into txt, csv, or json (with optional monitoring details).
+func ExportArtistList(artists []ArtistRow, format string, includeDetails bool) ([]byte, string, string, error) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		entries := make([]ArtistListEntry, 0, len(artists))
+		for _, a := range artists {
+			e := ArtistListEntry{Name: a.Name, MBID: a.MBID}
+			if includeDetails {
+				mon := a.Monitored
+				r := a.Rule
+				e.Monitored = &mon
+				e.RuleMode = a.RuleMode
+				e.RulePresetName = a.RulePresetName
+				e.Rule = &r
+			}
+			entries = append(entries, e)
+		}
+		raw, err := json.MarshalIndent(entries, "", "  ")
+		if err != nil {
+			return nil, "", "", fmt.Errorf("export artists json: %w", err)
+		}
+		return raw, "application/json; charset=utf-8", "artists.json", nil
+	case "csv":
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		if includeDetails {
+			_ = w.Write([]string{"name", "mbid", "monitored", "mode", "preset", "scope", "primary_types", "secondary_types", "quality_profile", "cutoff_tier", "max_tier", "tier_order"})
+		} else {
+			_ = w.Write([]string{"name", "mbid"})
+		}
+		for _, a := range artists {
+			if !includeDetails {
+				_ = w.Write([]string{a.Name, a.MBID})
+				continue
+			}
+			mon := "false"
+			if a.Monitored {
+				mon = "true"
+			}
+			_ = w.Write([]string{
+				a.Name, a.MBID, mon, a.RuleMode, a.RulePresetName, a.Rule.Scope,
+				strings.Join(a.Rule.PrimaryTypes, ";"), strings.Join(a.Rule.SecondaryTypes, ";"),
+				a.Rule.QualityProfile, a.Rule.CutoffTier, a.Rule.MaxTier, a.Rule.TierOrder,
+			})
+		}
+		w.Flush()
+		return buf.Bytes(), "text/csv; charset=utf-8", "artists.csv", w.Error()
+	default: // txt
+		var buf bytes.Buffer
+		if includeDetails {
+			buf.WriteString("# name,mbid,monitored,mode,preset,scope,primary_types,secondary_types,quality_profile,cutoff_tier,max_tier,tier_order\n")
+			w := csv.NewWriter(&buf)
+			for _, a := range artists {
+				mon := "false"
+				if a.Monitored {
+					mon = "true"
+				}
+				_ = w.Write([]string{
+					a.Name, a.MBID, mon, a.RuleMode, a.RulePresetName, a.Rule.Scope,
+					strings.Join(a.Rule.PrimaryTypes, ";"), strings.Join(a.Rule.SecondaryTypes, ";"),
+					a.Rule.QualityProfile, a.Rule.CutoffTier, a.Rule.MaxTier, a.Rule.TierOrder,
+				})
+			}
+			w.Flush()
+			return buf.Bytes(), "text/plain; charset=utf-8", "artists.txt", w.Error()
+		}
+		for _, a := range artists {
+			if a.MBID != "" {
+				buf.WriteString(a.Name + "," + a.MBID + "\n")
+			} else {
+				buf.WriteString(a.Name + "\n")
+			}
+		}
+		return buf.Bytes(), "text/plain; charset=utf-8", "artists.txt", nil
+	}
 }
 
 // ImportArtistList adds parsed artist entries immediately when MBID+name are
@@ -190,6 +364,13 @@ func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistLis
 		}
 	}
 
+	presetByName := make(map[string]int64)
+	if presets, pErr := b.ListMonitoringPresets(ctx); pErr == nil {
+		for _, p := range presets {
+			presetByName[strings.ToLower(strings.TrimSpace(p.Name))] = p.ID
+		}
+	}
+
 	var pending []ArtistListEntry
 	for _, e := range entries {
 		mbid := domain.NormalizeMBID(e.MBID)
@@ -204,14 +385,25 @@ func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistLis
 			}
 		}
 		if mbid != "" && name != "" {
-			if err := b.AddArtistWithRule(ctx, mbid, name, rule); err != nil {
+			asgn := resolveImportedArtistAssignment(e, rule, presetByName)
+			if err := b.AddArtistWithAssignment(ctx, mbid, name, asgn); err != nil {
 				return res, err
+			}
+			if e.Monitored != nil && !*e.Monitored {
+				_ = b.ToggleArtist(ctx, mbid)
 			}
 			res.Added++
 			continue
 		}
 		if mbid != "" || name != "" {
-			pending = append(pending, ArtistListEntry{Name: name, MBID: mbid})
+			pending = append(pending, ArtistListEntry{
+				Name:           name,
+				MBID:           mbid,
+				Monitored:      e.Monitored,
+				RuleMode:       e.RuleMode,
+				RulePresetName: e.RulePresetName,
+				Rule:           e.Rule,
+			})
 		} else {
 			res.Skipped++
 		}

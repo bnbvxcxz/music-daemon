@@ -53,8 +53,9 @@
 </div>
 
 <div class="card">
-  <form method="post" action="/settings/paths" style="width:100%;"><input type="hidden" name="monitoring_submitted" value="1">
-    <h3 style="margin-top:0;">Path Rules &amp; Default Monitoring</h3>
+  <form method="post" action="/settings/paths" style="width:100%;">
+    <input type="hidden" name="path_rules_submitted" value="1">
+    <h3 style="margin-top:0;">Path Naming Rules</h3>
     <div style="margin-bottom:0.75rem;">
       <label for="path-preset" class="muted">Path Naming Preset:</label>
       <select id="path-preset" onchange="applyPathPreset(this.value)">
@@ -92,10 +93,20 @@
         <div class="muted">Disable only if you intentionally omit Artist/Album directories.</div>
       </div>
     </div>
+    <div class="actions" style="margin-top:0.75rem;justify-content:flex-end;">
+      <button type="submit">Save Path Naming Rules</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <form method="post" action="/settings/paths" style="width:100%;">
+    <h3 style="margin-top:0;">Default Monitoring</h3>
+    <div class="muted" style="margin-bottom:0.65rem;">Applies to all artists in <code>Default</code> mode.</div>
     {{template "monitoring_rule_editor" (dict "Rule" .Settings.DefaultRule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
     <div class="actions" style="margin-top:0.75rem;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
       <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items after saving</label>
-      <button type="submit">Save Path &amp; Monitoring Defaults</button>
+      <button type="submit">Save Default Monitoring</button>
     </div>
   </form>
 </div>

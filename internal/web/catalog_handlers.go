@@ -558,6 +558,24 @@ func (s *Server) handleImportArtistList(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, fmt.Sprintf("/artists?imported=%d&queued=%d&skipped=%d", res.Added, res.QueuedResolve, res.Skipped), http.StatusSeeOther)
 }
 
+func (s *Server) handleExportArtistList(w http.ResponseWriter, r *http.Request) {
+	artists, err := s.backend.ListArtists(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	format := strings.TrimSpace(r.URL.Query().Get("format"))
+	includeDetails := r.URL.Query().Get("details") == "1"
+	payload, contentType, filename, err := ExportArtistList(artists, format, includeDetails)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	_, _ = w.Write(payload)
+}
+
 func (s *Server) handleBulkMonitoring(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)

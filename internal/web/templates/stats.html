@@ -11,7 +11,7 @@
   </div>
 </div>
 
-<div class="grid">
+<div class="stats-kpi-grid">
   <div class="grid-card"><div class="muted">Artists</div><strong>{{.Stats.Stats.Artists}}</strong></div>
   <div class="grid-card"><div class="muted">Albums / Groups</div><strong>{{.Stats.Stats.ReleaseGroups}}</strong></div>
   <div class="grid-card"><div class="muted">Releases</div><strong>{{.Stats.Stats.Releases}}</strong></div>
@@ -58,8 +58,8 @@
   <tbody>
     {{range .Stats.Tracks}}
     <tr>
-      <td><strong>{{.Title}}</strong></td>
-      <td>{{.ArtistCredit}}</td>
+      <td>{{if gt .ID 0}}<a href="/albums/local/{{.ID}}"><strong>{{.Title}}</strong></a>{{else}}<strong>{{.Title}}</strong>{{end}}</td>
+      <td>{{template "artist_link" (dict "Name" .ArtistCredit)}}</td>
       <td><span class="badge">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">Read-Only</span>{{end}}</td>
       <td><code>{{.Path}}</code></td>
     </tr>

@@ -172,6 +172,7 @@ code { overflow-wrap: anywhere; word-break: break-word; }
 th { color: var(--muted); font-weight: 600; }
 .col-check { width: 2.5rem; cursor: pointer; user-select: none; }
 .col-track-num { width: 4.75rem; min-width: 4.75rem; white-space: nowrap; }
+.col-kind { min-width: 9rem; white-space: nowrap; }
 .picker-row { cursor: pointer; }
 .col-artist { min-width: 10rem; max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .col-actions { width: auto; min-width: 8.5rem; white-space: nowrap; }
@@ -393,9 +394,11 @@ body.has-audio-preview .upload-float-pill { bottom: 6.2rem; }
   }
 }
 
-.stats-breakdown-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.9rem; align-items: start; margin-bottom: 1.25rem; }
+.stats-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.9rem; align-items: start; margin-bottom: 1.25rem; }
+.stats-breakdown-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.9rem; align-items: start; margin-bottom: 1.25rem; }
 .stats-genres-card { grid-column: 1 / -1; }
 .stats-genre-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.md-rule-types.is-ignored { opacity: 0.45; pointer-events: none; }
 @media (max-width: 920px) { .stats-breakdown-grid { grid-template-columns: 1fr; } }
 button.is-loading {
   opacity: 0.65;

@@ -37,6 +37,7 @@
   </div>
 </div>
 
+{{template "no_downloader_banner" .}}
 <div class="tabs" style="margin-bottom:1rem;">
   <a href="/maintenance/health?tab=overview" {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}class="active"{{end}}>Overview</a>
   <a href="/maintenance/health?tab=jobs" {{if eq .HealthTab "jobs"}}class="active"{{end}}>Jobs ({{index .HealthCounts "jobs"}})</a>
@@ -85,7 +86,7 @@
   <thead>
     <tr>
       <th style="white-space:nowrap;">Job ID</th>
-      <th>Kind</th>
+      <th class="col-kind">Kind</th>
       <th>Target / Payload</th>
       <th style="min-width:14rem;">Error</th>
       <th style="white-space:nowrap;">Attempts</th>
@@ -97,7 +98,7 @@
     {{range .Health.Jobs}}
     <tr>
       <td style="white-space:nowrap;"><code>#{{.ID}}</code></td>
-      <td>
+      <td class="col-kind">
         <strong>{{.Kind}}</strong>
         <div>{{if .IsStale}}<span class="badge badge-warn">Stale</span>{{else}}<span class="badge badge-err">{{.Status}}</span>{{end}}</div>
       </td>
@@ -218,8 +219,8 @@
   <tbody>
     {{range .Health.CorruptTracks}}
     <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-mbid="{{.ReleaseMBID}}" data-ro="{{.ReadOnly}}">
-      <td><strong>{{.Title}}</strong></td>
-      <td class="muted">{{.AlbumTitle}}</td>
+      <td><a href="/albums/local/{{.ID}}"><strong>{{.Title}}</strong></a></td>
+      <td class="muted">{{if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.AlbumTitle}}</a>{{else}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{end}}</td>
       <td><div class="track-path" title="{{.Path}}">{{.Path}}</div></td>
       <td class="col-actions">
         <div class="actions">
@@ -250,9 +251,9 @@
   <tbody>
     {{range .Health.MissingTags}}
     <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-mbid="{{.ReleaseMBID}}" data-ro="{{.ReadOnly}}">
-      <td>{{if .Title}}{{.Title}}{{else}}<span class="badge badge-warn">Missing Title</span>{{end}}</td>
-      <td>{{if .ArtistCredit}}{{.ArtistCredit}}{{else}}<span class="badge badge-warn">Missing Artist</span>{{end}}</td>
-      <td>{{if .AlbumTitle}}{{.AlbumTitle}}{{else}}<span class="badge badge-warn">Missing Album</span>{{end}}</td>
+      <td>{{if .Title}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else}}<span class="badge badge-warn">Missing Title</span>{{end}}</td>
+      <td>{{if .ArtistCredit}}{{template "artist_link" (dict "Name" .ArtistCredit)}}{{else}}<span class="badge badge-warn">Missing Artist</span>{{end}}</td>
+      <td>{{if .AlbumTitle}}{{if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.AlbumTitle}}</a>{{else}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{end}}{{else}}<span class="badge badge-warn">Missing Album</span>{{end}}</td>
       <td><div class="track-path" title="{{.Path}}">{{.Path}}</div></td>
       <td class="col-actions">
         <div class="actions">
@@ -282,7 +283,7 @@
     {{range .Health.MissingCovers}}
     <tr>
       <td><a href="{{.DetailURL}}"><strong>{{.Title}}</strong></a></td>
-      <td class="muted">{{.AlbumArtist}}</td>
+      <td class="muted">{{template "artist_link" (dict "Name" .AlbumArtist)}}</td>
       <td>{{.TrackCount}}</td>
       <td>
         {{if .HasLocalCover}}
@@ -321,8 +322,8 @@
     {{range .Health.MissingMBIDs}}
     <tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-mbid="{{.ReleaseMBID}}" data-ro="{{.ReadOnly}}">
       <td><a href="/albums/local/{{.ID}}"><strong>{{.Title}}</strong></a></td>
-      <td class="muted">{{.ArtistCredit}}</td>
-      <td class="muted">{{.AlbumTitle}}</td>
+      <td class="muted">{{template "artist_link" (dict "Name" .ArtistCredit)}}</td>
+      <td class="muted">{{if .AlbumTitle}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{end}}</td>
       <td class="actions">
         <a href="/albums/local/{{.ID}}"><button type="button">Open Album</button></a>
         <button type="button" data-edit-track="{{.ID}}">Edit / Match</button>
@@ -341,7 +342,7 @@
     {{range .Health.MissingMBIDAlbums}}
     <tr>
       <td><a href="/albums/local/{{.FirstTrackID}}"><strong>{{.AlbumTitle}}</strong></a></td>
-      <td class="muted">{{.ArtistName}}</td>
+      <td class="muted">{{template "artist_link" (dict "Name" .ArtistName)}}</td>
       <td><span class="badge badge-warn">{{.TrackCount}} track(s)</span></td>
       <td class="actions">
         <a href="/albums/local/{{.FirstTrackID}}"><button type="button">Open Album</button></a>

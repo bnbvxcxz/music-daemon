@@ -177,20 +177,27 @@ func (s *Server) handleSavePathRules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	var junk []string
-	for _, raw := range strings.Split(r.FormValue("junk_sidecars"), ",") {
-		if t := strings.TrimSpace(raw); t != "" {
-			junk = append(junk, t)
+	curView, curErr := s.backend.GetSettings(r.Context())
+	rules := curView.PathRules
+	if curErr != nil || r.FormValue("path_rules_submitted") == "1" || r.FormValue("monitoring_submitted") != "1" {
+		var junk []string
+		for _, raw := range strings.Split(r.FormValue("junk_sidecars"), ",") {
+			if t := strings.TrimSpace(raw); t != "" {
+				junk = append(junk, t)
+			}
+		}
+		rules = tagger.PathRulesConfig{
+			StandardTemplate:    strings.TrimSpace(r.FormValue("standard_template")),
+			CompilationTemplate: strings.TrimSpace(r.FormValue("compilation_template")),
+			SingleTemplate:      strings.TrimSpace(r.FormValue("single_template")),
+			JunkSidecars:        junk,
+			AllowUnscoped:       r.FormValue("allow_unscoped") == "1" || r.FormValue("allow_unscoped") == "on",
 		}
 	}
-	rules := tagger.PathRulesConfig{
-		StandardTemplate:    strings.TrimSpace(r.FormValue("standard_template")),
-		CompilationTemplate: strings.TrimSpace(r.FormValue("compilation_template")),
-		SingleTemplate:      strings.TrimSpace(r.FormValue("single_template")),
-		JunkSidecars:        junk,
-		AllowUnscoped:       r.FormValue("allow_unscoped") == "1" || r.FormValue("allow_unscoped") == "on",
+	defaultRule := curView.DefaultRule
+	if curErr != nil || r.FormValue("monitoring_submitted") == "1" {
+		defaultRule = parseMonitoringRuleFromForm(r)
 	}
-	defaultRule := parseMonitoringRuleFromForm(r)
 	if err := s.backend.SavePathRules(r.Context(), rules, defaultRule); err != nil {
 		view, vErr := s.backend.GetSettings(r.Context())
 		if vErr != nil {

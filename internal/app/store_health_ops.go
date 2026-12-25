@@ -430,13 +430,11 @@ func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page
 		}
 	}
 
-	if tab == "overview" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			out.Diagnostics = b.collectHealthDiagnostics(ctx)
-		}()
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		out.Diagnostics = b.collectHealthDiagnostics(ctx)
+	}()
 	wg.Wait()
 	if dbErr != nil {
 		return out, dbErr
