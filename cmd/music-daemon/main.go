@@ -586,6 +586,9 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	}
 	cancelRun()
 	rt.stopSub()
+	if st != nil {
+		st.StopSummaryScheduler()
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)

@@ -247,15 +247,32 @@ func (r *pgTrackRepo) DeleteTrackByID(ctx context.Context, id int64) error {
 				return fmt.Errorf("DeleteTrackByID loudness: %w", err)
 			}
 		}
-		if r.inTx == nil {
-			return refreshLibrarySummariesTx(ctx, tx)
+		if r.inTx != nil && r.pendingSummaryRefresh != nil {
+			r.pendingSummaryRefresh.Store(true)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	r.bumpSeq()
+	if r.inTx == nil {
+		r.scheduleSummaryRefresh(ctx)
+	}
 	return nil
+}
+
+func (r *pgTrackRepo) scheduleSummaryRefresh(ctx context.Context) {
+	if r.summarySched != nil && r.rawDB != nil {
+		bgRepo := &pgTrackRepo{db: r.rawDB, rawDB: r.rawDB, librarySeq: r.librarySeq}
+		baseCtx := context.WithoutCancel(ctx)
+		r.summarySched.schedule(func() {
+			bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			defer cancel()
+			_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+		})
+		return
+	}
+	_ = r.RefreshLibrarySummaries(ctx)
 }
 
 func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error {
@@ -272,14 +289,17 @@ func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = $1`, path); err != nil {
 			return fmt.Errorf("DeleteTrackByPath loudness: %w", err)
 		}
-		if r.inTx == nil {
-			return refreshLibrarySummariesTx(ctx, tx)
+		if r.inTx != nil && r.pendingSummaryRefresh != nil {
+			r.pendingSummaryRefresh.Store(true)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	r.bumpSeq()
+	if r.inTx == nil {
+		r.scheduleSummaryRefresh(ctx)
+	}
 	return nil
 }
 
@@ -297,14 +317,17 @@ func (r *pgTrackRepo) DeleteTracksByPaths(ctx context.Context, paths []string) e
 		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = ANY($1)`, pq.Array(paths)); err != nil {
 			return fmt.Errorf("DeleteTracksByPaths loudness: %w", err)
 		}
-		if r.inTx == nil {
-			return refreshLibrarySummariesTx(ctx, tx)
+		if r.inTx != nil && r.pendingSummaryRefresh != nil {
+			r.pendingSummaryRefresh.Store(true)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	r.bumpSeq()
+	if r.inTx == nil {
+		r.scheduleSummaryRefresh(ctx)
+	}
 	return nil
 }
 
@@ -327,14 +350,17 @@ func (r *pgTrackRepo) DeleteTracksByReleaseMBID(ctx context.Context, releaseMBID
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_tracks WHERE release_mbid = $1::uuid`, norm); err != nil {
 			return fmt.Errorf("DeleteTracksByReleaseMBID: %w", err)
 		}
-		if r.inTx == nil {
-			return refreshLibrarySummariesTx(ctx, tx)
+		if r.inTx != nil && r.pendingSummaryRefresh != nil {
+			r.pendingSummaryRefresh.Store(true)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	r.bumpSeq()
+	if r.inTx == nil {
+		r.scheduleSummaryRefresh(ctx)
+	}
 	return nil
 }
 

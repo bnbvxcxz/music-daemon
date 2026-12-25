@@ -560,15 +560,32 @@ func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	now := time.Now().UTC()
+	var rgIDs []string
+	seenRG := make(map[string]bool)
+	for _, row := range rows {
+		rgMBID := domain.NormalizeMBID(row.ReleaseGroupMBID)
+		if domain.IsValidMBID(rgMBID) && !seenRG[rgMBID] {
+			seenRG[rgMBID] = true
+			rgIDs = append(rgIDs, rgMBID)
+		}
+	}
+	rgMap := make(map[string]store.ReleaseGroupRow, len(rgIDs))
+	if len(rgIDs) > 0 {
+		rgRows, err := b.st.Artists().ListReleaseGroupsByMBIDs(ctx, rgIDs)
+		if err != nil {
+			return 0, err
+		}
+		for _, r := range rgRows {
+			rgMap[domain.NormalizeMBID(r.MBID)] = r
+		}
+	}
 	ruleCache := make(map[string]MonitoringRule)
+	cancelByReason := make(map[string][]int64)
 	pruned := 0
 	for _, row := range rows {
 		rgMBID := domain.NormalizeMBID(row.ReleaseGroupMBID)
-		if !domain.IsValidMBID(rgMBID) {
-			continue
-		}
-		rgRow, ok, err := b.st.Artists().GetReleaseGroup(ctx, rgMBID)
-		if err != nil || !ok {
+		rgRow, ok := rgMap[rgMBID]
+		if !ok {
 			continue
 		}
 		artistMBID := domain.NormalizeMBID(rgRow.ArtistMBID)
@@ -589,10 +606,13 @@ func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 			continue
 		}
 		reason := fmt.Sprintf("pruned: disallowed by monitoring rule (%s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"))
-		if err := b.st.Wanted().CancelWantedWithReason(ctx, row.ID, reason); err != nil {
+		cancelByReason[reason] = append(cancelByReason[reason], row.ID)
+	}
+	for reason, ids := range cancelByReason {
+		if err := b.st.Wanted().CancelWantedBatch(ctx, ids, reason); err != nil {
 			return pruned, err
 		}
-		pruned++
+		pruned += len(ids)
 	}
 	return pruned, nil
 }

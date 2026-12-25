@@ -907,11 +907,16 @@ func (b *StoreBackend) UnmatchAlbum(ctx context.Context, releaseMBID string) (in
 			if hasDiff {
 				b.recordTagAudit(ctx, txSt, "tag_write", it.Path, "unmatched release_mbid "+norm, prev)
 			}
-			return txSt.Tracks().RefreshLibrarySummaries(ctx)
+			return nil
 		}); txErr != nil {
 			return updated, txErr
 		}
 		updated++
+	}
+	if updated > 0 {
+		if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+			return updated, rErr
+		}
 	}
 	_, _ = b.audit.Record(ctx, "unmatch_album", norm, fmt.Sprintf("cleared release_mbid on %d tracks", updated), "", nil)
 	if updated > 0 {
@@ -958,12 +963,15 @@ func (b *StoreBackend) recordOrganizeDBUpdates(ctx context.Context, actions []ta
 		return nil
 	}
 	var dbErrs []error
+	updated := 0
 	for _, act := range actions {
 		if _, statErr := os.Stat(act.Dst); statErr != nil {
 			continue
 		}
 		if uErr := b.st.Tracks().UpdateTrackPathByOldPath(ctx, act.Src, act.Dst); uErr != nil {
 			dbErrs = append(dbErrs, fmt.Errorf("update track path %s -> %s: %w", act.Src, act.Dst, uErr))
+		} else {
+			updated++
 		}
 		if mErr := b.st.Tracks().UpdateTrackMetaPath(ctx, act.Src, act.Dst); mErr != nil {
 			dbErrs = append(dbErrs, fmt.Errorf("update track meta path %s -> %s: %w", act.Src, act.Dst, mErr))
@@ -975,6 +983,11 @@ func (b *StoreBackend) recordOrganizeDBUpdates(ctx context.Context, actions []ta
 				OriginalPath:   act.Src,
 				ExpectedSHA256: hash,
 			})
+		}
+	}
+	if updated > 0 {
+		if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+			dbErrs = append(dbErrs, rErr)
 		}
 	}
 	return errors.Join(dbErrs...)

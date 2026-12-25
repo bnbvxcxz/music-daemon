@@ -87,6 +87,7 @@ type ArtistRepo interface {
 	DeleteMonitoringPreset(ctx context.Context, id int64) error
 
 	ListReleaseGroupsByArtist(ctx context.Context, artistMBID string) ([]ReleaseGroupRow, error)
+	ListReleaseGroupsByMBIDs(ctx context.Context, mbids []string) ([]ReleaseGroupRow, error)
 	GetReleaseGroup(ctx context.Context, rgMBID string) (ReleaseGroupRow, bool, error)
 	UpsertReleaseGroup(ctx context.Context, rg domain.ReleaseGroup, artistMBID string, monitored bool) error
 	UpsertNewMonitoredReleaseGroup(ctx context.Context, rg domain.ReleaseGroup) (bool, error)
@@ -482,6 +483,37 @@ func (r *pgArtistRepo) ListReleaseGroupsByArtist(ctx context.Context, artistMBID
 		return nil, fmt.Errorf("iterate release groups: %w", err)
 	}
 	return out, nil
+}
+
+func (r *pgArtistRepo) ListReleaseGroupsByMBIDs(ctx context.Context, mbids []string) ([]ReleaseGroupRow, error) {
+	if r.db == nil || len(mbids) == 0 {
+		return nil, nil
+	}
+	clean := normalizeValidMBIDs(mbids)
+	if len(clean) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT rg.mbid::text, COALESCE(rg.artist_mbid::text, ''), rg.title,
+		       COALESCE(rg.primary_type, ''), COALESCE(rg.secondary_types, '{}'),
+		       COALESCE(rg.first_release_date, ''), rg.monitored
+		FROM release_groups rg
+		WHERE rg.mbid = ANY($1::uuid[])`, pq.Array(clean))
+	if err != nil {
+		return nil, fmt.Errorf("list release groups by mbids: %w", err)
+	}
+	defer rows.Close()
+	var out []ReleaseGroupRow
+	for rows.Next() {
+		var rg ReleaseGroupRow
+		if err := rows.Scan(&rg.MBID, &rg.ArtistMBID, &rg.Title, &rg.PrimaryType, pq.Array(&rg.SecondaryTypes), &rg.FirstReleaseDate, &rg.Monitored); err != nil {
+			return nil, fmt.Errorf("scan release group: %w", err)
+		}
+		rg.MBID = domain.NormalizeMBID(rg.MBID)
+		rg.ArtistMBID = domain.NormalizeMBID(rg.ArtistMBID)
+		out = append(out, rg)
+	}
+	return out, rows.Err()
 }
 
 func (r *pgArtistRepo) GetReleaseGroup(ctx context.Context, rgMBID string) (ReleaseGroupRow, bool, error) {

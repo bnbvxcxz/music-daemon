@@ -126,6 +126,7 @@ type WantedRepo interface {
 	ListWantedWithSearchIDs(ctx context.Context, statuses []string) ([]WantedRow, error)
 	ListPrunableAutoWanted(ctx context.Context) ([]WantedPruneRow, error)
 	CancelWantedWithReason(ctx context.Context, id int64, reason string) error
+	CancelWantedBatch(ctx context.Context, ids []int64, reason string) error
 	ResetWantedFailedToPending(ctx context.Context, id int64) error
 	HasNonFailedWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error)
 	HasAnyWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error)

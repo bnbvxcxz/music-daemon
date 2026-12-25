@@ -400,6 +400,17 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 	if cnt, ln, rn, ok := genreKeysetParts(encodeKeysetCursor("10", "rock", "Rock")); !ok || cnt != 10 || ln != "rock" || rn != "Rock" {
 		t.Fatalf("genreKeysetParts = (%d, %q, %q, %v)", cnt, ln, rn, ok)
 	}
+	// Item 17 regression checks: StopSummaryScheduler, ListReleaseGroupsByMBIDs, CancelWantedBatch, shared _lib_summary_base.
+	if _, err := st.Artists().ListReleaseGroupsByMBIDs(ctx, []string{"11111111-1111-4111-8111-111111111111"}); err != nil {
+		t.Fatalf("ListReleaseGroupsByMBIDs: %v", err)
+	}
+	if err := st.Wanted().CancelWantedBatch(ctx, []int64{1, 2}, "pruned"); err != nil {
+		t.Fatalf("CancelWantedBatch: %v", err)
+	}
+	if err := st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+		t.Fatalf("RefreshLibrarySummaries: %v", err)
+	}
+	st.StopSummaryScheduler()
 	_, _, _, _ = st.Tracks().ListAlbumsPageWithCursor(ctx, AlbumPageQuery{GroupByRG: true, Limit: 10})
 	_, _ = st.Artists().ListMonitoredReleaseGroupsPartialPage(ctx, "", 10, 0)
 	if err := st.InTx(ctx, "tx conn check", func(txStore *Store) error {
@@ -447,6 +458,8 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 		case strings.Contains(c.query, "UPDATE library_tracks SET track_title =") && strings.Contains(c.query, "artist_credit =") && strings.Contains(c.query, "album_title ="):
 			sawItem16Checks++
 		case strings.Contains(c.query, "CREATE TEMP TABLE _keep_paths"):
+			sawItem16Checks++
+		case strings.Contains(c.query, "CREATE TEMP TABLE _lib_summary_base"):
 			sawItem16Checks++
 		case strings.Contains(c.query, "INSERT INTO daemon_state"):
 			if strings.Contains(c.query, "value_json") {

@@ -47,8 +47,9 @@ type Store struct {
 }
 
 type summaryScheduler struct {
-	mu    sync.Mutex
-	timer *time.Timer
+	mu      sync.Mutex
+	timer   *time.Timer
+	stopped bool
 }
 
 func (sc *summaryScheduler) schedule(fn func()) {
@@ -57,10 +58,33 @@ func (sc *summaryScheduler) schedule(fn func()) {
 	}
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	if sc.stopped {
+		return
+	}
 	if sc.timer != nil {
 		sc.timer.Stop()
 	}
 	sc.timer = time.AfterFunc(1500*time.Millisecond, fn)
+}
+
+func (sc *summaryScheduler) stop() {
+	if sc == nil {
+		return
+	}
+	sc.mu.Lock()
+	sc.stopped = true
+	if sc.timer != nil {
+		sc.timer.Stop()
+		sc.timer = nil
+	}
+	sc.mu.Unlock()
+}
+
+// StopSummaryScheduler cancels any pending debounced summary refresh timer.
+func (s *Store) StopSummaryScheduler() {
+	if s != nil && s.summarySched != nil {
+		s.summarySched.stop()
+	}
 }
 
 type dbConn interface {

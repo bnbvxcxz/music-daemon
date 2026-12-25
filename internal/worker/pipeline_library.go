@@ -847,37 +847,24 @@ func RunReplayGainPass(ctx context.Context, st *store.Store, tb tagger.TagBacken
 	if fb, ok := tb.(*FFmpegTagBackend); ok && fb.FFmpegBin != "" {
 		ffmpegBin = fb.FFmpegBin
 	}
-	seenDir := make(map[string]bool)
+	dirPaths := make(map[string][]string)
 	var dirs []string
 	for _, r := range missingRows {
 		if r.ReadOnly || strings.TrimSpace(r.Path) == "" {
 			continue
 		}
 		dir := filepath.Dir(r.Path)
-		if !seenDir[dir] {
-			seenDir[dir] = true
+		if _, exists := dirPaths[dir]; !exists {
 			dirs = append(dirs, dir)
 		}
+		dirPaths[dir] = append(dirPaths[dir], r.Path)
 	}
 	processed := 0
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return processed, err
 		}
-		prefix := dir
-		if !strings.HasSuffix(prefix, "/") {
-			prefix += "/"
-		}
-		dirRows, err := st.Tracks().ListTracksByFolderPrefix(ctx, prefix)
-		if err != nil {
-			continue
-		}
-		var paths []string
-		for _, dr := range dirRows {
-			if !dr.ReadOnly && filepath.Dir(dr.Path) == dir {
-				paths = append(paths, dr.Path)
-			}
-		}
+		paths := dirPaths[dir]
 		if len(paths) == 0 {
 			continue
 		}

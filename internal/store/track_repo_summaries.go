@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 func (r *pgTrackRepo) GetStatsSummary(ctx context.Context) (StatsSummaryRow, error) {
@@ -265,27 +263,32 @@ func (r *pgTrackRepo) refreshSummariesIfStandalone(ctx context.Context) error {
 	return r.RefreshLibrarySummaries(ctx)
 }
 
-func loadCoveredAlbumKeys(ctx context.Context, tx dbConn) []string {
-	kRows, kErr := tx.QueryContext(ctx, `SELECT album_key FROM library_album_summaries WHERE has_cover = TRUE`)
-	if kErr != nil {
-		return nil
-	}
-	defer kRows.Close()
-	var coveredKeys []string
-	for kRows.Next() {
-		var k string
-		if kRows.Scan(&k) == nil && k != "" {
-			coveredKeys = append(coveredKeys, k)
-		}
-	}
-	if err := kRows.Err(); err != nil {
-		return nil
-	}
-	return coveredKeys
-}
-
 func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
-	coveredKeys := loadCoveredAlbumKeys(ctx, tx)
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE _covered_album_keys ON COMMIT DROP AS
+		SELECT album_key FROM library_album_summaries WHERE has_cover = TRUE`); err != nil {
+		return fmt.Errorf("snapshot covered album keys: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE _lib_summary_base ON COMMIT DROP AS
+		SELECT
+			lt.id, lt.path, lt.release_mbid, lt.artist_credit, lt.album_title,
+			lt.disc_number, lt.duration_ms, lt.read_only, lt.ignore_cutoff,
+			lt.lyric_status, lt.starred, lt.created_at,
+			COALESCE(m.release_group_mbid, '') AS release_group_mbid,
+			COALESCE(m.album_artist, '') AS album_artist,
+			COALESCE(m.year, 0) AS year,
+			COALESCE(m.bitrate_kbps, 0) AS bitrate_kbps,
+			COALESCE(m.bit_depth, 0) AS bit_depth,
+			COALESCE(m.sample_rate, 0) AS sample_rate,
+			COALESCE(m.size_bytes, 0) AS size_bytes,
+			COALESCE(m.format, '') AS format,
+			COALESCE(m.genres, '') AS genres,
+			COALESCE(m.ctime, lt.created_at) AS ctime
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path`); err != nil {
+		return fmt.Errorf("build summary base temp table: %w", err)
+	}
 	for _, tbl := range []string{
 		"library_album_summaries",
 		"library_artist_summaries",
@@ -298,100 +301,98 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_album_summaries (
-				album_key, first_track_id, first_track_path, release_mbid, release_group_mbid,
-				album_artist, title, year, track_count, disc_count, read_only,
-				bitrate_kbps, bit_depth, sample_rate, created_at, ctime
-			)
+		WITH album_agg AS (
 			SELECT
 				CASE
-					WHEN lt.release_mbid IS NOT NULL THEN 'rel:' || lt.release_mbid::text
-					ELSE 'dir:' || (CASE WHEN strpos(lt.path, '/') > 0 THEN left(lt.path, length(lt.path) - strpos(reverse(lt.path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(lt.album_title, ''), 'Unknown Album'))
+					WHEN release_mbid IS NOT NULL THEN 'rel:' || release_mbid::text
+					ELSE 'dir:' || (CASE WHEN strpos(path, '/') > 0 THEN left(path, length(path) - strpos(reverse(path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(album_title, ''), 'Unknown Album'))
 				END AS album_key,
-				MIN(lt.id),
-				MIN(lt.path),
-				COALESCE(MAX(lt.release_mbid::text), ''),
-				COALESCE(MAX(m.release_group_mbid), ''),
-				COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), NULLIF(MAX(lt.artist_credit), ''), 'Unknown Artist'),
-				COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album'),
-				COALESCE(MAX(m.year), 0),
-				COUNT(*)::int,
-				GREATEST(1, COUNT(DISTINCT NULLIF(lt.disc_number, 0)))::int,
-				BOOL_AND(lt.read_only),
-				COALESCE(MAX(m.bitrate_kbps), 0),
-				COALESCE(MAX(m.bit_depth), 0),
-				COALESCE(MAX(m.sample_rate), 0),
-				MAX(lt.created_at),
-				MAX(COALESCE(m.ctime, lt.created_at))
-			FROM library_tracks lt
-			LEFT JOIN library_track_meta m ON m.path = lt.path
-			GROUP BY 1`); err != nil {
+				MIN(id) AS first_track_id,
+				MIN(path) AS first_track_path,
+				COALESCE(MAX(release_mbid::text), '') AS release_mbid,
+				COALESCE(MAX(release_group_mbid), '') AS release_group_mbid,
+				COALESCE(NULLIF(MAX(NULLIF(album_artist, '')), ''), NULLIF(MAX(artist_credit), ''), 'Unknown Artist') AS album_artist,
+				COALESCE(NULLIF(MAX(album_title), ''), 'Unknown Album') AS title,
+				COALESCE(MAX(year), 0) AS year,
+				COUNT(*)::int AS track_count,
+				GREATEST(1, COUNT(DISTINCT NULLIF(disc_number, 0)))::int AS disc_count,
+				BOOL_AND(read_only) AS read_only,
+				COALESCE(MAX(bitrate_kbps), 0) AS bitrate_kbps,
+				COALESCE(MAX(bit_depth), 0) AS bit_depth,
+				COALESCE(MAX(sample_rate), 0) AS sample_rate,
+				MAX(created_at) AS created_at,
+				MAX(ctime) AS ctime
+			FROM _lib_summary_base
+			GROUP BY 1
+		)
+		INSERT INTO library_album_summaries (
+			album_key, first_track_id, first_track_path, release_mbid, release_group_mbid,
+			album_artist, title, year, track_count, disc_count, read_only,
+			bitrate_kbps, bit_depth, sample_rate, created_at, ctime, has_cover
+		)
+		SELECT
+			a.album_key, a.first_track_id, a.first_track_path, a.release_mbid, a.release_group_mbid,
+			a.album_artist, a.title, a.year, a.track_count, a.disc_count, a.read_only,
+			a.bitrate_kbps, a.bit_depth, a.sample_rate, a.created_at, a.ctime,
+			EXISTS (SELECT 1 FROM _covered_album_keys c WHERE c.album_key = a.album_key)
+		FROM album_agg a`); err != nil {
 		return fmt.Errorf("refresh library_album_summaries: %w", err)
 	}
-	if len(coveredKeys) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE library_album_summaries SET has_cover = TRUE WHERE album_key = ANY($1)`, pq.Array(coveredKeys)); err != nil {
-			return fmt.Errorf("restore album cover presence: %w", err)
-		}
-	}
 	if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_artist_summaries (artist_key, name, album_count, track_count, created_at, ctime)
-			SELECT
-				LOWER(COALESCE(NULLIF(m.album_artist, ''), NULLIF(lt.artist_credit, ''), 'Unknown Artist')) AS artist_key,
-				MIN(COALESCE(NULLIF(m.album_artist, ''), NULLIF(lt.artist_credit, ''), 'Unknown Artist')),
-				COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title))::int,
-				COUNT(*)::int,
-				MAX(lt.created_at),
-				MAX(COALESCE(m.ctime, lt.created_at))
-			FROM library_tracks lt
-			LEFT JOIN library_track_meta m ON m.path = lt.path
-			GROUP BY 1`); err != nil {
+		INSERT INTO library_artist_summaries (artist_key, name, album_count, track_count, created_at, ctime)
+		SELECT
+			LOWER(COALESCE(NULLIF(album_artist, ''), NULLIF(artist_credit, ''), 'Unknown Artist')) AS artist_key,
+			MIN(COALESCE(NULLIF(album_artist, ''), NULLIF(artist_credit, ''), 'Unknown Artist')),
+			COUNT(DISTINCT COALESCE(release_mbid::text, album_title))::int,
+			COUNT(*)::int,
+			MAX(created_at),
+			MAX(ctime)
+		FROM _lib_summary_base
+		GROUP BY 1`); err != nil {
 		return fmt.Errorf("refresh library_artist_summaries: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_genre_summaries (name, album_count, track_count)
-			SELECT
-				TRIM(g) AS name,
-				COUNT(DISTINCT COALESCE(lt.release_mbid::text, lt.album_title))::int,
-				COUNT(*)::int
-			FROM library_tracks lt
-			JOIN library_track_meta m ON m.path = lt.path
-			CROSS JOIN LATERAL string_to_table(replace(m.genres, ';', ','), ',') AS g
-			WHERE m.genres <> '' AND TRIM(g) <> ''
-			GROUP BY 1`); err != nil {
+		INSERT INTO library_genre_summaries (name, album_count, track_count)
+		SELECT
+			TRIM(g) AS name,
+			COUNT(DISTINCT COALESCE(release_mbid::text, album_title))::int,
+			COUNT(*)::int
+		FROM _lib_summary_base
+		CROSS JOIN LATERAL string_to_table(replace(genres, ';', ','), ',') AS g
+		WHERE genres <> '' AND TRIM(g) <> ''
+		GROUP BY 1`); err != nil {
 		return fmt.Errorf("refresh library_genre_summaries: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_quality_summaries (format, bitrate_kbps, bit_depth, sample_rate, ignore_cutoff, track_count, total_bytes)
-			SELECT
-				LOWER(COALESCE(NULLIF(m.format, ''), '')),
-				COALESCE(m.bitrate_kbps, 0),
-				COALESCE(m.bit_depth, 0),
-				COALESCE(m.sample_rate, 0),
-				COALESCE(lt.ignore_cutoff, FALSE),
-				COUNT(*)::int,
-				COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint
-			FROM library_tracks lt
-			LEFT JOIN library_track_meta m ON m.path = lt.path
-			GROUP BY 1, 2, 3, 4, 5`); err != nil {
+		INSERT INTO library_quality_summaries (format, bitrate_kbps, bit_depth, sample_rate, ignore_cutoff, track_count, total_bytes)
+		SELECT
+			LOWER(COALESCE(NULLIF(format, ''), '')),
+			bitrate_kbps,
+			bit_depth,
+			sample_rate,
+			COALESCE(ignore_cutoff, FALSE),
+			COUNT(*)::int,
+			COALESCE(SUM(size_bytes), 0)::bigint
+		FROM _lib_summary_base
+		GROUP BY 1, 2, 3, 4, 5`); err != nil {
 		return fmt.Errorf("refresh library_quality_summaries: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_stats_rollup (
-				id, total_tracks, total_bytes, total_duration_ms,
-				lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks
-			)
-			SELECT
-				1,
-				COUNT(*)::int,
-				COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint,
-				COALESCE(SUM(COALESCE(lt.duration_ms, 0)), 0)::bigint,
-				COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac'))::int,
-				COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) NOT IN ('', 'flac', 'wav', 'alac'))::int,
-				COUNT(*) FILTER (WHERE lt.lyric_status = 'synced')::int,
-				COUNT(*) FILTER (WHERE lt.lyric_status = 'plain')::int,
-				COUNT(*) FILTER (WHERE lt.starred = TRUE)::int
-			FROM library_tracks lt
-			LEFT JOIN library_track_meta m ON m.path = lt.path`); err != nil {
+		INSERT INTO library_stats_rollup (
+			id, total_tracks, total_bytes, total_duration_ms,
+			lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks
+		)
+		SELECT
+			1,
+			COUNT(*)::int,
+			COALESCE(SUM(size_bytes), 0)::bigint,
+			COALESCE(SUM(COALESCE(duration_ms, 0)), 0)::bigint,
+			COUNT(*) FILTER (WHERE LOWER(format) IN ('flac', 'wav', 'alac'))::int,
+			COUNT(*) FILTER (WHERE LOWER(format) NOT IN ('', 'flac', 'wav', 'alac'))::int,
+			COUNT(*) FILTER (WHERE lyric_status = 'synced')::int,
+			COUNT(*) FILTER (WHERE lyric_status = 'plain')::int,
+			COUNT(*) FILTER (WHERE starred = TRUE)::int
+		FROM _lib_summary_base`); err != nil {
 		return fmt.Errorf("refresh library_stats_rollup: %w", err)
 	}
 	return nil

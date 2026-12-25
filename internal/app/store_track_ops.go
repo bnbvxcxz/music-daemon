@@ -418,11 +418,16 @@ func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64,
 			if hasTagDiff {
 				b.recordTagAudit(ctx, txSt, "tag_write", path, "batch track tag update", prev)
 			}
-			return txSt.Tracks().RefreshLibrarySummaries(ctx)
+			return nil
 		}); err != nil {
 			return count, err
 		}
 		count++
+	}
+	if count > 0 {
+		if err := b.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+			return count, err
+		}
 	}
 	_, _ = b.audit.Record(ctx, "batch_edit_tracks", fmt.Sprintf("%d tracks", count), "batch updated track tags", "", nil)
 	if count > 0 {

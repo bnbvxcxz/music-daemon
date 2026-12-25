@@ -823,16 +823,18 @@ func (b *StoreBackend) classifyLocalArtistDiscography(ctx context.Context, view 
 	}
 	rgTypes := make(map[string]store.ReleaseGroupRow)
 	if b.st != nil && b.st.HasDB() {
+		var rgIDs []string
+		seen := make(map[string]bool)
 		for _, alb := range view.LocalAlbums {
 			rg := domain.NormalizeMBID(alb.ReleaseGroupMBID)
-			if !domain.IsValidMBID(rg) {
-				continue
+			if domain.IsValidMBID(rg) && !seen[rg] {
+				seen[rg] = true
+				rgIDs = append(rgIDs, rg)
 			}
-			if _, seen := rgTypes[rg]; seen {
-				continue
-			}
-			if row, ok, err := b.st.Artists().GetReleaseGroup(ctx, rg); err == nil && ok {
-				rgTypes[rg] = row
+		}
+		if rows, err := b.st.Artists().ListReleaseGroupsByMBIDs(ctx, rgIDs); err == nil {
+			for _, row := range rows {
+				rgTypes[domain.NormalizeMBID(row.MBID)] = row
 			}
 		}
 	}

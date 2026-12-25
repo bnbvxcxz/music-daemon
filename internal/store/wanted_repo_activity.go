@@ -431,3 +431,23 @@ func (r *pgWantedRepo) CancelWantedWithReason(ctx context.Context, id int64, rea
 	}
 	return nil
 }
+
+func (r *pgWantedRepo) CancelWantedBatch(ctx context.Context, ids []int64, reason string) error {
+	if r.db == nil || len(ids) == 0 {
+		return nil
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE wanted_items
+		SET status = 'canceled', last_error = NULLIF($2, ''), updated_at = NOW()
+		WHERE id = ANY($1) AND status IN ('pending', 'searching')`, pq.Array(ids), reason); err != nil {
+		return fmt.Errorf("CancelWantedBatch wanted: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET status = 'failed', last_error = NULLIF($2, ''), updated_at = NOW()
+		WHERE status = 'pending'
+		  AND (payload->>'wanted_id')::bigint = ANY($1)`, pq.Array(ids), reason); err != nil {
+		return fmt.Errorf("CancelWantedBatch jobs: %w", err)
+	}
+	return nil
+}
