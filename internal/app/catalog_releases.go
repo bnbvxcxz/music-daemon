@@ -31,17 +31,17 @@ func (b *StoreBackend) maybePruneEntityCache(ctx context.Context) {
 	if b.st == nil || !b.st.HasDB() {
 		return
 	}
-	b.relSyncMu.Lock()
-	if b.relSyncChecked == nil {
-		b.relSyncChecked = make(map[string]time.Time)
+	b.cat.mu.Lock()
+	if b.cat.relSyncChecked == nil {
+		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
-	last := b.relSyncChecked["entity_cache_prune"]
+	last := b.cat.relSyncChecked["entity_cache_prune"]
 	if time.Since(last) < time.Hour {
-		b.relSyncMu.Unlock()
+		b.cat.mu.Unlock()
 		return
 	}
-	b.relSyncChecked["entity_cache_prune"] = time.Now()
-	b.relSyncMu.Unlock()
+	b.cat.relSyncChecked["entity_cache_prune"] = time.Now()
+	b.cat.mu.Unlock()
 
 	_, _ = b.st.EntityCache().Prune(ctx, map[string]time.Duration{
 		"artist":        artistEntityCacheTTL,
@@ -234,38 +234,38 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 		return false
 	}
 	key := "rg:" + rgMBID
-	b.relSyncMu.Lock()
-	if b.relSyncRunning == nil {
-		b.relSyncRunning = make(map[string]bool)
+	b.cat.mu.Lock()
+	if b.cat.relSyncRunning == nil {
+		b.cat.relSyncRunning = make(map[string]bool)
 	}
-	if b.relSyncChecked == nil {
-		b.relSyncChecked = make(map[string]time.Time)
+	if b.cat.relSyncChecked == nil {
+		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
-	if b.relSyncRunning[key] {
-		b.relSyncMu.Unlock()
+	if b.cat.relSyncRunning[key] {
+		b.cat.mu.Unlock()
 		return true
 	}
-	if last, ok := b.relSyncChecked[key]; ok && time.Since(last) < rgEntityCacheTTL {
-		b.relSyncMu.Unlock()
+	if last, ok := b.cat.relSyncChecked[key]; ok && time.Since(last) < rgEntityCacheTTL {
+		b.cat.mu.Unlock()
 		return false
 	}
-	b.relSyncRunning[key] = true
-	b.relSyncMu.Unlock()
+	b.cat.relSyncRunning[key] = true
+	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), 20*time.Second)
 		defer cancel()
 		synced := false
 		defer func() {
-			b.relSyncMu.Lock()
-			delete(b.relSyncRunning, key)
+			b.cat.mu.Lock()
+			delete(b.cat.relSyncRunning, key)
 			if synced {
-				b.relSyncChecked[key] = time.Now()
+				b.cat.relSyncChecked[key] = time.Now()
 			} else {
 				const relSyncErrorBackoff = 2 * time.Minute
-				b.relSyncChecked[key] = time.Now().Add(-(rgEntityCacheTTL - relSyncErrorBackoff))
+				b.cat.relSyncChecked[key] = time.Now().Add(-(rgEntityCacheTTL - relSyncErrorBackoff))
 			}
-			b.relSyncMu.Unlock()
+			b.cat.mu.Unlock()
 		}()
 		eds, err := b.catalog.GetReleaseGroupReleases(ctx, rgMBID)
 		if err != nil || len(eds) == 0 {
@@ -284,12 +284,9 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 		if best, ok := mb.SelectBestRelease(eds); ok {
 			if rel, rErr := b.catalog.GetRelease(ctx, best.MBID); rErr == nil && rel.MBID != "" {
 				meta := cachedReleaseMeta{Release: rel, Editions: eds, CheckedAt: time.Now().UTC()}
-				b.relSyncMu.Lock()
-				if b.relCache == nil {
-					b.relCache = make(map[string]cachedReleaseMeta)
-				}
-				b.putRelCacheLocked(best.MBID, meta, time.Now())
-				b.relSyncMu.Unlock()
+				b.cat.mu.Lock()
+				b.cat.putRelCacheLocked(best.MBID, meta, time.Now())
+				b.cat.mu.Unlock()
 				_ = b.setStateJSON(ctx, "mb_release_cache:"+best.MBID, meta)
 				_ = store.PutEntityCacheJSON(ctx, b.st, "release", best.MBID, meta)
 			}
@@ -351,9 +348,9 @@ func (b *StoreBackend) GetReleaseDetail(ctx context.Context, mbid string) (Relea
 }
 
 func (b *StoreBackend) loadCachedReleaseMeta(ctx context.Context, mbid string, detail *ReleaseDetailView) bool {
-	b.relSyncMu.Lock()
-	cached, ok := b.relCache[mbid]
-	b.relSyncMu.Unlock()
+	b.cat.mu.RLock()
+	cached, ok := b.cat.relCache[mbid]
+	b.cat.mu.RUnlock()
 	stale := false
 	if !ok {
 		if found, s := store.GetEntityCacheJSON(ctx, b.st, "release", mbid, releaseEntityCacheTTL, &cached); found {
@@ -365,12 +362,9 @@ func (b *StoreBackend) loadCachedReleaseMeta(ctx context.Context, mbid string, d
 		if !ok {
 			return false
 		}
-		b.relSyncMu.Lock()
-		if b.relCache == nil {
-			b.relCache = make(map[string]cachedReleaseMeta)
-		}
-		b.putRelCacheLocked(mbid, cached, time.Now())
-		b.relSyncMu.Unlock()
+		b.cat.mu.Lock()
+		b.cat.putRelCacheLocked(mbid, cached, time.Now())
+		b.cat.mu.Unlock()
 	}
 	if cached.Release.MBID != "" {
 		detail.Release = cached.Release
@@ -674,23 +668,23 @@ func (b *StoreBackend) probePathsAsync(ctx context.Context, paths []string) {
 	if b.tagBackend == nil || len(paths) == 0 {
 		return
 	}
-	b.relSyncMu.Lock()
-	if b.relSyncRunning == nil {
-		b.relSyncRunning = make(map[string]bool)
+	b.cat.mu.Lock()
+	if b.cat.relSyncRunning == nil {
+		b.cat.relSyncRunning = make(map[string]bool)
 	}
-	if b.relSyncChecked == nil {
-		b.relSyncChecked = make(map[string]time.Time)
+	if b.cat.relSyncChecked == nil {
+		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
 	var todo []string
 	for _, p := range paths {
 		key := "probe:" + p
-		if b.relSyncRunning[key] || time.Since(b.relSyncChecked[key]) < 5*time.Minute {
+		if b.cat.relSyncRunning[key] || time.Since(b.cat.relSyncChecked[key]) < 5*time.Minute {
 			continue
 		}
-		b.relSyncRunning[key] = true
+		b.cat.relSyncRunning[key] = true
 		todo = append(todo, p)
 	}
-	b.relSyncMu.Unlock()
+	b.cat.mu.Unlock()
 	if len(todo) == 0 {
 		return
 	}
@@ -701,10 +695,10 @@ func (b *StoreBackend) probePathsAsync(ctx context.Context, paths []string) {
 			if tags, err := b.tagBackend.ReadTags(ctx, p); err == nil {
 				b.upsertTrackMeta(ctx, p, tags, 0)
 			}
-			b.relSyncMu.Lock()
-			delete(b.relSyncRunning, "probe:"+p)
-			b.relSyncChecked["probe:"+p] = time.Now()
-			b.relSyncMu.Unlock()
+			b.cat.mu.Lock()
+			delete(b.cat.relSyncRunning, "probe:"+p)
+			b.cat.relSyncChecked["probe:"+p] = time.Now()
+			b.cat.mu.Unlock()
 		}
 	})
 }
@@ -713,38 +707,38 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 	if b.catalog == nil || mbid == "" {
 		return false
 	}
-	b.relSyncMu.Lock()
-	if b.relSyncRunning == nil {
-		b.relSyncRunning = make(map[string]bool)
+	b.cat.mu.Lock()
+	if b.cat.relSyncRunning == nil {
+		b.cat.relSyncRunning = make(map[string]bool)
 	}
-	if b.relSyncChecked == nil {
-		b.relSyncChecked = make(map[string]time.Time)
+	if b.cat.relSyncChecked == nil {
+		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
-	if b.relSyncRunning[mbid] {
-		b.relSyncMu.Unlock()
+	if b.cat.relSyncRunning[mbid] {
+		b.cat.mu.Unlock()
 		return true
 	}
-	if last, ok := b.relSyncChecked[mbid]; ok && time.Since(last) < releaseCacheTTL {
-		b.relSyncMu.Unlock()
+	if last, ok := b.cat.relSyncChecked[mbid]; ok && time.Since(last) < releaseCacheTTL {
+		b.cat.mu.Unlock()
 		return false
 	}
-	b.relSyncRunning[mbid] = true
-	b.relSyncMu.Unlock()
+	b.cat.relSyncRunning[mbid] = true
+	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), 15*time.Second)
 		defer cancel()
 		synced := false
 		defer func() {
-			b.relSyncMu.Lock()
-			delete(b.relSyncRunning, mbid)
+			b.cat.mu.Lock()
+			delete(b.cat.relSyncRunning, mbid)
 			if synced {
-				b.relSyncChecked[mbid] = time.Now()
+				b.cat.relSyncChecked[mbid] = time.Now()
 			} else {
 				const relSyncErrorBackoff = 2 * time.Minute
-				b.relSyncChecked[mbid] = time.Now().Add(-(releaseCacheTTL - relSyncErrorBackoff))
+				b.cat.relSyncChecked[mbid] = time.Now().Add(-(releaseCacheTTL - relSyncErrorBackoff))
 			}
-			b.relSyncMu.Unlock()
+			b.cat.mu.Unlock()
 		}()
 
 		_, _ = store.RunWithRefreshLease(
@@ -788,12 +782,9 @@ func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 		Editions:  eds,
 		CheckedAt: time.Now().UTC(),
 	}
-	b.relSyncMu.Lock()
-	if b.relCache == nil {
-		b.relCache = make(map[string]cachedReleaseMeta)
-	}
-	b.putRelCacheLocked(mbid, meta, time.Now())
-	b.relSyncMu.Unlock()
+	b.cat.mu.Lock()
+	b.cat.putRelCacheLocked(mbid, meta, time.Now())
+	b.cat.mu.Unlock()
 	_ = b.setStateJSON(ctx, "mb_release_cache:"+mbid, meta)
 	_ = store.PutEntityCacheJSON(ctx, b.st, "release", mbid, meta)
 	if rel.MBID != "" && b.st != nil && b.st.HasDB() && domain.IsValidMBID(rel.ReleaseGroupMBID) {
@@ -809,11 +800,11 @@ func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 // RefreshReleaseDetail implements RefreshReleaseDetail.
 func (b *StoreBackend) RefreshReleaseDetail(ctx context.Context, mbid string) error {
 	mbid = domain.NormalizeMBID(mbid)
-	b.relSyncMu.Lock()
-	if b.relSyncChecked != nil {
-		delete(b.relSyncChecked, mbid)
+	b.cat.mu.Lock()
+	if b.cat.relSyncChecked != nil {
+		delete(b.cat.relSyncChecked, mbid)
 	}
-	b.relSyncMu.Unlock()
+	b.cat.mu.Unlock()
 	b.triggerReleaseSyncAsync(ctx, mbid)
 	return nil
 }
@@ -1054,28 +1045,7 @@ func pruneStateMap[V any](m map[string]V, capLimit int, keepKey string) {
 }
 
 func (b *StoreBackend) setLoadingNow(key string, now time.Time) {
-	if b.loadingAt == nil {
-		b.loadingAt = make(map[string]time.Time)
-	}
-	for k, ts := range b.loadingAt {
-		if now.Sub(ts) > 15*time.Minute {
-			delete(b.loadingAt, k)
-		}
-	}
-	b.loadingAt[key] = now
-}
-
-func (b *StoreBackend) putRelCacheLocked(mbid string, meta cachedReleaseMeta, now time.Time) {
-	if b.relCache == nil {
-		b.relCache = make(map[string]cachedReleaseMeta)
-	}
-	if len(b.relCache) >= maxRelCacheEntries {
-		for k, v := range b.relCache {
-			if now.Sub(v.CheckedAt) > releaseCacheTTL {
-				delete(b.relCache, k)
-			}
-		}
-		pruneStateMap(b.relCache, maxRelCacheEntries-1, mbid)
-	}
-	b.relCache[mbid] = meta
+	b.cat.mu.Lock()
+	b.cat.setLoadingNow(key, now)
+	b.cat.mu.Unlock()
 }

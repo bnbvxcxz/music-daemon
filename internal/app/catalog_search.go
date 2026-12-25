@@ -190,10 +190,7 @@ func (b *StoreBackend) ResolveSearchMBIDRemote(ctx context.Context, raw string) 
 	for _, kind := range kinds {
 		if view, ok := b.probeSearchMBIDKind(ctx, fetcher, raw, domain.TypedMBID{Kind: kind, MBID: typed.MBID}); ok {
 			key := strings.ToLower(strings.TrimSpace(raw))
-			b.mu.Lock()
-			b.searchCache.Set(key, view)
-			b.searchState[key] = view
-			b.mu.Unlock()
+			b.cat.searches.Set(key, view)
 			return view, true
 		}
 	}
@@ -269,23 +266,13 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 
 func (b *StoreBackend) loadCachedSearchView(ctx context.Context, q string) SearchView {
 	key := strings.ToLower(q)
-	b.mu.RLock()
-	if cached, ok := b.searchCache.Get(key); ok {
-		b.mu.RUnlock()
+	if cached, ok := b.cat.searches.Get(key); ok {
 		return cached
 	}
-	if st, ok := b.searchState[key]; ok {
-		b.mu.RUnlock()
-		return st
-	}
-	b.mu.RUnlock()
 
 	var persisted SearchView
 	if ok, _ := b.getCachedStateJSON(ctx, "mb_search:"+key, 24*time.Hour, &persisted); ok && persisted.Status == "ready" && persisted.Error == "" {
-		b.mu.Lock()
-		b.searchCache.Set(key, persisted)
-		b.searchState[key] = persisted
-		b.mu.Unlock()
+		b.cat.searches.Set(key, persisted)
 		return persisted
 	}
 	return SearchView{Query: q, Status: "idle"}
@@ -298,58 +285,47 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 		return nil
 	}
 	key := strings.ToLower(q)
-	b.mu.Lock()
+	b.mu.RLock()
 	fetcher := b.catalog
-	prev, hasPrev := b.searchCache.Get(key)
-	if !hasPrev {
-		prev = b.searchState[key]
-	}
+	b.mu.RUnlock()
+	prev, _ := b.cat.searches.Get(key)
 	if fetcher == nil {
-		b.searchState[key] = SearchView{Query: q, Status: "error", Error: "catalog search client not configured"}
-		b.mu.Unlock()
+		b.cat.searches.Set(key, SearchView{Query: q, Status: "error", Error: "catalog search client not configured"})
 		return nil
 	}
 	if prev.Status == "loading" && b.isStillLoading("search:"+key) {
-		b.mu.Unlock()
 		return nil
 	}
 	b.setLoadingNow("search:"+key, time.Now())
-	b.searchState[key] = SearchView{Query: q, Status: "loading", UpdatedAt: prev.UpdatedAt, Result: prev.Result}
-	b.mu.Unlock()
+	b.cat.searches.Set(key, SearchView{Query: q, Status: "loading", UpdatedAt: prev.UpdatedAt, Result: prev.Result})
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
 		if _, hasKind, isBare := parseSearchMBIDQuery(q); hasKind || isBare {
 			if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
-				b.mu.Lock()
 				b.clearLoadingNow("search:" + key)
-				b.mu.Unlock()
 				if view.Status == "ready" && view.Error == "" {
 					_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
 				}
 				return
 			}
-			b.mu.Lock()
 			b.clearLoadingNow("search:" + key)
-			b.searchState[key] = SearchView{
+			b.cat.searches.Set(key, SearchView{
 				Query:  q,
 				Status: "not_found",
 				Error:  "MBID not found on MusicBrainz",
-			}
-			b.mu.Unlock()
+			})
 			return
 		}
 		res, err := fetcher.SearchCatalog(ctx, q)
 
-		b.mu.Lock()
 		b.clearLoadingNow("search:" + key)
 		if err != nil {
 			log.Printf("WARN mb search %q failed: %v", q, err)
-			b.searchState[key] = SearchView{
+			b.cat.searches.Set(key, SearchView{
 				Query: q, Status: "error", UpdatedAt: prev.UpdatedAt, Error: err.Error(), Result: prev.Result,
-			}
-			b.mu.Unlock()
+			})
 			return
 		}
 		view := SearchView{
@@ -358,10 +334,7 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 			Result:    res,
 		}
-		b.searchCache.Set(key, view)
-		b.searchState[key] = view
-		pruneStateMap(b.searchState, remoteCacheCapacity, key)
-		b.mu.Unlock()
+		b.cat.searches.Set(key, view)
 		_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
 	})
 	return nil

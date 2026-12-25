@@ -22,7 +22,7 @@ func TestGetArtistDetailResolvesStubReleaseToOwnedAndUnmatched(t *testing.T) {
 	)
 
 	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
-	sb.libCache = &librarySnapshot{
+	sb.lib.snapshot = &librarySnapshot{
 		allTracks: []LibraryTrackRow{
 			{
 				TrackRow: TrackRow{
@@ -54,7 +54,7 @@ func TestGetArtistDetailResolvesStubReleaseToOwnedAndUnmatched(t *testing.T) {
 		},
 		releaseRGMap: map[string]string{},
 	}
-	sb.relCache = map[string]cachedReleaseMeta{
+	sb.cat.relCache = map[string]cachedReleaseMeta{
 		relOwnedStub: {
 			Release: domain.Release{
 				MBID:             relOwnedStub,
@@ -65,7 +65,7 @@ func TestGetArtistDetailResolvesStubReleaseToOwnedAndUnmatched(t *testing.T) {
 		},
 	}
 	// Populate byNormArtist index matching snapshot construction.
-	sb.libCache.byNormArtist = map[string][]int{
+	sb.lib.snapshot.byNormArtist = map[string][]int{
 		matcher.NormalizeText("Demo Artist"): {0, 1},
 	}
 
@@ -105,7 +105,7 @@ func TestGetLocalArtistDetailStaysLocalWhenNotTriggeredRemote(t *testing.T) {
 	const artistMBID = "55555555-5555-4555-8555-555555555555"
 	const relMBID = "66666666-6666-4666-8666-666666666666"
 
-	sb.relCache = map[string]cachedReleaseMeta{
+	sb.cat.relCache = map[string]cachedReleaseMeta{
 		relMBID: {
 			Release: domain.Release{
 				MBID:         relMBID,
@@ -115,7 +115,7 @@ func TestGetLocalArtistDetailStaysLocalWhenNotTriggeredRemote(t *testing.T) {
 			CheckedAt: time.Now(),
 		},
 	}
-	sb.libCache = &librarySnapshot{
+	sb.lib.snapshot = &librarySnapshot{
 		allTracks: []LibraryTrackRow{
 			{
 				TrackRow: TrackRow{

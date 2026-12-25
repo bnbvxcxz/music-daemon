@@ -424,10 +424,9 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 	}
 	const statsCacheTTL = 60 * time.Second
 	seq := b.currentLibrarySeq()
-	b.homeCacheMu.Lock()
-	cacheWarm := !b.statsCachedAt.IsZero() && b.statsCachedSeq == seq && time.Since(b.statsCachedAt) < statsCacheTTL
-	cachedView := b.statsCached
-	b.homeCacheMu.Unlock()
+	b.lib.mu.RLock()
+	cachedView, cacheWarm := b.lib.stats.getWithSeq(statsCacheTTL, seq, time.Now())
+	b.lib.mu.RUnlock()
 
 	if smartView == "" && cacheWarm {
 		return cachedView, 0, nil
@@ -461,11 +460,9 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 			view.Stats.ReleaseGroups = rgs
 			view.Stats.Releases = rels
 		}
-		b.homeCacheMu.Lock()
-		b.statsCached = view
-		b.statsCachedAt = time.Now()
-		b.statsCachedSeq = seq
-		b.homeCacheMu.Unlock()
+		b.lib.mu.Lock()
+		b.lib.stats.setWithSeq(view, seq, time.Now())
+		b.lib.mu.Unlock()
 	}
 	view.SmartView = smartView
 	if smartView == "" {
@@ -479,24 +476,24 @@ func (b *StoreBackend) GetStatsPaged(ctx context.Context, smartView string, page
 	}
 	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
 	smartKey := fmt.Sprintf("%s:%t", smartView, excludeLossless)
-	b.homeCacheMu.Lock()
-	total, hasTotal := b.smartCountsCached[smartKey]
-	if b.statsCachedSeq != seq {
+	b.lib.mu.RLock()
+	total, hasTotal := b.lib.smartCounts[smartKey]
+	if b.lib.stats.seq != seq {
 		hasTotal = false
 	}
-	b.homeCacheMu.Unlock()
+	b.lib.mu.RUnlock()
 	if !hasTotal {
 		var err error
 		total, err = b.st.Tracks().CountSmartViewTracks(qCtx, smartView, excludeLossless)
 		if err != nil {
 			return view, 0, err
 		}
-		b.homeCacheMu.Lock()
-		if b.smartCountsCached == nil || b.statsCachedSeq != seq {
-			b.smartCountsCached = make(map[string]int)
+		b.lib.mu.Lock()
+		if b.lib.smartCounts == nil || b.lib.stats.seq != seq {
+			b.lib.smartCounts = make(map[string]int)
 		}
-		b.smartCountsCached[smartKey] = total
-		b.homeCacheMu.Unlock()
+		b.lib.smartCounts[smartKey] = total
+		b.lib.mu.Unlock()
 	}
 	offset := (page - 1) * limit
 	dbRows, err := b.st.Tracks().ListSmartViewTracks(qCtx, smartView, excludeLossless, limit, offset)

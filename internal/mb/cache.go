@@ -87,6 +87,57 @@ func (c *Cache[K, V]) Set(key K, val V) {
 	c.items[key] = c.order.PushFront(entry)
 }
 
+// Delete removes key from the cache.
+func (c *Cache[K, V]) Delete(key K) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if elem, ok := c.items[key]; ok {
+		c.order.Remove(elem)
+		delete(c.items, key)
+	}
+	c.mu.Unlock()
+}
+
+// Len returns the number of entries currently stored in the cache.
+func (c *Cache[K, V]) Len() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	n := len(c.items)
+	c.mu.Unlock()
+	return n
+}
+
+// Range calls fn for each unexpired entry until fn returns false.
+func (c *Cache[K, V]) Range(fn func(K, V) bool) {
+	if c == nil || fn == nil {
+		return
+	}
+	now := c.now()
+	type kv struct {
+		k K
+		v V
+	}
+	c.mu.Lock()
+	snapshot := make([]kv, 0, len(c.items))
+	for elem := c.order.Front(); elem != nil; elem = elem.Next() {
+		entry := elem.Value.(*cacheEntry[K, V])
+		if c.ttl > 0 && !now.Before(entry.expiresAt) {
+			continue
+		}
+		snapshot = append(snapshot, kv{k: entry.key, v: entry.val})
+	}
+	c.mu.Unlock()
+	for _, item := range snapshot {
+		if !fn(item.k, item.v) {
+			return
+		}
+	}
+}
+
 // Clear removes all entries from the cache.
 func (c *Cache[K, V]) Clear() {
 	if c == nil {

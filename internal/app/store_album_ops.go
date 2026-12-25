@@ -428,9 +428,7 @@ func (b *StoreBackend) DeleteRelease(ctx context.Context, releaseMBID string) (i
 		restoreStagedDeletes(ctx, staged, b.guard)
 		return 0, err
 	}
-	b.dupMu.Lock()
-	b.dupHasCached = false
-	b.dupMu.Unlock()
+	b.diag.invalidateDups()
 	if len(resolved) > 0 {
 		b.triggerSubsonicScan(ctx)
 	}

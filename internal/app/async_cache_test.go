@@ -43,10 +43,10 @@ func TestRefreshSearchMBIDClearsLoadingNow(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		sb.mu.RLock()
-		_, stillLoading := sb.loadingAt["search:"+mbid]
-		st := sb.searchState[mbid]
-		sb.mu.RUnlock()
+		sb.cat.mu.RLock()
+		_, stillLoading := sb.cat.loadingAt["search:"+mbid]
+		sb.cat.mu.RUnlock()
+		st, _ := sb.cat.searches.Get(mbid)
 		if !stillLoading && st.Status == "not_found" {
 			return
 		}

@@ -194,26 +194,26 @@ func (b *StoreBackend) SearchMatchCandidates(ctx context.Context, kind, query st
 	}
 	cacheKey := kind + "\x00" + strings.ToLower(q)
 	now := time.Now()
-	b.matchMu.Lock()
-	if b.matchCache != nil {
-		if hit, ok := b.matchCache[cacheKey]; ok && now.Sub(hit.cachedAt) < 20*time.Minute {
-			b.matchMu.Unlock()
+	b.cat.mu.Lock()
+	if b.cat.match != nil {
+		if hit, ok := b.cat.match[cacheKey]; ok && now.Sub(hit.cachedAt) < 20*time.Minute {
+			b.cat.mu.Unlock()
 			return hit.releases, hit.recordings, nil
 		}
 	}
-	b.matchMu.Unlock()
+	b.cat.mu.Unlock()
 
 	rels, recs, err := b.queryMatchCandidates(ctx, kind, q, relaxMBFieldedQuery(q))
 	if err == nil {
-		b.matchMu.Lock()
-		if b.matchCache == nil {
-			b.matchCache = make(map[string]cachedMatchSearch)
+		b.cat.mu.Lock()
+		if b.cat.match == nil {
+			b.cat.match = make(map[string]cachedMatchSearch)
 		}
-		if len(b.matchCache) >= 128 {
-			b.matchCache = make(map[string]cachedMatchSearch)
+		if len(b.cat.match) >= 128 {
+			b.cat.match = make(map[string]cachedMatchSearch)
 		}
-		b.matchCache[cacheKey] = cachedMatchSearch{releases: rels, recordings: recs, cachedAt: time.Now()}
-		b.matchMu.Unlock()
+		b.cat.match[cacheKey] = cachedMatchSearch{releases: rels, recordings: recs, cachedAt: time.Now()}
+		b.cat.mu.Unlock()
 	}
 	return rels, recs, err
 }
@@ -244,9 +244,7 @@ func (b *StoreBackend) DeleteTrack(ctx context.Context, trackID int64) error {
 	if err := b.deleteTrackFileWithAudit(ctx, trackID, path, "delete_track", "deleted track file"); err != nil {
 		return err
 	}
-	b.dupMu.Lock()
-	b.dupHasCached = false
-	b.dupMu.Unlock()
+	b.diag.invalidateDups()
 	b.triggerSubsonicScan(ctx)
 	return nil
 }

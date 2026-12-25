@@ -73,13 +73,13 @@ func (b *StoreBackend) loadDownloaderConfig(ctx context.Context) DownloaderConfi
 
 func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, preloaded map[string]string) DownloaderConfig {
 	if b.st != nil && b.st.HasDB() {
-		b.settingsMu.Lock()
-		if b.dlCfgValid {
-			cached := b.dlCfgCached
-			b.settingsMu.Unlock()
+		b.cfgCache.mu.Lock()
+		if b.cfgCache.downloader.valid {
+			cached := b.cfgCache.downloader.val
+			b.cfgCache.mu.Unlock()
 			return cached
 		}
-		b.settingsMu.Unlock()
+		b.cfgCache.mu.Unlock()
 	}
 	b.mu.RLock()
 	cfg := b.downloaderCfg
@@ -88,10 +88,9 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 	if !ok {
 		norm := NormalizeDownloaderConfig(cfg)
 		if b.st != nil && b.st.HasDB() {
-			b.settingsMu.Lock()
-			b.dlCfgCached = norm
-			b.dlCfgValid = true
-			b.settingsMu.Unlock()
+			b.cfgCache.mu.Lock()
+			b.cfgCache.downloader.set(norm, time.Now())
+			b.cfgCache.mu.Unlock()
 		}
 		return norm
 	}
@@ -99,10 +98,9 @@ func (b *StoreBackend) loadDownloaderConfigWithStates(ctx context.Context, prelo
 	cfg = saved
 	norm := NormalizeDownloaderConfig(cfg)
 	if b.st != nil && b.st.HasDB() {
-		b.settingsMu.Lock()
-		b.dlCfgCached = norm
-		b.dlCfgValid = true
-		b.settingsMu.Unlock()
+		b.cfgCache.mu.Lock()
+		b.cfgCache.downloader.set(norm, time.Now())
+		b.cfgCache.mu.Unlock()
 	}
 	return norm
 }
@@ -209,13 +207,13 @@ func (b *StoreBackend) loadDirectoryConfig(ctx context.Context) DirectoryConfig 
 
 func (b *StoreBackend) loadDirectoryConfigWithStates(ctx context.Context, preloaded map[string]string) DirectoryConfig {
 	if b.st != nil && b.st.HasDB() {
-		b.settingsMu.Lock()
-		if b.dirCfgValid {
-			cached := b.dirCfgCached
-			b.settingsMu.Unlock()
+		b.cfgCache.mu.Lock()
+		if b.cfgCache.directory.valid {
+			cached := b.cfgCache.directory.val
+			b.cfgCache.mu.Unlock()
 			return cached
 		}
-		b.settingsMu.Unlock()
+		b.cfgCache.mu.Unlock()
 	}
 	b.mu.RLock()
 	cfg := b.directoryCfg
@@ -243,10 +241,9 @@ func (b *StoreBackend) loadDirectoryConfigWithStates(ctx context.Context, preloa
 		}
 	}
 	if b.st != nil && b.st.HasDB() {
-		b.settingsMu.Lock()
-		b.dirCfgCached = cfg
-		b.dirCfgValid = true
-		b.settingsMu.Unlock()
+		b.cfgCache.mu.Lock()
+		b.cfgCache.directory.set(cfg, time.Now())
+		b.cfgCache.mu.Unlock()
 	}
 	return cfg
 }
@@ -406,14 +403,14 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 	if b.scanner == nil {
 		return fmt.Errorf("library scanner is not configured")
 	}
-	b.scanMu.Lock()
-	if b.scanRunning {
-		b.scanMu.Unlock()
+	b.diag.mu.Lock()
+	if b.diag.scanRunning {
+		b.diag.mu.Unlock()
 		return nil
 	}
-	b.scanRunning = true
-	b.lastScanErr = ""
-	b.scanMu.Unlock()
+	b.diag.scanRunning = true
+	b.diag.lastScanErr = ""
+	b.diag.mu.Unlock()
 
 	log.Printf("library scan started (full=%v)", full)
 	b.goTracked(ctx, func(bgCtx context.Context) {
@@ -428,23 +425,23 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		if err == nil && b.st.HasDB() {
 			err = b.finalizeLibraryScan(bgCtx, res, dirtyCount)
 		}
-		b.dupMu.Lock()
+		b.diag.mu.Lock()
 		if err == nil {
-			b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
-			b.dupCrossCached = append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...)
-			b.dupCachedAt = time.Now()
-			b.dupHasCached = true
+			b.diag.dup.set(dupSnapshot{
+				groups: append([]scanner.DuplicateGroup(nil), res.Duplicates...),
+				cross:  append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...),
+			}, time.Now())
 		}
-		b.dupMu.Unlock()
+		b.diag.mu.Unlock()
 		if err == nil {
 			b.InvalidateCatalogCaches()
 		}
 
-		b.scanMu.Lock()
-		b.scanRunning = false
-		b.lastScanAt = time.Now().UTC()
+		b.diag.mu.Lock()
+		b.diag.scanRunning = false
+		b.diag.lastScanAt = time.Now().UTC()
 		if err != nil {
-			b.lastScanErr = err.Error()
+			b.diag.lastScanErr = err.Error()
 			log.Printf("ERROR library scan failed: %v", err)
 		} else {
 			for i, se := range res.Errors {
@@ -455,7 +452,7 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 			log.Printf("library scan finished: %d tracks indexed, %d duplicate groups, %d non-audio skipped, %d file errors",
 				len(res.Tracks), len(res.Duplicates), res.SkippedNonAudio, len(res.Errors))
 		}
-		b.scanMu.Unlock()
+		b.diag.mu.Unlock()
 	})
 	return nil
 }

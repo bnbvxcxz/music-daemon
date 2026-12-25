@@ -27,13 +27,13 @@ func (b *StoreBackend) ListDuplicates(ctx context.Context) ([]scanner.DuplicateG
 	if b.scanner == nil {
 		return nil, nil
 	}
-	b.dupMu.RLock()
-	if b.dupHasCached && time.Since(b.dupCachedAt) < duplicateCacheTTL {
-		out := append([]scanner.DuplicateGroup(nil), b.dupCached...)
-		b.dupMu.RUnlock()
+	b.diag.mu.RLock()
+	if snap, ok := b.diag.dup.get(duplicateCacheTTL, time.Now()); ok {
+		out := append([]scanner.DuplicateGroup(nil), snap.groups...)
+		b.diag.mu.RUnlock()
 		return out, nil
 	}
-	b.dupMu.RUnlock()
+	b.diag.mu.RUnlock()
 	return b.RescanDuplicates(ctx)
 }
 
@@ -46,12 +46,12 @@ func (b *StoreBackend) RescanDuplicates(ctx context.Context) ([]scanner.Duplicat
 	if err != nil {
 		return nil, err
 	}
-	b.dupMu.Lock()
-	b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
-	b.dupCrossCached = append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...)
-	b.dupCachedAt = time.Now()
-	b.dupHasCached = true
-	b.dupMu.Unlock()
+	b.diag.mu.Lock()
+	b.diag.dup.set(dupSnapshot{
+		groups: append([]scanner.DuplicateGroup(nil), res.Duplicates...),
+		cross:  append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...),
+	}, time.Now())
+	b.diag.mu.Unlock()
 	return res.Duplicates, nil
 }
 
@@ -78,9 +78,7 @@ func (b *StoreBackend) DeleteDuplicatesBulk(ctx context.Context, targetPaths []s
 		}
 		deleted++
 	}
-	b.dupMu.Lock()
-	b.dupHasCached = false
-	b.dupMu.Unlock()
+	b.diag.invalidateDups()
 	if deleted > 0 {
 		b.triggerSubsonicScan(ctx)
 	}
@@ -444,11 +442,11 @@ func (b *StoreBackend) GetLibraryHealthTab(ctx context.Context, tab string, page
 	}
 
 	if tab != "missing_covers" {
-		b.sidecarMu.RLock()
-		if b.missingCoversHasTotal && time.Since(b.missingCoversTotalAt) < 5*time.Minute {
-			out.MissingCoversTotal = b.missingCoversTotal
+		b.lib.mu.RLock()
+		if total, ok := b.lib.missingCovers.get(5*time.Minute, time.Now()); ok {
+			out.MissingCoversTotal = total
 		}
-		b.sidecarMu.RUnlock()
+		b.lib.mu.RUnlock()
 	}
 
 	return out, nil
@@ -531,23 +529,20 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCounts, error) {
 	const healthCountsTTL = 30 * time.Minute
 	seq := b.currentLibrarySeq()
-	b.homeCacheMu.Lock()
-	countsWarm := !b.healthCountsAt.IsZero() && b.healthCountsSeq == seq && time.Since(b.healthCountsAt) < healthCountsTTL
-	hc := b.healthCountsCached
-	b.homeCacheMu.Unlock()
+	b.lib.mu.RLock()
+	hc, countsWarm := b.lib.healthCounts.getWithSeq(healthCountsTTL, seq, time.Now())
+	b.lib.mu.RUnlock()
 	if countsWarm {
 		return hc, nil
 	}
 
-	ch := b.healthSF.DoChan(fmt.Sprintf("counts:%d", seq), func() (any, error) {
+	ch := b.lib.healthSF.DoChan(fmt.Sprintf("counts:%d", seq), func() (any, error) {
 		countsCtx, countsCancel := store.WithStatementTimeout(context.WithoutCancel(qCtx), 20*time.Second)
 		defer countsCancel()
 		if persisted, ok := b.loadPersistedHealthCounts(countsCtx, seq, healthCountsTTL); ok {
-			b.homeCacheMu.Lock()
-			b.healthCountsCached = persisted
-			b.healthCountsAt = time.Now()
-			b.healthCountsSeq = seq
-			b.homeCacheMu.Unlock()
+			b.lib.mu.Lock()
+			b.lib.healthCounts.setWithSeq(persisted, seq, time.Now())
+			b.lib.mu.Unlock()
 			return persisted, nil
 		}
 		var loaded healthTabCounts
@@ -570,11 +565,9 @@ func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCo
 				return healthTabCounts{}, err
 			}
 		}
-		b.homeCacheMu.Lock()
-		b.healthCountsCached = loaded
-		b.healthCountsAt = time.Now()
-		b.healthCountsSeq = seq
-		b.homeCacheMu.Unlock()
+		b.lib.mu.Lock()
+		b.lib.healthCounts.setWithSeq(loaded, seq, time.Now())
+		b.lib.mu.Unlock()
 		_ = b.setStateJSON(countsCtx, store.StateKeyHealthCounts, map[string]any{
 			"seq":            seq,
 			"corrupt":        loaded.corrupt,
@@ -1029,15 +1022,15 @@ func (b *StoreBackend) checkCoverSidecarsBatch(ctx context.Context, dirs []strin
 	res := make(map[string]bool, len(dirs))
 	var toCheck []string
 	now := time.Now()
-	b.sidecarMu.RLock()
+	b.lib.mu.RLock()
 	for _, d := range dirs {
-		if entry, ok := b.sidecarCache[d]; ok && now.Sub(entry.checkedAt) < sidecarTTL {
+		if entry, ok := b.lib.sidecars[d]; ok && now.Sub(entry.checkedAt) < sidecarTTL {
 			res[d] = entry.hasCover
 		} else {
 			toCheck = append(toCheck, d)
 		}
 	}
-	b.sidecarMu.RUnlock()
+	b.lib.mu.RUnlock()
 	if len(toCheck) == 0 {
 		return res
 	}
@@ -1070,16 +1063,16 @@ func (b *StoreBackend) checkCoverSidecarsBatch(ctx context.Context, dirs []strin
 	}
 	wg.Wait()
 
-	b.sidecarMu.Lock()
-	if b.sidecarCache == nil {
-		b.sidecarCache = make(map[string]sidecarCacheEntry, len(checked))
+	b.lib.mu.Lock()
+	if b.lib.sidecars == nil {
+		b.lib.sidecars = make(map[string]sidecarCacheEntry, len(checked))
 	}
 	doneAt := time.Now()
 	for d, found := range checked {
 		res[d] = found
-		b.sidecarCache[d] = sidecarCacheEntry{hasCover: found, checkedAt: doneAt}
+		b.lib.sidecars[d] = sidecarCacheEntry{hasCover: found, checkedAt: doneAt}
 	}
-	b.sidecarMu.Unlock()
+	b.lib.mu.Unlock()
 	return res
 }
 
@@ -1147,11 +1140,9 @@ func (b *StoreBackend) collectMissingCoversAll(ctx context.Context, dirs []strin
 	allMissing = DeduplicateMissingCoverAlbums(allMissing)
 	defaultMissing := FilterMissingCoverAlbums(allMissing, "")
 	total := len(defaultMissing)
-	b.sidecarMu.Lock()
-	b.missingCoversTotal = total
-	b.missingCoversTotalAt = time.Now()
-	b.missingCoversHasTotal = true
-	b.sidecarMu.Unlock()
+	b.lib.mu.Lock()
+	b.lib.missingCovers.set(total, time.Now())
+	b.lib.mu.Unlock()
 
 	return allMissing, total
 }

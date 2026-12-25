@@ -29,18 +29,18 @@ func (b *StoreBackend) GetLabelDetail(ctx context.Context, rawMBID string) (Labe
 		view = b.buildLabelView(ctx, prof, "ready", "")
 		return view, nil
 	}
-	b.mu.RLock()
-	if st, ok := b.labelState[mbid]; ok {
+	b.cat.mu.RLock()
+	if st, ok := b.cat.labels[mbid]; ok {
 		view = st
 	}
-	b.mu.RUnlock()
+	b.cat.mu.RUnlock()
 	if view.Status == "idle" {
 		_ = b.RefreshLabelDetail(ctx, mbid)
-		b.mu.RLock()
-		if st, ok := b.labelState[mbid]; ok {
+		b.cat.mu.RLock()
+		if st, ok := b.cat.labels[mbid]; ok {
 			view = st
 		}
-		b.mu.RUnlock()
+		b.cat.mu.RUnlock()
 	}
 	return view, nil
 }
@@ -51,34 +51,39 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 	if !domain.IsValidMBID(mbid) {
 		return fmt.Errorf("invalid label mbid %q", rawMBID)
 	}
-	b.mu.Lock()
+	b.mu.RLock()
 	fetcher, _ := b.catalog.(LabelProfileFetcher)
-	prev := b.labelState[mbid]
+	b.mu.RUnlock()
+	b.cat.mu.Lock()
+	if b.cat.labels == nil {
+		b.cat.labels = make(map[string]LabelView)
+	}
+	prev := b.cat.labels[mbid]
 	if fetcher == nil {
-		b.labelState[mbid] = LabelView{MBID: mbid, Name: prev.Name, Status: "error", Error: "label fetcher not configured"}
-		b.mu.Unlock()
+		b.cat.labels[mbid] = LabelView{MBID: mbid, Name: prev.Name, Status: "error", Error: "label fetcher not configured"}
+		b.cat.mu.Unlock()
 		return nil
 	}
-	if prev.Status == "loading" && b.isStillLoading("label:"+mbid) {
-		b.mu.Unlock()
+	if prev.Status == "loading" && b.cat.isLoading("label:"+mbid, time.Now()) {
+		b.cat.mu.Unlock()
 		return nil
 	}
-	b.setLoadingNow("label:"+mbid, time.Now())
-	b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "loading", Releases: prev.Releases, Links: prev.Links}
-	b.mu.Unlock()
+	b.cat.setLoadingNow("label:"+mbid, time.Now())
+	b.cat.labels[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "loading", Releases: prev.Releases, Links: prev.Links}
+	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
-		v, err, _ := b.labelSF.Do(mbid, func() (any, error) {
+		v, err, _ := b.cat.labelSF.Do(mbid, func() (any, error) {
 			ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 			defer cancel()
 			return fetcher.GetLabelProfile(ctx, mbid)
 		})
 		if err != nil {
-			b.mu.Lock()
-			b.clearLoadingNow("label:" + mbid)
-			b.labelState[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "error", Error: err.Error(), Releases: prev.Releases}
-			pruneStateMap(b.labelState, remoteCacheCapacity, mbid)
-			b.mu.Unlock()
+			b.cat.mu.Lock()
+			b.cat.clearLoading("label:" + mbid)
+			b.cat.labels[mbid] = LabelView{MBID: mbid, Name: domain.FirstNonEmpty(prev.Name, "Label "+mbid), Status: "error", Error: err.Error(), Releases: prev.Releases}
+			pruneStateMap(b.cat.labels, remoteCacheCapacity, mbid)
+			b.cat.mu.Unlock()
 			return
 		}
 		prof := v.(mb.LabelProfile)
@@ -86,11 +91,11 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 		defer cancel()
 		_ = b.setStateJSON(ctx, "mb_label:"+mbid, prof)
 		view := b.buildLabelView(ctx, prof, "ready", "")
-		b.mu.Lock()
-		b.clearLoadingNow("label:" + mbid)
-		b.labelState[mbid] = view
-		pruneStateMap(b.labelState, remoteCacheCapacity, mbid)
-		b.mu.Unlock()
+		b.cat.mu.Lock()
+		b.cat.clearLoading("label:" + mbid)
+		b.cat.labels[mbid] = view
+		pruneStateMap(b.cat.labels, remoteCacheCapacity, mbid)
+		b.cat.mu.Unlock()
 	})
 	return nil
 }

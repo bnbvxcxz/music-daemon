@@ -81,14 +81,13 @@ func (b *StoreBackend) preloadSettingsInputs(ctx context.Context) (states map[st
 
 // GetSettings implements GetSettings.
 func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
-	b.settingsMu.Lock()
-	if b.settingsValid && time.Since(b.settingsCachedAt) < settingsCacheTTL {
-		sv := b.settingsCached
-		b.settingsMu.Unlock()
+	b.cfgCache.mu.Lock()
+	if sv, ok := b.cfgCache.settings.get(settingsCacheTTL, time.Now()); ok {
+		b.cfgCache.mu.Unlock()
 		b.refreshLiveSettingsFields(&sv)
 		return sv, nil
 	}
-	b.settingsMu.Unlock()
+	b.cfgCache.mu.Unlock()
 
 	states, belowCutoff, importLists := b.preloadSettingsInputs(ctx)
 
@@ -193,11 +192,9 @@ func (b *StoreBackend) GetSettings(ctx context.Context) (SettingsView, error) {
 		ImportLists:              importLists,
 	}
 	b.populateSlskdHealthFields(&sv)
-	b.settingsMu.Lock()
-	b.settingsCached = sv
-	b.settingsCachedAt = time.Now()
-	b.settingsValid = true
-	b.settingsMu.Unlock()
+	b.cfgCache.mu.Lock()
+	b.cfgCache.settings.set(sv, time.Now())
+	b.cfgCache.mu.Unlock()
 	return sv, nil
 }
 
@@ -264,13 +261,13 @@ func (b *StoreBackend) GetCoverArtConfig(ctx context.Context) coverart.Config {
 }
 
 func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloaded map[string]string) coverart.Config {
-	b.settingsMu.Lock()
-	if b.coverArtValid {
-		cfg := b.coverArtCached
-		b.settingsMu.Unlock()
+	b.cfgCache.mu.Lock()
+	if b.cfgCache.coverArt.valid {
+		cfg := b.cfgCache.coverArt.val
+		b.cfgCache.mu.Unlock()
 		return cfg
 	}
-	b.settingsMu.Unlock()
+	b.cfgCache.mu.Unlock()
 
 	b.mu.RLock()
 	base := b.coverArtCfg
@@ -280,10 +277,9 @@ func (b *StoreBackend) getCoverArtConfigWithStates(ctx context.Context, preloade
 		b.decryptCoverArtConfig(&stored)
 		cfg = coverart.NormalizeConfig(stored)
 	}
-	b.settingsMu.Lock()
-	b.coverArtCached = cfg
-	b.coverArtValid = true
-	b.settingsMu.Unlock()
+	b.cfgCache.mu.Lock()
+	b.cfgCache.coverArt.set(cfg, time.Now())
+	b.cfgCache.mu.Unlock()
 	return cfg
 }
 
@@ -564,22 +560,22 @@ func (b *StoreBackend) collectHealthDiagnostics(ctx context.Context) HealthDiagn
 
 func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string) []BinaryVersionInfo {
 	const binDiagTTL = 30 * time.Minute
-	b.binDiagMu.Lock()
-	if len(b.binDiagCached) > 0 && b.binDiagYtdlp == ytdlpBin && time.Since(b.binDiagCachedAt) < binDiagTTL {
-		out := append([]BinaryVersionInfo(nil), b.binDiagCached...)
-		b.binDiagMu.Unlock()
+	b.diag.mu.RLock()
+	if snap, ok := b.diag.binDiag.get(binDiagTTL, time.Now()); ok && len(snap.infos) > 0 && snap.ytdlp == ytdlpBin {
+		out := append([]BinaryVersionInfo(nil), snap.infos...)
+		b.diag.mu.RUnlock()
 		return out
 	}
-	b.binDiagMu.Unlock()
+	b.diag.mu.RUnlock()
 
-	v, _, _ := b.healthSF.Do("binaries:"+ytdlpBin, func() (any, error) {
-		b.binDiagMu.Lock()
-		if len(b.binDiagCached) > 0 && b.binDiagYtdlp == ytdlpBin && time.Since(b.binDiagCachedAt) < binDiagTTL {
-			out := append([]BinaryVersionInfo(nil), b.binDiagCached...)
-			b.binDiagMu.Unlock()
+	v, _, _ := b.lib.healthSF.Do("binaries:"+ytdlpBin, func() (any, error) {
+		b.diag.mu.RLock()
+		if snap, ok := b.diag.binDiag.get(binDiagTTL, time.Now()); ok && len(snap.infos) > 0 && snap.ytdlp == ytdlpBin {
+			out := append([]BinaryVersionInfo(nil), snap.infos...)
+			b.diag.mu.RUnlock()
 			return out, nil
 		}
-		b.binDiagMu.Unlock()
+		b.diag.mu.RUnlock()
 
 		specs := []struct {
 			name string
@@ -605,11 +601,12 @@ func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string)
 		}
 		wg.Wait()
 
-		b.binDiagMu.Lock()
-		b.binDiagCached = append([]BinaryVersionInfo(nil), out...)
-		b.binDiagYtdlp = ytdlpBin
-		b.binDiagCachedAt = time.Now()
-		b.binDiagMu.Unlock()
+		b.diag.mu.Lock()
+		b.diag.binDiag.set(binDiagSnapshot{
+			infos: append([]BinaryVersionInfo(nil), out...),
+			ytdlp: ytdlpBin,
+		}, time.Now())
+		b.diag.mu.Unlock()
 		return out, nil
 	})
 	out, _ := v.([]BinaryVersionInfo)
@@ -618,13 +615,12 @@ func (b *StoreBackend) probeBinariesCached(ctx context.Context, ytdlpBin string)
 
 func (b *StoreBackend) cachedBelowCutoffCount(ctx context.Context) int {
 	const cutoffCountTTL = 30 * time.Second
-	b.belowCutoffMu.Lock()
-	if time.Since(b.belowCutoffCachedAt) < cutoffCountTTL {
-		c := b.belowCutoffCached
-		b.belowCutoffMu.Unlock()
+	b.lib.mu.RLock()
+	if c, ok := b.lib.belowCutoff.get(cutoffCountTTL, time.Now()); ok {
+		b.lib.mu.RUnlock()
 		return c
 	}
-	b.belowCutoffMu.Unlock()
+	b.lib.mu.RUnlock()
 	if b.st == nil || !b.st.HasDB() {
 		return 0
 	}
@@ -646,10 +642,9 @@ func (b *StoreBackend) cachedBelowCutoffCount(ctx context.Context) int {
 			}
 		}
 	}
-	b.belowCutoffMu.Lock()
-	b.belowCutoffCached = cnt
-	b.belowCutoffCachedAt = time.Now()
-	b.belowCutoffMu.Unlock()
+	b.lib.mu.Lock()
+	b.lib.belowCutoff.set(cnt, time.Now())
+	b.lib.mu.Unlock()
 	return cnt
 }
 

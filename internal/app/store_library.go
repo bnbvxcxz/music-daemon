@@ -208,9 +208,9 @@ func (b *StoreBackend) peekLibrarySnapshot() *librarySnapshot {
 		return nil
 	}
 	seq := b.currentLibrarySeq()
-	b.libCacheMu.RLock()
-	snap := b.libCache
-	b.libCacheMu.RUnlock()
+	b.lib.mu.RLock()
+	snap := b.lib.snapshot
+	b.lib.mu.RUnlock()
 	if snap != nil && snap.seq == seq {
 		return snap
 	}
@@ -470,14 +470,14 @@ func (b *StoreBackend) paginateLibraryView(
 }
 
 func (b *StoreBackend) currentScanStatus(ctx context.Context) LibraryScanStatus {
-	b.scanMu.RLock()
-	defer b.scanMu.RUnlock()
+	b.diag.mu.RLock()
+	defer b.diag.mu.RUnlock()
 	scan := LibraryScanStatus{
-		Scanning:  b.scanRunning,
-		LastError: b.lastScanErr,
+		Scanning:  b.diag.scanRunning,
+		LastError: b.diag.lastScanErr,
 	}
-	if !b.lastScanAt.IsZero() {
-		scan.LastScanAt = FormatTimeInCtx(ctx, b.lastScanAt, "2006-01-02 15:04:05 MST")
+	if !b.diag.lastScanAt.IsZero() {
+		scan.LastScanAt = FormatTimeInCtx(ctx, b.diag.lastScanAt, "2006-01-02 15:04:05 MST")
 	}
 	return scan
 }
@@ -1008,11 +1008,10 @@ func (b *StoreBackend) loadAliasToMBIDMap(ctx context.Context) map[string]string
 			}
 		}
 	}
-	b.mu.RLock()
-	for mbid, view := range b.artistState {
+	b.cat.artists.Range(func(mbid string, view ArtistDetailView) bool {
 		normMBID := domain.NormalizeMBID(mbid)
 		if normMBID == "" {
-			continue
+			return true
 		}
 		if k := matcher.CrossScriptArtistKey(view.Profile.Name); k != "" {
 			aliasToMBID[k] = normMBID
@@ -1027,8 +1026,8 @@ func (b *StoreBackend) loadAliasToMBIDMap(ctx context.Context) map[string]string
 				aliasToMBID[k] = normMBID
 			}
 		}
-	}
-	b.mu.RUnlock()
+		return true
+	})
 	return aliasToMBID
 }
 

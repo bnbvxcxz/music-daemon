@@ -28,19 +28,19 @@ func TestStateGetExistsVsEmptyAndCacheInvalidation(t *testing.T) {
 
 	// 3. stateSet invalidates settings cache flags on StoreBackend.
 	b := NewStoreBackend(context.Background(), nil, nil, nil, nil)
-	b.settingsMu.Lock()
-	b.dlCfgValid = true
-	b.dirCfgValid = true
-	b.coverArtValid = true
-	b.settingsMu.Unlock()
+	b.cfgCache.mu.Lock()
+	b.cfgCache.downloader.valid = true
+	b.cfgCache.directory.valid = true
+	b.cfgCache.coverArt.valid = true
+	b.cfgCache.mu.Unlock()
 
 	if err := stateSet(context.Background(), b, store.StateKeyDownloaderConfig, DownloaderConfig{}); err != nil {
 		t.Fatalf("stateSet: %v", err)
 	}
-	b.settingsMu.Lock()
-	if b.dlCfgValid || b.dirCfgValid || b.coverArtValid {
-		b.settingsMu.Unlock()
+	b.cfgCache.mu.Lock()
+	if b.cfgCache.downloader.valid || b.cfgCache.directory.valid || b.cfgCache.coverArt.valid {
+		b.cfgCache.mu.Unlock()
 		t.Fatalf("expected stateSet to invalidate all settings cache flags")
 	}
-	b.settingsMu.Unlock()
+	b.cfgCache.mu.Unlock()
 }

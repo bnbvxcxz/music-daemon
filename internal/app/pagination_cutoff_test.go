@@ -51,12 +51,13 @@ func TestGroupCutoffTracksByAlbum(t *testing.T) {
 
 func TestGetActivityCutoffCountParity(t *testing.T) {
 	b := &StoreBackend{
-		belowCutoffCached:   18838,
-		belowCutoffCachedAt: time.Now(),
-		libCache: &librarySnapshot{
-			allTracks: []LibraryTrackRow{
-				{TrackRow: TrackRow{ID: 1, Title: "Low Track", AlbumTitle: "Alpha", ArtistCredit: "Beta", NeedsUpgrade: true, QualityLabel: "MP3 128k", Path: "/m/1.mp3"}},
-				{TrackRow: TrackRow{ID: 2, Title: "Other Track", AlbumTitle: "Gamma", ArtistCredit: "Delta", NeedsUpgrade: true, QualityLabel: "MP3 192k", Path: "/m/2.mp3"}},
+		lib: librarySnapshotCache{
+			belowCutoff: ttlEntry[int]{val: 18838, cachedAt: time.Now(), valid: true},
+			snapshot: &librarySnapshot{
+				allTracks: []LibraryTrackRow{
+					{TrackRow: TrackRow{ID: 1, Title: "Low Track", AlbumTitle: "Alpha", ArtistCredit: "Beta", NeedsUpgrade: true, QualityLabel: "MP3 128k", Path: "/m/1.mp3"}},
+					{TrackRow: TrackRow{ID: 2, Title: "Other Track", AlbumTitle: "Gamma", ArtistCredit: "Delta", NeedsUpgrade: true, QualityLabel: "MP3 192k", Path: "/m/2.mp3"}},
+				},
 			},
 		},
 	}

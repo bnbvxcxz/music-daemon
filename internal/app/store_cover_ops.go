@@ -514,22 +514,22 @@ func (b *StoreBackend) FetchRemoteCoverCachedAsync(ctx context.Context, mbid str
 		return data, ct
 	}
 	syncKey := "cover:" + norm
-	b.relSyncMu.Lock()
-	if b.relSyncRunning == nil {
-		b.relSyncRunning = make(map[string]bool)
+	b.cat.mu.Lock()
+	if b.cat.relSyncRunning == nil {
+		b.cat.relSyncRunning = make(map[string]bool)
 	}
-	if b.relSyncRunning[syncKey] {
-		b.relSyncMu.Unlock()
+	if b.cat.relSyncRunning[syncKey] {
+		b.cat.mu.Unlock()
 		return nil, ""
 	}
-	b.relSyncRunning[syncKey] = true
-	b.relSyncMu.Unlock()
+	b.cat.relSyncRunning[syncKey] = true
+	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		defer func() {
-			b.relSyncMu.Lock()
-			delete(b.relSyncRunning, syncKey)
-			b.relSyncMu.Unlock()
+			b.cat.mu.Lock()
+			delete(b.cat.relSyncRunning, syncKey)
+			b.cat.mu.Unlock()
 		}()
 		fetchCtx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteCoverTimeout)
 		defer cancel()

@@ -213,8 +213,7 @@ func (b *StoreBackend) loadActivityMBZSync(ctx context.Context, fl string) []MBZ
 		}
 	}
 
-	b.mu.RLock()
-	for mbid, st := range b.artistState {
+	b.cat.artists.Range(func(mbid string, st ArtistDetailView) bool {
 		target := domain.FirstNonEmpty(st.Artist.Name, mbid)
 		row := MBZSyncRow{
 			Source:    "artist",
@@ -228,8 +227,9 @@ func (b *StoreBackend) loadActivityMBZSync(ctx context.Context, fl string) []MBZ
 		if matchesMBZSyncFilter(row, fl) {
 			rows = append(rows, row)
 		}
-	}
-	for q, st := range b.searchState {
+		return true
+	})
+	b.cat.searches.Range(func(q string, st SearchView) bool {
 		row := MBZSyncRow{
 			Source:    "search",
 			Kind:      "catalog_search",
@@ -242,8 +242,8 @@ func (b *StoreBackend) loadActivityMBZSync(ctx context.Context, fl string) []MBZ
 		if matchesMBZSyncFilter(row, fl) {
 			rows = append(rows, row)
 		}
-	}
-	b.mu.RUnlock()
+		return true
+	})
 
 	sort.SliceStable(rows, func(i, j int) bool {
 		pi, pj := mbzSyncStatusPriority(rows[i].Status), mbzSyncStatusPriority(rows[j].Status)
@@ -382,18 +382,15 @@ func (b *StoreBackend) groupCutoffTracksByAlbum(tracks []LibraryTrackRow) []Cuto
 
 // GetDuplicatesView implements GetDuplicatesView.
 func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, error) {
-	b.scanMu.RLock()
-	libScanning := b.scanRunning
-	b.scanMu.RUnlock()
-
-	b.dupMu.RLock()
-	hasCached := b.dupHasCached
-	running := b.dupRunning
-	groups := append([]scanner.DuplicateGroup(nil), b.dupCached...)
-	crossGroups := append([]scanner.DuplicateGroup(nil), b.dupCrossCached...)
-	lastAt := b.dupCachedAt
-	lastErr := b.dupLastErr
-	b.dupMu.RUnlock()
+	b.diag.mu.RLock()
+	libScanning := b.diag.scanRunning
+	hasCached := b.diag.dup.valid
+	running := b.diag.dupRunning
+	groups := append([]scanner.DuplicateGroup(nil), b.diag.dup.val.groups...)
+	crossGroups := append([]scanner.DuplicateGroup(nil), b.diag.dup.val.cross...)
+	lastAt := b.diag.dup.cachedAt
+	lastErr := b.diag.dupLastErr
+	b.diag.mu.RUnlock()
 
 	if !hasCached && !running && !libScanning && b.scanner != nil {
 		_ = b.TriggerDuplicatesRescan(ctx)
@@ -417,37 +414,31 @@ func (b *StoreBackend) TriggerDuplicatesRescan(ctx context.Context) error {
 	if b.scanner == nil {
 		return nil
 	}
-	b.scanMu.RLock()
-	libScanning := b.scanRunning
-	b.scanMu.RUnlock()
-	if libScanning {
+	b.diag.mu.Lock()
+	if b.diag.scanRunning || b.diag.dupRunning {
+		b.diag.mu.Unlock()
 		return nil
 	}
-	b.dupMu.Lock()
-	if b.dupRunning {
-		b.dupMu.Unlock()
-		return nil
-	}
-	b.dupRunning = true
-	b.dupLastErr = ""
-	b.dupMu.Unlock()
+	b.diag.dupRunning = true
+	b.diag.dupLastErr = ""
+	b.diag.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
 		defer cancel()
 		b.prepareScanSnapshots(ctx, false)
 		res, err := b.scanner.Scan(ctx)
-		b.dupMu.Lock()
-		b.dupRunning = false
+		b.diag.mu.Lock()
+		b.diag.dupRunning = false
 		if err != nil {
-			b.dupLastErr = err.Error()
+			b.diag.dupLastErr = err.Error()
 		} else {
-			b.dupCached = append([]scanner.DuplicateGroup(nil), res.Duplicates...)
-			b.dupCrossCached = append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...)
-			b.dupCachedAt = time.Now()
-			b.dupHasCached = true
+			b.diag.dup.set(dupSnapshot{
+				groups: append([]scanner.DuplicateGroup(nil), res.Duplicates...),
+				cross:  append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...),
+			}, time.Now())
 		}
-		b.dupMu.Unlock()
+		b.diag.mu.Unlock()
 	})
 	return nil
 }

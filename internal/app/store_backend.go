@@ -44,12 +44,6 @@ type StoreBackend struct {
 	catalog    CatalogFetcher
 
 	mu                sync.RWMutex
-	searchCache       *mb.Cache[string, SearchView]
-	searchState       map[string]SearchView
-	artistCache       *mb.Cache[string, ArtistDetailView]
-	artistState       map[string]ArtistDetailView
-	labelState        map[string]LabelView
-	labelSF           singleflight.Group
 	budget            *store.ProviderBudget
 	pathRules         tagger.PathRulesConfig
 	defaultRule       domain.MonitoringRule
@@ -60,30 +54,14 @@ type StoreBackend struct {
 	hygiene           worker.HygieneConfig
 	releasePrefs      worker.ReleasePreferences
 	quarantineDir     string
-	loadingAt         map[string]time.Time
 
-	dupMu          sync.RWMutex
-	dupCached      []scanner.DuplicateGroup
-	dupCrossCached []scanner.DuplicateGroup
-	dupCachedAt    time.Time
-	dupHasCached   bool
-	dupRunning     bool
-	dupLastErr     string
-
-	scanMu      sync.RWMutex
-	scanRunning bool
-	lastScanAt  time.Time
-	lastScanErr string
+	cat      catalogCache
+	lib      librarySnapshotCache
+	cfgCache settingsCache
+	diag     diagnosticsCache
 
 	organizeMu sync.Mutex
 
-	matchMu    sync.Mutex
-	matchCache map[string]cachedMatchSearch
-
-	relSyncMu        sync.Mutex
-	relSyncRunning   map[string]bool
-	relSyncChecked   map[string]time.Time
-	relCache         map[string]cachedReleaseMeta
 	coverMu          sync.Mutex
 	caaCooldownUntil time.Time
 	coverCache       map[string]cachedCover
@@ -104,49 +82,6 @@ type StoreBackend struct {
 	subsonicNotifier   worker.SubsonicNotifier
 	onMutationWrite    func()
 	acoustIDBaseURL    string
-
-	binDiagMu       sync.Mutex
-	binDiagCached   []BinaryVersionInfo
-	binDiagYtdlp    string
-	binDiagCachedAt time.Time
-
-	sidecarMu             sync.RWMutex
-	sidecarCache          map[string]sidecarCacheEntry
-	missingCoversTotal    int
-	missingCoversTotalAt  time.Time
-	missingCoversHasTotal bool
-
-	belowCutoffMu       sync.Mutex
-	belowCutoffCached   int
-	belowCutoffCachedAt time.Time
-
-	libCacheMu sync.RWMutex
-	libCache   *librarySnapshot
-
-	homeCacheMu        sync.Mutex
-	footerCached       FooterStatus
-	footerCachedAt     time.Time
-	footerCachedSeq    uint64
-	footerSlskdEnabled bool
-	statsCached        StatsView
-	statsCachedAt      time.Time
-	statsCachedSeq     uint64
-	smartCountsCached  map[string]int
-	healthCountsCached healthTabCounts
-	healthCountsAt     time.Time
-	healthCountsSeq    uint64
-	healthSF           singleflight.Group
-
-	settingsMu       sync.Mutex
-	settingsCached   SettingsView
-	settingsCachedAt time.Time
-	settingsValid    bool
-	coverArtCached   coverart.Config
-	coverArtValid    bool
-	dlCfgCached      DownloaderConfig
-	dlCfgValid       bool
-	dirCfgCached     DirectoryConfig
-	dirCfgValid      bool
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -181,11 +116,7 @@ func NewStoreBackend(ctx context.Context, st *store.Store, queue worker.JobQueue
 		guard:             guard,
 		bgCtx:             bgCtx,
 		bgCancel:          bgCancel,
-		searchCache:       mb.NewCache[string, SearchView](remoteCacheTTL, remoteCacheCapacity, time.Now),
-		searchState:       make(map[string]SearchView),
-		artistCache:       mb.NewCache[string, ArtistDetailView](remoteCacheTTL, remoteCacheCapacity, time.Now),
-		artistState:       make(map[string]ArtistDetailView),
-		labelState:        make(map[string]LabelView),
+		cat:               newCatalogCache(),
 		pathRules:         tagger.DefaultPathRulesConfig(),
 		defaultRule:       DefaultMonitoringRule(),
 		artistAssignments: make(map[string]domain.ArtistRuleAssignment),
@@ -193,7 +124,6 @@ func NewStoreBackend(ctx context.Context, st *store.Store, queue worker.JobQueue
 		scheduler:         worker.NewUsageScheduler(worker.DefaultSleepConfig(), time.Now()),
 		hygiene:           worker.DefaultHygieneConfig(),
 		releasePrefs:      worker.ReleasePreferences{PreferredCountries: []string{"US", "GB", "JP"}, PreferredMedia: []string{"Digital Media", "CD"}},
-		loadingAt:         make(map[string]time.Time),
 	}
 	b.applySavedDirectoryConfig(ctx)
 	return b
@@ -247,26 +177,7 @@ func (b *StoreBackend) InvalidateCatalogCaches(releaseMBIDs ...string) {
 	if b == nil {
 		return
 	}
-	b.relSyncMu.Lock()
-	if b.relCache != nil {
-		if len(releaseMBIDs) == 0 {
-			clear(b.relCache)
-		} else {
-			for _, id := range releaseMBIDs {
-				if norm := domain.NormalizeMBID(id); norm != "" {
-					delete(b.relCache, norm)
-				}
-			}
-		}
-	}
-	b.relSyncMu.Unlock()
-
-	b.mu.Lock()
-	clear(b.searchState)
-	if b.searchCache != nil {
-		b.searchCache.Clear()
-	}
-	b.mu.Unlock()
+	b.cat.invalidate(releaseMBIDs...)
 	b.InvalidateLibraryCache()
 }
 
@@ -275,9 +186,7 @@ func (b *StoreBackend) InvalidateLibraryCache() {
 	if b == nil {
 		return
 	}
-	b.libCacheMu.Lock()
-	b.libCache = nil
-	b.libCacheMu.Unlock()
+	b.lib.invalidateSnapshot()
 }
 
 func (b *StoreBackend) applySavedDirectoryConfig(ctx context.Context) {
@@ -338,15 +247,10 @@ func (b *StoreBackend) SetCoverArtConfig(cfg coverart.Config) {
 }
 
 func (b *StoreBackend) invalidateSettingsCache() {
-	b.settingsMu.Lock()
-	b.settingsValid = false
-	b.coverArtValid = false
-	b.dlCfgValid = false
-	b.dirCfgValid = false
-	b.settingsMu.Unlock()
-	b.homeCacheMu.Lock()
-	b.footerCachedAt = time.Time{}
-	b.homeCacheMu.Unlock()
+	b.cfgCache.invalidate()
+	b.lib.mu.Lock()
+	b.lib.footer.invalidate()
+	b.lib.mu.Unlock()
 }
 
 // SetTagBackend implements SetTagBackend.
@@ -544,7 +448,9 @@ func (b *StoreBackend) upsertTrackMeta(ctx context.Context, p string, tags tagge
 }
 
 func (b *StoreBackend) isStillLoading(key string) bool {
-	t, ok := b.loadingAt[key]
+	b.cat.mu.RLock()
+	t, ok := b.cat.loadingAt[key]
+	b.cat.mu.RUnlock()
 	if !ok {
 		return false
 	}
@@ -552,9 +458,9 @@ func (b *StoreBackend) isStillLoading(key string) bool {
 }
 
 func (b *StoreBackend) clearLoadingNow(key string) {
-	if b.loadingAt != nil {
-		delete(b.loadingAt, key)
-	}
+	b.cat.mu.Lock()
+	b.cat.clearLoading(key)
+	b.cat.mu.Unlock()
 }
 
 func (b *StoreBackend) enqueueWantedJob(ctx context.Context, kind string, wantedID int64, mbid, artist, title string, preferYtdlp bool) error {
@@ -702,29 +608,27 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	seq := b.currentLibrarySeq()
 	var paused, slEnabled, noDownloader bool
 	var pending, failed, healthCnt, qCount int
-	b.homeCacheMu.Lock()
-	cacheHit := !b.footerCachedAt.IsZero() && b.footerCachedSeq == seq && time.Since(b.footerCachedAt) < footerCacheTTL
+	b.lib.mu.RLock()
+	cachedFooter, cacheHit := b.lib.footer.getWithSeq(footerCacheTTL, seq, time.Now())
 	if cacheHit {
-		paused = b.footerCached.QueuePaused
-		pending = b.footerCached.PendingJobs
-		failed = b.footerCached.FailedWanted
-		healthCnt = b.footerCached.HealthCnt
-		qCount = b.footerCached.QuarantineCnt
-		slEnabled = b.footerSlskdEnabled
-		noDownloader = b.footerCached.NoDownloaderConfigured
+		paused = cachedFooter.QueuePaused
+		pending = cachedFooter.PendingJobs
+		failed = cachedFooter.FailedWanted
+		healthCnt = cachedFooter.HealthCnt
+		qCount = cachedFooter.QuarantineCnt
+		slEnabled = !cachedFooter.NoDownloaderConfigured
+		noDownloader = cachedFooter.NoDownloaderConfigured
 	}
-	b.homeCacheMu.Unlock()
+	b.lib.mu.RUnlock()
 
 	if !cacheHit {
 		paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount = b.loadFooterDBCounts(ctx)
 	}
 	reviewCnt := failed + qCount
-	b.scanMu.Lock()
-	scanning := b.scanRunning
-	b.scanMu.Unlock()
-	b.dupMu.RLock()
-	dupScanning := b.dupRunning
-	b.dupMu.RUnlock()
+	b.diag.mu.RLock()
+	scanning := b.diag.scanRunning
+	dupScanning := b.diag.dupRunning
+	b.diag.mu.RUnlock()
 	activeHeavy := 0
 	if scanning {
 		activeHeavy++
@@ -789,12 +693,9 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 			}
 		}
 	}
-	b.homeCacheMu.Lock()
-	b.footerCached = st
-	b.footerCachedAt = time.Now()
-	b.footerCachedSeq = seq
-	b.footerSlskdEnabled = slEnabled
-	b.homeCacheMu.Unlock()
+	b.lib.mu.Lock()
+	b.lib.footer.setWithSeq(st, seq, time.Now())
+	b.lib.mu.Unlock()
 	return st
 }
 
@@ -919,8 +820,8 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	}
 	b.mu.Lock()
 	delete(b.artistAssignments, mbid)
-	delete(b.artistState, mbid)
 	b.mu.Unlock()
+	b.cat.artists.Delete(mbid)
 	if b.audit != nil {
 		_, _ = b.audit.Record(ctx, "artist_delete", mbid, "removed artist from monitoring", "", nil)
 	}
@@ -1103,15 +1004,15 @@ func (b *StoreBackend) RecordUIActivity(now time.Time) {
 // GetHome implements GetHome.
 func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 	var hv HomeView
-	b.scanMu.RLock()
+	b.diag.mu.RLock()
 	hv.Scan = LibraryScanStatus{
-		Scanning:  b.scanRunning,
-		LastError: b.lastScanErr,
+		Scanning:  b.diag.scanRunning,
+		LastError: b.diag.lastScanErr,
 	}
-	if !b.lastScanAt.IsZero() {
-		hv.Scan.LastScanAt = FormatTimeInCtx(ctx, b.lastScanAt, "2006-01-02 15:04:05 MST")
+	if !b.diag.lastScanAt.IsZero() {
+		hv.Scan.LastScanAt = FormatTimeInCtx(ctx, b.diag.lastScanAt, "2006-01-02 15:04:05 MST")
 	}
-	b.scanMu.RUnlock()
+	b.diag.mu.RUnlock()
 
 	var wg sync.WaitGroup
 	wg.Add(3)

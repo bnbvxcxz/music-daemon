@@ -42,13 +42,9 @@ func (b *StoreBackend) loadArtistIdentityForNames(ctx context.Context, idx *matc
 func (b *StoreBackend) registerArtistsIntoIdentity(ctx context.Context, idx *matcher.ArtistIdentityIndex, artists []store.ArtistRow) {
 	for _, a := range artists {
 		var aliases []string
-		b.mu.RLock()
-		if cached, ok := b.artistCache.Get(a.MBID); ok {
+		if cached, ok := b.cat.artists.Get(a.MBID); ok {
 			aliases = cached.Profile.Aliases
-		} else if st, ok := b.artistState[a.MBID]; ok {
-			aliases = st.Profile.Aliases
 		}
-		b.mu.RUnlock()
 		if len(aliases) == 0 && len(artists) <= 20 {
 			var cached ArtistDetailView
 			if ok, _ := b.getStateJSON(ctx, "mb_artist_cache:"+a.MBID, &cached); ok {
