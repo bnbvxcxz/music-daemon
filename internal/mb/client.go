@@ -75,6 +75,7 @@ type Client struct {
 	artistNameCache    *Cache[string, string]
 	tagArtistsCache    *Cache[string, domain.TagArtistSearchResult]
 	trackRGCache       *Cache[string, string]
+	trackRGNegCache    *Cache[string, struct{}]
 	catalogSearchCache *Cache[string, CatalogSearchResult]
 	artistProfileCache *Cache[string, ArtistProfile]
 }
@@ -193,6 +194,7 @@ func NewClient(opts ...Option) *Client {
 	c.artistNameCache = NewCache[string, string](time.Hour, 0, c.now)
 	c.tagArtistsCache = NewCache[string, domain.TagArtistSearchResult](6*time.Hour, 200, c.now)
 	c.trackRGCache = NewCache[string, string](6*time.Hour, 500, c.now)
+	c.trackRGNegCache = NewCache[string, struct{}](10*time.Minute, 500, c.now)
 	c.catalogSearchCache = NewCache[string, CatalogSearchResult](15*time.Minute, 128, c.now)
 	c.artistProfileCache = NewCache[string, ArtistProfile](30*time.Minute, 128, c.now)
 	return c
@@ -370,13 +372,40 @@ func (c *Client) recordSuccess() {
 	c.outageMu.Unlock()
 }
 
+func doSingleflight[T any](ctx context.Context, sf *singleflight.Group, key string, timeout time.Duration, fn func(context.Context) (T, error)) (T, error) {
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
+	if timeout <= 0 {
+		timeout = defaultTimeout * 3
+	}
+	ch := sf.DoChan(key, func() (any, error) {
+		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return fn(sfCtx)
+	})
+	select {
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			var zero T
+			return zero, res.Err
+		}
+		v, _ := res.Val.(T)
+		return v, nil
+	}
+}
+
 func (c *Client) recordFailure(err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	// 4xx responses (such as 404 Not Found) reflect client input, not an upstream outage.
+	// 4xx responses (except 429 Too Many Requests) reflect client input, not an upstream outage.
 	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
+	if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 && apiErr.StatusCode != http.StatusTooManyRequests {
 		return
 	}
 

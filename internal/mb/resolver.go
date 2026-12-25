@@ -2,13 +2,17 @@ package mb
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
@@ -70,9 +74,13 @@ type mbReleaseRelation struct {
 	TargetType string `json:"target-type"`
 	Direction  string `json:"direction"`
 	Release    *struct {
-		ID     string `json:"id"`
-		Title  string `json:"title"`
-		Status string `json:"status"`
+		ID                 string `json:"id"`
+		Title              string `json:"title"`
+		Status             string `json:"status"`
+		TextRepresentation *struct {
+			Script   string `json:"script"`
+			Language string `json:"language"`
+		} `json:"text-representation"`
 	} `json:"release"`
 }
 
@@ -164,7 +172,9 @@ func (c *Client) GetArtistNameByMBID(ctx context.Context, mbid string) (string, 
 	}
 
 	name := strings.TrimSpace(raw.Name)
-	c.artistNameCache.Set(normID, name)
+	if name != "" {
+		c.artistNameCache.Set(normID, name)
+	}
 	return name, nil
 }
 
@@ -180,6 +190,9 @@ func (c *Client) FindTrackReleaseGroup(ctx context.Context, artistMBID, trackNam
 	if cached, ok := c.trackRGCache.Get(cacheKey); ok {
 		return cached, nil
 	}
+	if _, neg := c.trackRGNegCache.Get(cacheKey); neg {
+		return "", nil
+	}
 
 	var raw struct {
 		Recordings []struct {
@@ -192,6 +205,10 @@ func (c *Client) FindTrackReleaseGroup(ctx context.Context, artistMBID, trackNam
 		"limit": {"10"},
 	}
 	if err := c.getJSON(ctx, "/recording", params, &raw); err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			c.trackRGNegCache.Set(cacheKey, struct{}{})
+		}
 		return "", err
 	}
 
@@ -225,7 +242,9 @@ func (c *Client) FindTrackReleaseGroup(ctx context.Context, artistMBID, trackNam
 	}
 
 	if len(candidates) == 0 {
-		c.trackRGCache.Set(cacheKey, "")
+		if len(raw.Recordings) == 0 {
+			c.trackRGNegCache.Set(cacheKey, struct{}{})
+		}
 		return "", nil
 	}
 
@@ -249,10 +268,10 @@ func (c *Client) GetRelease(ctx context.Context, mbid string) (domain.Release, e
 	if err != nil {
 		return domain.Release{}, err
 	}
-	v, err, _ := c.sf.Do("release:"+normID, func() (any, error) {
+	rel, err := doSingleflight(ctx, &c.sf, "release:"+normID, defaultTimeout*3, func(sfCtx context.Context) (domain.Release, error) {
 		var raw mbRelease
 		params := url.Values{"inc": {releaseIncludes}}
-		if gErr := c.getJSON(ctx, "/release/"+normID, params, &raw); gErr != nil {
+		if gErr := c.getJSON(sfCtx, "/release/"+normID, params, &raw); gErr != nil {
 			return domain.Release{}, gErr
 		}
 
@@ -262,18 +281,19 @@ func (c *Client) GetRelease(ctx context.Context, mbid string) (domain.Release, e
 		if pseudoID != "" {
 			var pseudoRaw mbRelease
 			pseudoParams := url.Values{"inc": {"recordings+artist-credits"}}
-			if pErr := c.getJSON(ctx, "/release/"+pseudoID, pseudoParams, &pseudoRaw); pErr != nil {
-				return domain.Release{}, pErr
+			if pErr := c.getJSON(sfCtx, "/release/"+pseudoID, pseudoParams, &pseudoRaw); pErr != nil {
+				domain.Debugf("musicbrainz: optional transl-tracklisting %s fetch failed for %s: %v", pseudoID, normID, pErr)
+			} else {
+				rel.PseudoReleaseMBID = pseudoID
+				applyPseudoAliases(&rel, mapRelease(pseudoRaw))
 			}
-			rel.PseudoReleaseMBID = pseudoID
-			applyPseudoAliases(&rel, mapRelease(pseudoRaw))
 		}
 		return rel, nil
 	})
 	if err != nil {
 		return domain.Release{}, fmt.Errorf("fetch release %s: %w", normID, err)
 	}
-	return v.(domain.Release), nil
+	return rel, nil
 }
 
 // GetReleaseGroupReleases fetches candidate pressings for a release group with media,
@@ -283,33 +303,46 @@ func (c *Client) GetReleaseGroupReleases(ctx context.Context, releaseGroupMBID s
 	if err != nil {
 		return nil, err
 	}
-	v, err, _ := c.sf.Do("rg_releases:"+normRG, func() (any, error) {
-		var raw struct {
-			Releases []mbRelease `json:"releases"`
-		}
-		params := url.Values{
-			"release-group": {normRG},
-			"inc":           {"media+artist-credits+labels"},
-			"limit":         {"100"},
-		}
-		if gErr := c.getJSON(ctx, "/release", params, &raw); gErr != nil {
-			return nil, gErr
-		}
-
-		out := make([]domain.Release, 0, len(raw.Releases))
-		for _, r := range raw.Releases {
-			mapped := mapRelease(r)
-			if mapped.ReleaseGroupMBID == "" {
-				mapped.ReleaseGroupMBID = normRG
+	rels, err := doSingleflight(ctx, &c.sf, "rg_releases:"+normRG, defaultTimeout*4, func(sfCtx context.Context) ([]domain.Release, error) {
+		const pageLimit = 100
+		const maxPages = 5
+		var out []domain.Release
+		for page := 0; page < maxPages; page++ {
+			offset := page * pageLimit
+			var raw struct {
+				Count    int         `json:"release-count"`
+				Releases []mbRelease `json:"releases"`
 			}
-			out = append(out, mapped)
+			params := url.Values{
+				"release-group": {normRG},
+				"inc":           {"media+artist-credits+labels"},
+				"limit":         {strconv.Itoa(pageLimit)},
+				"offset":        {strconv.Itoa(offset)},
+			}
+			if gErr := c.getJSON(sfCtx, "/release", params, &raw); gErr != nil {
+				if page > 0 {
+					domain.Debugf("musicbrainz: rg_releases %s page %d error: %v", normRG, page, gErr)
+					break
+				}
+				return nil, gErr
+			}
+			for _, r := range raw.Releases {
+				mapped := mapRelease(r)
+				if mapped.ReleaseGroupMBID == "" {
+					mapped.ReleaseGroupMBID = normRG
+				}
+				out = append(out, mapped)
+			}
+			if len(raw.Releases) < pageLimit || (raw.Count > 0 && offset+len(raw.Releases) >= raw.Count) {
+				break
+			}
 		}
 		return out, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("fetch release group editions %s: %w", normRG, err)
 	}
-	return v.([]domain.Release), nil
+	return rels, nil
 }
 
 // ResolveBestRelease selects the deterministic winning pressing for a release group
@@ -319,8 +352,8 @@ func (c *Client) ResolveBestRelease(ctx context.Context, releaseGroupMBID string
 	if err != nil {
 		return domain.Release{}, err
 	}
-	v, err, _ := c.sf.Do("best_release:"+normRG, func() (any, error) {
-		candidates, gErr := c.GetReleaseGroupReleases(ctx, normRG)
+	rel, err := doSingleflight(ctx, &c.sf, "best_release:"+normRG, defaultTimeout*4, func(sfCtx context.Context) (domain.Release, error) {
+		candidates, gErr := c.GetReleaseGroupReleases(sfCtx, normRG)
 		if gErr != nil {
 			return domain.Release{}, gErr
 		}
@@ -330,12 +363,12 @@ func (c *Client) ResolveBestRelease(ctx context.Context, releaseGroupMBID string
 			return domain.Release{}, fmt.Errorf("no releases found for release group %s", normRG)
 		}
 		domain.Debugf("musicbrainz: ResolveBestRelease rg=%s candidates=%d picked=%s title=%q", normRG, len(candidates), best.MBID, best.Title)
-		return c.GetRelease(ctx, best.MBID)
+		return c.GetRelease(sfCtx, best.MBID)
 	})
 	if err != nil {
 		return domain.Release{}, fmt.Errorf("resolve best release %s: %w", normRG, err)
 	}
-	return v.(domain.Release), nil
+	return rel, nil
 }
 
 // ListArtistReleaseGroups browses all release groups for artistMBID using offset pagination
@@ -414,9 +447,35 @@ func SelectBestRelease(candidates []domain.Release) (domain.Release, bool) {
 	return sorted[0], true
 }
 
+func releaseCompletenessRank(r domain.Release) (hasTracks int, withDuration int) {
+	if len(r.Tracks) == 0 {
+		return 0, 0
+	}
+	for _, tr := range r.Tracks {
+		if tr.DurationMS > 0 {
+			withDuration++
+		}
+	}
+	return 1, withDuration
+}
+
 func compareReleasePriority(a, b domain.Release) int {
+	aHas, aDur := releaseCompletenessRank(a)
+	bHas, bDur := releaseCompletenessRank(b)
+	if aHas != bHas {
+		if aHas > bHas {
+			return -1
+		}
+		return 1
+	}
 	if sa, sb := statusRank(a.Status), statusRank(b.Status); sa != sb {
 		if sa > sb {
+			return -1
+		}
+		return 1
+	}
+	if aDur != bDur {
+		if aDur > bDur {
 			return -1
 		}
 		return 1
@@ -698,8 +757,13 @@ func artistCreditIncludesMBID(raw []mbArtistCredit, targetMBID string) bool {
 }
 
 func findTranslTracklistingID(rels []mbReleaseRelation, selfMBID string) string {
+	bestID := ""
+	bestScore := -1
 	for _, rel := range rels {
 		if !strings.EqualFold(strings.TrimSpace(rel.Type), "transl-tracklisting") {
+			continue
+		}
+		if dir := strings.TrimSpace(rel.Direction); dir != "" && !strings.EqualFold(dir, "forward") {
 			continue
 		}
 		if rel.Release == nil {
@@ -709,9 +773,21 @@ func findTranslTracklistingID(rels []mbReleaseRelation, selfMBID string) string 
 		if err != nil || id == selfMBID {
 			continue
 		}
-		return id
+		score := 0
+		if tr := rel.Release.TextRepresentation; tr != nil {
+			if strings.EqualFold(strings.TrimSpace(tr.Script), "Latn") {
+				score += 2
+			}
+			if strings.EqualFold(strings.TrimSpace(tr.Language), "eng") {
+				score++
+			}
+		}
+		if score > bestScore {
+			bestScore = score
+			bestID = id
+		}
 	}
-	return ""
+	return bestID
 }
 
 func applyPseudoAliases(dst *domain.Release, pseudo domain.Release) {
@@ -773,11 +849,18 @@ func scoreTextMatch(a, b string) int {
 }
 
 func normalizeForMatch(s string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(norm.NFC.String(s)))
+	if trimmed == "" {
+		return ""
+	}
 	var buf strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+	for _, r := range trimmed {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			buf.WriteRune(r)
 		}
+	}
+	if buf.Len() == 0 {
+		return trimmed
 	}
 	return buf.String()
 }
@@ -800,7 +883,7 @@ func (c *Client) GetRecording(ctx context.Context, recordingMBID string) (domain
 	if !domain.IsValidMBID(norm) {
 		return domain.TrackManifest{}, fmt.Errorf("invalid recording mbid %q", recordingMBID)
 	}
-	v, err, _ := c.sf.Do("recording:"+norm, func() (any, error) {
+	tm, err := doSingleflight(ctx, &c.sf, "recording:"+norm, defaultTimeout*3, func(sfCtx context.Context) (domain.TrackManifest, error) {
 		var raw struct {
 			ID           string           `json:"id"`
 			Title        string           `json:"title"`
@@ -808,7 +891,7 @@ func (c *Client) GetRecording(ctx context.Context, recordingMBID string) (domain
 			ArtistCredit []mbArtistCredit `json:"artist-credit"`
 		}
 		params := url.Values{"inc": {"artist-credits"}}
-		if err := c.getJSON(ctx, "/recording/"+url.PathEscape(norm), params, &raw); err != nil {
+		if err := c.getJSON(sfCtx, "/recording/"+url.PathEscape(norm), params, &raw); err != nil {
 			return domain.TrackManifest{}, err
 		}
 		credit, artistIDs := parseArtistCredit(raw.ArtistCredit)
@@ -823,5 +906,5 @@ func (c *Client) GetRecording(ctx context.Context, recordingMBID string) (domain
 	if err != nil {
 		return domain.TrackManifest{}, fmt.Errorf("fetch recording %s: %w", norm, err)
 	}
-	return v.(domain.TrackManifest), nil
+	return tm, nil
 }

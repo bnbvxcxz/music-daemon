@@ -2,6 +2,7 @@ package mb
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -286,5 +287,110 @@ func TestResolveBestReleaseEndToEnd(t *testing.T) {
 	}
 	if len(rel.Tracks) != 1 || rel.Tracks[0].Title != "Track One" {
 		t.Fatalf("unexpected tracks: %+v", rel.Tracks)
+	}
+}
+
+func TestMBAuditRound2Hardening(t *testing.T) {
+	// 1. escapeLucenePhrase escapes backslash before quote.
+	if got := escapeLucenePhrase(`a\b"c`); got != `a\\b\"c` {
+		t.Fatalf("escapeLucenePhrase = %q", got)
+	}
+
+	// 2. isFieldedLuceneQuery anchors field prefixes.
+	if isFieldedLuceneQuery("fooartist:bar") {
+		t.Fatal("expected fooartist:bar not to be treated as fielded Lucene query")
+	}
+	if !isFieldedLuceneQuery(`artist:"Boris"`) {
+		t.Fatal(`expected artist:"Boris" to be treated as fielded Lucene query`)
+	}
+
+	// 3. normReleaseMatchText preserves NFC non-ASCII letters and numbers.
+	if got := normReleaseMatchText("Bj\u006f\u0308rk - Homogenic"); got != "björk homogenic" {
+		t.Fatalf("normReleaseMatchText = %q", got)
+	}
+	if got := normalizeForMatch("!!!"); got != "!!!" {
+		t.Fatalf("normalizeForMatch punctuation fallback = %q, want !!!", got)
+	}
+
+	// 4. SelectBestRelease ranks non-empty media & durations ahead of stubs.
+	stub := domain.Release{MBID: "11111111-1111-4111-8111-111111111111", Status: "Official", Country: "JP", Format: "Digital Media"}
+	complete := domain.Release{
+		MBID: "22222222-2222-4222-8222-222222222222", Status: "Official", Country: "US", Format: "CD",
+		Tracks: []domain.TrackManifest{{Position: 1, Title: "T1", DurationMS: 180000}},
+	}
+	best, ok := SelectBestRelease([]domain.Release{stub, complete})
+	if !ok || best.MBID != complete.MBID {
+		t.Fatalf("SelectBestRelease picked %q, want complete %q", best.MBID, complete.MBID)
+	}
+
+	// 5. findTranslTracklistingID filters direction and prefers Latn/eng.
+	rels := []mbReleaseRelation{
+		{Type: "transl-tracklisting", Direction: "backward", Release: &struct {
+			ID                 string `json:"id"`
+			Title              string `json:"title"`
+			Status             string `json:"status"`
+			TextRepresentation *struct {
+				Script   string `json:"script"`
+				Language string `json:"language"`
+			} `json:"text-representation"`
+		}{ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}},
+		{Type: "transl-tracklisting", Direction: "forward", Release: &struct {
+			ID                 string `json:"id"`
+			Title              string `json:"title"`
+			Status             string `json:"status"`
+			TextRepresentation *struct {
+				Script   string `json:"script"`
+				Language string `json:"language"`
+			} `json:"text-representation"`
+		}{
+			ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			TextRepresentation: &struct {
+				Script   string `json:"script"`
+				Language string `json:"language"`
+			}{Script: "Latn", Language: "eng"},
+		}},
+	}
+	if got := findTranslTracklistingID(rels, "cccccccc-cccc-4ccc-8ccc-cccccccccccc"); got != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" {
+		t.Fatalf("findTranslTracklistingID = %q", got)
+	}
+
+	// 6. GetRelease ignores optional transl-tracklisting fetch error; 429 counts toward outage; GetLabelProfile flags release error.
+	mainRel := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	pseudoRel := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	lblMBID := "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/release/" + mainRel:
+			_, _ = w.Write([]byte(`{"id":"` + mainRel + `","title":"Main","relations":[{"type":"transl-tracklisting","direction":"forward","release":{"id":"` + pseudoRel + `"}}],"media":[{"position":1,"format":"CD","tracks":[{"position":1,"title":"T1"}]}]}`))
+		case "/release/" + pseudoRel:
+			w.WriteHeader(http.StatusNotFound)
+		case "/label/" + lblMBID:
+			_, _ = w.Write([]byte(`{"id":"` + lblMBID + `","name":"Test Label"}`))
+		case "/release":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cli := newTestClient(srv)
+	rel, err := cli.GetRelease(context.Background(), mainRel)
+	if err != nil || rel.MBID != mainRel {
+		t.Fatalf("GetRelease with failing pseudo-release = (%+v, %v)", rel, err)
+	}
+
+	prof, err := cli.GetLabelProfile(context.Background(), lblMBID)
+	if err != nil || prof.ReleaseFetchError == "" {
+		t.Fatalf("GetLabelProfile expected ReleaseFetchError, got prof=%+v err=%v", prof, err)
+	}
+
+	// 7. recordFailure treats 429 alongside 5xx.
+	cli.outageThreshold = 2
+	cli.outagePause = time.Minute
+	cli.recordFailure(&APIError{StatusCode: http.StatusTooManyRequests})
+	cli.recordFailure(&APIError{StatusCode: http.StatusTooManyRequests})
+	if err := cli.checkOutage(); !errors.Is(err, ErrUpstreamPaused) {
+		t.Fatalf("expected 429 to trip outage pause, got %v", err)
 	}
 }

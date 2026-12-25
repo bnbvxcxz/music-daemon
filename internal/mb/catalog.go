@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
@@ -158,16 +162,16 @@ func (c *Client) GetArtistProfile(ctx context.Context, mbid string) (ArtistProfi
 		}
 	}
 
-	v, err, _ := c.sf.Do("artist_profile:"+norm, func() (any, error) {
+	prof, err := doSingleflight(ctx, &c.sf, "artist_profile:"+norm, defaultTimeout*3, func(sfCtx context.Context) (ArtistProfile, error) {
 		var resp mbArtistProfileResp
 		params := url.Values{"inc": {"aliases+genres+url-rels+ratings+release-groups+tags"}}
-		if gErr := c.getJSON(ctx, "/artist/"+norm, params, &resp); gErr != nil {
+		if gErr := c.getJSON(sfCtx, "/artist/"+norm, params, &resp); gErr != nil {
 			return ArtistProfile{}, gErr
 		}
 
 		prof := buildArtistProfileFromResp(norm, resp)
 		wikiURL, wikidataURL := collectArtistLinks(&prof, resp)
-		if bio, srcURL := c.fetchArtistBio(ctx, wikiURL, wikidataURL); bio != "" {
+		if bio, srcURL := c.fetchArtistBio(sfCtx, wikiURL, wikidataURL); bio != "" {
 			prof.Bio = bio
 			prof.BioSource = srcURL
 		}
@@ -182,7 +186,7 @@ func (c *Client) GetArtistProfile(ctx context.Context, mbid string) (ArtistProfi
 	if err != nil {
 		return ArtistProfile{}, fmt.Errorf("fetch artist profile %s: %w", norm, err)
 	}
-	return v.(ArtistProfile), nil
+	return prof, nil
 }
 
 func appendArtistAliasVariant(prof *ArtistProfile, seen map[string]bool, raw string) {
@@ -391,19 +395,14 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 
 	var rgResp struct {
 		ReleaseGroups []struct {
-			ID               string   `json:"id"`
-			Title            string   `json:"title"`
-			PrimaryType      string   `json:"primary-type"`
-			SecondaryTypes   []string `json:"secondary-types"`
-			FirstReleaseDate string   `json:"first-release-date"`
-			Disambiguation   string   `json:"disambiguation"`
-			Score            int      `json:"score"`
-			ArtistCredit     []struct {
-				Artist struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
-				} `json:"artist"`
-			} `json:"artist-credit"`
+			ID               string           `json:"id"`
+			Title            string           `json:"title"`
+			PrimaryType      string           `json:"primary-type"`
+			SecondaryTypes   []string         `json:"secondary-types"`
+			FirstReleaseDate string           `json:"first-release-date"`
+			Disambiguation   string           `json:"disambiguation"`
+			Score            int              `json:"score"`
+			ArtistCredit     []mbArtistCredit `json:"artist-credit"`
 		} `json:"release-groups"`
 	}
 	rgQuery := quoteMBFreeQuery(trimmed)
@@ -411,10 +410,10 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 		searchErrs = append(searchErrs, err)
 	}
 	for _, rg := range rgResp.ReleaseGroups {
-		var artistName, artistMBID string
-		if len(rg.ArtistCredit) > 0 {
-			artistName = strings.TrimSpace(rg.ArtistCredit[0].Artist.Name)
-			artistMBID = domain.NormalizeMBID(rg.ArtistCredit[0].Artist.ID)
+		artistName, artistIDs := parseArtistCredit(rg.ArtistCredit)
+		var artistMBID string
+		if len(artistIDs) > 0 {
+			artistMBID = artistIDs[0]
 		}
 		hit := ReleaseGroupHit{
 			MBID:             domain.NormalizeMBID(rg.ID),
@@ -444,35 +443,62 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 		return CatalogSearchResult{}, searchErrs[0]
 	}
 
-	switch {
-	case len(out.Artists) > 0 && (len(out.Albums) == 0 || out.Artists[0].Score >= out.Albums[0].Score):
+	normQuery := normalizeForMatch(trimmed)
+	var bestTop *CatalogHit
+	bestTopRank := -1
+	considerTop := func(exact bool, score int, hit CatalogHit) {
+		rank := score
+		if exact {
+			rank += 1000
+		}
+		if rank > bestTopRank {
+			bestTopRank = rank
+			h := hit
+			bestTop = &h
+		}
+	}
+	if len(out.Artists) > 0 {
 		a := out.Artists[0]
-		out.TopResult = &CatalogHit{
+		considerTop(normQuery != "" && normalizeForMatch(a.Name) == normQuery, a.Score, CatalogHit{
 			Kind:     "artist",
 			MBID:     a.MBID,
 			Title:    a.Name,
 			Subtitle: strings.TrimSpace(a.Type + " " + a.Disambiguation),
-		}
-	case len(out.Albums) > 0:
+		})
+	}
+	if len(out.Albums) > 0 {
 		al := out.Albums[0]
-		out.TopResult = &CatalogHit{
+		considerTop(normQuery != "" && normalizeForMatch(al.Title) == normQuery, al.Score, CatalogHit{
 			Kind:       "album",
 			MBID:       al.MBID,
 			Title:      al.Title,
 			Subtitle:   al.ArtistName,
 			ArtistMBID: al.ArtistMBID,
 			Date:       al.FirstReleaseDate,
-		}
-	case len(out.Recordings) > 0:
+		})
+	}
+	if len(out.SinglesEPs) > 0 {
+		sg := out.SinglesEPs[0]
+		considerTop(normQuery != "" && normalizeForMatch(sg.Title) == normQuery, sg.Score, CatalogHit{
+			Kind:       "album",
+			MBID:       sg.MBID,
+			Title:      sg.Title,
+			Subtitle:   sg.ArtistName,
+			ArtistMBID: sg.ArtistMBID,
+			Date:       sg.FirstReleaseDate,
+		})
+	}
+	if len(out.Recordings) > 0 {
 		r := out.Recordings[0]
-		out.TopResult = &CatalogHit{
+		considerTop(normQuery != "" && normalizeForMatch(r.Title) == normQuery, r.Score, CatalogHit{
 			Kind:       "recording",
 			MBID:       r.MBID,
 			Title:      r.Title,
 			Subtitle:   r.ArtistName,
 			ArtistMBID: r.ArtistMBID,
-		}
+		})
 	}
+	out.TopResult = bestTop
 
 	domain.Debugf("musicbrainz: search_catalog query=%q artists=%d albums=%d recordings=%d errs=%d", trimmed, len(out.Artists), len(out.Albums), len(out.Recordings), len(searchErrs))
 	if c.catalogSearchCache != nil && len(searchErrs) == 0 {
@@ -558,17 +584,12 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 	}
 	var resp struct {
 		Recordings []struct {
-			ID           string `json:"id"`
-			Title        string `json:"title"`
-			Length       int    `json:"length"`
-			Score        int    `json:"score"`
-			ArtistCredit []struct {
-				Artist struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
-				} `json:"artist"`
-			} `json:"artist-credit"`
-			Releases []struct {
+			ID           string           `json:"id"`
+			Title        string           `json:"title"`
+			Length       int              `json:"length"`
+			Score        int              `json:"score"`
+			ArtistCredit []mbArtistCredit `json:"artist-credit"`
+			Releases     []struct {
 				ID           string `json:"id"`
 				Title        string `json:"title"`
 				ReleaseGroup struct {
@@ -592,9 +613,10 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 			DurationMS: r.Length,
 			Score:      r.Score,
 		}
-		if len(r.ArtistCredit) > 0 {
-			hit.ArtistName = strings.TrimSpace(r.ArtistCredit[0].Artist.Name)
-			hit.ArtistMBID = domain.NormalizeMBID(r.ArtistCredit[0].Artist.ID)
+		credit, artistIDs := parseArtistCredit(r.ArtistCredit)
+		hit.ArtistName = credit
+		if len(artistIDs) > 0 {
+			hit.ArtistMBID = artistIDs[0]
 		}
 		if len(r.Releases) > 0 {
 			hit.ReleaseMBID = domain.NormalizeMBID(r.Releases[0].ID)
@@ -777,6 +799,7 @@ var luceneSpecialReplacer = strings.NewReplacer(
 
 func escapeLucenePhrase(s string) string {
 	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	return strings.ReplaceAll(s, `"`, `\"`)
 }
 
@@ -784,16 +807,10 @@ func containsLuceneSpecial(s string) bool {
 	return strings.ContainsAny(s, `+\-&|!(){}[]^"~*?:\/`)
 }
 
+var fieldedLuceneQueryRe = regexp.MustCompile(`(?i)(?:^|\s)(?:artist|alias|sortname|release|recording|rgid|arid|reid|mbid):`)
+
 func isFieldedLuceneQuery(q string) bool {
-	lower := strings.ToLower(q)
-	return strings.Contains(lower, "artist:") ||
-		strings.Contains(lower, "alias:") ||
-		strings.Contains(lower, "sortname:") ||
-		strings.Contains(lower, "release:") ||
-		strings.Contains(lower, "recording:") ||
-		strings.Contains(lower, "arid:") ||
-		strings.Contains(lower, "reid:") ||
-		strings.Contains(lower, "rgid:")
+	return fieldedLuceneQueryRe.MatchString(q)
 }
 
 // BuildArtistSearchQuery builds a MusicBrainz artist search query across canonical name,
@@ -862,10 +879,11 @@ func RankReleaseMatches(rels []domain.Release, artist, album string, trackCount 
 }
 
 func normReleaseMatchText(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = norm.NFC.String(strings.TrimSpace(s))
 	var b strings.Builder
 	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == ' ' {
+		r = unicode.ToLower(r)
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || r == ' ' {
 			b.WriteRune(r)
 		}
 	}

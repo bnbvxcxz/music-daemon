@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -16,8 +17,9 @@ type LabelProfile struct {
 	Type           string           `json:"type"`
 	Country        string           `json:"country"`
 	Disambiguation string           `json:"disambiguation"`
-	Links          []ExternalLink   `json:"links"`
-	Releases       []domain.Release `json:"releases"`
+	Links             []ExternalLink   `json:"links"`
+	Releases          []domain.Release `json:"releases"`
+	ReleaseFetchError string           `json:"release_fetch_error,omitempty"`
 }
 
 // GetLabelProfile implements GetLabelProfile.
@@ -61,10 +63,24 @@ func (c *Client) GetLabelProfile(ctx context.Context, mbid string) (LabelProfile
 		prof.Links = append(prof.Links, classifyExternalLink(rel.Type, u))
 	}
 
-	var relList struct {
-		Releases []mbRelease `json:"releases"`
-	}
-	if err := c.getJSON(ctx, "/release", url.Values{"label": {norm}, "limit": {"100"}, "inc": {"release-groups+artist-credits"}}, &relList); err == nil {
+	const pageLimit = 100
+	const maxPages = 5
+	for page := 0; page < maxPages; page++ {
+		offset := page * pageLimit
+		var relList struct {
+			Count    int         `json:"release-count"`
+			Releases []mbRelease `json:"releases"`
+		}
+		params := url.Values{
+			"label":  {norm},
+			"limit":  {strconv.Itoa(pageLimit)},
+			"offset": {strconv.Itoa(offset)},
+			"inc":    {"release-groups+artist-credits"},
+		}
+		if err := c.getJSON(ctx, "/release", params, &relList); err != nil {
+			prof.ReleaseFetchError = err.Error()
+			break
+		}
 		for _, raw := range relList.Releases {
 			r := mapRelease(raw)
 			if r.Label == "" {
@@ -72,6 +88,9 @@ func (c *Client) GetLabelProfile(ctx context.Context, mbid string) (LabelProfile
 			}
 			r.LabelMBID = norm
 			prof.Releases = append(prof.Releases, r)
+		}
+		if len(relList.Releases) < pageLimit || (relList.Count > 0 && offset+len(relList.Releases) >= relList.Count) {
+			break
 		}
 	}
 	return prof, nil
