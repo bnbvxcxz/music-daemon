@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -25,8 +24,15 @@ func (d *syncStubDriver) Open(string) (driver.Conn, error) { return &syncStubCon
 
 type syncStubConn struct{ state *syncStubState }
 
+type syncStubStmt struct{}
+
+func (syncStubStmt) Close() error                                    { return nil }
+func (syncStubStmt) NumInput() int                                   { return -1 }
+func (syncStubStmt) Exec([]driver.Value) (driver.Result, error)      { return driver.RowsAffected(0), nil }
+func (syncStubStmt) Query([]driver.Value) (driver.Rows, error)       { return &syncStubRows{}, nil }
+
 func (c *syncStubConn) Prepare(string) (driver.Stmt, error) {
-	return nil, errors.New("not implemented")
+	return syncStubStmt{}, nil
 }
 func (c *syncStubConn) Close() error { return nil }
 
@@ -98,11 +104,8 @@ func TestPruneMissingTracksAndPersistTrackMeta(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("PruneMissingTracks = (%d, %v), want (2, nil)", n, err)
 	}
-	if len(state.execs) < 4 || !strings.Contains(state.execs[0], "DELETE FROM library_tracks WHERE NOT (path = ANY($1))") || !strings.Contains(state.execs[2], "DELETE FROM loudness_cache WHERE NOT (path = ANY($1))") {
+	if len(state.execs) < 5 || !strings.Contains(state.execs[0], "CREATE TEMP TABLE _keep_paths") || !strings.Contains(state.execs[1], "DELETE FROM library_tracks lt WHERE NOT EXISTS") {
 		t.Fatalf("unexpected prune execs: %+v", state.execs)
-	}
-	if arr, ok := state.args[0][0].Value.(string); !ok || arr != `{"/music/a.flac"}` {
-		t.Fatalf("expected pq.Array string, got %T (%v)", state.args[0][0].Value, state.args[0][0].Value)
 	}
 
 	// PersistTrackMeta creates table and upserts genres/year/album_artist.

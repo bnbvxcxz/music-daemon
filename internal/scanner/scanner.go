@@ -37,9 +37,9 @@ var (
 		"_staging":           true,
 		"aurral-weekly-flow": true,
 	}
-	discTrackRe = regexp.MustCompile(`^([1-9])-(\d{2,3})(?:[. _-]+|$)`)
+	discTrackRe = regexp.MustCompile(`^(?:[dD](?:isc|isk)?\s*)?([1-9]\d?)-(\d{2,3})(?:[. _-]+|$)`)
 	trackOnlyRe = regexp.MustCompile(`^(\d+)(?:[. _-]+|$)`)
-	discDirRe   = regexp.MustCompile(`(?i)^(?:disc|disk|cd)\s*0*(\d{1,2})$`)
+	discDirRe   = regexp.MustCompile(`(?i)^(?:(?:disc|disk|cd|part|pt|lp|ディスク)\s*0*(\d{1,2})|side\s*(\d+))$`)
 )
 
 // TagReader reads embedded metadata from an audio file on disk.
@@ -475,7 +475,7 @@ func visitScanDir(
 	if info, iErr := d.Info(); iErr == nil {
 		dirMtime := info.ModTime().UnixNano()
 		if prev, ok := ws.prevDirCache[absDir]; ok && !prev.hasSubdirs && prev.mtimeNs == dirMtime {
-			if snaps := ws.dirSnaps[absDir]; len(snaps) > 0 {
+			if snaps := ws.dirSnaps[absDir]; len(snaps) > 0 && dirSnapshotsUnchanged(snaps) {
 				appendCachedDirCandidates(snaps, root, defaultReadOnly, guard, seenPaths, candidates)
 				ws.nextDirCache[absDir] = prev
 				res.SkippedDirs++
@@ -485,6 +485,19 @@ func visitScanDir(
 		ws.nextDirCache[absDir] = dirCacheEntry{mtimeNs: dirMtime}
 	}
 	return nil
+}
+
+func dirSnapshotsUnchanged(snaps []store.TrackFileSnapshot) bool {
+	for _, snap := range snaps {
+		info, err := os.Stat(snap.Path)
+		if err != nil || info.IsDir() {
+			return false
+		}
+		if info.Size() != snap.SizeBytes || info.ModTime().UnixNano() != snap.MtimeNs {
+			return false
+		}
+	}
+	return true
 }
 
 func groupSnapshotsByDir(existing map[string]store.TrackFileSnapshot) map[string][]store.TrackFileSnapshot {
@@ -601,13 +614,19 @@ func (s *Scanner) inspectCandidatesParallel(
 	}
 	wg.Wait()
 
+	var nonEmpty []ScannedTrack
+	for _, tr := range tracks {
+		if strings.TrimSpace(tr.Path) != "" {
+			nonEmpty = append(nonEmpty, tr)
+		}
+	}
 	var errs []ScanError
 	for _, se := range scanErrs {
 		if se != nil {
 			errs = append(errs, *se)
 		}
 	}
-	return tracks, errs
+	return nonEmpty, errs
 }
 
 func (s *Scanner) inspectCandidate(
@@ -1047,9 +1066,17 @@ func withinReleaseScope(tr ScannedTrack) string {
 	if domain.IsValidMBID(tr.ReleaseMBID) {
 		return "rel:" + domain.NormalizeMBID(tr.ReleaseMBID)
 	}
-	key := matcher.IdentityKey(domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit), tr.AlbumTitle)
+	artist := domain.FirstNonEmpty(tr.AlbumArtist, tr.ArtistCredit)
+	if artist == "" && tr.AlbumTitle == "" {
+		return "dir:" + filepath.Clean(filepath.Dir(tr.Path))
+	}
+	if matcher.IsVariousArtists(artist) {
+		dirKey := matcher.NormalizeText(filepath.Base(filepath.Dir(tr.Path)))
+		return "va:" + matcher.NormalizeText(tr.AlbumTitle) + "|" + dirKey
+	}
+	key := matcher.IdentityKey(artist, tr.AlbumTitle)
 	if key == "|" {
-		return ""
+		return "dir:" + filepath.Clean(filepath.Dir(tr.Path))
 	}
 	return "alb:" + key
 }
@@ -1084,6 +1111,11 @@ func duplicateKey(tr ScannedTrack) string {
 		return ""
 	}
 	if scope != "" {
+		if !domain.IsValidMBID(tr.ReleaseMBID) {
+			if dirEd := matcher.NormalizeText(filepath.Base(filepath.Dir(tr.Path))); dirEd != "" {
+				return fmt.Sprintf("%s|%s:d%d:t%d", scope, dirEd, disc, tr.TrackNumber)
+			}
+		}
 		return fmt.Sprintf("%s:d%d:t%d", scope, disc, tr.TrackNumber)
 	}
 	return ""
@@ -1222,15 +1254,27 @@ func UpdateScannedAlbumCoverPresence(ctx context.Context, st *store.Store, track
 	}
 	seenDirs := make(map[string]bool)
 	var coveredDirs []string
-	sidecars := []string{"cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "album.jpg", "album.png"}
+	sidecarSet := map[string]bool{
+		"cover.jpg": true, "cover.png": true,
+		"folder.jpg": true, "folder.png": true,
+		"front.jpg": true, "front.png": true,
+		"album.jpg": true, "album.png": true,
+	}
 	for _, tr := range tracks {
 		dir := filepath.Dir(tr.Path)
 		if dir == "" || dir == "." || seenDirs[dir] {
 			continue
 		}
 		seenDirs[dir] = true
-		for _, name := range sidecars {
-			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() && info.Size() > 0 {
+		des, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, de := range des {
+			if de.IsDir() || !sidecarSet[strings.ToLower(de.Name())] {
+				continue
+			}
+			if info, sErr := de.Info(); sErr == nil && info.Size() > 0 {
 				coveredDirs = append(coveredDirs, dir)
 				break
 			}

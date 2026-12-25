@@ -510,3 +510,41 @@ func TestIsDiscSubfolderLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestMatcherRound2EdgeCases(t *testing.T) {
+	// Disambiguation parentheticals must not be treated as bilingual alternate names.
+	if sim, ok := ArtistSimilarity([]string{"Muse (UK rock band)"}, []string{"UK rock band"}); ok && sim >= 0.9 {
+		t.Fatalf("expected disambiguation tag not treated as bilingual alias, got sim=%v", sim)
+	}
+
+	// Trailing bare variant word detection.
+	if v := ExtractVariants("Song Title Instrumental"); !v.Instrumental {
+		t.Fatalf("expected trailing bare 'Instrumental' to be detected")
+	}
+
+	// Word-boundary YouTube noise title matching (avoid false positive on substrings like "sub").
+	if IsYouTubeNoiseTitle("Subterranean Homesick Alien", "Subterranean Homesick Alien") {
+		t.Fatalf("expected 'Subterranean Homesick Alien' not to match YouTube noise")
+	}
+	if !IsYouTubeNoiseTitle("Artist - Track (Reaction)", "Track") {
+		t.Fatalf("expected '(Reaction)' to match YouTube noise")
+	}
+
+	// Cyrillic ё->е folding in nonLatinTitleContradiction.
+	if nonLatinTitleContradiction("Ёлка", "Елка") {
+		t.Fatalf("expected 'Ёлка' and 'Елка' not to contradict")
+	}
+
+	// Date-like prefix in ParseListingTitle must not be treated as track number.
+	info := ParseListingTitle("2024-05-01 - Live Session", "Live Session")
+	if info.TrackNumber == 2024 {
+		t.Fatalf("expected date prefix not to parse as track number 2024")
+	}
+
+	// Small rounding tolerance (<=500ms) on single candidate.
+	req := TrackRequest{Title: "Song", Artists: []string{"Artist"}, DurationMS: 200000}
+	near := DecideRecording(req, []Candidate{{Title: "Song", Artists: []string{"Artist"}, DurationMS: 200300}}, DefaultPolicy)
+	if near.Decision != DecisionSelectable {
+		t.Fatalf("expected 300ms rounding diff on single candidate to be selectable, got %q", near.Decision)
+	}
+}

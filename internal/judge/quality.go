@@ -179,7 +179,7 @@ func ClassifyAdvertisedQuality(name string, bitrateKbps, bitDepth, sampleRate in
 	case ".m4a", ".aac":
 		family = "m4a"
 	case ".ogg", ".oga":
-		return TierMP3Other
+		family = "m4a"
 	default:
 		// Only inspect folder/release tokens when the path has no recognized audio extension.
 		switch {

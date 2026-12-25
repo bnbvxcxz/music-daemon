@@ -80,14 +80,16 @@ func ScoreCandidate(
 		}
 	}
 
-	// Group by quality tier/format first: exact cutoff tier (e.g. flac-standard)
-	// outranks other lossless (flac-hires, lossless-other), which outranks lossy.
+	// Group by quality tier/format first: lossless cutoff outranks other lossless,
+	// which always outranks lossy (even when a lossy tier is configured as Cutoff).
 	tierGroupRank := 100 + rank
 	switch {
-	case profile.Cutoff != TierUnknown && tier == profile.Cutoff:
+	case profile.Cutoff != TierUnknown && tier == profile.Cutoff && tier.IsLossless():
 		tierGroupRank = 0
 	case tier.IsLossless():
 		tierGroupRank = 1 + rank
+	case profile.Cutoff != TierUnknown && tier == profile.Cutoff:
+		tierGroupRank = 50
 	}
 
 	// Higher score is better within the winning tier: free upload slot,
@@ -139,6 +141,9 @@ func RankCandidates(
 		if a.QualityRank != b.QualityRank {
 			return a.QualityRank < b.QualityRank
 		}
+		if math.Abs(a.Verdict.Fit-b.Verdict.Fit) > 1e-6 {
+			return a.Verdict.Fit > b.Verdict.Fit
+		}
 		if a.Candidate.HasFreeUploadSlot != b.Candidate.HasFreeUploadSlot {
 			return a.Candidate.HasFreeUploadSlot
 		}
@@ -148,10 +153,7 @@ func RankCandidates(
 		if a.Candidate.QueueLength != b.Candidate.QueueLength {
 			return a.Candidate.QueueLength < b.Candidate.QueueLength
 		}
-		if a.Score != b.Score {
-			return a.Score > b.Score
-		}
-		return a.Verdict.Fit > b.Verdict.Fit
+		return a.Score > b.Score
 	})
 	return scored
 }

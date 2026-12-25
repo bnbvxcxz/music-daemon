@@ -138,6 +138,8 @@ func TitleKey(title string) string {
 	return TitleMatchText(CoreTitle(title))
 }
 
+var trailingBareVariantRe = regexp.MustCompile(`(?i)\s+(instrumental|acoustic|karaoke|acapella|a\s+cappella|demo|live|remix|radio\s+edit|single\s+edit|extended\s+(?:mix|edit|version)|dub\s+mix|rough\s+mix|nightcore|sped\s+up|slowed)\s*$`)
+
 // ExtractVariants extracts version/edition markers from bracketed segments,
 // dash-separated suffixes, and explicit qualifier phrases in s.
 func ExtractVariants(s string) VariantProfile {
@@ -154,6 +156,9 @@ func ExtractVariants(s string) VariantProfile {
 		if m[2] != "" {
 			segments = append(segments, m[2])
 		}
+	}
+	if m := trailingBareVariantRe.FindStringSubmatch(s); len(m) > 1 {
+		segments = append(segments, m[1])
 	}
 	if m := livePhraseRe.FindString(s); m != "" {
 		p.Live = true
@@ -391,10 +396,7 @@ func mixCreditCompatible(a, b string) bool {
 	return false
 }
 
-var youtubeNoiseTokens = []string{
-	"reaction", "tutorial", "lesson", "how to play",
-	"full album", "discography", "fan made", "fan-made",
-}
+var youtubeNoiseRe = regexp.MustCompile(`(?i)\b(reaction|tutorial|lesson|how\s+to\s+play|full\s+album|discography|fan[\s-]+made)\b`)
 
 // IsYouTubeNoiseTitle reports whether candidateTitle contains non-song YouTube
 // upload noise (reactions, tutorials, full albums, discographies, fan-made, or hour loops)
@@ -402,8 +404,13 @@ var youtubeNoiseTokens = []string{
 func IsYouTubeNoiseTitle(candidateTitle, reqTitle string) bool {
 	candLow := strings.ToLower(candidateTitle)
 	reqLow := strings.ToLower(reqTitle)
-	for _, tok := range youtubeNoiseTokens {
-		if strings.Contains(candLow, tok) && !strings.Contains(reqLow, tok) {
+	reqTokens := make(map[string]bool)
+	for _, m := range youtubeNoiseRe.FindAllStringSubmatch(reqLow, -1) {
+		reqTokens[strings.Join(strings.Fields(strings.ReplaceAll(m[1], "-", " ")), " ")] = true
+	}
+	for _, m := range youtubeNoiseRe.FindAllStringSubmatch(candLow, -1) {
+		tok := strings.Join(strings.Fields(strings.ReplaceAll(m[1], "-", " ")), " ")
+		if !reqTokens[tok] {
 			return true
 		}
 	}

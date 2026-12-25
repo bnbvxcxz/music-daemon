@@ -226,6 +226,7 @@ var (
 		"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
 		"six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
 	}
+	datePrefixRe = regexp.MustCompile(`^\d{4}[-.]\d{2}[-.]\d{2}\b`)
 )
 
 // ParseListingTitle extracts track title, track number, and disc number from a
@@ -261,7 +262,8 @@ func ParseListingTitle(path, album string) ListingTitleInfo {
 		}
 	}
 
-	for idx, pat := range listingPatterns {
+	if !datePrefixRe.MatchString(base) {
+		for idx, pat := range listingPatterns {
 		m := pat.FindStringSubmatch(base)
 		if m == nil {
 			continue
@@ -292,6 +294,7 @@ func ParseListingTitle(path, album string) ListingTitleInfo {
 			TrackNumber: trackNum,
 			DiscNumber:  disc,
 		}
+	}
 	}
 
 	return ListingTitleInfo{

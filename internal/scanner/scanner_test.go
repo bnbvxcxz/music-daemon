@@ -305,7 +305,14 @@ type scConn struct {
 	state *scannerStubDBState
 }
 
-func (c *scConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+type scStubStmt struct{}
+
+func (scStubStmt) Close() error                               { return nil }
+func (scStubStmt) NumInput() int                              { return -1 }
+func (scStubStmt) Exec([]driver.Value) (driver.Result, error) { return driver.RowsAffected(0), nil }
+func (scStubStmt) Query([]driver.Value) (driver.Rows, error)  { return nil, errors.New("unused") }
+
+func (c *scConn) Prepare(string) (driver.Stmt, error) { return scStubStmt{}, nil }
 func (c *scConn) Close() error                        { return nil }
 func (c *scConn) Begin() (driver.Tx, error)           { return &scTx{}, nil }
 func (c *scConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
@@ -682,5 +689,23 @@ func TestLongUTF8TaggerToScannerRoundTrip(t *testing.T) {
 	}
 	if len(seen) != len(cases) {
 		t.Fatalf("expected %d distinct scanned paths, got %d", len(cases), len(seen))
+	}
+}
+
+func TestNonMBIDDuplicateKeySeparatesEditions(t *testing.T) {
+	tr1 := ScannedTrack{
+		Path:        "/music/Artist/Album (Standard)/01 - Track.flac",
+		AlbumArtist: "Artist",
+		AlbumTitle:  "Album",
+		TrackNumber: 1,
+	}
+	tr2 := ScannedTrack{
+		Path:        "/music/Artist/Album (Deluxe)/01 - Track.flac",
+		AlbumArtist: "Artist",
+		AlbumTitle:  "Album",
+		TrackNumber: 1,
+	}
+	if duplicateKey(tr1) == duplicateKey(tr2) {
+		t.Fatalf("expected non-MBID tracks in different edition folders to have distinct duplicateKeys, got %q", duplicateKey(tr1))
 	}
 }

@@ -506,6 +506,7 @@ func AlbumGroupDir(filePath string) string {
 }
 
 var (
+	fnDatePrefixRe      = regexp.MustCompile(`^\d{4}[-.]\d{2}[-.]\d{2}\b`)
 	fnDiscTrackPrefixRe = regexp.MustCompile(`^(\d+)[-.](\d{1,3})\s*[-._]?\s*(.+)$`)
 	fnTrackPrefixRe     = regexp.MustCompile(`^(\d{1,3})\s*(?:[-._]|\)\s*)\s*(.+)$`)
 )
@@ -518,16 +519,18 @@ func ParseAudioFilename(name string) (track int, artist, title string) {
 		return 0, "", ""
 	}
 	rest := base
-	if m := fnDiscTrackPrefixRe.FindStringSubmatch(rest); len(m) == 4 {
-		if t, err := strconv.Atoi(m[2]); err == nil && t > 0 {
-			track = t
+	if !fnDatePrefixRe.MatchString(rest) {
+		if m := fnDiscTrackPrefixRe.FindStringSubmatch(rest); len(m) == 4 {
+			if t, err := strconv.Atoi(m[2]); err == nil && t > 0 {
+				track = t
+			}
+			rest = strings.TrimSpace(m[3])
+		} else if m := fnTrackPrefixRe.FindStringSubmatch(rest); len(m) == 3 {
+			if t, err := strconv.Atoi(m[1]); err == nil && t > 0 {
+				track = t
+			}
+			rest = strings.TrimSpace(m[2])
 		}
-		rest = strings.TrimSpace(m[3])
-	} else if m := fnTrackPrefixRe.FindStringSubmatch(rest); len(m) == 3 {
-		if t, err := strconv.Atoi(m[1]); err == nil && t > 0 {
-			track = t
-		}
-		rest = strings.TrimSpace(m[2])
 	}
 	if parts := strings.SplitN(rest, " - ", 2); len(parts) == 2 {
 		a := strings.TrimSpace(parts[0])

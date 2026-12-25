@@ -557,3 +557,59 @@ func TestClassifyAdvertisedQualityPrefersFileExtOverParentFolder(t *testing.T) {
 		t.Fatalf("ClassifyAdvertisedQuality(folder label) = %q, want %q", got, TierFLACStandard)
 	}
 }
+
+func TestJudgeRound2Fixes(t *testing.T) {
+	manifest := makeManifest([]string{"Track"}, "Album", "Artist", nil)
+	profile := DefaultQualityProfile()
+	profile.Cutoff = TierMP3320
+
+	// tierGroupRank: lossy Cutoff must not outrank FLAC.
+	flacCand := PeerCandidate{
+		Peer: "flac-peer",
+		Listing: Listing{
+			ArtistLabel: "Artist",
+			AlbumLabel:  "Album",
+			Files:       []ListingFile{{Path: "01 - Track.flac", Title: "Track", TrackNumber: 1, DurationMS: 180000, BitDepth: 16, SampleRate: 44100}},
+		},
+	}
+	mp3Cand := PeerCandidate{
+		Peer:              "mp3-peer",
+		HasFreeUploadSlot: true,
+		UploadSpeed:       9_000_000,
+		Listing: Listing{
+			ArtistLabel: "Artist",
+			AlbumLabel:  "Album",
+			Files:       []ListingFile{{Path: "01 - Track.mp3", Title: "Track", TrackNumber: 1, DurationMS: 180000, BitrateKbps: 320}},
+		},
+	}
+	ranked := RankCandidates(manifest, []PeerCandidate{mp3Cand, flacCand}, profile, nil, matcher.DefaultPolicy)
+	if ranked[0].Candidate.Peer != "flac-peer" {
+		t.Fatalf("expected FLAC to outrank lossy cutoff tier, got %q (ranks: %d vs %d)", ranked[0].Candidate.Peer, ranked[0].QualityRank, ranked[1].QualityRank)
+	}
+
+	// High-bitrate .ogg must not be classified as TierMP3Other.
+	if got := ClassifyAdvertisedQuality("01 - Track.ogg", 320, 0, 0); got != TierM4A320 {
+		t.Fatalf("ClassifyAdvertisedQuality(320kbps .ogg) = %q, want %q", got, TierM4A320)
+	}
+
+	// albumConflict must not split on '/' when full string matches relTitle.
+	if albumConflict("AC/DC", ReleaseManifest{Title: "AC/DC", ArtistNames: []string{"Artist"}}, []string{"Artist"}, matcher.DefaultPolicy) {
+		t.Fatalf("expected exact 'AC/DC' album match not to conflict on '/' split")
+	}
+
+	// VA artistConflictForManifest evaluates per-track majority.
+	vaManifest := ReleaseManifest{
+		Title:       "Now Compilation",
+		Compilation: true,
+	}
+	vaListing := Listing{
+		ArtistLabel: "Various Artists",
+		Files: []ListingFile{
+			{Artists: []string{"Artist A"}},
+			{Artists: []string{"Artist B"}},
+		},
+	}
+	if artistConflictForManifest(vaManifest, vaListing, []string{"Artist A"}, matcher.DefaultPolicy) {
+		t.Fatalf("expected 1/2 VA track match not to conflict")
+	}
+}

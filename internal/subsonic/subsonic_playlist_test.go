@@ -83,3 +83,53 @@ func TestGetStarred2(t *testing.T) {
 		t.Fatalf("unexpected GetStarred2 result: %+v", res)
 	}
 }
+
+func TestSubsonicEmptyResponseAndTimedScanCooldownAndLargePlaylistPOST(t *testing.T) {
+	var sawPOST bool
+	var postCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/ping":
+			_, _ = w.Write([]byte(`{}`))
+		case "/rest/startScan":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("not found"))
+		case "/rest/createPlaylist":
+			if r.Method == http.MethodPost {
+				sawPOST = true
+				_ = r.ParseForm()
+				postCount = len(r.Form["songId"])
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status":   "ok",
+					"playlist": map[string]any{"id": "pl-big"},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "u", "p")
+	if err := c.Ping(context.Background()); err == nil {
+		t.Fatalf("expected empty subsonic-response to return error")
+	}
+
+	if _, err := c.StartScan(context.Background()); err != ErrScanUnsupported {
+		t.Fatalf("expected ErrScanUnsupported on 404, got %v", err)
+	}
+	if !c.IsScanUnsupported() {
+		t.Fatalf("expected IsScanUnsupported=true during cooldown")
+	}
+
+	ids := make([]string, 55)
+	for i := range ids {
+		ids[i] = "s1"
+	}
+	if _, err := c.CreatePlaylist(context.Background(), "Large", ids); err != nil {
+		t.Fatalf("CreatePlaylist(large): %v", err)
+	}
+	if !sawPOST || postCount != 55 {
+		t.Fatalf("expected POST form with 55 songId entries, got sawPOST=%v postCount=%d", sawPOST, postCount)
+	}
+}

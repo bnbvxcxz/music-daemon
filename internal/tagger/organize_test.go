@@ -242,3 +242,10 @@ func TestExecuteOrganizeMovesSidecarsAndCoverArt(t *testing.T) {
 		t.Fatalf("expected old cover removed")
 	}
 }
+
+func TestParseAudioFilenameDatePrefixNotDiscTrack(t *testing.T) {
+	track, _, _ := ParseAudioFilename("2024-05-01 - Live Bootleg.flac")
+	if track == 2024 || track == 501 {
+		t.Fatalf("expected date prefix not to be parsed as track, got %d", track)
+	}
+}

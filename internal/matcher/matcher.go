@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
@@ -255,9 +257,14 @@ func ArtistSimilarity(requested, credits []string) (float64, bool) {
 	return best, true
 }
 
+func foldCyrillicAndNFKC(s string) string {
+	s = norm.NFKC.String(s)
+	return strings.NewReplacer("ё", "е", "Ё", "Е").Replace(s)
+}
+
 func nonLatinTitleContradiction(expected, offered string) bool {
-	a := NormalizeText(CoreTitle(expected))
-	b := NormalizeText(CoreTitle(offered))
+	a := NormalizeText(CoreTitle(foldCyrillicAndNFKC(expected)))
+	b := NormalizeText(CoreTitle(foldCyrillicAndNFKC(offered)))
 	if a == "" || b == "" || a == b {
 		return false
 	}
@@ -474,7 +481,7 @@ func DecideRecording(req TrackRequest, candidates []Candidate, policy Policy) De
 	best := eligible[0]
 	hasMBID := containsString(best.res.Evidence, "release-track-mbid") || containsString(best.res.Evidence, "recording-mbid") || containsString(best.res.Evidence, "isrc")
 	strongDuration := hasMBID || (best.res.HasDuration && best.res.DurationGapMS <= policy.SelectedDurationGapMS)
-	singleNeedsExactDur := len(candidates) == 1 && !hasMBID && (!best.res.HasDuration || best.res.DurationGapMS != 0)
+	singleNeedsExactDur := len(candidates) == 1 && !hasMBID && (!best.res.HasDuration || best.res.DurationGapMS > 500)
 	performerUnknown := len(requestPerformers(req)) == 0 && len(req.Artists) > 0
 	strictlyBrokenTie := len(eligible) > 1 &&
 		((containsString(best.res.Evidence, "release-track-mbid") && !containsString(eligible[1].res.Evidence, "release-track-mbid")) ||

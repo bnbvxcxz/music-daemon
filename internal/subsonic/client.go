@@ -3,6 +3,7 @@
 package subsonic
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -25,8 +26,9 @@ import (
 const (
 	defaultAPIVersion    = "1.16.1"
 	defaultClientName    = "music-daemon"
-	defaultTimeout       = 10 * time.Second
-	defaultDebounceDelay = 10 * time.Second
+	defaultTimeout          = 10 * time.Second
+	defaultDebounceDelay    = 10 * time.Second
+	scanUnsupportedCooldown = 24 * time.Hour
 )
 
 // ScanStatus represents ScanStatus data.
@@ -88,8 +90,8 @@ type Client struct {
 	password        string
 	clientName      string
 	apiVersion      string
-	httpClient      *http.Client
-	scanUnsupported atomic.Bool
+	httpClient           *http.Client
+	scanUnsupportedUntil atomic.Int64
 }
 
 // Option represents Option data.
@@ -136,28 +138,44 @@ func (c *Client) Ping(ctx context.Context) error {
 	return c.call(ctx, "ping", nil)
 }
 
-// IsScanUnsupported reports whether the server has reported startScan as unsupported.
+// IsScanUnsupported reports whether the server is currently in a cooldown after reporting startScan as unsupported.
 func (c *Client) IsScanUnsupported() bool {
-	return c != nil && c.scanUnsupported.Load()
+	if c == nil {
+		return false
+	}
+	until := c.scanUnsupportedUntil.Load()
+	return until > 0 && time.Now().UnixNano() < until
 }
 
 // StartScan implements StartScan.
 func (c *Client) StartScan(ctx context.Context) (ScanStatus, error) {
-	if c.scanUnsupported.Load() {
+	if c.IsScanUnsupported() {
 		return ScanStatus{}, ErrScanUnsupported
 	}
 	var env struct {
 		ScanStatus ScanStatus `json:"scanStatus"`
 	}
 	if err := c.call(ctx, "startScan", &env); err != nil {
-		lower := strings.ToLower(err.Error())
-		if strings.Contains(lower, "unsupported request") || (strings.Contains(lower, "unsupported") && strings.Contains(lower, "startscan")) {
-			c.scanUnsupported.Store(true)
-			domain.Debugf("subsonic startScan unsupported by server; skipping future scan triggers (%v)", err)
+		var se *httpclient.HTTPStatusError
+		var apiErr *apiError
+		unsupported := false
+		if errors.As(err, &se) && (se.StatusCode == http.StatusNotFound || se.StatusCode == http.StatusNotImplemented) {
+			unsupported = true
+		} else if errors.As(err, &apiErr) && (apiErr.Code == 0 || apiErr.Code == 30) {
+			lower := strings.ToLower(apiErr.Message)
+			unsupported = strings.Contains(lower, "unsupported") || strings.Contains(lower, "not implemented")
+		} else {
+			lower := strings.ToLower(err.Error())
+			unsupported = strings.Contains(lower, "unsupported request") || (strings.Contains(lower, "unsupported") && strings.Contains(lower, "startscan"))
+		}
+		if unsupported {
+			c.scanUnsupportedUntil.Store(time.Now().Add(scanUnsupportedCooldown).UnixNano())
+			domain.Debugf("subsonic startScan unsupported by server; cooling down for %s (%v)", scanUnsupportedCooldown, err)
 			return ScanStatus{}, ErrScanUnsupported
 		}
 		return ScanStatus{}, err
 	}
+	c.scanUnsupportedUntil.Store(0)
 	domain.Debugf("subsonic: startScan ok scanning=%t count=%d", env.ScanStatus.Scanning, env.ScanStatus.Count)
 	return env.ScanStatus, nil
 }
@@ -232,7 +250,11 @@ func (c *Client) CreatePlaylist(ctx context.Context, name string, songIDs []stri
 			ID string `json:"id"`
 		} `json:"playlist"`
 	}
-	if err := c.callWithParams(ctx, "createPlaylist", extra, &env); err != nil {
+	method := http.MethodGet
+	if len(extra["songId"]) > 50 {
+		method = http.MethodPost
+	}
+	if err := c.callWithMethod(ctx, method, "createPlaylist", extra, &env); err != nil {
 		return "", err
 	}
 	return env.Playlist.ID, nil
@@ -288,11 +310,25 @@ func (c *Client) authParams() url.Values {
 	}
 }
 
+type apiError struct {
+	Endpoint string
+	Code     int
+	Message  string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("subsonic %s error %d: %s", e.Endpoint, e.Code, e.Message)
+}
+
 func (c *Client) call(ctx context.Context, endpoint string, dst any) error {
 	return c.callWithParams(ctx, endpoint, nil, dst)
 }
 
 func (c *Client) callWithParams(ctx context.Context, endpoint string, extra url.Values, dst any) error {
+	return c.callWithMethod(ctx, http.MethodGet, endpoint, extra, dst)
+}
+
+func (c *Client) callWithMethod(ctx context.Context, method, endpoint string, extra url.Values, dst any) error {
 	if c.baseURL == "" {
 		return fmt.Errorf("subsonic base URL is empty")
 	}
@@ -305,19 +341,32 @@ func (c *Client) callWithParams(ctx context.Context, endpoint string, extra url.
 		}
 	}
 
-	reqURL := fmt.Sprintf("%s/rest/%s?%s", c.baseURL, endpoint, q.Encode())
+	req := httpclient.JSONRequest{
+		Method:   method,
+		MaxBytes: 2 << 20,
+	}
+	if method == http.MethodPost {
+		req.URL = fmt.Sprintf("%s/rest/%s", c.baseURL, endpoint)
+		req.Body = strings.NewReader(q.Encode())
+		req.Headers = map[string]string{
+			"Content-Type": "application/x-www-form-urlencoded",
+		}
+	} else {
+		req.URL = fmt.Sprintf("%s/rest/%s?%s", c.baseURL, endpoint, q.Encode())
+	}
+
 	var raw struct {
 		SubsonicResponse json.RawMessage `json:"subsonic-response"`
 	}
-	if err := httpclient.DoJSON(ctx, c.httpClient, httpclient.JSONRequest{
-		URL:      reqURL,
-		MaxBytes: 2 << 20,
-	}, &raw); err != nil {
+	if err := httpclient.DoJSON(ctx, c.httpClient, req, &raw); err != nil {
 		var se *httpclient.HTTPStatusError
 		if errors.As(err, &se) {
-			return fmt.Errorf("subsonic %s returned HTTP %d: %s", endpoint, se.StatusCode, strings.TrimSpace(string(se.Body)))
+			return fmt.Errorf("subsonic %s returned HTTP %d: %w", endpoint, se.StatusCode, se)
 		}
 		return fmt.Errorf("subsonic %s: %w", endpoint, err)
+	}
+	if len(bytes.TrimSpace(raw.SubsonicResponse)) == 0 {
+		return fmt.Errorf("subsonic %s returned empty subsonic-response", endpoint)
 	}
 
 	var wrapper struct {
@@ -332,7 +381,11 @@ func (c *Client) callWithParams(ctx context.Context, endpoint string, extra url.
 	}
 	if wrapper.Status != "ok" {
 		if wrapper.Error != nil {
-			return fmt.Errorf("subsonic %s error %d: %s", endpoint, wrapper.Error.Code, wrapper.Error.Message)
+			return &apiError{
+				Endpoint: endpoint,
+				Code:     wrapper.Error.Code,
+				Message:  wrapper.Error.Message,
+			}
 		}
 		return fmt.Errorf("subsonic %s failed with status %q", endpoint, wrapper.Status)
 	}

@@ -73,6 +73,20 @@ func ArtistExactFoldKey(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+var disambiguationTags = map[string]bool{
+	"band": true, "singer": true, "rapper": true, "producer": true, "dj": true,
+	"duo": true, "trio": true, "group": true, "composer": true, "musician": true,
+	"electronic": true, "rock": true, "pop": true, "jazz": true, "metal": true,
+	"uk": true, "us": true, "usa": true, "jp": true, "jpn": true, "de": true, "fr": true, "ca": true, "au": true,
+}
+
+var disambiguationYearRe = regexp.MustCompile(`^(?:19|20)\d{2}$`)
+
+func isArtistDisambiguationTag(inner string) bool {
+	low := strings.ToLower(strings.TrimSpace(inner))
+	return low == "" || disambiguationTags[low] || disambiguationYearRe.MatchString(low)
+}
+
 // BilingualArtistVariants returns the trimmed input plus stripped primary and
 // parenthetical/bracketed alternate names (e.g. "Hako Yamasaki(山崎ハコ)" -> ["...", "Hako Yamasaki", "山崎ハコ"]).
 func BilingualArtistVariants(s string) []string {
@@ -98,7 +112,7 @@ func BilingualArtistVariants(s string) []string {
 		outer = strings.Join(strings.Fields(outer), " ")
 		add(outer)
 		for _, m := range matches {
-			if len(m) > 1 {
+			if len(m) > 1 && !isArtistDisambiguationTag(m[1]) {
 				add(m[1])
 			}
 		}

@@ -176,8 +176,11 @@ func judgeCueImageRelease(manifest ReleaseManifest, listing Listing, audioFiles 
 	if cueFile == nil || !isLosslessImageExt(filepath.Ext(imgName)) {
 		return ReleaseVerdict{}, false
 	}
-	albumOK := listing.AlbumLabel == "" || matcher.KeySimilarity(manifest.Title, listing.AlbumLabel) >= 0.45 ||
-		matcher.KeySimilarity(manifest.Title, strings.TrimSuffix(filepath.Base(imgName), filepath.Ext(imgName))) >= 0.45
+	normRelTitle := matcher.NormalizeText(matcher.CoreTitle(manifest.Title))
+	normListingAlbum := matcher.NormalizeText(matcher.CoreTitle(listing.AlbumLabel))
+	normImgBase := matcher.NormalizeText(matcher.CoreTitle(strings.TrimSuffix(filepath.Base(imgName), filepath.Ext(imgName))))
+	albumOK := normListingAlbum == "" || matcher.KeySimilarity(normRelTitle, normListingAlbum) >= 0.45 ||
+		matcher.KeySimilarity(normRelTitle, normImgBase) >= 0.45
 	artistOK := len(performers) == 0 || listing.ArtistLabel == "" || namesArtist(listing.ArtistLabel, performers, policy.MinArtistSimilarity) ||
 		namesArtist(imgName, performers, policy.MinArtistSimilarity)
 	if !albumOK || !artistOK {
@@ -634,7 +637,7 @@ func checkLabelRejection(
 			}
 		}
 	}
-	if artistConflict(listing.ArtistLabel, performers, policy) {
+	if artistConflictForManifest(manifest, listing, performers, policy) {
 		return RejectArtistConflict, nil
 	}
 
@@ -787,6 +790,26 @@ func namesArtist(label string, performers []string, threshold float64) bool {
 	return ok && sim >= threshold
 }
 
+func artistConflictForManifest(manifest ReleaseManifest, listing Listing, performers []string, policy matcher.Policy) bool {
+	isVA := manifest.Compilation || (len(manifest.ArtistNames) == 1 && matcher.IsVariousArtists(manifest.ArtistNames[0]))
+	if isVA && len(listing.Files) > 0 && len(performers) > 0 {
+		withArtist, matched := 0, 0
+		for _, f := range listing.Files {
+			if len(f.Artists) == 0 {
+				continue
+			}
+			withArtist++
+			if sim, ok := matcher.ArtistSimilarity(performers, f.Artists); ok && sim >= policy.MinArtistNonConflictSimilarity {
+				matched++
+			}
+		}
+		if withArtist > 0 {
+			return matched*2 < withArtist
+		}
+	}
+	return artistConflict(listing.ArtistLabel, performers, policy)
+}
+
 func artistConflict(label string, performers []string, policy matcher.Policy) bool {
 	if label == "" || matcher.IsVariousArtists(label) || len(performers) == 0 {
 		return false
@@ -806,6 +829,12 @@ func artistConflict(label string, performers []string, policy matcher.Policy) bo
 func albumConflict(label string, manifest ReleaseManifest, performers []string, policy matcher.Policy) bool {
 	relTitle := matcher.NormalizeText(matcher.CoreTitle(manifest.Title))
 	if relTitle == "" {
+		return false
+	}
+	fullLabel := matcher.NormalizeText(matcher.CoreTitle(label))
+	if fullLabel != "" && (strings.Contains(" "+fullLabel+" ", " "+relTitle+" ") ||
+		strings.Contains(" "+relTitle+" ", " "+fullLabel+" ") ||
+		matcher.KeySimilarity(fullLabel, relTitle) >= policy.MinTitleSimilarity) {
 		return false
 	}
 	claims := extractAlbumClaims(label, performers, policy)
