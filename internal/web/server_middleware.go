@@ -102,11 +102,14 @@ func expensiveRouteTier(p string) (tier string, rps rate.Limit, burst int, ok bo
 	switch {
 	case p == "/library/scan":
 		return "scan", rate.Limit(1), 5, true
-	case p == "/search":
+	case p == "/search" || p == "/search/results":
 		return "search", rate.Limit(5), 20, true
 	case strings.HasPrefix(p, "/stream/"):
 		return "stream", rate.Limit(8), 30, true
-	case strings.HasPrefix(p, "/artists/mbz/"):
+	case strings.HasPrefix(p, "/artists/mbz/") ||
+		strings.HasPrefix(p, "/releases/mbz/") ||
+		strings.HasPrefix(p, "/release-groups/mbz/") ||
+		strings.HasPrefix(p, "/labels/"):
 		return "mbz", rate.Limit(5), 20, true
 	default:
 		return "", 0, 0, false
@@ -459,7 +462,7 @@ func (s *Server) isSetupRequired(ctx context.Context) bool {
 
 func (s *Server) enforceSetupAndAuth(w http.ResponseWriter, r *http.Request, needSetup bool) bool {
 	p := r.URL.Path
-	if p == "/healthz" || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") {
+	if p == "/healthz" || p == "/ping" || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") {
 		return true
 	}
 	if needSetup {

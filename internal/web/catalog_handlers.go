@@ -679,13 +679,19 @@ func (s *Server) renderLocalArtistByName(w http.ResponseWriter, r *http.Request,
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}
 	title := domain.FirstNonEmpty(detail.Artist.Name, detail.Profile.Name, name, "Artist Profile")
+	var ap artistsPrefs
+	readJSONCookie(r, cookieArtistsPrefs, &ap)
+	viewMode := resolveArtistsViewMode(w, r, &ap)
+	presets, _ := s.backend.ListMonitoringPresets(r.Context())
 	s.renderPage(w, r, "artist_detail", map[string]any{
-		"Title":          title,
-		"Nav":            "",
-		"Detail":         detail,
-		"Filter":         "all",
-		"PrimaryTypes":   domain.PrimaryReleaseTypes,
-		"SecondaryTypes": domain.SecondaryReleaseTypes,
+		"Title":             title,
+		"Nav":               "",
+		"View":              viewMode,
+		"Detail":            detail,
+		"Filter":            "all",
+		"MonitoringPresets": presets,
+		"PrimaryTypes":      domain.PrimaryReleaseTypes,
+		"SecondaryTypes":    domain.SecondaryReleaseTypes,
 	})
 }
 
@@ -816,9 +822,11 @@ func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Re
 		http.Error(w, "template not found", http.StatusInternalServerError)
 		return
 	}
+	var ap artistsPrefs
+	readJSONCookie(r, cookieArtistsPrefs, &ap)
 	renderPartialTemplate(w, t, "artist_discography", map[string]any{
 		"Detail":            detail,
-		"View":              resolveViewMode(w, r),
+		"View":              resolveArtistsViewMode(w, r, &ap),
 		"Filter":            filter,
 		"RootsReadOnlyMode": !roOK,
 	})

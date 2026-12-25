@@ -319,7 +319,7 @@ func ValidatePathTemplate(tmpl string, requireAlbumToken, allowUnscoped bool) er
 		if seg == "" {
 			return fmt.Errorf("path template %q contains an empty path segment", tmpl)
 		}
-		if seg == "." || seg == ".." || strings.Contains(seg, "..") {
+		if seg == "." || seg == ".." {
 			return fmt.Errorf("path template %q must not contain '.' or '..' traversal", tmpl)
 		}
 		if strings.ContainsAny(seg, `<>:"|?*`) {
@@ -411,7 +411,7 @@ func organizeDestExistsDifferentFile(cleanSrc, cleanDst string) bool {
 // creating case-variant duplicates on case-sensitive mounts.
 func ReuseNormalizedParentDirs(root, rendered string) string {
 	rel, err := filepath.Rel(root, rendered)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return rendered
 	}
 	parts := strings.Split(rel, string(filepath.Separator))

@@ -63,17 +63,17 @@ func TestStreamTrackSetNowPlayingRefcount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	h := srv.Handler()
 	w1 := &blockingResponseWriter{
 		ResponseRecorder: *httptest.NewRecorder(),
 		started:          make(chan struct{}),
 		release:          make(chan struct{}),
 	}
 	r1 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1", nil)
-	r1.SetPathValue("id", "1")
 	done1 := make(chan struct{})
 	go func() {
 		defer close(done1)
-		srv.handleStreamTrack(w1, r1)
+		h.ServeHTTP(w1, r1)
 	}()
 	<-w1.started
 
@@ -82,10 +82,9 @@ func TestStreamTrackSetNowPlayingRefcount(t *testing.T) {
 	}
 
 	r2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1", nil)
-	r2.SetPathValue("id", "1")
 	r2.Header.Set("Range", "bytes=0-63")
 	w2 := httptest.NewRecorder()
-	srv.handleStreamTrack(w2, r2)
+	h.ServeHTTP(w2, r2)
 	if w2.Code != http.StatusPartialContent {
 		t.Fatalf("second range status = %d, want 206", w2.Code)
 	}

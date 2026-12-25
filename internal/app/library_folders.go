@@ -332,7 +332,7 @@ func collectRootFolders(
 
 func firstChildDirName(targetDir, trDir string) string {
 	rel, err := filepath.Rel(targetDir, trDir)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return ""
 	}
 	parts := strings.SplitN(rel, string(filepath.Separator), 2)

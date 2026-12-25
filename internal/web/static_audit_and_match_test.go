@@ -16,10 +16,25 @@ import (
 )
 
 func TestStaticAuditFixesWeb(t *testing.T) {
-	// 1. shouldCapRequestBody exempts /settings/restore (not /settings/backup/import).
+	// 1. shouldCapRequestBody exempts /settings/restore (not /settings/backup/import),
+	// and a >2 MiB POST /settings/restore succeeds through Server.Handler().ServeHTTP.
 	reqRestore := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore", bytes.NewReader([]byte("{}")))
 	if shouldCapRequestBody(reqRestore, "/settings/restore") {
 		t.Fatal("expected /settings/restore to be exempt from default 2 MiB body cap")
+	}
+	largePad := strings.Repeat("a", (2<<20)+1024)
+	largeBackup := `{"version":1,"exported_at":"2026-01-01T00:00:00Z","artists":[],"wanted_items":[],"path_rules":{"standard_template":"{{Artist}}/{{Album}}/{{TrackNum}} - {{Title}}","compilation_template":"Compilations/{{Album}}/{{TrackNum}} - {{Title}}"},"default_monitoring_rule":{"scope":"all","primary_types":["Album"],"quality_profile":"lossless_preferred","cutoff_tier":"flac-standard","note":"` + largePad + `"}}`
+	restoreSrv, err := NewServer(&fakeWebBackend{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/restore?dry_run=1", strings.NewReader(largeBackup))
+	restoreReq.Header.Set("Content-Type", "application/json")
+	restoreReq.Header.Set("Accept", "application/json")
+	restoreRec := httptest.NewRecorder()
+	restoreSrv.Handler().ServeHTTP(restoreRec, restoreReq)
+	if restoreRec.Code != http.StatusOK {
+		t.Fatalf(">2 MiB POST /settings/restore status = %d, want 200 (body=%s)", restoreRec.Code, restoreRec.Body.String())
 	}
 
 	// 2. Ambiguous artist match ("Hood") does not auto-select when multiple candidates have 0 local album matches.

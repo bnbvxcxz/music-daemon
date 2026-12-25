@@ -43,6 +43,9 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 			LyricsSource: "sidecar",
 		},
 	}
+	if err := be.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: t.TempDir(), StagingRoot: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := NewServer(be, nil)
 	if err != nil {
 		t.Fatal(err)

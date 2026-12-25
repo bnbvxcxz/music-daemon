@@ -612,7 +612,15 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		rules.CompilationTemplate = ct
 	}
 	defRule := parseMonitoringRuleFromForm(r)
-	_ = s.backend.SavePathRules(r.Context(), rules, defRule)
+	if err := s.backend.SavePathRules(r.Context(), rules, defRule); err != nil {
+		s.renderSetupPage(w, http.StatusInternalServerError, map[string]any{
+			"Title":       "Initial Setup",
+			"Directories": dirCfg,
+			"PathRules":   rules,
+			"Error":       "Failed to save path rules: " + err.Error(),
+		})
+		return
+	}
 
 	sleepCfg := worker.DefaultSleepConfig()
 	sleepCfg.Enabled = r.FormValue("sleep_enabled") == "1" || r.FormValue("sleep_enabled") == "on"
@@ -629,11 +637,27 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 			media = append(media, t)
 		}
 	}
-	_ = s.backend.SaveExtendedSettings(r.Context(), sleepCfg, hygCfg, worker.ReleasePreferences{
+	if err := s.backend.SaveExtendedSettings(r.Context(), sleepCfg, hygCfg, worker.ReleasePreferences{
 		PreferredCountries: countries,
 		PreferredMedia:     media,
-	})
-	_ = s.backend.MarkInitialSetupDone(r.Context())
+	}); err != nil {
+		s.renderSetupPage(w, http.StatusInternalServerError, map[string]any{
+			"Title":       "Initial Setup",
+			"Directories": dirCfg,
+			"PathRules":   rules,
+			"Error":       "Failed to save settings: " + err.Error(),
+		})
+		return
+	}
+	if err := s.backend.MarkInitialSetupDone(r.Context()); err != nil {
+		s.renderSetupPage(w, http.StatusInternalServerError, map[string]any{
+			"Title":       "Initial Setup",
+			"Directories": dirCfg,
+			"PathRules":   rules,
+			"Error":       "Failed to finalize initial setup: " + err.Error(),
+		})
+		return
+	}
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

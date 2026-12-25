@@ -37,6 +37,9 @@ func (b *stubQueueBulkBackend) RetryFailedWanted(context.Context) (int, error) {
 
 func TestQueueBulkHandlers(t *testing.T) {
 	be := &stubQueueBulkBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, nil)}
+	if err := be.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: t.TempDir(), StagingRoot: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := NewServer(be, nil)
 	if err != nil {
 		t.Fatal(err)

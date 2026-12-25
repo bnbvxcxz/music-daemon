@@ -157,7 +157,7 @@ func paginateHealthTabView(hv *LibraryHealthView, tab, view string, page, limit 
 func (s *Server) handleDeleteAllCorruptTracks(w http.ResponseWriter, r *http.Request) {
 	deleted, skippedRO, err := s.backend.DeleteAllCorruptTracks(r.Context())
 	if err != nil && deleted == 0 {
-		writeUserError(w, http.StatusInternalServerError, err)
+		handlePathGuardError(w, err, false)
 		return
 	}
 	msg := fmt.Sprintf("Deleted %d corrupt track(s)", deleted)

@@ -192,9 +192,28 @@ function openTierEditorModal(btn) {
     const row = document.createElement("div");
     row.className = "actions picker-row";
     row.style.cssText = "padding:0.25rem 0.35rem;border-radius:var(--radius-sm);";
-    row.innerHTML = `<label style="flex:1;"><input type="checkbox" value="${tier}" ${active.has(tier) ? "checked" : ""}> <code>${tier}</code></label>
-      <button type="button" data-ui-action="move-tier-row" data-dir="-1">↑</button>
-      <button type="button" data-ui-action="move-tier-row" data-dir="1">↓</button>`;
+    const label = document.createElement("label");
+    label.style.flex = "1";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = tier;
+    cb.checked = active.has(tier);
+    const code = document.createElement("code");
+    code.textContent = tier;
+    label.appendChild(cb);
+    label.append(" ");
+    label.appendChild(code);
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.dataset.uiAction = "move-tier-row";
+    upBtn.dataset.dir = "-1";
+    upBtn.textContent = "↑";
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.dataset.uiAction = "move-tier-row";
+    downBtn.dataset.dir = "1";
+    downBtn.textContent = "↓";
+    row.append(label, upBtn, downBtn);
     list.appendChild(row);
   });
   document.getElementById("tier-editor-modal").classList.add("open");

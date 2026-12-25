@@ -1,7 +1,8 @@
 let mdMBLastFetchAt = 0;
-let mdMBChain = Promise.resolve();
-const mdSearchControllers = new WeakMap();
 const mdSearchTimers = new WeakMap();
+const mdSearchControllers = new WeakMap();
+const mdSearchResolvers = new WeakMap();
+let mdMBChain = Promise.resolve();
 
 function mdStripPlaceholder(v) {
   const s = String(v || "").trim();
@@ -41,6 +42,11 @@ function mdClearPendingMBSearch(box) {
   if (ctrl) {
     try { ctrl.abort(); } catch (_) {}
     mdSearchControllers.delete(box);
+  }
+  const res = mdSearchResolvers.get(box);
+  if (res) {
+    mdSearchResolvers.delete(box);
+    try { res([]); } catch (_) {}
   }
 }
 
@@ -301,10 +307,17 @@ window.mdSearchMusicBrainz = function(opts) {
 
   const debounceMs = Math.max(350, Number(opts.debounceMs) || 350);
   return new Promise((resolve) => {
+    mdSearchResolvers.set(box, resolve);
+    const finish = (items) => {
+      if (mdSearchResolvers.get(box) === resolve) {
+        mdSearchResolvers.delete(box);
+      }
+      resolve(items);
+    };
     const timer = setTimeout(() => {
       mdSearchTimers.delete(box);
       if (isStale()) {
-        resolve([]);
+        finish([]);
         return;
       }
       mdMBChain = mdMBChain.then(async () => {
@@ -322,7 +335,7 @@ window.mdSearchMusicBrainz = function(opts) {
         if (isStale() || (err && err.name === "AbortError")) return [];
         return runServerFallback(err && err.message ? err.message : "");
       });
-      mdMBChain.then(resolve, () => resolve([]));
+      mdMBChain.then(finish, () => finish([]));
     }, debounceMs);
     mdSearchTimers.set(box, timer);
   });

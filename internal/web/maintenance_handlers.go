@@ -157,6 +157,13 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	if tab == "" {
 		tab = "roots"
 	}
+	s.renderSettingsPage(w, r, tab, view)
+}
+
+func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, tab string, view SettingsView) {
+	if tab == "" {
+		tab = "roots"
+	}
 	s.renderPage(w, r, "settings", map[string]any{
 		"Title":          "Settings",
 		"SettingsTab":    tab,
@@ -204,14 +211,7 @@ func (s *Server) handleSavePathRules(w http.ResponseWriter, r *http.Request) {
 		view.DefaultRule = defaultRule
 		view.Error = err.Error()
 		w.WriteHeader(http.StatusBadRequest)
-		s.renderPage(w, r, "settings", map[string]any{
-			"Title":          "Settings",
-			"SettingsTab":    "roots",
-			"Nav":            "settings",
-			"Settings":       view,
-			"PrimaryTypes":   domain.PrimaryReleaseTypes,
-			"SecondaryTypes": domain.SecondaryReleaseTypes,
-		})
+		s.renderSettingsPage(w, r, "roots", view)
 		return
 	}
 	msg := "Settings saved"
@@ -378,14 +378,7 @@ func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		view.Error = FormatUserError(err)
 		w.WriteHeader(http.StatusBadRequest)
-		s.renderPage(w, r, "settings", map[string]any{
-			"Title":          "Settings",
-			"SettingsTab":    "roots",
-			"Nav":            "settings",
-			"Settings":       view,
-			"PrimaryTypes":   domain.PrimaryReleaseTypes,
-			"SecondaryTypes": domain.SecondaryReleaseTypes,
-		})
+		s.renderSettingsPage(w, r, "roots", view)
 		return
 	}
 	view.OrganizePlan = &plan
@@ -393,15 +386,7 @@ func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 	if cols := tagger.PlanOrganizeCollisions(plan); len(cols) > 0 {
 		view.Error = fmt.Sprintf("Detected %d destination collision(s); Execute Organize will abort until templates/tags are unique.", len(cols))
 	}
-	s.renderPage(w, r, "settings", map[string]any{
-		"Title":          "Settings",
-		"SettingsTab":    "roots",
-		"Nav":            "settings",
-		"Settings":       view,
-		"PrimaryTypes":   domain.PrimaryReleaseTypes,
-		"SecondaryTypes": domain.SecondaryReleaseTypes,
-		"ThemePresets":   BuiltinThemePresets(),
-	})
+	s.renderSettingsPage(w, r, "roots", view)
 }
 
 func (s *Server) handleOrganizeExecute(w http.ResponseWriter, r *http.Request) {

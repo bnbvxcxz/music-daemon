@@ -108,11 +108,15 @@ func (b *StoreBackend) RunUploadImport(id string, req UploadImportRequest) {
 	b.finishUploadSession(ctx, id, imported, targetedTotal, lastImportErr, partialTargets, importedRelSet, resultURL, resultLabel)
 }
 
+func isSubpathRel(rel string) bool {
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
 func uploadRelForSrc(src, rawDir, extDir string) (string, bool) {
-	if rel, err := filepath.Rel(extDir, src); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(extDir, src); err == nil && isSubpathRel(rel) {
 		return filepath.ToSlash(rel), true
 	}
-	if rel, err := filepath.Rel(rawDir, src); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(rawDir, src); err == nil && isSubpathRel(rel) {
 		return filepath.ToSlash(rel), true
 	}
 	return "", false
@@ -170,9 +174,9 @@ func splitGenreList(raw string) []string {
 func mapUploadRelPaths(audioPaths []string, rawDir, extDir string) map[string]string {
 	relToSrc := make(map[string]string, len(audioPaths))
 	for _, src := range audioPaths {
-		if relRaw, err := filepath.Rel(rawDir, src); err == nil && !strings.HasPrefix(relRaw, "..") {
+		if relRaw, err := filepath.Rel(rawDir, src); err == nil && isSubpathRel(relRaw) {
 			relToSrc[filepath.ToSlash(relRaw)] = src
-		} else if relExt, err := filepath.Rel(extDir, src); err == nil && !strings.HasPrefix(relExt, "..") {
+		} else if relExt, err := filepath.Rel(extDir, src); err == nil && isSubpathRel(relExt) {
 			relToSrc[filepath.ToSlash(relExt)] = src
 		}
 	}
@@ -293,12 +297,12 @@ func (b *StoreBackend) detectUploadMultiDisc(ctx context.Context, grpPaths []str
 }
 
 func findUploadOverride(src, rawDir, extDir string, overrides map[string]UploadTrackOverride) UploadTrackOverride {
-	if relRaw, err := filepath.Rel(rawDir, src); err == nil && !strings.HasPrefix(relRaw, "..") {
+	if relRaw, err := filepath.Rel(rawDir, src); err == nil && isSubpathRel(relRaw) {
 		if found, ok := overrides[filepath.ToSlash(relRaw)]; ok {
 			return found
 		}
 	}
-	if relExt, err := filepath.Rel(extDir, src); err == nil && !strings.HasPrefix(relExt, "..") {
+	if relExt, err := filepath.Rel(extDir, src); err == nil && isSubpathRel(relExt) {
 		if found, ok := overrides[filepath.ToSlash(relExt)]; ok {
 			return found
 		}
