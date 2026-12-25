@@ -264,37 +264,37 @@ func ParseListingTitle(path, album string) ListingTitleInfo {
 
 	if !datePrefixRe.MatchString(base) {
 		for idx, pat := range listingPatterns {
-		m := pat.FindStringSubmatch(base)
-		if m == nil {
-			continue
+			m := pat.FindStringSubmatch(base)
+			if m == nil {
+				continue
+			}
+			var title string
+			var rawTrack string
+			var disc int
+			switch idx {
+			case 0, 1, 2:
+				disc, _ = strconv.Atoi(m[1])
+				rawTrack = m[2]
+				title = m[3]
+			case 3, 4:
+				rawTrack = m[1]
+				title = m[2]
+			case 5:
+				title = m[1]
+				rawTrack = m[2]
+			}
+			trackNum, _ := strconv.Atoi(rawTrack)
+			if disc == 0 {
+				disc = DiscFolderNumber(parentFolder, album)
+			}
+			title = strings.TrimSpace(title)
+			return ListingTitleInfo{
+				Title:       title,
+				HasTitle:    title != "",
+				TrackNumber: trackNum,
+				DiscNumber:  disc,
+			}
 		}
-		var title string
-		var rawTrack string
-		var disc int
-		switch idx {
-		case 0, 1, 2:
-			disc, _ = strconv.Atoi(m[1])
-			rawTrack = m[2]
-			title = m[3]
-		case 3, 4:
-			rawTrack = m[1]
-			title = m[2]
-		case 5:
-			title = m[1]
-			rawTrack = m[2]
-		}
-		trackNum, _ := strconv.Atoi(rawTrack)
-		if disc == 0 {
-			disc = DiscFolderNumber(parentFolder, album)
-		}
-		title = strings.TrimSpace(title)
-		return ListingTitleInfo{
-			Title:       title,
-			HasTitle:    title != "",
-			TrackNumber: trackNum,
-			DiscNumber:  disc,
-		}
-	}
 	}
 
 	return ListingTitleInfo{

@@ -575,8 +575,8 @@ func (s *fnStmt) Close() error                               { return nil }
 func (s *fnStmt) NumInput() int                              { return -1 }
 func (s *fnStmt) Exec([]driver.Value) (driver.Result, error) { return driver.RowsAffected(0), nil }
 func (s *fnStmt) Query([]driver.Value) (driver.Rows, error)  { return &fnRows{}, nil }
-func (c *fnConn) Close() error                        { return nil }
-func (c *fnConn) Begin() (driver.Tx, error)           { return &fnTx{}, nil }
+func (c *fnConn) Close() error                               { return nil }
+func (c *fnConn) Begin() (driver.Tx, error)                  { return &fnTx{}, nil }
 func (c *fnConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
 	return c.d.execFn(q, args)
 }

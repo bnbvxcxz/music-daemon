@@ -117,6 +117,7 @@ func CanTransitionWanted(from, to WantedStatus) bool {
 	}
 	return false
 }
+
 var WantedTerminalStatuses = []WantedStatus{
 	WantedStatusImported,
 	WantedStatusFailed,

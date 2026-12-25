@@ -12,11 +12,11 @@ import (
 
 // LabelProfile represents LabelProfile data.
 type LabelProfile struct {
-	MBID           string           `json:"mbid"`
-	Name           string           `json:"name"`
-	Type           string           `json:"type"`
-	Country        string           `json:"country"`
-	Disambiguation string           `json:"disambiguation"`
+	MBID              string           `json:"mbid"`
+	Name              string           `json:"name"`
+	Type              string           `json:"type"`
+	Country           string           `json:"country"`
+	Disambiguation    string           `json:"disambiguation"`
 	Links             []ExternalLink   `json:"links"`
 	Releases          []domain.Release `json:"releases"`
 	ReleaseFetchError string           `json:"release_fetch_error,omitempty"`

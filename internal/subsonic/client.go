@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	defaultAPIVersion    = "1.16.1"
-	defaultClientName    = "music-daemon"
+	defaultAPIVersion       = "1.16.1"
+	defaultClientName       = "music-daemon"
 	defaultTimeout          = 10 * time.Second
 	defaultDebounceDelay    = 10 * time.Second
 	scanUnsupportedCooldown = 24 * time.Hour
@@ -85,11 +85,11 @@ var ErrScanUnsupported = errors.New("subsonic startScan unsupported by server")
 
 // Client represents Client data.
 type Client struct {
-	baseURL         string
-	username        string
-	password        string
-	clientName      string
-	apiVersion      string
+	baseURL              string
+	username             string
+	password             string
+	clientName           string
+	apiVersion           string
 	httpClient           *http.Client
 	scanUnsupportedUntil atomic.Int64
 }

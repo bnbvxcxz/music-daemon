@@ -26,10 +26,10 @@ type syncStubConn struct{ state *syncStubState }
 
 type syncStubStmt struct{}
 
-func (syncStubStmt) Close() error                                    { return nil }
-func (syncStubStmt) NumInput() int                                   { return -1 }
-func (syncStubStmt) Exec([]driver.Value) (driver.Result, error)      { return driver.RowsAffected(0), nil }
-func (syncStubStmt) Query([]driver.Value) (driver.Rows, error)       { return &syncStubRows{}, nil }
+func (syncStubStmt) Close() error                               { return nil }
+func (syncStubStmt) NumInput() int                              { return -1 }
+func (syncStubStmt) Exec([]driver.Value) (driver.Result, error) { return driver.RowsAffected(0), nil }
+func (syncStubStmt) Query([]driver.Value) (driver.Rows, error)  { return &syncStubRows{}, nil }
 
 func (c *syncStubConn) Prepare(string) (driver.Stmt, error) {
 	return syncStubStmt{}, nil
