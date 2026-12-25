@@ -57,6 +57,18 @@ function fmtBytes(bytes) {
 window.mdNavigate = function(targetUrl, replace) {
   if (!targetUrl) return;
   const hashIdx = targetUrl.indexOf("#");
+const bindTransientCleanup = (el) => {
+  const cleanup = () => { if (el.parentNode) el.remove(); };
+  el.addEventListener("htmx:afterRequest", cleanup, { once: true });
+  setTimeout(cleanup, 15000);
+};
+
+window.mdSetVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+window.mdFormatDurationMs = (ms) => {
+  const n = Number(ms || 0);
+  return n > 0 ? (Math.floor(n / 60000) + ":" + String(Math.floor((n % 60000) / 1000)).padStart(2, "0")) : "-";
+};
+
   const hashPart = hashIdx >= 0 ? targetUrl.slice(hashIdx) : "";
   if (hashPart) window.__mdPendingHash = hashPart;
   if (window.htmx) {
@@ -68,12 +80,10 @@ window.mdNavigate = function(targetUrl, replace) {
     a.setAttribute("hx-select", "#main-content");
     a.setAttribute("hx-swap", "outerHTML show:window:top");
     if (replace) a.setAttribute("hx-replace-url", "true");
-    const cleanup = () => { if (a.parentNode) a.remove(); };
-    a.addEventListener("htmx:afterRequest", cleanup, { once: true });
+    bindTransientCleanup(a);
     document.body.appendChild(a);
     window.htmx.process(a);
     a.click();
-    setTimeout(cleanup, 15000);
     return;
   }
   if (replace) { window.location.replace(targetUrl); } else { window.location.href = targetUrl; }
@@ -86,12 +96,10 @@ window.mdSubmitBoostedForm = function(f) {
     f.setAttribute("hx-target", "#main-content");
     f.setAttribute("hx-select", "#main-content");
     f.setAttribute("hx-swap", "outerHTML show:window:top");
-    const cleanup = () => { if (f.parentNode) f.remove(); };
-    f.addEventListener("htmx:afterRequest", cleanup, { once: true });
+    bindTransientCleanup(f);
     document.body.appendChild(f);
     window.htmx.process(f);
     f.requestSubmit();
-    setTimeout(cleanup, 15000);
     return;
   }
   document.body.appendChild(f);
@@ -1194,9 +1202,25 @@ document.addEventListener("DOMContentLoaded", () => {
           const nextEl = doc.getElementById(id);
           const curEl = document.getElementById(id);
           if (nextEl && curEl && curEl.innerHTML !== nextEl.innerHTML) {
+            const openDetails = new Set();
+            curEl.querySelectorAll("details[open]").forEach((d, idx) => {
+              const key = d.id || d.getAttribute("data-key") || (d.querySelector("summary")?.textContent?.trim() || ("idx:" + idx));
+              openDetails.add(key);
+            });
+            const focusId = (document.activeElement && curEl.contains(document.activeElement)) ? document.activeElement.id : "";
             curEl.innerHTML = nextEl.innerHTML;
+            if (openDetails.size > 0) {
+              curEl.querySelectorAll("details").forEach((d, idx) => {
+                const key = d.id || d.getAttribute("data-key") || (d.querySelector("summary")?.textContent?.trim() || ("idx:" + idx));
+                if (openDetails.has(key)) d.setAttribute("open", "");
+              });
+            }
             if (window.htmx && typeof window.htmx.process === "function") window.htmx.process(curEl);
             bindCoverFallbacks(curEl);
+            if (focusId) {
+              const restored = document.getElementById(focusId);
+              if (restored && typeof restored.focus === "function") restored.focus();
+            }
           }
         }
         if (typeof highlightPlayingRow === "function") highlightPlayingRow();
@@ -1239,9 +1263,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.visibilityState === "visible") measureFooterPing(false);
   });
   document.body.addEventListener("htmx:afterSwap", (ev) => {
+    const target = ev.detail && ev.detail.target;
+    if (target && !isPollElt(target)) {
+      pollTrackers.delete(pollKeyFor(target));
+    }
     const el = document.getElementById("footer-rtt");
     if (el && lastPingText && !el.textContent) el.textContent = lastPingText;
-    if (ev.detail && ev.detail.target && ev.detail.target.id === "main-content") {
+    if (target && target.id === "main-content") {
       const scopeEl = document.querySelector("[data-search-page-scope]");
       if (scopeEl) {
         const s = scopeEl.getAttribute("data-search-page-scope");
@@ -1249,6 +1277,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       measureFooterPing(false);
     }
+    onMainContentReady(false, target);
   });
   setTimeout(() => measureFooterPing(false), 1500);
 
@@ -1285,14 +1314,6 @@ document.addEventListener("DOMContentLoaded", () => {
       delete form.dataset.mdSubmitting;
       setInflightDisabled(form, false);
     }, 15000);
-  });
-
-  document.body.addEventListener("htmx:afterSwap", (ev) => {
-    const target = ev.detail && ev.detail.target;
-    if (target && !isPollElt(target)) {
-      pollTrackers.delete(pollKeyFor(target));
-    }
-    onMainContentReady(false, target);
   });
   document.body.addEventListener("htmx:pushedIntoHistory", syncSideNavActive);
   window.addEventListener("popstate", syncSideNavActive);

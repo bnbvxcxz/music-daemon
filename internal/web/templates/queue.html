@@ -132,8 +132,8 @@
       <a href="/activity?tab=cutoff&view=tracks{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}" class="btn{{if eq .Activity.CutoffView "tracks"}} btn-primary{{end}}">Tracks</a>
     </div>
     <div class="actions">
-      <a href="/stats?smart=below_cutoff"><button type="button">Inspect in Stats</button></a>
-      <a hx-boost="false" href="/export/playlist.m3u?view=below_cutoff"><button type="button">Export M3U</button></a>
+      <a class="btn" href="/stats?smart=below_cutoff">Inspect in Stats</a>
+      <a class="btn" hx-boost="false" href="/export/playlist.m3u?view=below_cutoff">Export M3U</a>
       <form method="post" action="/stats/queue-upgrades" class="inline">
         <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
         <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>

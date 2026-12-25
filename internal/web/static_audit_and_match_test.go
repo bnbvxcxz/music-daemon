@@ -147,4 +147,19 @@ func TestUIA11yAndTemplateInvariantsRound2(t *testing.T) {
 	if strings.Contains(string(ctxBytes), `"<span>" + label`) {
 		t.Fatalf("modals_context.js still concatenates raw label into innerHTML")
 	}
+
+	// 4. Item 24 invariants: no nested <a><button>, rel="noopener noreferrer", shared partials.
+	for _, ent := range tplEntries {
+		b, err := fs.ReadFile(templateFS, "templates/"+ent.Name())
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", ent.Name(), err)
+		}
+		src := string(b)
+		if strings.Contains(src, "><button ") && strings.Contains(src, "</button></a>") {
+			t.Fatalf("template %s still has nested <a><button>...</button></a>", ent.Name())
+		}
+		if strings.Contains(src, `rel="noopener"`) {
+			t.Fatalf("template %s has rel=\"noopener\" without noreferrer", ent.Name())
+		}
+	}
 }

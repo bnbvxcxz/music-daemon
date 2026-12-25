@@ -32,24 +32,7 @@
 {{else if eq .SettingsTab "backup"}}
 {{template "settings_backup" .}}
 {{end}}
-<div id="fs-browse-modal" class="modal-backdrop" role="dialog" aria-modal="true">
-  <div class="modal-box" style="width:min(640px, 100%);">
-    <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
-      <strong>Browse Directories</strong>
-      <button type="button" data-modal-close="fs-browse-modal">✕</button>
-    </div>
-    <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
-    <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
-      <div class="actions">
-        <button type="button" id="fs-up-btn" data-ui-action="fs-up">↑ Up</button>
-        <code id="fs-current-path">/</code>
-        <span id="fs-current-badge" class="badge"></span>
-      </div>
-      <button type="button" data-ui-action="fs-select-current">Select This Folder</button>
-    </div>
-    <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:#111318;"></div>
-  </div>
-</div>
+{{template "fs_browse_modal" .}}
 <script>
   var fsTargetInputId = fsTargetInputId || "";
   var fsAppendComma = fsAppendComma || false;

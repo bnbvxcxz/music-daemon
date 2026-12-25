@@ -238,7 +238,7 @@ func TestPaginatedViewsHTMLAndRowBudgets(t *testing.T) {
 	if len(bodySearch) > 256*1024 {
 		t.Fatalf("/search HTML size = %d bytes, want <= 256 KiB", len(bodySearch))
 	}
-	if !strings.Contains(bodySearch, "Tracks page 1 of 6") {
+	if !strings.Contains(bodySearch, "Page 1 of 6 (") || !strings.Contains(bodySearch, "tracks)") {
 		t.Fatalf("/search missing track pagination footer")
 	}
 

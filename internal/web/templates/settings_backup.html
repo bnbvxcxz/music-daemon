@@ -15,7 +15,7 @@
   <div>
     <h3 style="margin:0 0 0.4rem;">JSON Backup &amp; Restore</h3>
     <div class="actions">
-      <a hx-boost="false" href="/settings/backup"><button type="button">Download Backup JSON</button></a>
+      <a class="btn" hx-boost="false" href="/settings/backup">Download Backup JSON</a>
       <form method="post" action="/settings/restore" enctype="multipart/form-data" class="inline">
         <input type="file" name="backup_file" accept="application/json" required>
         <button type="submit" formaction="/settings/restore?dry_run=1">Preview Restore</button>

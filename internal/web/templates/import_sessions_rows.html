@@ -16,9 +16,9 @@
       <td class="muted">{{.UpdatedAt.Format "2006-01-02 15:04:05"}}</td>
       <td>
         <div class="actions">
-          {{if and (eq .Status "done") .ResultURL}}<a href="{{.ResultURL}}"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;">View</button></a>{{else}}<a href="/import/sessions/{{.ID}}"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;">Open</button></a>{{end}}
+          {{if and (eq .Status "done") .ResultURL}}<a class="btn" href="{{.ResultURL}}" style="min-height:0;padding:0.15rem 0.45rem;">View</a>{{else}}<a class="btn" href="/import/sessions/{{.ID}}" style="min-height:0;padding:0.15rem 0.45rem;">Open</a>{{end}}
           <form method="post" action="/upload/session/{{.ID}}/delete" class="inline" data-confirm="Discard upload session {{.ID}}?">
-            <button type="submit" class="danger btn-danger" style="min-height:0;padding:0.15rem 0.45rem;">Discard</button>
+            <button type="submit" class="btn-danger" style="min-height:0;padding:0.15rem 0.45rem;">Discard</button>
           </form>
         </div>
       </td>

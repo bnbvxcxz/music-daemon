@@ -1,20 +1,20 @@
 {{define "main_body"}}<main id="main-content" class="main-content" hx-history-elt>
       {{if .RootsReadOnlyMode}}
-      <div class="card" style="border-color:var(--warn);background:#1c1917;margin-bottom:1rem;">
+      <div class="card banner-warn" style="margin-bottom:1rem;">
         <div>
           <span class="badge badge-warn">Setup Required — Search-Only Mode</span>
           <span class="muted" style="margin-left:0.5rem;">{{if .RootsReadOnlyReason}}{{.RootsReadOnlyReason}}{{else}}Writable music and staging roots are not configured.{{end}} Acquisition, downloads, scans, and uploads are paused.</span>
         </div>
-        <a href="/settings?tab=roots"><button type="button">Configure Roots →</button></a>
+        <a class="btn" href="/settings?tab=roots">Configure Roots →</a>
       </div>
       {{end}}
       {{if .Footer.SlskdBanned}}
-      <div id="slskd-banned-banner" class="card" style="border-color:var(--danger);background:#2a1215;margin-bottom:0.65rem;padding:0.45rem 0.7rem;font-size:0.82rem;gap:0.45rem;">
+      <div id="slskd-banned-banner" class="card banner-danger" style="margin-bottom:0.65rem;padding:0.45rem 0.7rem;font-size:0.82rem;gap:0.45rem;">
         <div>
           <span class="badge badge-err">slskd: banned / disconnected from Soulseek</span>
           <span class="muted" style="margin-left:0.4rem;">{{if .Footer.SlskdHealth}}{{.Footer.SlskdHealth}}{{else}}Soulseek server connection rejected or logged out — slskd searches are paused during cooldown.{{end}}</span>
         </div>
-        <a href="/maintenance/health"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;font-size:0.76rem;">Health →</button></a>
+        <a class="btn" href="/maintenance/health" style="min-height:0;padding:0.15rem 0.45rem;font-size:0.76rem;">Health →</a>
       </div>
       {{end}}
       {{template "content" .}}
@@ -201,7 +201,7 @@
       <button type="button" data-ui-action="album-batch" data-batch-action="organize" data-confirm-batch="0">Auto-Organize</button>
       <button type="button" data-ui-action="export-album-m3u">Export M3U</button>
       <button type="button" data-ui-action="push-navidrome" data-kind="album">Push to Navidrome</button>
-      <button type="button" class="danger" data-ui-action="album-batch" data-batch-action="delete" data-confirm-batch="1">Delete Files</button>
+      <button type="button" class="btn-danger" data-ui-action="album-batch" data-batch-action="delete" data-confirm-batch="1">Delete Files</button>
     </div>
   </div>
 
@@ -218,7 +218,7 @@
       <button type="button" data-ui-action="track-batch" data-batch-action="lyrics" data-confirm-batch="0">Backfill Lyrics</button>
       <button type="button" data-ui-action="export-track-m3u">Export M3U</button>
       <button type="button" data-ui-action="push-navidrome" data-kind="track">Push to Navidrome</button>
-      <button type="button" class="danger" data-ui-action="track-batch" data-batch-action="delete" data-confirm-batch="1">Delete Selected</button>
+      <button type="button" class="btn-danger" data-ui-action="track-batch" data-batch-action="delete" data-confirm-batch="1">Delete Selected</button>
     </div>
   </div>
 

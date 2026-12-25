@@ -16,21 +16,21 @@
     <div class="btn-group view-toggle" role="group" aria-label="View mode">
       {{if .Detail.LocalAlbum}}
         {{if $remoteURL}}
-        <a href="{{$remoteURL}}"><button type="button">Remote MBZ View</button></a>
+        <a class="btn" href="{{$remoteURL}}">Remote MBZ View</a>
         {{else}}
         <button type="button" data-ui-action="match-album-modal">Remote MBZ View</button>
         {{end}}
       {{else}}
         {{if $localURL}}
-        <a href="{{$localURL}}"><button type="button" class="btn-primary">Local View</button></a>
+        <a class="btn btn-primary" href="{{$localURL}}">Local View</a>
         {{else}}
         <button type="button" disabled title="No owned local tracks for this release">Local View</button>
         {{end}}
       {{end}}
     </div>
     {{end}}
-    {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}<a href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}"><button type="button">All Pressings</button></a>{{end}}
-    <a href="/library?tab=albums"><button type="button">← Albums</button></a>
+    {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}<a class="btn" href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}">All Pressings</a>{{end}}
+    <a class="btn" href="/library?tab=albums">← Albums</a>
   </div>
 </div>
 
@@ -49,13 +49,13 @@
       </div>
       <div class="actions" style="margin-top:0.35rem;">
         {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
-        {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code> <a href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</button></a>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code> <a href="https://musicbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</button></a>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
+        {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code> <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</a>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code> <a class="btn" href="https://musicbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</a>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
         {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
-        {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
+        {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
         {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
           <span class="badge badge-ok">Local Cover ✓</span>
           <span class="badge badge-warn">Missing on CAA</span>
-          <a href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;">Upload to CAA ↗</button></a>
+          <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.15rem 0.45rem;">Upload to CAA ↗</a>
         {{end}}
         {{if gt (len .Detail.Editions) 1}}
         <details class="menu" style="display:inline-block;">
@@ -117,7 +117,7 @@
     {{end}}
     <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}">Change Artwork</button>
     {{if gt .Detail.FirstTrackID 0}}
-    <a href="/export/album.zip?album_id={{.Detail.FirstTrackID}}" hx-boost="false" download><button type="button">Download ZIP</button></a>
+    <a class="btn" href="/export/album.zip?album_id={{.Detail.FirstTrackID}}" hx-boost="false" download>Download ZIP</a>
     {{end}}
     <details class="menu" style="display:inline-block;">
       <summary aria-label="More album actions" title="More album actions">⋯</summary>
@@ -142,8 +142,8 @@
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/seed" style="margin:0;">
           <button type="submit">MB Seed</button>
         </form>
-        <a href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener"><button type="button">Harmony Actions ↗</button></a>
-        <a href="/export/playlist.m3u?release_mbid={{.Detail.Release.MBID}}" hx-boost="false"><button type="button">Export M3U</button></a>
+        <a class="btn" href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer">Harmony Actions ↗</a>
+        <a class="btn" href="/export/playlist.m3u?release_mbid={{.Detail.Release.MBID}}" hx-boost="false">Export M3U</a>
         {{if .Detail.HasWritable}}
         <button type="button" data-modal-open="reassign-tracks-modal" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
         <button type="button" data-ui-action="replace-album-modal" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
@@ -153,7 +153,7 @@
         </form>
         {{if .Detail.HasWritable}}
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/delete" style="margin:0;" data-confirm="Delete writable files for this release?">
-          <button type="submit" class="danger btn-danger">Delete Files</button>
+          <button type="submit" class="btn-danger">Delete Files</button>
         </form>
         {{end}}
         {{else if .Detail.FirstTrackID}}
@@ -163,7 +163,7 @@
         {{if .Detail.HasWritable}}
         <button type="button" data-ui-action="replace-album-modal" data-mbid="" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
         {{end}}
-        <a href="/export/playlist.m3u?track_id={{.Detail.FirstTrackID}}" hx-boost="false"><button type="button">Export M3U</button></a>
+        <a class="btn" href="/export/playlist.m3u?track_id={{.Detail.FirstTrackID}}" hx-boost="false">Export M3U</a>
         <form method="post" action="https://musicbrainz.org/release/add" target="_blank" style="margin:0;">
           <input type="hidden" name="name" value="{{.Detail.Release.Title}}">
           <input type="hidden" name="artist_credit.names.0.name" value="{{.Detail.Release.ArtistCredit}}">
@@ -175,7 +175,7 @@
           {{end}}
           <button type="submit">Seed to MusicBrainz ↗</button>
         </form>
-        <a href="https://musicbrainz.org/search?query=release%3A%22{{urlquery .Detail.Release.Title}}%22+AND+artist%3A%22{{urlquery .Detail.Release.ArtistCredit}}%22&type=release&method=advanced" target="_blank" rel="noopener"><button type="button">Lookup on MusicBrainz ↗</button></a>
+        <a class="btn" href="https://musicbrainz.org/search?query=release%3A%22{{urlquery .Detail.Release.Title}}%22+AND+artist%3A%22{{urlquery .Detail.Release.ArtistCredit}}%22&type=release&method=advanced" target="_blank" rel="noopener noreferrer">Lookup on MusicBrainz ↗</a>
         <form class="js-harmony-form" style="margin:0;padding:0.25rem;">
           <input type="url" name="harmony_url" placeholder="Paste Bandcamp/Spotify URL..." style="width:100%;margin-bottom:0.25rem;" oninput="toggleHarmonyBtn(this)" title="Harmony requires a streaming or storefront URL (Bandcamp, Spotify, Apple Music, Tidal, Deezer, Qobuz, Beatport)">
           <button type="submit" disabled title="Paste a Bandcamp, Spotify, Apple Music, Tidal, Deezer, Qobuz, or Beatport URL first">Lookup in Harmony ↗</button>
@@ -189,7 +189,7 @@
 {{if .Detail.TracklistSeed}}
 <div class="card" style="flex-direction:column; align-items:stretch;">
   <strong>MusicBrainz Tracklist Seed</strong>
-  <div class="actions"><a href="{{.Detail.TracklistSeed.SeedURL}}" target="_blank" rel="noopener"><button type="button">Open Prefilled MB Release Editor</button></a></div>
+  <div class="actions"><a class="btn" href="{{.Detail.TracklistSeed.SeedURL}}" target="_blank" rel="noopener noreferrer">Open Prefilled MB Release Editor</a></div>
   <textarea readonly rows="6" style="width:100%;">{{.Detail.TracklistSeed.TracklistText}}</textarea>
 </div>
 {{end}}

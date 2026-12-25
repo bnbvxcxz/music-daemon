@@ -5,9 +5,9 @@
     <p class="page-subtitle">Indexed catalog totals, quality distribution, and smart playlist exports.</p>
   </div>
   <div class="actions page-header-actions">
-    <a hx-boost="false" href="/export/playlist.m3u?smart={{.Stats.SmartView}}"><button type="button">Export .m3u</button></a>
-    <a hx-boost="false" href="/export/library.csv"><button type="button">Export CSV</button></a>
-    <a hx-boost="false" href="/settings/backup"><button type="button">Export JSON</button></a>
+    <a class="btn" hx-boost="false" href="/export/playlist.m3u?smart={{.Stats.SmartView}}">Export .m3u</a>
+    <a class="btn" hx-boost="false" href="/export/library.csv">Export CSV</a>
+    <a class="btn" hx-boost="false" href="/settings/backup">Export JSON</a>
   </div>
 </div>
 
@@ -45,10 +45,10 @@
 <div class="card">
   <strong>Smart Views:</strong>
   <div class="actions">
-    <a href="/stats"><button type="button">All Tracks</button></a>
-    <a href="/stats?smart=lossless"><button type="button">Lossless Only</button></a>
-    <a href="/stats?smart=missing_lyrics"><button type="button">Missing Lyrics</button></a>
-    <a href="/stats?smart=read_only"><button type="button">Read-Only Roots</button></a>
+    <a class="btn" href="/stats">All Tracks</a>
+    <a class="btn" href="/stats?smart=lossless">Lossless Only</a>
+    <a class="btn" href="/stats?smart=missing_lyrics">Missing Lyrics</a>
+    <a class="btn" href="/stats?smart=read_only">Read-Only Roots</a>
   </div>
 </div>
 
@@ -69,13 +69,5 @@
   </tbody>
 </table>
 </div>
-{{if gt .Pagination.TotalPages 1}}
-<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
-  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} tracks)</span>
-  <div class="actions">
-    {{if .Pagination.HasPrev}}<a href="/stats?smart={{urlquery .Stats.SmartView}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-    {{if .Pagination.HasNext}}<a href="/stats?smart={{urlquery .Stats.SmartView}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
-  </div>
-</div>
-{{end}}
+{{template "pagination" (dict "Pagination" .Pagination "BaseURL" (printf "/stats?smart=%s" (urlquery .Stats.SmartView)) "Label" "tracks")}}
 {{end}}

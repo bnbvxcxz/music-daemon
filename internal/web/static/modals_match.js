@@ -175,7 +175,7 @@ function openMatchArtistModal(artistName, albumsStr) {
   const modal = document.getElementById("match-artist-modal");
   if (!modal) return;
   cancelArtistModalSearch("match-artist-mb-results");
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+  const setVal = typeof mdSetVal === "function" ? mdSetVal : ((id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; });
   const cleanName = /^unknown artist$/i.test((artistName || "").trim()) ? "" : artistName;
   setVal("match-artist-current", artistName);
   setVal("match-artist-query", cleanName);

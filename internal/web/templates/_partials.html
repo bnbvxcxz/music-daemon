@@ -34,12 +34,12 @@
 
 {{define "no_downloader_banner"}}
 {{if .NoDownloaderConfigured}}
-<div class="card" style="border-color:var(--warn);background:#1c1917;margin-bottom:0.85rem;padding:0.55rem 0.85rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.5rem;">
+<div class="card banner-warn" style="margin-bottom:0.85rem;padding:0.55rem 0.85rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.5rem;">
   <div>
     <span class="badge badge-warn">No Downloader Configured</span>
     <span class="muted" style="margin-left:0.4rem;">Acquisition jobs are paused until slskd or yt-dlp is configured and enabled.</span>
   </div>
-  <a href="/settings?tab=downloaders"><button type="button" style="min-height:0;padding:0.2rem 0.55rem;font-size:0.8rem;">Configure Downloader →</button></a>
+  <a class="btn" href="/settings?tab=downloaders" style="min-height:0;padding:0.2rem 0.55rem;font-size:0.8rem;">Configure Downloader →</a>
 </div>
 {{end}}
 {{end}}
@@ -55,7 +55,7 @@
     <td class="col-track-num">{{.DiscNumber}}-{{.TrackNumber}}</td>
     <td>
       <strong class="tr-main-title">{{.Title}}</strong>{{if .AliasTitle}} <strong class="tr-alias-title" style="display:none;color:var(--accent);">{{.AliasTitle}}</strong> <span class="muted tr-alias-hint" style="font-size:0.78rem;">({{.AliasTitle}})</span>{{end}}
-      {{if .RecordingMBID}} <a href="https://musicbrainz.org/recording/{{.RecordingMBID}}" target="_blank" rel="noopener" title="Open recording on MusicBrainz" style="font-size:0.74rem;margin-left:0.25rem;">MB ↗</a>{{end}}
+      {{if .RecordingMBID}} <a href="https://musicbrainz.org/recording/{{.RecordingMBID}}" target="_blank" rel="noopener noreferrer" title="Open recording on MusicBrainz" style="font-size:0.74rem;margin-left:0.25rem;">MB ↗</a>{{end}}
       {{if .Path}}<div class="track-path">{{.Path}}</div>{{end}}
     </td>
     <td class="col-artist" title="{{.Artist}}">{{if .HideArtistLink}}{{.Artist}}{{else}}{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "LocalOnly" .LocalOnly)}}{{end}}</td>
@@ -123,17 +123,99 @@
 {{define "pagination"}}
 {{- $label := .Label -}}
 {{- if not $label}}{{$label = "items"}}{{end -}}
+{{- $pageParam := .PageParam -}}
+{{- if not $pageParam}}{{$pageParam = "page"}}{{end -}}
 {{if or (gt .Pagination.TotalPages 1) (gt .Pagination.Total 0)}}
 <div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
   <span class="muted">{{if gt .Pagination.Total 0}}{{.Pagination.Start}}–{{.Pagination.End}} of {{.Pagination.Total}} {{$label}} · {{end}}Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} {{$label}})</span>
   {{if gt .Pagination.TotalPages 1}}
   <div class="actions">
-    {{if .Pagination.HasPrev}}<a href="{{.BaseURL}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-    {{if .Pagination.HasNext}}<a href="{{.BaseURL}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
+    {{if .Pagination.HasPrev}}<a class="btn" href="{{.BaseURL}}&{{$pageParam}}={{.Pagination.PrevPage}}{{if not .HideLimit}}&limit={{.Pagination.Limit}}{{end}}">← Prev</a>{{end}}
+    {{if .Pagination.HasNext}}<a class="btn" href="{{.BaseURL}}&{{$pageParam}}={{.Pagination.NextPage}}{{if not .HideLimit}}&limit={{.Pagination.Limit}}{{end}}{{if .Pagination.NextCursor}}&cursor={{urlquery .Pagination.NextCursor}}{{end}}">Next →</a>{{end}}
   </div>
   {{end}}
 </div>
 {{end}}
+{{end}}
+
+{{define "fs_browse_modal"}}
+<div id="fs-browse-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div class="modal-box" style="width:min(640px, 100%);">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
+      <strong>Browse Directories</strong>
+      <button type="button" data-modal-close="fs-browse-modal">✕</button>
+    </div>
+    <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
+      <div class="actions">
+        <button type="button" id="fs-up-btn" data-ui-action="fs-up" data-fs-up="1">↑ Up</button>
+        <code id="fs-current-path">/</code>
+        <span id="fs-current-badge" class="badge"></span>
+      </div>
+      <button type="button" data-ui-action="fs-select-current" data-fs-select-current="1">Select This Folder</button>
+    </div>
+    <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:var(--input-bg);"></div>
+  </div>
+</div>
+{{end}}
+
+{{define "audit_panel"}}
+{{- $actionPath := .ActionPath -}}
+{{- $clearHref := .ClearHref -}}
+{{- $baseURL := .BaseURL -}}
+{{if .Audit.Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Audit.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+{{if .Audit.Error}}<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">{{.Audit.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+<div class="card actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+  <form method="get" action="{{$actionPath}}" class="actions" style="flex-wrap:wrap;gap:0.5rem;">
+    {{if .TabValue}}<input type="hidden" name="tab" value="{{.TabValue}}">{{end}}
+    <label for="audit-action-filter">Action:</label>
+    <input id="audit-action-filter" type="text" name="action" value="{{.Audit.ActionFilter}}" placeholder="e.g. tag_write, cover_write, delete_track">
+    <label for="audit-actor-filter">Actor:</label>
+    <select id="audit-actor-filter" name="actor">
+      <option value="">All Actors</option>
+      {{range .Audit.Actors}}<option value="{{.}}" {{if eq $.Audit.ActorFilter .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <button type="submit">Filter</button>
+    {{if or .Audit.ActionFilter .Audit.ActorFilter}}<a href="{{$clearHref}}" class="btn-link">Clear</a>{{end}}
+  </form>
+  {{if .Audit.ActorFilter}}
+  <form method="post" action="/audit/revert-actor" class="inline" data-confirm="Revert all safe unreverted actions by '{{.Audit.ActorFilter}}'? Files modified later or externally will be skipped to avoid overwriting newer edits.">
+    <input type="hidden" name="actor" value="{{.Audit.ActorFilter}}">
+    <button type="submit" class="btn-danger">Revert Unreverted Actions by {{.Audit.ActorFilter}}</button>
+  </form>
+  {{else if .Audit.Actors}}
+  <form method="post" action="/audit/revert-actor" class="actions" style="gap:0.45rem;" data-confirm="Revert all safe unreverted actions by the selected actor? Files modified later or externally will be skipped.">
+    <select name="actor" aria-label="Actor to revert" required>
+      <option value="">Select actor...</option>
+      {{range .Audit.Actors}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+    <button type="submit" class="btn-danger">Revert Unreverted Actions by Actor</button>
+  </form>
+  {{end}}
+</div>
+<div class="table-wrap"><table>
+  <thead><tr><th style="width:12rem;">Time</th><th style="width:8rem;">Actor</th><th style="width:10rem;">Action</th><th>Target &amp; Detail</th><th class="col-actions">Undo</th></tr></thead>
+  <tbody>
+    {{range .Audit.Entries}}
+    <tr>
+      <td class="muted">{{.CreatedAt}}</td>
+      <td><span class="badge">{{if .Actor}}{{.Actor}}{{else}}system{{end}}</span></td>
+      <td><span class="badge">{{.Action}}</span></td>
+      <td>
+        <div><code>{{.Target}}</code></div>
+        {{$diffs := parseAuditDiff .Detail}}
+        {{if $diffs}}<div style="margin-top:0.2rem;font-size:0.8rem;">{{range $diffs}}<div><strong>{{.Field}}:</strong> <span class="muted">"{{.Old}}"</span> → <span>"{{.New}}"</span></div>{{end}}</div>{{else}}<div class="muted">{{.Detail}}</div>{{end}}
+      </td>
+      <td class="col-actions">
+        {{if .Reverted}}<span class="badge">Reverted</span>{{else if .UndoKind}}<button type="button" hx-post="/audit/{{.ID}}/undo">Safe Undo ({{.UndoKind}})</button>{{else}}<span class="muted">—</span>{{end}}
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="5" class="muted">No audit entries recorded yet.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{template "pagination" (dict "Pagination" .Pagination "BaseURL" $baseURL "Label" "entries")}}
 {{end}}
 
 {{define "monitoring_rule_editor"}}

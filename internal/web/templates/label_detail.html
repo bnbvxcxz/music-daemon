@@ -8,8 +8,8 @@
       {{if .Label.Disambiguation}} · {{.Label.Disambiguation}}{{end}}
     </div>
     <div class="actions" style="margin-top:0.4rem;font-size:0.84rem;">
-      <a href="https://musicbrainz.org/label/{{.Label.MBID}}" target="_blank" rel="noopener">MusicBrainz ↗</a>
-      {{range .Label.Links}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}
+      <a href="https://musicbrainz.org/label/{{.Label.MBID}}" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a>
+      {{range .Label.Links}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}} ↗</a>{{end}}
     </div>
   </div>
   <div class="actions">

@@ -77,7 +77,7 @@
     </form>
     <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" data-confirm="Dismiss all failed and stale jobs from the queue?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
-      <button type="submit" class="danger">Dismiss All Failed / Stale</button>
+      <button type="submit" class="btn-danger">Dismiss All Failed / Stale</button>
     </form>
   </div>
   {{end}}
@@ -117,7 +117,7 @@
           </form>
           <form method="post" action="/maintenance/health/jobs/{{.ID}}/dismiss" class="inline" hx-boost="false">
             <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
-            <button type="submit" class="danger">Dismiss</button>
+            <button type="submit" class="btn-danger">Dismiss</button>
           </form>
         </div>
       </td>
@@ -132,7 +132,7 @@
 {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
 <h3>System Tools &amp; Storage Diagnostics</h3>
 {{if .Health.Diagnostics.Slskd.Configured}}
-<div class="card" style="margin-bottom:1rem;{{if .Health.Diagnostics.Slskd.Disconnected}}border-color:var(--danger);background:#2a1215;{{else if or .Health.Diagnostics.Slskd.Connecting .Health.Diagnostics.Slskd.NotSharing}}border-color:var(--warn);background:#1c1917;{{end}}">
+<div class="card {{if .Health.Diagnostics.Slskd.Disconnected}}banner-danger{{else if or .Health.Diagnostics.Slskd.Connecting .Health.Diagnostics.Slskd.NotSharing}}banner-warn{{end}}" style="margin-bottom:1rem;">
   <div>
     <strong>slskd</strong>
     {{if .Health.Diagnostics.Slskd.Disconnected}}
@@ -148,7 +148,7 @@
       <span class="muted" style="margin-left:0.5rem;">Version: <code>{{.Health.Diagnostics.Slskd.Version}}</code></span>
     {{end}}
     {{if .Health.Diagnostics.Slskd.UpdateAvailable}}
-      <a href="https://github.com/slskd/slskd/releases/latest" target="_blank" rel="noopener" class="badge badge-warn" style="margin-left:0.4rem;text-decoration:none;">Update available: {{.Health.Diagnostics.Slskd.LatestVersion}}</a>
+      <a href="https://github.com/slskd/slskd/releases/latest" target="_blank" rel="noopener noreferrer" class="badge badge-warn" style="margin-left:0.4rem;text-decoration:none;">Update available: {{.Health.Diagnostics.Slskd.LatestVersion}}</a>
     {{end}}
     <form method="post" action="/maintenance/health/slskd/refresh" class="inline" style="margin-left:0.5rem;">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
@@ -209,7 +209,7 @@
     </form>
     <form method="post" action="/maintenance/health/corrupt/delete-all" class="inline" data-confirm="Delete all corrupt / zero-duration files from writable roots and remove stale DB entries?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
-      <button type="submit" class="danger">Delete All</button>
+      <button type="submit" class="btn-danger">Delete All</button>
     </form>
   </div>
   {{end}}
@@ -232,7 +232,7 @@
           <button type="button" data-ui-action="transcode-modal" data-track-id="{{.ID}}" data-title="{{.Title}}">Spectrogram</button>
           <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" data-confirm="Delete this track from disk and library?">
             <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
-            <button type="submit" class="danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
+            <button type="submit" class="btn-danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
           </form>
         </div>
       </td>
@@ -325,7 +325,7 @@
       <td class="muted">{{template "artist_link" (dict "Name" .ArtistCredit)}}</td>
       <td class="muted">{{if .AlbumTitle}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{end}}</td>
       <td class="actions">
-        <a href="/albums/local/{{.ID}}"><button type="button">Open Album</button></a>
+        <a class="btn" href="/albums/local/{{.ID}}">Open Album</a>
         <button type="button" data-edit-track="{{.ID}}">Edit / Match</button>
         <button type="button" hx-post="/tracks/{{.ID}}/toggle-ignore-mb" hx-vals='{"redirect":"{{$.HealthReturnURL}}"}' title="Mark local-only and exclude from Missing Release MBID">Ignore MB</button>
       </td>
@@ -345,7 +345,7 @@
       <td class="muted">{{template "artist_link" (dict "Name" .ArtistName)}}</td>
       <td><span class="badge badge-warn">{{.TrackCount}} track(s)</span></td>
       <td class="actions">
-        <a href="/albums/local/{{.FirstTrackID}}"><button type="button">Open Album</button></a>
+        <a class="btn" href="/albums/local/{{.FirstTrackID}}">Open Album</a>
         <button type="button" data-edit-track="{{.FirstTrackID}}">Edit / Match</button>
         <form method="post" action="/library/tracks/batch" class="inline">
           {{range .TrackIDs}}<input type="hidden" name="track_ids" value="{{.}}">{{end}}

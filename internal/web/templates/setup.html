@@ -4,32 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>music-daemon — {{.Title}}</title>
+  <link rel="stylesheet" href="/static/app.css">
   <style>
-    :root { --bg: #0f1115; --fg: #e5e7eb; --muted: #9ca3af; --card: #181b22; --border: #2a2f3a; --accent: #60a5fa; --danger: #f87171; --radius: 3px; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); margin: 0; padding: 2rem 1rem; display: flex; justify-content: center; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem 1rem; display: flex; justify-content: center; }
     .auth-box { width: min(520px, 100%); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.5rem; }
     h1 { margin: 0 0 0.35rem; font-size: 1.25rem; }
-    .muted { color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem; }
-    .err { background: #3b1719; border: 1px solid #7f1d1d; color: var(--danger); padding: 0.5rem 0.75rem; border-radius: var(--radius); margin-bottom: 1rem; font-size: 0.88rem; }
     label { display: block; font-size: 0.85rem; color: var(--muted); margin: 0.65rem 0 0.25rem; }
-    input[type=text], input[type=password], input[type=number], select { width: 100%; box-sizing: border-box; background: #111318; color: var(--fg); border: 1px solid var(--border); padding: 0.45rem 0.6rem; border-radius: var(--radius); font-size: 0.9rem; }
-    button { background: #1f2430; color: var(--fg); border: 1px solid var(--border); padding: 0.42rem 0.75rem; border-radius: var(--radius); font-size: 0.85rem; cursor: pointer; white-space: nowrap; }
-    button:hover { background: #262c3a; }
-    button[type=submit] { margin-top: 1rem; width: 100%; background: #2563eb; color: #fff; border: none; padding: 0.55rem 0.9rem; font-size: 0.95rem; }
-    button[type=submit]:hover { background: #1d4ed8; }
-    .actions { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
-    .badge { display: inline-block; padding: 0.15rem 0.45rem; font-size: 0.75rem; border-radius: var(--radius); border: 1px solid var(--border); background: #111318; color: var(--muted); }
-    .badge-ok { color: #34d399; border-color: #065f46; }
-    .badge-err { color: var(--danger); border-color: #7f1d1d; }
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); z-index: 60; align-items: center; justify-content: center; padding: 1rem; }
-    .modal-backdrop.open { display: flex; }
-    .modal-box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.15rem; max-height: 90vh; overflow-y: auto; box-shadow: 0 12px 32px rgba(0,0,0,0.55); }
+    input[type=text], input[type=password], input[type=number], select { width: 100%; box-sizing: border-box; }
+    button[type=submit] { margin-top: 1rem; width: 100%; padding: 0.55rem 0.9rem; font-size: 0.95rem; }
   </style>
 </head>
 <body>
   <div class="auth-box">
     <h1>music-daemon</h1>
-    {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+    {{if .Error}}<div class="card banner-danger" style="color:var(--danger);padding:0.5rem 0.75rem;">{{.Error}}</div>{{end}}
 <div class="muted">Initial Setup — confirm your library directories and sane defaults</div>
 <form method="post" action="/setup">
 
@@ -135,24 +123,7 @@
   }
 </script>
 
-<div id="fs-browse-modal" class="modal-backdrop" role="dialog" aria-modal="true">
-  <div class="modal-box" style="width:min(640px, 100%);">
-    <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
-      <strong>Browse Directories</strong>
-      <button type="button" data-modal-close="fs-browse-modal">✕</button>
-    </div>
-    <div id="fs-quick-jumps" class="actions" style="margin-bottom:0.6rem;"></div>
-    <div class="actions" style="justify-content:space-between;margin-bottom:0.6rem;">
-      <div class="actions">
-        <button type="button" id="fs-up-btn" data-fs-up="1">↑ Up</button>
-        <code id="fs-current-path">/</code>
-        <span id="fs-current-badge" class="badge"></span>
-      </div>
-      <button type="button" data-fs-select-current="1">Select This Folder</button>
-    </div>
-    <div id="fs-entries-list" style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:0.35rem;background:#111318;"></div>
-  </div>
-</div>
+{{template "fs_browse_modal" .}}
 <script>
   let fsTargetInputId = "";
   let fsAppendComma = false;

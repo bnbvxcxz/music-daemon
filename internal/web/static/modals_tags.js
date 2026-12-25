@@ -183,7 +183,7 @@ function openInspectModal(trackId) {
     })
     .then(info => {
       const mb = info.file_size_bytes ? (info.file_size_bytes / (1024 * 1024)).toFixed(2) + " MB" : "-";
-      const dur = info.duration_ms ? Math.floor(info.duration_ms / 60000) + ":" + String(Math.floor((info.duration_ms % 60000) / 1000)).padStart(2, "0") : "-";
+      const dur = typeof mdFormatDurationMs === "function" ? mdFormatDurationMs(info.duration_ms) : "-";
       const html = '<div class="table-wrap"><table><tbody>'
         + "<tr><th>Title</th><td>" + escHtml(info.title) + "</td></tr>"
         + "<tr><th>Artist / Album Artist</th><td>" + escHtml(info.artist) + " / " + escHtml(info.album_artist) + "</td></tr>"
@@ -261,8 +261,7 @@ function openInspectInline(btn) {
   const titleEl = document.getElementById("inspect-modal-title");
   if (!m || !body || !titleEl) return;
   titleEl.textContent = "Inspect File — " + (d.title || "Track");
-  const durMs = parseInt(d.duration || "0", 10);
-  const dur = durMs ? Math.floor(durMs / 60000) + ":" + String(Math.floor((durMs % 60000) / 1000)).padStart(2, "0") : "-";
+  const dur = typeof mdFormatDurationMs === "function" ? mdFormatDurationMs(parseInt(d.duration || "0", 10)) : "-";
   body.innerHTML = '<div class="table-wrap"><table><tbody>'
     + "<tr><th>Title</th><td>" + escHtml(d.title) + "</td></tr>"
     + "<tr><th>Artist</th><td>" + escHtml(d.artist) + "</td></tr>"
@@ -485,7 +484,7 @@ function openEditAlbumModal(opts) {
   const form = document.getElementById("edit-album-form");
   if (!modal || !form) return;
   form.action = opts.action || "";
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+  const setVal = typeof mdSetVal === "function" ? mdSetVal : ((id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; });
   setVal("edit-album-redirect", window.location.pathname + window.location.search);
   setVal("edit-album-title", opts.title);
   setVal("edit-album-artist", opts.artist);

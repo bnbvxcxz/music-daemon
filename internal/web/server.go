@@ -318,7 +318,7 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		return nil, fmt.Errorf("parse import_sessions_rows template: %w", err)
 	}
 	authTmpls := make(map[string]*template.Template, 1)
-	t, err := template.New("setup_layout").Funcs(funcs).ParseFS(templateFS, "templates/setup.html")
+	t, err := template.New("setup_layout").Funcs(funcs).ParseFS(templateFS, "templates/_partials.html", "templates/setup.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse setup template: %w", err)
 	}
@@ -693,16 +693,6 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	}
 	if _, ok := data["AssetVersion"]; !ok {
 		data["AssetVersion"] = s.assetVersion
-	}
-	if page == "settings" {
-		if _, ok := data["SlskdThrottleDismissed"]; !ok {
-			dismissed := hasCookieFlag(r, cookieSlskdThrottleDismiss)
-			// Suppress the tip automatically once slskd reports both upload limits are active.
-			if sv, ok := data["Settings"].(SettingsView); ok && sv.SlskdUploadThrottled {
-				dismissed = true
-			}
-			data["SlskdThrottleDismissed"] = dismissed
-		}
 	}
 	if _, ok := data["Density"]; !ok {
 		var lp libraryPrefs

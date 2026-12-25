@@ -17,7 +17,7 @@
     </p>
   </div>
   <div class="actions page-header-actions">
-    <a href="/library?tab=merge_candidates"><button type="button">Album Merge Candidates</button></a>
+    <a class="btn" href="/library?tab=merge_candidates">Album Merge Candidates</a>
     <form method="post" action="/duplicates/rescan" class="inline">
       <button type="submit" class="btn-primary">Rescan Library</button>
     </form>
@@ -25,8 +25,8 @@
 </div>
 
 <div class="tabs" style="margin-bottom:0.75rem;">
-  <a href="/duplicates"><button type="button" {{if ne .DupTab "cross"}}class="active"{{end}}>Within-Release Duplicates ({{len .DupView.Groups}})</button></a>
-  <a href="/duplicates?tab=cross"><button type="button" {{if eq .DupTab "cross"}}class="active"{{end}}>Cross-Release Shared Recordings ({{len .DupView.CrossReleaseGroups}})</button></a>
+  <a class="btn active" href="/duplicates" {{if ne .DupTab "cross"}}{{end}}>Within-Release Duplicates ({{len .DupView.Groups}})</a>
+  <a class="btn active" href="/duplicates?tab=cross" {{if eq .DupTab "cross"}}{{end}}>Cross-Release Shared Recordings ({{len .DupView.CrossReleaseGroups}})</a>
 </div>
 {{if eq .DupTab "cross"}}
 <div class="card" style="border-color:var(--border);margin-bottom:0.75rem;">
@@ -70,7 +70,7 @@
           <div class="actions" style="flex-shrink:0;">
             <button type="button" data-ui-action="inspect-dup" data-title="{{.Track.TrackTitle}}" data-artist="{{.Track.ArtistCredit}}" data-album="{{.Track.AlbumTitle}}" data-path="{{.Track.Path}}" data-bit-depth="{{.Track.BitDepth}}" data-sample-rate="{{.Track.SampleRate}}" data-bitrate="{{.Track.BitrateKbps}}" data-duration="{{.Track.DurationMS}}" data-tier="{{.Tier}}" data-mbid="{{.Track.ReleaseMBID}}" data-ro="{{.Track.ReadOnly}}" style="min-height:0;padding:0.15rem 0.45rem;">Inspect</button>
             {{if .Removable}}
-            <button type="submit" formaction="/duplicates/delete" formmethod="post" name="path" value="{{.Track.Path}}" class="danger" style="min-height:0;padding:0.15rem 0.45rem;" data-confirm="Delete duplicate file?">Delete</button>
+            <button type="submit" formaction="/duplicates/delete" formmethod="post" name="path" value="{{.Track.Path}}" class="btn-danger" style="min-height:0;padding:0.15rem 0.45rem;" data-confirm="Delete duplicate file?">Delete</button>
             {{else}}
             <span class="badge">Read-Only</span>
             {{end}}
@@ -87,17 +87,9 @@
 
 <div class="bulk-toolbar">
   <span id="bulk-selected-count" class="muted">0 selected</span>
-  <button type="submit" class="danger">Delete Selected</button>
+  <button type="submit" class="btn-danger">Delete Selected</button>
 </div>
 </form>
-{{if gt .Pagination.TotalPages 1}}
-<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
-  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} groups)</span>
-  <div class="actions">
-    {{if .Pagination.HasPrev}}<a href="/duplicates?tab={{.DupTab}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-    {{if .Pagination.HasNext}}<a href="/duplicates?tab={{.DupTab}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
-  </div>
-</div>
-{{end}}
+{{template "pagination" (dict "Pagination" .Pagination "BaseURL" (printf "/duplicates?tab=%s" .DupTab) "Label" "groups")}}
 </div>
 {{end}}

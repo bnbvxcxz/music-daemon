@@ -164,14 +164,20 @@ func (s *Server) renderSettingsPage(w http.ResponseWriter, r *http.Request, tab 
 	if tab == "" {
 		tab = "roots"
 	}
+	dismissed := hasCookieFlag(r, cookieSlskdThrottleDismiss)
+	// Suppress the tip automatically once slskd reports both upload limits are active.
+	if view.SlskdUploadThrottled {
+		dismissed = true
+	}
 	s.renderPage(w, r, "settings", map[string]any{
-		"Title":          "Settings",
-		"SettingsTab":    tab,
-		"Nav":            "settings",
-		"Settings":       view,
-		"PrimaryTypes":   domain.PrimaryReleaseTypes,
-		"SecondaryTypes": domain.SecondaryReleaseTypes,
-		"ThemePresets":   BuiltinThemePresets(),
+		"Title":                  "Settings",
+		"SettingsTab":            tab,
+		"Nav":                    "settings",
+		"Settings":               view,
+		"SlskdThrottleDismissed": dismissed,
+		"PrimaryTypes":           domain.PrimaryReleaseTypes,
+		"SecondaryTypes":         domain.SecondaryReleaseTypes,
+		"ThemePresets":           BuiltinThemePresets(),
 	})
 }
 

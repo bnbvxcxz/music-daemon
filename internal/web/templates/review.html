@@ -26,16 +26,12 @@
   <tbody>
     {{range .Items}}
     <tr>
-      <td><strong>{{.ArtistName}}</strong> — {{.Title}} <span class="badge">{{.Kind}}</span></td>
+      <td><a href="/artists/local?name={{urlquery .ArtistName}}"><strong>{{.ArtistName}}</strong></a> — {{if and (eq .Kind "release") .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if and (eq .Kind "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="badge">{{.Kind}}</span></td>
       <td class="badge-err">{{.LastError}}</td>
       <td class="muted">{{.FailedPeersJoined}}</td>
       <td>
         <div class="actions">
-          {{if .SlskdUsername}}
-          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Blacklist Peer &amp; Retry</button>
-          {{else}}
-          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">Retry</button>
-          {{end}}
+          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">{{.RetryButtonLabel}}</button>
           {{if or (eq .Kind "release") (eq .Kind "recording")}}
           <details class="menu">
             <summary title="More options">⋯</summary>
@@ -89,7 +85,7 @@
                 <input type="text" name="release_mbid" placeholder="Release MBID">
                 <button type="button" hx-post="/quarantine/force-import" hx-include="closest div" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
               </div>
-              <button type="button" class="danger btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file?">Purge</button>
+              <button type="button" class="btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file?">Purge</button>
             </div>
           </details>
         </div>
@@ -101,15 +97,7 @@
   </tbody>
 </table></div>
 {{end}}
-{{if gt .Pagination.TotalPages 1}}
-<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
-  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} items)</span>
-  <div class="actions">
-    {{if .Pagination.HasPrev}}<a href="/review?tab={{.Tab}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-    {{if .Pagination.HasNext}}<a href="/review?tab={{.Tab}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
-  </div>
-</div>
-{{end}}
+{{template "pagination" (dict "Pagination" .Pagination "BaseURL" (printf "/review?tab=%s" .Tab) "Label" "items")}}
 
 <script>
 if (!window.__mdReviewIdentifyWired) {

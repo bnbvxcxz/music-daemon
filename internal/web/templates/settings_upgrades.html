@@ -20,7 +20,7 @@
       <div class="muted" style="font-size:0.8rem;margin-top:0.35rem;">Upgrades automatically skip recordings already on disk meeting cutoff (or marked Ignore Cutoff), skip active/existing wanted items, enforce strict cooldowns, and refuse Soulseek upgrades if slskd shares 0 files.</div>
     </div>
     <div class="actions" style="gap:0.45rem;">
-      <a href="/stats?smart=below_cutoff"><button type="button">Inspect Below-Cutoff Tracks</button></a>
+      <a class="btn" href="/stats?smart=below_cutoff">Inspect Below-Cutoff Tracks</a>
       <form method="post" action="/stats/queue-upgrades" class="inline">
         <input type="hidden" name="redirect" value="/settings?tab=upgrades">
         <button type="submit" {{if or $.RootsReadOnlyMode .Settings.SlskdNotSharing}}disabled title="Requires writable roots and active slskd sharing"{{end}}>Run Upgrade Pass Now</button>

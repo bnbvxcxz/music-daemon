@@ -11,18 +11,18 @@
   </div>
   <div class="actions page-header-actions">
     <form method="post" action="/library/scan" class="inline"><button type="submit" class="btn-primary" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button></form>
-    <a href="/library"><button type="button">Open Library</button></a>
+    <a class="btn" href="/library">Open Library</a>
   </div>
 </div>
 
 {{template "no_downloader_banner" .}}
 {{if .Home.Footer.SlskdNotSharing}}
-<div id="slskd-leech-banner" class="card" style="border-color:var(--warn);background:#1c1917;margin-bottom:0.85rem;padding:0.45rem 0.75rem;font-size:0.82rem;gap:0.45rem;">
+<div id="slskd-leech-banner" class="card banner-warn" style="margin-bottom:0.85rem;padding:0.45rem 0.75rem;font-size:0.82rem;gap:0.45rem;">
   <div>
     <span class="badge badge-warn">slskd Not Sharing</span>
     <span class="muted" style="margin-left:0.4rem;">slskd reports 0 shared files/directories. Soulseek peers may block or deprioritize transfers until shares are configured.</span>
   </div>
-  <a href="/maintenance/health"><button type="button" style="min-height:0;padding:0.15rem 0.45rem;font-size:0.76rem;">Health →</button></a>
+  <a class="btn" href="/maintenance/health" style="min-height:0;padding:0.15rem 0.45rem;font-size:0.76rem;">Health →</a>
 </div>
 {{end}}
 
@@ -40,11 +40,11 @@
     <span class="muted">Actionable items requiring review</span>
   </div>
   <div class="actions">
-    {{if gt .Home.FailedWanted 0}}<a href="/activity?tab=queue"><button type="button">{{.Home.FailedWanted}} Failed Download(s) →</button></a>{{end}}
-    {{if gt .Home.QuarantineCnt 0}}<a href="/review"><button type="button">{{.Home.QuarantineCnt}} Quarantined Item(s) →</button></a>{{end}}
-    {{if gt .Home.FailedJobs 0}}<a href="/maintenance/health"><button type="button">{{.Home.FailedJobs}} Failed Job(s) →</button></a>{{end}}
-    {{if gt .Home.Footer.ReviewCnt 0}}<a href="/review"><button type="button">{{.Home.Footer.ReviewCnt}} Review Item(s) →</button></a>{{end}}
-    {{if gt .Home.ErrorLogCount 0}}<a href="/logs"><button type="button">{{.Home.ErrorLogCount}} Error Log(s) →</button></a>{{end}}
+    {{if gt .Home.FailedWanted 0}}<a class="btn" href="/activity?tab=queue">{{.Home.FailedWanted}} Failed Download(s) →</a>{{end}}
+    {{if gt .Home.QuarantineCnt 0}}<a class="btn" href="/review">{{.Home.QuarantineCnt}} Quarantined Item(s) →</a>{{end}}
+    {{if gt .Home.FailedJobs 0}}<a class="btn" href="/maintenance/health">{{.Home.FailedJobs}} Failed Job(s) →</a>{{end}}
+    {{if gt .Home.Footer.ReviewCnt 0}}<a class="btn" href="/review">{{.Home.Footer.ReviewCnt}} Review Item(s) →</a>{{end}}
+    {{if gt .Home.ErrorLogCount 0}}<a class="btn" href="/logs">{{.Home.ErrorLogCount}} Error Log(s) →</a>{{end}}
   </div>
 </div>
 {{end}}
@@ -76,8 +76,8 @@
     <tbody>
       {{range .Home.ActiveQueue}}
       <tr>
-        <td>{{.ArtistName}}</td>
-        <td>{{.Title}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
+        <td><a href="/artists/local?name={{urlquery .ArtistName}}">{{.ArtistName}}</a></td>
+        <td>{{if and (eq .Kind "release") .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if and (eq .Kind "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
         <td><span class="badge {{.HomeStatusBadgeClass}}">{{.Status}}</span></td>
       </tr>
       {{end}}

@@ -66,8 +66,8 @@
     {{end}}
     {{if eq .Library.Query.Tab "albums"}}
     <div class="btn-group view-toggle" role="group" aria-label="Album view">
-      <a href="/library?tab=albums&view=grid&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.Query}}&q={{urlquery .Library.Query.Query}}{{end}}{{if .Library.Query.Genre}}&genre={{urlquery .Library.Query.Genre}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}"><button type="button" {{if ne .Library.Query.View "list"}}class="active"{{end}}>Grid</button></a>
-      <a href="/library?tab=albums&view=list&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.Query}}&q={{urlquery .Library.Query.Query}}{{end}}{{if .Library.Query.Genre}}&genre={{urlquery .Library.Query.Genre}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}"><button type="button" {{if eq .Library.Query.View "list"}}class="active"{{end}}>List</button></a>
+      <a class="btn active" href="/library?tab=albums&view=grid&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.Query}}&q={{urlquery .Library.Query.Query}}{{end}}{{if .Library.Query.Genre}}&genre={{urlquery .Library.Query.Genre}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}" {{if ne .Library.Query.View "list"}}{{end}}>Grid</a>
+      <a class="btn active" href="/library?tab=albums&view=list&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.Query}}&q={{urlquery .Library.Query.Query}}{{end}}{{if .Library.Query.Genre}}&genre={{urlquery .Library.Query.Genre}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}" {{if eq .Library.Query.View "list"}}{{end}}>List</a>
     </div>
     {{end}}
     <button type="submit">Apply</button>
@@ -79,7 +79,7 @@
     {{if .Library.Query.Genre}}<span class="badge">Genre: {{.Library.Query.Genre}}</span>{{end}}
     {{if .Library.Query.Starred}}<span class="badge">Starred</span>{{end}}
     {{if .Library.Query.StarredCutoff}}<span class="badge">Starred &amp; Below Cutoff</span>{{end}}
-    <a href="/library?tab={{.Library.Query.Tab}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.ArtistMode}}&artist_mode={{.Library.Query.ArtistMode}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&limit={{.Library.Pagination.Limit}}"><button type="button" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.78rem;">× Clear</button></a>
+    <a class="btn" href="/library?tab={{.Library.Query.Tab}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.ArtistMode}}&artist_mode={{.Library.Query.ArtistMode}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&limit={{.Library.Pagination.Limit}}" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.78rem;">× Clear</a>
   </div>
   {{end}}
   <div id="library-scan-status" class="actions">
@@ -296,7 +296,7 @@
 <div class="card" style="flex-direction:column;align-items:stretch;gap:0.65rem;margin-bottom:0.75rem;">
   <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
     <div>
-      <strong>{{.Artist}} — {{.Title}}</strong>
+      <a href="/artists/local?name={{urlquery .Artist}}"><strong>{{.Artist}}</strong></a> — {{if .SuggestedMBID}}<a href="/releases/mbz/{{.SuggestedMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
       <span class="badge badge-warn">{{.Reason}}</span>
       {{if .SuggestedMBID}}<span class="badge badge-ok">Target MBID: <code>{{.SuggestedMBID}}</code></span>{{end}}
     </div>
@@ -353,21 +353,21 @@
     <tr>
       <td><strong><a href="/library?tab=folders{{if $parent.Path}}&folder={{urlquery $parent.Path}}{{end}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}">📁 ..</a></strong></td>
       <td class="muted">Parent directory</td>
-      <td class="col-actions"><a href="/library?tab=folders{{if $parent.Path}}&folder={{urlquery $parent.Path}}{{end}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}"><button type="button">Up</button></a></td>
+      <td class="col-actions"><a class="btn" href="/library?tab=folders{{if $parent.Path}}&folder={{urlquery $parent.Path}}{{end}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}">Up</a></td>
     </tr>
     {{end}}
     {{range .Library.Folders}}
     <tr>
       <td><strong><a href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}">📁 {{.Name}}</a></strong></td>
       <td><span class="badge">{{.AlbumCount}} albums</span> <span class="badge">{{.TrackCount}} tracks</span></td>
-      <td class="col-actions"><a href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}"><button type="button">Open</button></a></td>
+      <td class="col-actions"><a class="btn" href="/library?tab=folders&folder={{urlquery .Path}}&sort={{$.Library.Query.Sort}}&dir={{$.Library.Query.Dir}}">Open</a></td>
     </tr>
     {{end}}
     {{range .Library.Albums}}
     <tr>
       <td><strong><a href="{{.DetailURL}}">💿 {{.Title}}</a></strong> <span class="muted">· {{.AlbumArtist}}</span></td>
       <td><span class="badge">{{.TrackCount}} tracks</span></td>
-      <td class="col-actions"><a href="{{.DetailURL}}"><button type="button">Open Album</button></a></td>
+      <td class="col-actions"><a class="btn" href="{{.DetailURL}}">Open Album</a></td>
     </tr>
     {{end}}
   </tbody>
@@ -382,10 +382,10 @@
   <span class="muted">Page {{.Library.Pagination.Page}} of {{.Library.Pagination.TotalPages}} ({{.Library.Pagination.Total}} items)</span>
   <div class="actions">
     {{if .Library.Pagination.HasPrev}}
-      <a data-lib-prev="1" hx-boost="false" href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.PrevPage}}&limit={{.Library.Pagination.Limit}}"><button type="button">← Prev</button></a>
+      <a class="btn" data-lib-prev="1" hx-boost="false" href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.PrevPage}}&limit={{.Library.Pagination.Limit}}">← Prev</a>
     {{end}}
     {{if .Library.Pagination.HasNext}}
-      <a data-lib-next="1" data-next-cursor="{{.Library.Pagination.NextCursor}}" href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.NextPage}}&limit={{.Library.Pagination.Limit}}{{if .Library.Pagination.NextCursor}}&cursor={{urlquery .Library.Pagination.NextCursor}}{{end}}"><button type="button">Next →</button></a>
+      <a class="btn" data-lib-next="1" data-next-cursor="{{.Library.Pagination.NextCursor}}" href="/library?tab={{.Library.Query.Tab}}{{if .Library.Query.FolderPath}}&folder={{urlquery .Library.Query.FolderPath}}{{end}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}&q={{urlquery .Library.Query.Query}}&genre={{urlquery .Library.Query.Genre}}&artist_mode={{.Library.Query.ArtistMode}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&page={{.Library.Pagination.NextPage}}&limit={{.Library.Pagination.Limit}}{{if .Library.Pagination.NextCursor}}&cursor={{urlquery .Library.Pagination.NextCursor}}{{end}}">Next →</a>
     {{end}}
   </div>
 </div>

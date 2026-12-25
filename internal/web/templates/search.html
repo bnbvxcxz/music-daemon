@@ -6,8 +6,8 @@
   </div>
   <div class="actions page-header-actions">
     <div class="btn-group view-toggle" role="group" aria-label="Search scope">
-      <a href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified"><button type="button" {{if ne .Search.Scope "local"}}class="active"{{end}}>Unified Search (Ctrl+/)</button></a>
-      <a href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local"><button type="button" {{if eq .Search.Scope "local"}}class="active"{{end}}>Local Only (/)</button></a>
+      <a class="btn active" href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified" {{if ne .Search.Scope "local"}}{{end}}>Unified Search (Ctrl+/)</a>
+      <a class="btn active" href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local" {{if eq .Search.Scope "local"}}{{end}}>Local Only (/)</a>
     </div>
   </div>
 </div>
@@ -58,11 +58,11 @@
     </div>
     <div class="actions">
       {{if eq .Result.TopResult.Kind "artist"}}
-        <a href="/artists/mbz/{{.Result.TopResult.MBID}}"><button type="button">Open Profile</button></a>
+        <a class="btn" href="/artists/mbz/{{.Result.TopResult.MBID}}">Open Profile</a>
       {{else if eq .Result.TopResult.Kind "release"}}
-        <a href="/releases/mbz/{{.Result.TopResult.MBID}}"><button type="button">Open Release</button></a>
+        <a class="btn" href="/releases/mbz/{{.Result.TopResult.MBID}}">Open Release</a>
       {{else if eq .Result.TopResult.Kind "album"}}
-        <a href="/release-groups/mbz/{{.Result.TopResult.MBID}}"><button type="button">Open Release Group</button></a>
+        <a class="btn" href="/release-groups/mbz/{{.Result.TopResult.MBID}}">Open Release Group</a>
       {{end}}
     </div>
   </div>
@@ -86,7 +86,7 @@
         </td>
         <td class="col-actions">
           {{if .InLibrary}}
-            <a href="{{.DetailURL}}"><button type="button">Open</button></a>
+            <a class="btn" href="{{.DetailURL}}">Open</a>
           {{else}}
             <form method="post" action="/artists" class="inline">
               <input type="hidden" name="mbid" value="{{.MBID}}">
@@ -150,15 +150,7 @@
     </tbody>
   </table></div>
   {{end}}
-  {{if gt .AlbumPagination.TotalPages 1}}
-  <div class="card actions" style="justify-content:space-between;margin-top:0.5rem;margin-bottom:0.75rem;">
-    <span class="muted">Albums page {{.AlbumPagination.Page}} of {{.AlbumPagination.TotalPages}} ({{.AlbumPagination.Total}} total)</span>
-    <div class="actions">
-      {{if .AlbumPagination.HasPrev}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.PrevPage}}&tpage={{.TrackPagination.Page}}"><button type="button">← Prev</button></a>{{end}}
-      {{if .AlbumPagination.HasNext}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.NextPage}}&tpage={{.TrackPagination.Page}}"><button type="button">Next →</button></a>{{end}}
-    </div>
-  </div>
-  {{end}}
+  {{template "pagination" (dict "Pagination" .AlbumPagination "BaseURL" (printf "/search?scope=%s&q=%s&tpage=%d" .Scope (urlquery .Query) .TrackPagination.Page) "PageParam" "apage" "HideLimit" true "Label" "albums")}}
   {{end}}
 
   {{if .UnifiedTracks}}
@@ -172,22 +164,14 @@
       {{end}}
     </tbody>
   </table></div>
-  {{if gt .TrackPagination.TotalPages 1}}
-  <div class="card actions" style="justify-content:space-between;margin-top:0.5rem;">
-    <span class="muted">Tracks page {{.TrackPagination.Page}} of {{.TrackPagination.TotalPages}} ({{.TrackPagination.Total}} total)</span>
-    <div class="actions">
-      {{if .TrackPagination.HasPrev}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.Page}}&tpage={{.TrackPagination.PrevPage}}"><button type="button">← Prev</button></a>{{end}}
-      {{if .TrackPagination.HasNext}}<a href="/search?scope={{.Scope}}&q={{urlquery .Query}}&apage={{.AlbumPagination.Page}}&tpage={{.TrackPagination.NextPage}}"><button type="button">Next →</button></a>{{end}}
-    </div>
-  </div>
-  {{end}}
+  {{template "pagination" (dict "Pagination" .TrackPagination "BaseURL" (printf "/search?scope=%s&q=%s&apage=%d" .Scope (urlquery .Query) .AlbumPagination.Page) "PageParam" "tpage" "HideLimit" true "Label" "tracks")}}
   {{end}}
 
   {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks)}}
   <div class="card">
     <p class="muted">{{if .Error}}{{.Error}}{{else if .Query}}{{if and (ne .Scope "local") (eq .Status "loading")}}Searching catalog...{{else}}No matches found for "{{.Query}}". Try another term or Refresh.{{end}}{{else}}Enter an artist, album, or track query above.{{end}}</p>
     {{if and .Query (eq .Scope "local")}}
-    <div class="actions"><a href="/search?scope=unified&q={{urlquery .Query}}"><button type="button">No local matches — Search MusicBrainz for '{{.Query}}' →</button></a></div>
+    <div class="actions"><a class="btn" href="/search?scope=unified&q={{urlquery .Query}}">No local matches — Search MusicBrainz for '{{.Query}}' →</a></div>
     {{end}}
   </div>
   {{end}}

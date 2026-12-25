@@ -78,8 +78,8 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
       <input type="search" name="q" value="{{.Query}}" placeholder="Filter artists..." size="18">
       <button type="submit">Filter</button>
     </form>
-    <a href="/artists?view=list{{if .Query}}&q={{urlquery .Query}}{{end}}"><button type="button">List</button></a>
-    <a href="/artists?view=grid{{if .Query}}&q={{urlquery .Query}}{{end}}"><button type="button">Grid</button></a>
+    <a class="btn" href="/artists?view=list{{if .Query}}&q={{urlquery .Query}}{{end}}">List</a>
+    <a class="btn" href="/artists?view=grid{{if .Query}}&q={{urlquery .Query}}{{end}}">Grid</a>
   </div>
   {{if .ImportNotice}}<div class="badge badge-ok" style="margin-top:0.5rem;">{{.ImportNotice}}</div>{{end}}
   <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:0.75rem;align-items:flex-start;">
@@ -138,7 +138,7 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
     <div>{{if .Monitored}}<span class="badge badge-ok">Monitored</span>{{else}}<span class="badge">Paused</span>{{end}} <span class="badge">{{if eq .RuleMode "preset"}}{{.RulePresetName}}{{else if eq .RuleMode "custom"}}Custom{{else}}Default{{end}}</span> <span class="badge">{{.Rule.Scope}}</span></div>
     <div class="muted">Profile: {{.Rule.QualityProfile}}</div>
     <div class="actions">
-      <a href="/artists/mbz/{{.MBID}}?from=monitored"><button type="button">Profile</button></a>
+      <a class="btn" href="/artists/mbz/{{.MBID}}?from=monitored">Profile</a>
       <button type="submit" formaction="/artists/mbz/{{.MBID}}/toggle" formmethod="post">{{if .Monitored}}Pause{{else}}Monitor{{end}}</button>
     </div>
   </div>
@@ -164,14 +164,14 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
       <td class="col-check"><input type="checkbox" class="artist-check" name="mbids" value="{{.MBID}}"></td>
       <td>
         <strong>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "From" "monitored")}}</strong>
-        <div class="muted"><code>{{.MBID}}</code> <a href="https://musicbrainz.org/artist/{{.MBID}}" target="_blank" rel="noopener">MB</a></div>
+        <div class="muted"><code>{{.MBID}}</code> <a href="https://musicbrainz.org/artist/{{.MBID}}" target="_blank" rel="noopener noreferrer">MB</a></div>
       </td>
       <td><span class="badge">{{if eq .RuleMode "preset"}}{{.RulePresetName}}{{else if eq .RuleMode "custom"}}Custom{{else}}Default{{end}}</span> <span class="badge">{{.Rule.Scope}}</span> <span class="badge">{{.Rule.QualityProfile}}</span></td>
       <td>{{if .Monitored}}<span class="badge badge-ok">Yes</span>{{else}}<span class="badge">No</span>{{end}}</td>
       <td class="muted">{{if .LastCheckedAt}}{{.LastCheckedAt}}{{else}}Never{{end}}</td>
       <td class="col-actions">
         <div class="actions">
-          <a href="/artists/mbz/{{.MBID}}?from=monitored"><button type="button">Profile</button></a>
+          <a class="btn" href="/artists/mbz/{{.MBID}}?from=monitored">Profile</a>
           <details class="menu">
             <summary title="More artist actions">⋯</summary>
             <div class="menu-pop">
@@ -218,15 +218,7 @@ function saveArtistCalPref(v){try{const m=document.cookie.match(/(?:^|; )md_arti
 </div>
 {{end}}
 </form>
-{{if gt .Pagination.TotalPages 1}}
-<div class="card actions" style="justify-content:space-between;margin-top:0.75rem;">
-  <span class="muted">Page {{.Pagination.Page}} of {{.Pagination.TotalPages}} ({{.Pagination.Total}} artists)</span>
-  <div class="actions">
-    {{if .Pagination.HasPrev}}<a href="/artists?view={{.View}}{{if .Query}}&q={{urlquery .Query}}{{end}}&page={{.Pagination.PrevPage}}&limit={{.Pagination.Limit}}"><button type="button">← Prev</button></a>{{end}}
-    {{if .Pagination.HasNext}}<a href="/artists?view={{.View}}{{if .Query}}&q={{urlquery .Query}}{{end}}&page={{.Pagination.NextPage}}&limit={{.Pagination.Limit}}"><button type="button">Next →</button></a>{{end}}
-  </div>
-</div>
-{{end}}
+{{$base := printf "/artists?view=%s" .View}}{{if .Query}}{{$base = printf "%s&q=%s" $base (urlquery .Query)}}{{end}}{{template "pagination" (dict "Pagination" .Pagination "BaseURL" $base "Label" "artists")}}
 {{end}}
 
 {{end}}
