@@ -32,7 +32,7 @@
 {{else if eq .SettingsTab "backup"}}
 {{template "settings_backup" .}}
 {{end}}
-<div id="fs-browse-modal" class="modal-backdrop">
+<div id="fs-browse-modal" class="modal-backdrop" role="dialog" aria-modal="true">
   <div class="modal-box" style="width:min(640px, 100%);">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
       <strong>Browse Directories</strong>
@@ -147,7 +147,7 @@
 </script>
 
 
-<div id="tier-editor-modal" class="modal-backdrop">
+<div id="tier-editor-modal" class="modal-backdrop" role="dialog" aria-modal="true">
   <div class="modal-box">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Quality Tier Order Editor</strong>
@@ -161,7 +161,7 @@
   </div>
 </div>
 
-<div id="alias-editor-modal" class="modal-backdrop">
+<div id="alias-editor-modal" class="modal-backdrop" role="dialog" aria-modal="true">
   <div class="modal-box">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Genre Aliases Editor</strong>

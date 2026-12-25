@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -99,5 +100,51 @@ func TestStaticAuditFixesWeb(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("POST %s when roots not writable = %d, want 409", route, rec.Code)
 		}
+	}
+}
+
+func TestUIA11yAndTemplateInvariantsRound2(t *testing.T) {
+	// 1. No undefined --err or --panel-2 in templates.
+	tplEntries, err := fs.ReadDir(templateFS, "templates")
+	if err != nil {
+		t.Fatalf("ReadDir(templates): %v", err)
+	}
+	for _, ent := range tplEntries {
+		b, err := fs.ReadFile(templateFS, "templates/"+ent.Name())
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", ent.Name(), err)
+		}
+		src := string(b)
+		if strings.Contains(src, "var(--err)") || strings.Contains(src, "var(--panel-2)") {
+			t.Fatalf("template %s still references undefined CSS var (--err or --panel-2)", ent.Name())
+		}
+		if strings.Contains(src, `class="modal-backdrop"`) && !strings.Contains(src, `role="dialog"`) {
+			t.Fatalf("template %s has .modal-backdrop without role=\"dialog\"", ent.Name())
+		}
+	}
+
+	// 2. queue_rows.html links release_group items to /release-group/.
+	qrBytes, err := fs.ReadFile(templateFS, "templates/queue_rows.html")
+	if err != nil {
+		t.Fatalf("ReadFile(queue_rows.html): %v", err)
+	}
+	if !strings.Contains(string(qrBytes), "https://musicbrainz.org/release-group/{{.ActiveMBID}}") {
+		t.Fatalf("queue_rows.html missing release-group MusicBrainz link")
+	}
+
+	// 3. app.css defines --mono; modals_context.js does not inject raw label via innerHTML.
+	cssBytes, err := fs.ReadFile(staticFS, "static/app.css")
+	if err != nil {
+		t.Fatalf("ReadFile(app.css): %v", err)
+	}
+	if !strings.Contains(string(cssBytes), "--mono:") {
+		t.Fatalf("app.css missing --mono definition")
+	}
+	ctxBytes, err := fs.ReadFile(staticFS, "static/modals_context.js")
+	if err != nil {
+		t.Fatalf("ReadFile(modals_context.js): %v", err)
+	}
+	if strings.Contains(string(ctxBytes), `"<span>" + label`) {
+		t.Fatalf("modals_context.js still concatenates raw label into innerHTML")
 	}
 }

@@ -83,7 +83,12 @@ document.addEventListener("DOMContentLoaded", () => {
     trigger.type = "button";
     trigger.style.display = "flex";
     trigger.style.justifyContent = "space-between";
-    trigger.innerHTML = "<span>" + label + "</span><span>▸</span>";
+    const lblSpan = document.createElement("span");
+    lblSpan.textContent = label;
+    const arrowSpan = document.createElement("span");
+    arrowSpan.textContent = "▸";
+    trigger.appendChild(lblSpan);
+    trigger.appendChild(arrowSpan);
     trigger.addEventListener("click", (ev) => { ev.stopPropagation(); wrap.classList.toggle("open"); });
     const sub = document.createElement("div");
     sub.className = "ctx-submenu";

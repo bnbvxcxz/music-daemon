@@ -9,7 +9,7 @@
       </div>
       {{end}}
       {{if .Footer.SlskdBanned}}
-      <div id="slskd-banned-banner" class="card" style="border-color:var(--err);background:#2a1215;margin-bottom:0.65rem;padding:0.45rem 0.7rem;font-size:0.82rem;gap:0.45rem;">
+      <div id="slskd-banned-banner" class="card" style="border-color:var(--danger);background:#2a1215;margin-bottom:0.65rem;padding:0.45rem 0.7rem;font-size:0.82rem;gap:0.45rem;">
         <div>
           <span class="badge badge-err">slskd: banned / disconnected from Soulseek</span>
           <span class="muted" style="margin-left:0.4rem;">{{if .Footer.SlskdHealth}}{{.Footer.SlskdHealth}}{{else}}Soulseek server connection rejected or logged out — slskd searches are paused during cooldown.{{end}}</span>
@@ -125,7 +125,7 @@
     </div>
     {{template "status_footer" .}}
   </div>
-  <div id="cover-picker-modal" class="modal-backdrop">
+  <div id="cover-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between; margin-bottom:0.75rem;">
         <strong id="cover-modal-title">Change Artwork</strong>
@@ -175,7 +175,7 @@
     </div>
   </div>
 
-  <div id="cover-lightbox-modal" class="modal-backdrop">
+  <div id="cover-lightbox-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(90vw,780px);text-align:center;">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
         <div class="actions">
@@ -222,7 +222,7 @@
     </div>
   </div>
 
-  <div id="merge-modal" class="modal-backdrop">
+  <div id="merge-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(780px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Merge Selected Albums</strong>
@@ -254,7 +254,7 @@
     </div>
   </div>
 
-  <div id="split-modal" class="modal-backdrop">
+  <div id="split-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Split Selected Tracks to New Album</strong>
@@ -274,7 +274,7 @@
     </div>
   </div>
 
-  <div id="inspect-modal" class="modal-backdrop">
+  <div id="inspect-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(680px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="inspect-modal-title">Inspect File</strong>
@@ -284,7 +284,7 @@
     </div>
   </div>
 
-  <div id="edit-track-modal" class="modal-backdrop">
+  <div id="edit-track-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(680px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-track-modal-title">Edit Track Tags / Match</strong>
@@ -335,7 +335,7 @@
     </div>
   </div>
 
-  <div id="batch-track-modal" class="modal-backdrop">
+  <div id="batch-track-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Batch Edit Selected Tracks</strong>
@@ -362,7 +362,7 @@
     </div>
   </div>
 
-  <div id="transcode-modal" class="modal-backdrop">
+  <div id="transcode-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="transcode-modal-title">Transcode / Spectrogram Check</strong>
@@ -372,7 +372,7 @@
     </div>
   </div>
 
-  <div id="replace-track-modal" class="modal-backdrop">
+  <div id="replace-track-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="replace-track-heading">Replace Track File</strong>
@@ -403,7 +403,7 @@
     </div>
   </div>
 
-  <div id="replace-album-modal" class="modal-backdrop">
+  <div id="replace-album-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(700px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="replace-album-heading">Replace / Upgrade Album</strong>
@@ -428,7 +428,7 @@
     </div>
   </div>
 
-  <div id="edit-album-modal" class="modal-backdrop">
+  <div id="edit-album-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(620px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-album-heading">Edit Album Tags</strong>
@@ -455,7 +455,7 @@
     </div>
   </div>
 
-  <div id="artist-merge-modal" class="modal-backdrop">
+  <div id="artist-merge-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(600px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Merge Artists</strong>
@@ -480,7 +480,7 @@
     </div>
   </div>
 
-  <div id="match-artist-modal" class="modal-backdrop">
+  <div id="match-artist-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(600px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Match Local Artist to MusicBrainz</strong>

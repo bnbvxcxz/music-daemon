@@ -905,6 +905,7 @@ func TestCSRFSafetyAndProxiedPost(t *testing.T) {
 	postReq.Host = "127.0.0.1:8080"
 	postReq.Header.Set("Origin", "https://music.example.com")
 	postReq.Header.Set("X-Forwarded-Host", "music.example.com")
+	postReq.Header.Set("X-Forwarded-Proto", "https")
 	postRec := httptest.NewRecorder()
 	h.ServeHTTP(postRec, postReq)
 	if postRec.Code != http.StatusSeeOther && postRec.Code != http.StatusOK {

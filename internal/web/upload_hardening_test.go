@@ -197,7 +197,7 @@ func TestHandleUploadChunkValidationAndFingerprintRebuild(t *testing.T) {
 	}
 	if err := sb.SaveUploadSession(context.Background(), &UploadSession{
 		ID:     sessID,
-		Status: "receiving",
+		Status: "uploading",
 		Files:  []UploadFileEntry{{RelPath: "01.flac", Size: 0}},
 		Tracks: []UploadTrackPreview{{RelPath: "01.flac", Album: "Uploaded Album", AlbumArtist: "Unknown Artist"}},
 	}); err != nil {

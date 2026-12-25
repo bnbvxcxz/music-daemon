@@ -17,6 +17,8 @@
         {{if eq .Kind "release"}}
           <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a><span class="caa-cover-link"> ·
           <a href="https://coverartarchive.org/release/{{.ActiveMBID}}/front-250" target="_blank" rel="noopener">CAA Cover</a></span>
+        {{else if eq .Kind "release_group"}}
+          <a href="https://musicbrainz.org/release-group/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a>
         {{else}}
           <a href="https://musicbrainz.org/recording/{{.ActiveMBID}}" target="_blank" rel="noopener">MusicBrainz</a>
         {{end}}

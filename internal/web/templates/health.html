@@ -132,7 +132,7 @@
 {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
 <h3>System Tools &amp; Storage Diagnostics</h3>
 {{if .Health.Diagnostics.Slskd.Configured}}
-<div class="card" style="margin-bottom:1rem;{{if .Health.Diagnostics.Slskd.Disconnected}}border-color:var(--err);background:#2a1215;{{else if or .Health.Diagnostics.Slskd.Connecting .Health.Diagnostics.Slskd.NotSharing}}border-color:var(--warn);background:#1c1917;{{end}}">
+<div class="card" style="margin-bottom:1rem;{{if .Health.Diagnostics.Slskd.Disconnected}}border-color:var(--danger);background:#2a1215;{{else if or .Health.Diagnostics.Slskd.Connecting .Health.Diagnostics.Slskd.NotSharing}}border-color:var(--warn);background:#1c1917;{{end}}">
   <div>
     <strong>slskd</strong>
     {{if .Health.Diagnostics.Slskd.Disconnected}}

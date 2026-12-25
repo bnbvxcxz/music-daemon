@@ -36,7 +36,13 @@ function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
   m.classList.add("open");
 
   fetch("/covers/local-files?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || ""))
-    .then(r => r.ok ? r.json() : { files: [] })
+    .then(async r => {
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("HTTP " + r.status);
+        throw new Error(msg);
+      }
+      return r.json();
+    })
     .then(res => {
       if (!localGrid) return;
       localGrid.innerHTML = "";
@@ -61,8 +67,8 @@ function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
         });
         localGrid.appendChild(d);
       }
-    }).catch(() => {
-      if (localGrid) localGrid.innerHTML = '<span class="muted">Unable to list local folder images.</span>';
+    }).catch((err) => {
+      if (localGrid) localGrid.innerHTML = '<span class="muted">' + escHtml(err && err.message ? err.message : "Unable to list local folder images.") + "</span>";
     });
 }
 
@@ -75,7 +81,13 @@ function loadRemoteCoverProposals() {
   const { currentSrc, mbid, trackId } = activeCoverCtx;
   grid.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching remote cover providers...</span>';
   fetch("/covers/candidates?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || ""))
-    .then(r => r.ok ? r.json() : [])
+    .then(async r => {
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("HTTP " + r.status);
+        throw new Error(msg);
+      }
+      return r.json();
+    })
     .then(list => {
       grid.innerHTML = "";
       const hasCAA = Array.isArray(list) && list.some(c => (c.source || "").toLowerCase().includes("cover art archive") || (c.url || "").includes("coverartarchive.org"));
@@ -104,12 +116,14 @@ function loadRemoteCoverProposals() {
           for (const el of (m ? m.querySelectorAll(".cover-option") : grid.querySelectorAll(".cover-option"))) el.classList.remove("selected");
           d.classList.add("selected");
           if (localInp) localInp.value = "";
-          document.getElementById("cover-url-input").value = c.url;
-          document.getElementById("cover-modal-current").src = c.thumb || c.url;
+          const rawFull = String(c.url || "");
+          const safeFull = (/^(https?:\/\/|\/)/i.test(rawFull)) ? rawFull : "";
+          document.getElementById("cover-url-input").value = safeFull;
+          document.getElementById("cover-modal-current").src = safeThumb || FALLBACK_COVER;
         });
         grid.appendChild(d);
       }
-    }).catch(() => { grid.innerHTML = '<span class="muted">Unable to load remote proposals.</span>'; });
+    }).catch((err) => { grid.innerHTML = '<span class="muted">' + escHtml(err && err.message ? err.message : "Unable to load remote proposals.") + "</span>"; });
 }
 
 function closeCoverModal() {
@@ -154,20 +168,28 @@ function setCoverPreviewFile(file) {
 function openInspectModal(trackId) {
   const m = document.getElementById("inspect-modal");
   const body = document.getElementById("inspect-modal-body");
-  document.getElementById("inspect-modal-title").textContent = "Inspect File #" + trackId;
+  const titleEl = document.getElementById("inspect-modal-title");
+  if (!m || !body || !titleEl) return;
+  titleEl.textContent = "Inspect File #" + trackId;
   body.innerHTML = '<span class="muted">Loading file details...</span>';
   m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
-    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(async r => {
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("HTTP " + r.status);
+        throw new Error(msg);
+      }
+      return r.json();
+    })
     .then(info => {
       const mb = info.file_size_bytes ? (info.file_size_bytes / (1024 * 1024)).toFixed(2) + " MB" : "-";
       const dur = info.duration_ms ? Math.floor(info.duration_ms / 60000) + ":" + String(Math.floor((info.duration_ms % 60000) / 1000)).padStart(2, "0") : "-";
       const html = '<div class="table-wrap"><table><tbody>'
         + "<tr><th>Title</th><td>" + escHtml(info.title) + "</td></tr>"
         + "<tr><th>Artist / Album Artist</th><td>" + escHtml(info.artist) + " / " + escHtml(info.album_artist) + "</td></tr>"
-        + "<tr><th>Album</th><td>" + escHtml(info.album) + (info.year ? " (" + info.year + ")" : "") + "</td></tr>"
-        + '<tr><th>Audio</th><td><span class="badge">' + escHtml(info.quality_label || info.codec) + "</span> " + escHtml(info.codec) + " · " + (info.bit_depth || "-") + "bit / " + (info.sample_rate || "-") + "Hz · " + (info.bitrate_kbps || "-") + " kbps · " + dur + "</td></tr>"
-        + "<tr><th>File Size</th><td>" + mb + (info.read_only ? ' <span class="badge">Read-Only</span>' : "") + "</td></tr>"
+        + "<tr><th>Album</th><td>" + escHtml(info.album) + (info.year ? " (" + escHtml(String(info.year)) + ")" : "") + "</td></tr>"
+        + '<tr><th>Audio</th><td><span class="badge">' + escHtml(info.quality_label || info.codec) + "</span> " + escHtml(info.codec) + " · " + escHtml(info.bit_depth || "-") + "bit / " + escHtml(info.sample_rate || "-") + "Hz · " + escHtml(info.bitrate_kbps || "-") + " kbps · " + escHtml(dur) + "</td></tr>"
+        + "<tr><th>File Size</th><td>" + escHtml(mb) + (info.read_only ? ' <span class="badge">Read-Only</span>' : "") + "</td></tr>"
         + "<tr><th>Cover Art</th><td>" + escHtml(info.cover_info || "None") + "</td></tr>"
         + "<tr><th>Path</th><td><code>" + escHtml(info.path) + "</code></td></tr>"
         + (info.release_mbid ? '<tr><th>Release MBID</th><td><code>' + escHtml(info.release_mbid) + '</code> <a href="https://musicbrainz.org/release/' + encodeURIComponent(info.release_mbid) + '" target="_blank" rel="noopener">MusicBrainz ↗</a></td></tr>' : "")
@@ -228,21 +250,24 @@ function openInspectModal(trackId) {
       }
       body.appendChild(actRow);
     })
-    .catch(() => { body.innerHTML = '<span class="badge badge-err">Failed to inspect track.</span>'; });
+    .catch((err) => { body.innerHTML = '<span class="badge badge-err">' + escHtml(err && err.message ? err.message : "Failed to inspect track.") + "</span>"; });
 }
 
 function openInspectInline(btn) {
+  if (!btn || !btn.dataset) return;
   const d = btn.dataset;
   const m = document.getElementById("inspect-modal");
   const body = document.getElementById("inspect-modal-body");
-  document.getElementById("inspect-modal-title").textContent = "Inspect File — " + (d.title || "Track");
+  const titleEl = document.getElementById("inspect-modal-title");
+  if (!m || !body || !titleEl) return;
+  titleEl.textContent = "Inspect File — " + (d.title || "Track");
   const durMs = parseInt(d.duration || "0", 10);
   const dur = durMs ? Math.floor(durMs / 60000) + ":" + String(Math.floor((durMs % 60000) / 1000)).padStart(2, "0") : "-";
   body.innerHTML = '<div class="table-wrap"><table><tbody>'
     + "<tr><th>Title</th><td>" + escHtml(d.title) + "</td></tr>"
     + "<tr><th>Artist</th><td>" + escHtml(d.artist) + "</td></tr>"
     + "<tr><th>Album</th><td>" + escHtml(d.album) + "</td></tr>"
-    + '<tr><th>Audio</th><td><span class="badge">' + escHtml(d.tier || d.codec) + "</span> " + escHtml(d.codec) + " · " + (d.bitDepth || "-") + "bit / " + (d.sampleRate || "-") + "Hz · " + (d.bitrate || "-") + " kbps · " + dur + "</td></tr>"
+    + '<tr><th>Audio</th><td><span class="badge">' + escHtml(d.tier || d.codec) + "</span> " + escHtml(d.codec) + " · " + escHtml(d.bitDepth || "-") + "bit / " + escHtml(d.sampleRate || "-") + "Hz · " + escHtml(d.bitrate || "-") + " kbps · " + escHtml(dur) + "</td></tr>"
     + "<tr><th>Status</th><td>" + (d.ro === "true" ? '<span class="badge">Read-Only</span>' : '<span class="badge badge-ok">Writable</span>') + "</td></tr>"
     + "<tr><th>Path</th><td><code>" + escHtml(d.path) + "</code></td></tr>"
     + (d.mbid ? "<tr><th>Release MBID</th><td><code>" + escHtml(d.mbid) + "</code></td></tr>" : "")
@@ -278,7 +303,13 @@ function openEditTrackModal(trackId) {
   if (srcBadge) { srcBadge.style.display = "none"; srcBadge.textContent = ""; }
   m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
-    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(async r => {
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("HTTP " + r.status);
+        throw new Error(msg);
+      }
+      return r.json();
+    })
     .then(info => {
       document.getElementById("edit-track-modal-title").textContent = "Edit Track — " + (info.title || ("#" + trackId));
       document.getElementById("et-disc").value = info.disc_number > 0 ? info.disc_number : "";
@@ -423,13 +454,21 @@ function openBatchTrackModal() {
 function openTranscodeModal(trackId, title) {
   const m = document.getElementById("transcode-modal");
   const body = document.getElementById("transcode-modal-body");
-  document.getElementById("transcode-modal-title").textContent = "Transcode Check — " + (title || "Track");
+  const titleEl = document.getElementById("transcode-modal-title");
+  if (!m || !body || !titleEl) return;
+  titleEl.textContent = "Transcode Check — " + (title || "Track");
   body.innerHTML = "<span class='muted'>Analyzing spectrogram...</span>";
   m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/transcode-check")
-    .then(r => r.text())
+    .then(async r => {
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("HTTP " + r.status);
+        throw new Error(msg);
+      }
+      return r.text();
+    })
     .then(html => { body.innerHTML = html; })
-    .catch(() => { body.innerHTML = "<span class='badge badge-err'>Failed to run transcode check.</span>"; });
+    .catch((err) => { body.innerHTML = "<span class='badge badge-err'>" + escHtml(err && err.message ? err.message : "Failed to run transcode check.") + "</span>"; });
 }
 
 function closeTopModal() {

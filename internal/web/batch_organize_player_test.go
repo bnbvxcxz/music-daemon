@@ -47,9 +47,13 @@ func (s *staticTagBackend) WriteTags(context.Context, string, tagger.TagPatch) e
 
 func TestBatchOrganizeHandlersAndMiniPlayerHTML(t *testing.T) {
 	tmp := t.TempDir()
-	guard := tagger.NewPathGuard([]string{tmp, tmp}, nil)
+	musicDir := filepath.Join(tmp, "music")
+	stagingDir := filepath.Join(tmp, "staging")
+	_ = os.MkdirAll(musicDir, 0o755)
+	_ = os.MkdirAll(stagingDir, 0o755)
+	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
 	be := &stubBatchOrganizeBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, guard)}
-	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir})
 	srv, err := NewServer(be, guard)
 	if err != nil {
 		t.Fatal(err)
@@ -145,9 +149,13 @@ func TestOrganizePathsSelectiveMove(t *testing.T) {
 
 func TestBatchAndMergeFastValidation(t *testing.T) {
 	tmp := t.TempDir()
-	guard := tagger.NewPathGuard([]string{tmp, tmp}, nil)
+	musicDir := filepath.Join(tmp, "music")
+	stagingDir := filepath.Join(tmp, "staging")
+	_ = os.MkdirAll(musicDir, 0o755)
+	_ = os.MkdirAll(stagingDir, 0o755)
+	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
 	be := &stubBatchOrganizeBackend{StoreBackend: NewStoreBackend(context.Background(), nil, nil, nil, guard)}
-	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: tmp, StagingRoot: tmp})
+	be.SetDirectoryConfig(DirectoryConfig{MusicRoot: musicDir, StagingRoot: stagingDir})
 	srv, err := NewServer(be, guard)
 	if err != nil {
 		t.Fatal(err)

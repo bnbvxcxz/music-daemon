@@ -85,7 +85,7 @@
     </div>
     <div id="lyr-priority-list" style="display:flex;flex-direction:column;gap:0.4rem;">
       {{range .Settings.LyricsConfig.Priority}}
-      <div class="lyr-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+      <div class="lyr-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);">
         <div class="actions" style="gap:0.65rem;align-items:center;">
           <input type="checkbox" name="prov_{{.}}" value="1" {{if index $.Settings.LyricsConfig.EnabledProviders .}}checked{{end}}>
           <div>

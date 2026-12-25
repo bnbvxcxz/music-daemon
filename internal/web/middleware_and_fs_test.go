@@ -64,8 +64,9 @@ func TestRestoreLargeJSONThroughHandler(t *testing.T) {
 }
 
 func TestFSBrowseDotDotAndReadOnlyRootThroughHandler(t *testing.T) {
-	fb := &fakeWebBackend{}
-	srv, err := NewServer(fb, tagger.NewPathGuard(nil, nil))
+	guard := tagger.NewPathGuard([]string{os.TempDir()}, nil)
+	fb := &fakeWebBackend{guard: guard}
+	srv, err := NewServer(fb, guard)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

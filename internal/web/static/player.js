@@ -315,7 +315,13 @@ function hydratePlayerTrackMeta(item) {
     return;
   }
   fetch("/tracks/" + encodeURIComponent(tid) + "/inspect")
-    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(async r => {
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("HTTP " + r.status);
+        throw new Error(msg);
+      }
+      return r.json();
+    })
     .then(info => {
       window.__mdTrackInspectCache[tid] = info;
       item._rgLoaded = true;

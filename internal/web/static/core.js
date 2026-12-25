@@ -183,6 +183,28 @@ function closeCtx() {
 window.OverlayManager = (function() {
   const stack = [];
   const transientKinds = new Set(["ctx", "menu", "queue"]);
+  const focusableSel = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  function focusableInside(el) {
+    if (!el) return [];
+    return Array.from(el.querySelectorAll(focusableSel)).filter(node => node.offsetParent !== null || node === document.activeElement);
+  }
+
+  function focusModalEntry(el) {
+    if (!el) return;
+    const auto = el.querySelector("[autofocus]");
+    if (auto && typeof auto.focus === "function") { auto.focus(); return; }
+    const list = focusableInside(el);
+    if (list.length > 0) { list[0].focus(); return; }
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+    el.focus();
+  }
+
+  function restoreFocus(item) {
+    if (item && item.returnFocus && item.returnFocus.isConnected && typeof item.returnFocus.focus === "function") {
+      try { item.returnFocus.focus(); } catch (_) {}
+    }
+  }
 
   function findIndex(el) {
     return stack.findIndex(item => item.el === el);
@@ -234,9 +256,14 @@ window.OverlayManager = (function() {
   function push(kind, el) {
     if (!el || el.id === "slskd-leech-banner") return;
     const idx = findIndex(el);
+    let returnFocus = (idx !== -1 && stack[idx].returnFocus) ? stack[idx].returnFocus : null;
+    if (!returnFocus && kind === "modal" && document.activeElement && !el.contains(document.activeElement)) {
+      returnFocus = document.activeElement;
+    }
     if (idx !== -1) stack.splice(idx, 1);
-    stack.push({ kind, el });
+    stack.push({ kind, el, returnFocus });
     if (kind === "menu") positionMenuPop(el);
+    if (kind === "modal") focusModalEntry(el);
   }
 
   function openModal(el) {
@@ -247,7 +274,10 @@ window.OverlayManager = (function() {
 
   function remove(el) {
     const idx = findIndex(el);
-    if (idx !== -1) stack.splice(idx, 1);
+    if (idx !== -1) {
+      const removed = stack.splice(idx, 1)[0];
+      if (removed && removed.kind === "modal") restoreFocus(removed);
+    }
   }
 
   function closeTop() {
@@ -255,6 +285,7 @@ window.OverlayManager = (function() {
       const top = stack.pop();
       if (isElOpen(top.el)) {
         closeElement(top.el);
+        if (top.kind === "modal") restoreFocus(top);
         return true;
       }
     }
@@ -330,6 +361,27 @@ window.OverlayManager = (function() {
     }, true);
     window.addEventListener("resize", repositionOpenMenus);
     window.addEventListener("scroll", repositionOpenMenus, true);
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const topModal = [...stack].reverse().find(item => item.kind === "modal" && isElOpen(item.el));
+      if (!topModal) return;
+      const list = focusableInside(topModal.el);
+      if (list.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !topModal.el.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !topModal.el.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }, true);
     if (typeof MutationObserver === "function" && document.body) {
       const mo = new MutationObserver((muts) => {
         for (const m of muts) {

@@ -28,7 +28,7 @@
 
     <div id="dl-priority-list" style="display:flex;flex-direction:column;gap:0.45rem;margin-bottom:1rem;">
       {{range .Settings.Downloaders.Priority}}
-      <div class="dl-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+      <div class="dl-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);">
         <div class="actions" style="gap:0.65rem;align-items:center;">
           <input type="checkbox" name="src_{{.}}" value="1" {{if $.Settings.Downloaders.IsSourceEnabled .}}checked{{end}}>
           <div>
@@ -61,7 +61,7 @@
 
     <h4 style="margin:0 0 0.5rem 0;">Library &amp; Identification Integrations</h4>
     <div style="display:flex;flex-direction:column;gap:0.45rem;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);">
         <div class="actions" style="gap:0.65rem;align-items:center;">
           <input type="checkbox" name="src_subsonic" value="1" {{if .Settings.Downloaders.IsSourceEnabled "subsonic"}}checked{{end}}>
           <div>
@@ -76,7 +76,7 @@
           <button type="button" class="dl-open-cfg" data-section="subsonic">Configure</button>
         </div>
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);flex-wrap:wrap;">
         <div class="actions" style="gap:0.65rem;align-items:center;">
           <input type="checkbox" name="src_acoustid" value="1" {{if .Settings.Downloaders.IsSourceEnabled "acoustid"}}checked{{end}}>
           <div>
@@ -90,7 +90,7 @@
           <button type="button" class="dl-open-cfg" data-section="acoustid">Configure</button>
         </div>
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);">
         <div class="actions" style="gap:0.65rem;align-items:center;">
           <div>
             <strong>ListenBrainz Endpoint</strong>
@@ -108,7 +108,7 @@
   </form>
 </div>
 
-<div id="dl-cfg-modal" class="modal-backdrop">
+<div id="dl-cfg-modal" class="modal-backdrop" role="dialog" aria-modal="true">
   <div class="modal-box" style="width:min(540px,100%);">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong id="dl-cfg-modal-title">Configure Integration</strong>
@@ -215,7 +215,7 @@
 
     <div id="cov-priority-list" style="display:flex;flex-direction:column;gap:0.4rem;margin-bottom:0.75rem;">
       {{range .Settings.CoverArt.Priority}}
-      <div class="cov-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-2);">
+      <div class="cov-prio-row" data-key="{{.}}" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.5rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);">
         <div class="actions" style="gap:0.65rem;align-items:center;">
           <input type="checkbox" name="prov_{{.}}" value="1" {{if index $.Settings.CoverArt.EnabledProviders .}}checked{{end}}>
           <div>
@@ -234,7 +234,7 @@
       {{end}}
     </div>
 
-    <div id="cov-cfg-modal" class="modal-backdrop">
+    <div id="cov-cfg-modal" class="modal-backdrop" role="dialog" aria-modal="true">
       <div class="modal-box" style="width:min(480px,100%);">
         <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
           <strong>Cover Art Quality &amp; Provider Keys</strong>

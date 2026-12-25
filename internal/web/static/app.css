@@ -11,6 +11,7 @@
   --warn: #fbbf24;
   --radius: 3px;
   --radius-sm: 2px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --surface: color-mix(in srgb, var(--card) 72%, var(--bg));
   --surface-2: color-mix(in srgb, var(--fg) 6%, var(--card));
   --surface-hover: color-mix(in srgb, var(--fg) 10%, var(--card));
