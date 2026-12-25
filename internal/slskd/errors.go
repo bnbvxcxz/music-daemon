@@ -109,12 +109,22 @@ func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan boo
 	if apiErr == nil {
 		return 0, false, nil
 	}
-	if isExplicitBanText(apiErr.Body) || apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusForbidden {
+	if isExplicitBanText(apiErr.Body) {
 		cd := defaultSearchBanCooldown
 		if apiErr.RetryAfter > cd {
 			cd = apiErr.RetryAfter
 		}
 		return cd, true, fmt.Errorf("%w: http %d %s", ErrSoulseekBanned, apiErr.StatusCode, apiErr.Body)
+	}
+	if apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden {
+		return 0, false, fmt.Errorf("slskd auth failed: %w", apiErr)
+	}
+	if apiErr.StatusCode == http.StatusTooManyRequests {
+		cd := 15 * time.Second
+		if apiErr.RetryAfter > 0 {
+			cd = apiErr.RetryAfter
+		}
+		return cd, false, fmt.Errorf("slskd rate limited: %w", apiErr)
 	}
 	if apiErr.StatusCode == http.StatusConflict && isConnectingBody(apiErr.Body) {
 		return 0, false, fmt.Errorf("%w: %s", ErrSoulseekConnecting, apiErr.Body)

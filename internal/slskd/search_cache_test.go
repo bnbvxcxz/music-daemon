@@ -129,4 +129,11 @@ func TestSearchCacheHitExpiryEvictionAndBypass(t *testing.T) {
 	if err != nil || len(rRetry.Responses) != 1 {
 		t.Fatalf("expected retry not to hit empty cache and get 1 response, got %+v err=%v", rRetry, err)
 	}
+
+	// 7. Distinct SearchOptions must produce distinct cache keys.
+	k1 := SearchCacheKey("artist album", SearchOptions{FileLimit: 10})
+	k2 := SearchCacheKey("artist album", SearchOptions{FileLimit: 50, FilterResponses: true})
+	if k1 == k2 {
+		t.Fatalf("expected distinct cache keys for different SearchOptions, both = %q", k1)
+	}
 }

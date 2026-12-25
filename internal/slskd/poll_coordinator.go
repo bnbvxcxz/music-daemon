@@ -28,9 +28,11 @@ func newDownloadPoller() *downloadPoller {
 func (p *downloadPoller) addWaiter(ctx context.Context, c *Client) {
 	p.mu.Lock()
 	p.activeWaiters++
+	if p.stopCh == nil {
+		p.stopCh = make(chan struct{})
+	}
 	if !p.running {
 		p.running = true
-		p.stopCh = make(chan struct{})
 		if p.notifyCh == nil {
 			p.notifyCh = make(chan struct{})
 		}
@@ -123,6 +125,10 @@ func (p *downloadPoller) loop(baseCtx context.Context, c *Client, stopCh chan st
 				p.mu.Unlock()
 				return
 			}
+			if p.stopCh == nil {
+				p.stopCh = make(chan struct{})
+			}
+			stopCh = p.stopCh
 			p.mu.Unlock()
 		case <-timer.C:
 		}

@@ -1,6 +1,7 @@
 package slskd
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,23 @@ type SearchCache struct {
 // NormalizeSearchQuery canonicalizes a Soulseek search query for cache lookup.
 func NormalizeSearchQuery(q string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(q))), " ")
+}
+
+// SearchCacheKey builds a cache key combining the normalized query and result-shaping SearchOptions.
+func SearchCacheKey(searchText string, opts SearchOptions) string {
+	q := NormalizeSearchQuery(searchText)
+	if q == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s|fl=%d|fr=%t|mq=%d|ms=%d|mc=%d|rl=%d",
+		q,
+		opts.FileLimit,
+		opts.FilterResponses,
+		opts.MaximumPeerQueueLength,
+		opts.MinimumPeerUploadSpeed,
+		opts.MinimumResponseFileCount,
+		opts.ResponseLimit,
+	)
 }
 
 // NewSearchCache creates a bounded TTL cache for slskd search responses.
@@ -115,8 +133,13 @@ func (sc *SearchCache) Invalidate(query string) {
 	}
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
-	delete(sc.entries, key)
-	sc.removeOrderLocked(key)
+	prefix := key + "|"
+	for k := range sc.entries {
+		if k == key || strings.HasPrefix(k, prefix) {
+			delete(sc.entries, k)
+			sc.removeOrderLocked(k)
+		}
+	}
 }
 
 // Clear removes all cached search entries.

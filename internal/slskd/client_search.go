@@ -222,8 +222,9 @@ func (c *Client) DeleteSearch(ctx context.Context, searchID string) error {
 // SearchAndPoll runs a Soulseek search, polls until completion or idle timeout,
 // and deletes the search from slskd immediately after collecting responses.
 func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts SearchOptions) (Search, error) {
+	cacheKey := SearchCacheKey(searchText, opts)
 	if !opts.BypassCache && c.searchCache != nil {
-		if cached, ok := c.searchCache.Get(searchText); ok {
+		if cached, ok := c.searchCache.Get(cacheKey); ok {
 			return cached, nil
 		}
 	}
@@ -274,14 +275,14 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 		if search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed") {
 			domain.Debugf("slskd: search=%s completed state=%q responses=%d", searchID, search.State, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
-				c.searchCache.Set(searchText, search)
+				c.searchCache.Set(cacheKey, search)
 			}
 			return search, nil
 		}
 		if time.Now().After(deadline) || time.Since(lastActivity) >= idleTTL {
 			domain.Debugf("slskd: search=%s idle/timeout state=%q responses=%d", searchID, search.State, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
-				c.searchCache.Set(searchText, search)
+				c.searchCache.Set(cacheKey, search)
 			}
 			return search, nil
 		}

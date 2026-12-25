@@ -159,4 +159,18 @@ func TestClassifyHTTPErrorPureTable(t *testing.T) {
 	if !errors.As(got, &apiErr) || apiErr.RetryAfter != 12*time.Second {
 		t.Fatalf("expected APIError with RetryAfter=12s, got %#v", got)
 	}
+
+	// Verify ClassifySearchAPIError distinguishes 401/403 auth, 429 rate-limit, and explicit ban.
+	cd403, isBan403, err403 := ClassifySearchAPIError(&APIError{StatusCode: http.StatusForbidden, Body: "Forbidden"})
+	if isBan403 || cd403 != 0 || err403 == nil {
+		t.Fatalf("403 without ban body = (%v, %v, %v), want non-ban auth error", cd403, isBan403, err403)
+	}
+	cd429, isBan429, err429 := ClassifySearchAPIError(&APIError{StatusCode: http.StatusTooManyRequests, RetryAfter: 25 * time.Second})
+	if isBan429 || cd429 != 25*time.Second || err429 == nil {
+		t.Fatalf("429 = (%v, %v, %v), want (25s, false, err)", cd429, isBan429, err429)
+	}
+	cdBan, isBanExplicit, errBan := ClassifySearchAPIError(&APIError{StatusCode: http.StatusForbidden, Body: "You are banned from Soulseek"})
+	if !isBanExplicit || cdBan < defaultSearchBanCooldown || !errors.Is(errBan, ErrSoulseekBanned) {
+		t.Fatalf("explicit ban = (%v, %v, %v), want ErrSoulseekBanned", cdBan, isBanExplicit, errBan)
+	}
 }

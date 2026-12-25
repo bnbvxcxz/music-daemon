@@ -123,3 +123,28 @@ func TestSharedPollCoordinatorStallAndContextCancel(t *testing.T) {
 		t.Fatalf("expected ErrTransferStalled, got %v", err)
 	}
 }
+
+func TestDownloadPollerNoBusyLoopAfterWaiterChurn(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	cli := NewClient(srv.URL, WithPollInterval(40*time.Millisecond))
+	ctx := context.Background()
+
+	// Trigger waiter churn: add -> remove (closes stopCh) -> add again before loop exits.
+	cli.poller.addWaiter(ctx, cli)
+	cli.poller.removeWaiter()
+	cli.poller.addWaiter(ctx, cli)
+	time.Sleep(120 * time.Millisecond)
+	cli.poller.removeWaiter()
+
+	// At 40ms poll interval over 120ms, we expect ~3-4 calls, never a tight busy-loop (e.g. > 20).
+	if got := calls.Load(); got > 15 {
+		t.Fatalf("poller busy-looped after waiter churn: %d calls in 120ms", got)
+	}
+}
