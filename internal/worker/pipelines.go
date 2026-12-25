@@ -62,6 +62,11 @@ type SubsonicNotifier interface {
 	TriggerScan()
 }
 
+// CoverArtFetcher is the consumer-side I/O seam for fetching release cover art bytes.
+type CoverArtFetcher interface {
+	FetchCoverArt(ctx context.Context, rel domain.Release) ([]byte, string, error)
+}
+
 // MBAdapter wraps *mb.Client so all MusicBrainz calls share one rate limiter and circuit breaker.
 type MBAdapter struct {
 	Client *mb.Client
@@ -196,6 +201,8 @@ type Worker struct {
 	acoustid              *AcoustIDClient
 	secretKey             []byte
 	coverHTTP             *http.Client
+	coverFetcher          CoverArtFetcher
+	diskSpaceFn           func(path string, minBytes uint64) error
 	probeMu               sync.Mutex
 	probeTimeout          time.Duration
 	probeConsecTimeouts   int
@@ -409,49 +416,36 @@ func (w *Worker) dispatchSafe(ctx context.Context, job *Job) (err error) {
 func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Duration, dispatchErr error) {
 	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if job.Kind == JobKindArtistMonitor || job.Kind == JobKindArtistSync || job.Kind == JobKindReleaseAcquire || job.Kind == JobKindRecordingAcquire {
-		if runAt, ok := musicBrainzBreakerDeferUntil(dispatchErr, time.Now().UTC()); ok {
-			if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-				_ = deferrer.Defer(failCtx, job.ID, runAt, dispatchErr.Error())
-			} else {
-				_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-			}
-			w.logBreakerDeferral(job.ID, runAt, dispatchErr)
-			return
-		}
-	}
-	if job.Kind == JobKindReleaseAcquire || job.Kind == JobKindRecordingAcquire {
-		if runAt, ok := slskdUnavailableDeferUntil(dispatchErr, time.Now().UTC()); ok {
-			if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-				_ = deferrer.Defer(failCtx, job.ID, runAt, dispatchErr.Error())
-			} else {
-				_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-			}
-			domain.Debugf("worker deferred %s until %s (job_id=%d): %v", job.Kind, runAt.UTC().Format(time.RFC3339), job.ID, dispatchErr)
-			return
-		}
-	}
-	if errors.Is(dispatchErr, ErrNoDownloaderConfigured) {
+	dec := ClassifyAcquireError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, time.Now().UTC())
+	if dec.Action == AcquireActionDefer {
 		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-			_ = deferrer.Defer(failCtx, job.ID, time.Now().UTC().Add(5*time.Minute), dispatchErr.Error())
+			_ = deferrer.Defer(failCtx, job.ID, dec.DeferUntil, dispatchErr.Error())
 		} else {
 			_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
 		}
-		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
+		switch dec.Reason {
+		case "musicbrainz_breaker":
+			w.logBreakerDeferral(job.ID, dec.DeferUntil, dispatchErr)
+		case "slskd_unavailable":
+			domain.Debugf("worker deferred %s until %s (job_id=%d): %v", job.Kind, dec.DeferUntil.UTC().Format(time.RFC3339), job.ID, dispatchErr)
+		}
+		if dec.MarkWantedDeferred {
+			w.markWantedDeferred(failCtx, job, dispatchErr.Error())
+		}
 		return
 	}
 	if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
 	_ = w.queue.Fail(failCtx, job.ID, dispatchErr)
-	if errors.Is(dispatchErr, ErrRootsNotWritable) || errors.Is(dispatchErr, tagger.ErrInsufficientDiskSpace) {
-		if errors.Is(dispatchErr, tagger.ErrInsufficientDiskSpace) {
-			if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-				_ = deferrer.Defer(failCtx, job.ID, time.Now().UTC().Add(5*time.Minute), dispatchErr.Error())
-			}
+	if !dec.DeferUntil.IsZero() {
+		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+			_ = deferrer.Defer(failCtx, job.ID, dec.DeferUntil, dispatchErr.Error())
 		}
+	}
+	if dec.MarkWantedDeferred {
 		w.markWantedDeferred(failCtx, job, dispatchErr.Error())
-	} else if job.MaxAttempts > 0 && job.Attempts >= job.MaxAttempts {
+	} else if dec.MarkExhaustedFail {
 		w.markExhaustedWantedFailed(failCtx, job, dispatchErr)
 	}
 }
@@ -474,6 +468,10 @@ func (w *Worker) checkAcquisitionDiskSpace(dirs ...string) error {
 	if minBytes == 0 {
 		return nil
 	}
+	checkFn := w.diskSpaceFn
+	if checkFn == nil {
+		checkFn = tagger.CheckMinFreeSpace
+	}
 	seen := make(map[string]bool, len(dirs))
 	for _, d := range dirs {
 		clean := strings.TrimSpace(d)
@@ -481,7 +479,7 @@ func (w *Worker) checkAcquisitionDiskSpace(dirs ...string) error {
 			continue
 		}
 		seen[clean] = true
-		if err := tagger.CheckMinFreeSpace(clean, minBytes); err != nil {
+		if err := checkFn(clean, minBytes); err != nil {
 			return err
 		}
 	}

@@ -98,7 +98,7 @@ func SyncImportList(ctx context.Context, st *store.Store, queue JobQueue, list I
 			RecordingMBID: recMBID,
 			ArtistName:    artist,
 			Title:         title,
-			Status:        "pending",
+			Status:        string(domain.WantedStatusPending),
 		})
 		if insertErr != nil {
 			continue
@@ -109,7 +109,7 @@ func SyncImportList(ctx context.Context, st *store.Store, queue JobQueue, list I
 			ArtistName:    artist,
 			Title:         title,
 		}, time.Now().UTC()); err != nil {
-			_ = st.Wanted().UpdateWantedStatus(ctx, wantedID, "failed", err.Error())
+			_ = st.Wanted().UpdateWantedStatus(ctx, wantedID, string(domain.WantedStatusFailed), err.Error())
 		} else {
 			queued++
 		}

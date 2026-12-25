@@ -62,6 +62,9 @@ func (w *Worker) buildCoverCandidates(ctx context.Context, baseURL string, rel d
 }
 
 func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte, string, error) {
+	if w.coverFetcher != nil {
+		return w.coverFetcher.FetchCoverArt(ctx, rel)
+	}
 	baseURL := strings.TrimRight(domain.FirstNonEmpty(w.cfg.CoverArtBaseURL, defaultCoverArtBaseURL), "/")
 	hc := w.coverHTTPClient()
 	var budget httpclient.ProviderBudget

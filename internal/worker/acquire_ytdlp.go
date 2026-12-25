@@ -47,14 +47,12 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		profile := w.liveQualityProfile(ctx)
 		prefs := w.liveReleasePrefs(ctx)
 		if existingPath, ok := w.findExistingTrackMeetingCutoff(ctx, p.RecordingMBID, profile); ok && (!prefs.PerReleaseDedupe || p.AlbumName == "") {
-			w.finalizeImported(ctx, p.WantedID, existingPath, nil)
-			return nil
+			return w.finalizeImported(ctx, p.WantedID, existingPath, nil)
 		} else if ok && prefs.CrossReleaseCopy {
 			copyRel := domain.Release{Title: domain.FirstNonEmpty(p.AlbumName, "Singles"), ArtistCredit: p.ArtistName}
 			copyTr := domain.TrackManifest{Position: 1, DiscNumber: 1, RecordingMBID: p.RecordingMBID, Title: p.Title, ArtistCredit: p.ArtistName}
 			if copied, cErr := w.copyExistingTracksIntoRelease(ctx, domain.Release{MBID: copyRel.MBID, Title: copyRel.Title, ArtistCredit: copyRel.ArtistCredit, Tracks: []domain.TrackManifest{copyTr}}, []string{existingPath}, w.loadHygieneConfig(ctx)); cErr == nil && len(copied) == 1 {
-				w.finalizeImported(ctx, p.WantedID, copied[0], nil)
-				return nil
+				return w.finalizeImported(ctx, p.WantedID, copied[0], nil)
 			}
 		}
 	}
@@ -86,8 +84,7 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		var slskdErr error
 		dstPath, peerUsed, slskdErr = w.trySlskdRecordingAndPromote(ctx, p, req, rel, tr)
 		if dstPath != "" {
-			w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})
-			return nil
+			return w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})
 		}
 		if slskdErr != nil && isTransientSlskdErr(slskdErr) {
 			return slskdErr
@@ -132,8 +129,7 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
 		return err
 	}
-	w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})
-	return nil
+	return w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})
 }
 
 func (w *Worker) acoustIDClient(ctx context.Context) *AcoustIDClient {

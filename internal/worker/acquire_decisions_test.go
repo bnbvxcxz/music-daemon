@@ -1,0 +1,272 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+func TestClassifyAcquireError(t *testing.T) {
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	circUntil := now.Add(45 * time.Second)
+
+	cases := []struct {
+		name               string
+		jobKind            string
+		err                error
+		attempts           int
+		maxAttempts        int
+		wantAction         AcquireErrorAction
+		wantReason         string
+		wantMarkedDeferred bool
+		wantExhaustedFail  bool
+		wantDeferAt        time.Time
+	}{
+		{
+			name:        "mb circuit open defers acquire",
+			jobKind:     JobKindReleaseAcquire,
+			err:         &httpclient.CircuitOpenError{Until: circUntil},
+			attempts:    1,
+			maxAttempts: 3,
+			wantAction:  AcquireActionDefer,
+			wantReason:  "musicbrainz_breaker",
+			wantDeferAt: circUntil.Add(2 * time.Second),
+		},
+		{
+			name:        "mb 503 upstream paused defers artist monitor",
+			jobKind:     JobKindArtistMonitor,
+			err:         mb.ErrUpstreamPaused,
+			attempts:    1,
+			maxAttempts: 3,
+			wantAction:  AcquireActionDefer,
+			wantReason:  "musicbrainz_breaker",
+			wantDeferAt: now.Add(35 * time.Second),
+		},
+		{
+			name:        "slskd connecting defers recording acquire",
+			jobKind:     JobKindRecordingAcquire,
+			err:         slskd.ErrSoulseekConnecting,
+			attempts:    1,
+			maxAttempts: 3,
+			wantAction:  AcquireActionDefer,
+			wantReason:  "slskd_unavailable",
+			wantDeferAt: now.Add(20 * time.Second),
+		},
+		{
+			name:        "slskd transient outage defers release acquire",
+			jobKind:     JobKindReleaseAcquire,
+			err:         fmt.Errorf("%w: %w", ErrSlskdUnavailable, slskd.ErrTransientOutage),
+			attempts:    1,
+			maxAttempts: 3,
+			wantAction:  AcquireActionDefer,
+			wantReason:  "slskd_unavailable",
+			wantDeferAt: now.Add(30 * time.Second),
+		},
+		{
+			name:               "no downloader configured defers and pauses wanted",
+			jobKind:            JobKindReleaseAcquire,
+			err:                ErrNoDownloaderConfigured,
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "no_downloader_configured",
+			wantMarkedDeferred: true,
+			wantDeferAt:        now.Add(5 * time.Minute),
+		},
+		{
+			name:               "insufficient disk space fails with deferral and marks wanted deferred",
+			jobKind:            JobKindReleaseAcquire,
+			err:                tagger.ErrInsufficientDiskSpace,
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionFail,
+			wantReason:         "insufficient_disk_space",
+			wantMarkedDeferred: true,
+			wantDeferAt:        now.Add(5 * time.Minute),
+		},
+		{
+			name:               "roots not writable fails and marks wanted deferred",
+			jobKind:            JobKindReleaseAcquire,
+			err:                ErrRootsNotWritable,
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionFail,
+			wantReason:         "roots_not_writable",
+			wantMarkedDeferred: true,
+		},
+		{
+			name:              "non-exhausted generic failure retries",
+			jobKind:           JobKindReleaseAcquire,
+			err:               errors.New("temporary peer timeout"),
+			attempts:          1,
+			maxAttempts:       3,
+			wantAction:        AcquireActionFail,
+			wantReason:        "failed",
+			wantExhaustedFail: false,
+		},
+		{
+			name:              "exhausted generic failure marks wanted failed",
+			jobKind:           JobKindReleaseAcquire,
+			err:               errors.New("no matching release found"),
+			attempts:          3,
+			maxAttempts:       3,
+			wantAction:        AcquireActionFail,
+			wantReason:        "failed",
+			wantExhaustedFail: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClassifyAcquireError(tc.jobKind, tc.err, tc.attempts, tc.maxAttempts, now)
+			if got.Action != tc.wantAction {
+				t.Fatalf("Action = %q, want %q", got.Action, tc.wantAction)
+			}
+			if got.Reason != tc.wantReason {
+				t.Fatalf("Reason = %q, want %q", got.Reason, tc.wantReason)
+			}
+			if got.MarkWantedDeferred != tc.wantMarkedDeferred {
+				t.Fatalf("MarkWantedDeferred = %v, want %v", got.MarkWantedDeferred, tc.wantMarkedDeferred)
+			}
+			if got.MarkExhaustedFail != tc.wantExhaustedFail {
+				t.Fatalf("MarkExhaustedFail = %v, want %v", got.MarkExhaustedFail, tc.wantExhaustedFail)
+			}
+			if !tc.wantDeferAt.IsZero() && !got.DeferUntil.Equal(tc.wantDeferAt) {
+				t.Fatalf("DeferUntil = %v, want %v", got.DeferUntil, tc.wantDeferAt)
+			}
+		})
+	}
+}
+
+func TestEvaluateAcquireEligibility(t *testing.T) {
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	albumOnlyRule := domain.MonitoringRule{
+		PrimaryTypes:   []string{"Album"},
+		SecondaryTypes: []string{},
+	}
+
+	cases := []struct {
+		name           string
+		rule           domain.MonitoringRule
+		hasRule        bool
+		rg             domain.ReleaseGroup
+		origin         string
+		manual         bool
+		wantAllowed    bool
+		wantReasonPart string
+	}{
+		{
+			name:        "manual flag always allowed",
+			rule:        albumOnlyRule,
+			hasRule:     true,
+			rg:          domain.ReleaseGroup{PrimaryType: "Single", SecondaryTypes: []string{"Live"}},
+			manual:      true,
+			wantAllowed: true,
+		},
+		{
+			name:        "manual origin always allowed",
+			rule:        albumOnlyRule,
+			hasRule:     true,
+			rg:          domain.ReleaseGroup{PrimaryType: "Single"},
+			origin:      "manual",
+			wantAllowed: true,
+		},
+		{
+			name:        "matching primary type allowed by rule",
+			rule:        albumOnlyRule,
+			hasRule:     true,
+			rg:          domain.ReleaseGroup{PrimaryType: "Album"},
+			origin:      "artist_monitor",
+			wantAllowed: true,
+		},
+		{
+			name:           "disallowed primary type canceled with reason",
+			rule:           albumOnlyRule,
+			hasRule:        true,
+			rg:             domain.ReleaseGroup{PrimaryType: "Single"},
+			origin:         "artist_monitor",
+			wantAllowed:    false,
+			wantReasonPart: "skipped by monitoring rule (Single)",
+		},
+		{
+			name:           "disallowed secondary type canceled with both types",
+			rule:           albumOnlyRule,
+			hasRule:        true,
+			rg:             domain.ReleaseGroup{PrimaryType: "Album", SecondaryTypes: []string{"Live"}},
+			origin:         "bulk_missing",
+			wantAllowed:    false,
+			wantReasonPart: "skipped by monitoring rule (Album / Live)",
+		},
+		{
+			name:        "default rule without artist rule allows studio album",
+			hasRule:     false,
+			rg:          domain.ReleaseGroup{PrimaryType: "Album"},
+			origin:      "artist_monitor",
+			wantAllowed: true,
+		},
+		{
+			name:           "default rule without artist rule rejects compilation",
+			hasRule:        false,
+			rg:             domain.ReleaseGroup{PrimaryType: "Album", SecondaryTypes: []string{"Compilation"}},
+			origin:         "artist_monitor",
+			wantAllowed:    false,
+			wantReasonPart: "Compilation",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := EvaluateAcquireEligibility(tc.rule, tc.hasRule, tc.rg, tc.origin, tc.manual, now)
+			if got.Allowed != tc.wantAllowed {
+				t.Fatalf("Allowed = %v, want %v (reason=%q)", got.Allowed, tc.wantAllowed, got.CancelReason)
+			}
+			if tc.wantReasonPart != "" && !strings.Contains(got.CancelReason, tc.wantReasonPart) {
+				t.Fatalf("CancelReason = %q, want substring %q", got.CancelReason, tc.wantReasonPart)
+			}
+		})
+	}
+}
+
+func TestCheckAcquisitionDiskSpaceSeam(t *testing.T) {
+	w := &Worker{
+		diskSpaceFn: func(path string, _ uint64) error {
+			if path == "/staging" {
+				return tagger.ErrInsufficientDiskSpace
+			}
+			return nil
+		},
+	}
+	err := w.checkAcquisitionDiskSpace("/staging", "/music")
+	if !errors.Is(err, tagger.ErrInsufficientDiskSpace) {
+		t.Fatalf("expected ErrInsufficientDiskSpace, got %v", err)
+	}
+}
+
+type stubCoverFetcher struct {
+	data []byte
+	ext  string
+	err  error
+}
+
+func (s *stubCoverFetcher) FetchCoverArt(_ context.Context, _ domain.Release) ([]byte, string, error) {
+	return s.data, s.ext, s.err
+}
+
+func TestCoverArtFetcherSeam(t *testing.T) {
+	w := &Worker{
+		coverFetcher: &stubCoverFetcher{data: []byte("img"), ext: ".png"},
+	}
+	data, ext, err := w.fetchCoverArt(context.Background(), domain.Release{MBID: "11111111-1111-4111-8111-111111111111"})
+	if err != nil || string(data) != "img" || ext != ".png" {
+		t.Fatalf("got (%q, %q, %v), want (img, .png, nil)", string(data), ext, err)
+	}
+}

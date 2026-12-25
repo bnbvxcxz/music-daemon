@@ -66,8 +66,7 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 		if reusedPaths, ok := w.reuseExistingReleaseTracks(ctx, rel, profile, prefs, hyg); ok {
 			domain.Debugf("acquire: reused %d existing track(s) for release=%s", len(reusedPaths), rel.MBID)
 			w.postProcessRelease(ctx, rel, reusedPaths, hyg)
-			w.finalizeImported(ctx, p.WantedID, "", reusedPaths)
-			return nil
+			return w.finalizeImported(ctx, p.WantedID, "", reusedPaths)
 		}
 	}
 
@@ -80,8 +79,7 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 			return context.Canceled
 		}
 		w.postProcessRelease(ctx, rel, importedPaths, hyg)
-		w.finalizeImported(ctx, p.WantedID, "", importedPaths)
-		return nil
+		return w.finalizeImported(ctx, p.WantedID, "", importedPaths)
 	}
 
 	if matchedAny || !domain.IsValidMBID(rel.ReleaseGroupMBID) {
@@ -103,8 +101,7 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 		}
 		w.persistFallbackRelease(ctx, p.WantedID, altRel)
 		w.postProcessRelease(ctx, altRel, altPaths, hyg)
-		w.finalizeImported(ctx, p.WantedID, "", altPaths)
-		return nil
+		return w.finalizeImported(ctx, p.WantedID, "", altPaths)
 	}
 	return w.finishReleaseAcquireFailure(ctx, p, rel, matchedAny, lastPeer, lastErr)
 }
@@ -162,7 +159,7 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 		}
 		if p.WantedID > 0 {
 			_ = w.st.Wanted().UpdateWantedReleaseMBID(ctx, p.WantedID, rel.MBID)
-			_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, "searching", "")
+			_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusSearching), "")
 		}
 	}
 	domain.Debugf("acquire: resolved release=%s rg=%s title=%q tracks=%d official_title=%q", rel.MBID, rel.ReleaseGroupMBID, rel.Title, len(rel.Tracks), officialTitle)
@@ -196,11 +193,18 @@ func (w *Worker) postProcessRelease(ctx context.Context, rel domain.Release, imp
 	w.applyReleaseCoverArt(ctx, rel, importedPaths, hyg)
 }
 
-func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPath string, importedPaths []string) {
+func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPath string, importedPaths []string) error {
 	domain.Debugf("acquire: finalized wanted=%d imported=%d", wantedID, len(importedPaths))
+	var stateErrs []error
 	if w.st.HasDB() && wantedID > 0 {
-		_ = w.st.Wanted().UpdateWantedStaged(ctx, wantedID, stagedPath)
-		_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, "imported", "")
+		if err := w.st.Wanted().UpdateWantedStaged(ctx, wantedID, stagedPath); err != nil {
+			log.Printf("ERROR acquire: update wanted staged failed (wanted=%d path=%q): %v", wantedID, stagedPath, err)
+			stateErrs = append(stateErrs, fmt.Errorf("update wanted staged: %w", err))
+		}
+		if err := w.st.Wanted().UpdateWantedStatus(ctx, wantedID, string(domain.WantedStatusImported), ""); err != nil {
+			log.Printf("ERROR acquire: update wanted status imported failed (wanted=%d): %v", wantedID, err)
+			stateErrs = append(stateErrs, fmt.Errorf("update wanted status imported: %w", err))
+		}
 	}
 	w.indexImportedTracks(ctx, importedPaths)
 	_, _, sub := w.liveClients()
@@ -211,11 +215,16 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 	sched := w.scheduler
 	w.mu.RUnlock()
 	if sched != nil {
-		_ = sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths})
+		if err := sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths}); err != nil {
+			log.Printf("WARN acquire: fire imported webhook failed (wanted=%d): %v", wantedID, err)
+		}
 	}
 	if len(importedPaths) > 0 && w.queue != nil {
-		_, _ = w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC())
+		if _, err := w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC()); err != nil {
+			log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
+		}
 	}
+	return errors.Join(stateErrs...)
 }
 
 func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string) {
@@ -311,7 +320,7 @@ func (w *Worker) markWantedFailed(ctx context.Context, wantedID int64, peer stri
 	if strings.TrimSpace(peer) != "" {
 		w.blacklistPeer(ctx, wantedID, peer, err)
 	}
-	_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, "failed", msg)
+	_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, string(domain.WantedStatusFailed), msg)
 }
 
 // SweepOrphanedStaging implements SweepOrphanedStaging.
@@ -458,16 +467,14 @@ func (w *Worker) shouldSkipDisallowedAutoAcquire(ctx context.Context, p ReleaseA
 		SecondaryTypes:   rgRow.SecondaryTypes,
 		FirstReleaseDate: rgRow.FirstReleaseDate,
 	}
-	if w.shouldMonitorRG(ctx, artistMBID, rg) {
+	rule, hasRule := w.lookupMonitoringRule(ctx, artistMBID)
+	dec := EvaluateAcquireEligibility(rule, hasRule, rg, p.Origin, p.Manual, time.Now().UTC())
+	if dec.Allowed {
 		return false
 	}
-	reason := fmt.Sprintf("skipped by monitoring rule (%s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"))
-	if len(rg.SecondaryTypes) > 0 {
-		reason = fmt.Sprintf("skipped by monitoring rule (%s / %s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"), strings.Join(rg.SecondaryTypes, ", "))
-	}
-	domain.Debugf("acquire: %s wanted=%d rg=%s artist=%s", reason, p.WantedID, rgMBID, artistMBID)
+	domain.Debugf("acquire: %s wanted=%d rg=%s artist=%s", dec.CancelReason, p.WantedID, rgMBID, artistMBID)
 	if p.WantedID > 0 {
-		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, "canceled", reason)
+		_ = w.st.Wanted().UpdateWantedStatus(ctx, p.WantedID, string(domain.WantedStatusCanceled), dec.CancelReason)
 	}
 	return true
 }
