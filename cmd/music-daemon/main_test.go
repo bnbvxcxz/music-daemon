@@ -396,8 +396,8 @@ type monitorArtistsConn struct {
 }
 
 func (c *monitorArtistsConn) Prepare(string) (driver.Stmt, error) { return nil, nil }
-func (c *monitorArtistsConn) Close() error                       { return nil }
-func (c *monitorArtistsConn) Begin() (driver.Tx, error)          { return nil, nil }
+func (c *monitorArtistsConn) Close() error                        { return nil }
+func (c *monitorArtistsConn) Begin() (driver.Tx, error)           { return nil, nil }
 func (c *monitorArtistsConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	if strings.Contains(q, "FROM artists") {
 		return &monitorArtistsRows{
