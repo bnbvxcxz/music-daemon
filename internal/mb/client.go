@@ -221,7 +221,7 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 			sfTimeout = c.httpClient.Timeout * 3
 		}
 		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sfTimeout)
-		c.setSFCancel(sfKey, wg, cancel)
+		c.setSFCancel(wg, cancel)
 		defer func() {
 			cancel()
 			c.clearSFWaiter(sfKey, wg)
@@ -284,7 +284,7 @@ func (c *Client) acquireSFWaiter(key string) *sfWaiterGroup {
 	return wg
 }
 
-func (c *Client) setSFCancel(key string, wg *sfWaiterGroup, cancel context.CancelFunc) {
+func (c *Client) setSFCancel(wg *sfWaiterGroup, cancel context.CancelFunc) {
 	c.sfMu.Lock()
 	wg.cancel = cancel
 	noWaiters := wg.waiters <= 0

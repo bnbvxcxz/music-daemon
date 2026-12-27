@@ -30,19 +30,26 @@ const (
 	LyricProviderLyricsOVH = lyrics.ProviderLyricsOVH
 )
 
-// MusicBrainz catalog/search type aliases and helpers re-exported for web handlers.
-type (
-	MBCatalogSearchResult = mb.CatalogSearchResult
-	MBReleaseGroupHit     = mb.ReleaseGroupHit
-	MBRecordingSearchHit  = mb.RecordingSearchHit
-)
+// MBCatalogSearchResult re-exports mb.CatalogSearchResult for web handlers.
+type MBCatalogSearchResult = mb.CatalogSearchResult
 
-var (
-	BuildMBReleaseSearchQuery = mb.BuildReleaseSearchQuery
-	WithMBMaxBusyRetries      = mb.WithMaxBusyRetries
-	RankMBReleaseMatches      = mb.RankReleaseMatches
-	WithInteractivePriority   = httpclient.WithInteractivePriority
-)
+// MBReleaseGroupHit re-exports mb.ReleaseGroupHit for web handlers.
+type MBReleaseGroupHit = mb.ReleaseGroupHit
+
+// MBRecordingSearchHit re-exports mb.RecordingSearchHit for web handlers.
+type MBRecordingSearchHit = mb.RecordingSearchHit
+
+// BuildMBReleaseSearchQuery builds a fielded MusicBrainz release search query.
+var BuildMBReleaseSearchQuery = mb.BuildReleaseSearchQuery
+
+// WithMBMaxBusyRetries configures retry budget on MusicBrainz requests.
+var WithMBMaxBusyRetries = mb.WithMaxBusyRetries
+
+// RankMBReleaseMatches ranks MusicBrainz release candidates for web matching.
+var RankMBReleaseMatches = mb.RankReleaseMatches
+
+// WithInteractivePriority marks a context as interactive UI priority.
+var WithInteractivePriority = httpclient.WithInteractivePriority
 
 // ProxySubsonicTrackStream proxies a Subsonic audio stream for title to w.
 func ProxySubsonicTrackStream(w http.ResponseWriter, r *http.Request, dc DownloaderConfig, title string) bool {

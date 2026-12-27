@@ -113,7 +113,7 @@ func TestSoulseekQueryTextNFCAndSingleRuneCJK(t *testing.T) {
 
 func TestWaitForTransfersOutageVanishedAndQueueProgress(t *testing.T) {
 	// 1. Sustained ListDownloads failures return ErrTransientOutage.
-	srvErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srvErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer srvErr.Close()
@@ -123,7 +123,7 @@ func TestWaitForTransfersOutageVanishedAndQueueProgress(t *testing.T) {
 	}
 
 	// 2. Vanished transfer fails fast with ErrTransferFailed.
-	srvVanish := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srvVanish := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("[]"))
 	}))
@@ -135,7 +135,7 @@ func TestWaitForTransfersOutageVanishedAndQueueProgress(t *testing.T) {
 
 	// 3. Queue-progress (decreasing PlaceInQueue) resets stall timer until completion.
 	var calls atomic.Int32
-	srvQueue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srvQueue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n := calls.Add(1)
 		state := "Queued, Remotely"
 		place := max(1, 5-int(n))

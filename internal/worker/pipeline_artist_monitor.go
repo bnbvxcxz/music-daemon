@@ -99,60 +99,61 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 			continue
 		}
 		if w.st.HasDB() {
-			if ownedRGs[domain.NormalizeMBID(rg.MBID)] || ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))] {
-				if _, err := w.upsertMonitoredReleaseGroup(ctx, rg); err != nil {
-					return err
-				}
-				continue
-			}
-			var wantedID int64
-			var needEnqueue bool
-			if err := w.st.InTx(ctx, "artist monitor queue rg", func(tx *store.Store) error {
-				inserted, err := tx.Artists().UpsertNewMonitoredReleaseGroup(ctx, rg)
-				if err != nil {
-					return err
-				}
-				if !inserted {
-					return nil
-				}
-				id, err := tx.Wanted().InsertWanted(ctx, store.WantedInsert{
-					Kind:             "release",
-					ReleaseGroupMBID: rg.MBID,
-					ArtistName:       p.ArtistName,
-					Title:            rg.Title,
-					Status:           string(domain.WantedStatusPending),
-					RequestedBy:      "artist_monitor",
-				})
-				if err != nil {
-					return fmt.Errorf("insert wanted_item for rg %s: %w", rg.MBID, err)
-				}
-				wantedID = id
-				needEnqueue = true
-				return nil
-			}); err != nil {
+			if err := w.enqueueMonitoredReleaseGroup(ctx, p, rg, ownedRGs, ownedTitles); err != nil {
 				return err
 			}
-			if !needEnqueue {
-				continue
-			}
-			_, err := w.queue.EnqueueIdempotent(ctx, JobKindReleaseAcquire, ReleaseAcquirePayload{
-				WantedID:         wantedID,
-				ReleaseGroupMBID: rg.MBID,
-				ArtistName:       p.ArtistName,
-				Title:            rg.Title,
-				Origin:           "artist_monitor",
-				AutoQueued:       true,
-			}, "release_group_mbid", rg.MBID, time.Now().UTC())
-			if err != nil {
-				return err
-			}
-			domain.Debugf("artist_monitor: queued wanted=%d rg=%s title=%q", wantedID, rg.MBID, rg.Title)
 		}
 	}
 
 	if w.st.HasDB() {
 		_ = w.st.Artists().TouchArtistChecked(ctx, domain.NormalizeMBID(p.ArtistMBID), time.Now().UTC())
 	}
+	return nil
+}
+
+func (w *Worker) enqueueMonitoredReleaseGroup(ctx context.Context, p ArtistMonitorPayload, rg domain.ReleaseGroup, ownedRGs, ownedTitles map[string]bool) error {
+	if ownedRGs[domain.NormalizeMBID(rg.MBID)] || ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))] {
+		_, err := w.upsertMonitoredReleaseGroup(ctx, rg)
+		return err
+	}
+	var wantedID int64
+	var needEnqueue bool
+	if err := w.st.InTx(ctx, "artist monitor queue rg", func(tx *store.Store) error {
+		inserted, err := tx.Artists().UpsertNewMonitoredReleaseGroup(ctx, rg)
+		if err != nil || !inserted {
+			return err
+		}
+		id, err := tx.Wanted().InsertWanted(ctx, store.WantedInsert{
+			Kind:             "release",
+			ReleaseGroupMBID: rg.MBID,
+			ArtistName:       p.ArtistName,
+			Title:            rg.Title,
+			Status:           string(domain.WantedStatusPending),
+			RequestedBy:      "artist_monitor",
+		})
+		if err != nil {
+			return fmt.Errorf("insert wanted_item for rg %s: %w", rg.MBID, err)
+		}
+		wantedID = id
+		needEnqueue = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !needEnqueue {
+		return nil
+	}
+	if _, err := w.queue.EnqueueIdempotent(ctx, JobKindReleaseAcquire, ReleaseAcquirePayload{
+		WantedID:         wantedID,
+		ReleaseGroupMBID: rg.MBID,
+		ArtistName:       p.ArtistName,
+		Title:            rg.Title,
+		Origin:           "artist_monitor",
+		AutoQueued:       true,
+	}, "release_group_mbid", rg.MBID, time.Now().UTC()); err != nil {
+		return err
+	}
+	domain.Debugf("artist_monitor: queued wanted=%d rg=%s title=%q", wantedID, rg.MBID, rg.Title)
 	return nil
 }
 

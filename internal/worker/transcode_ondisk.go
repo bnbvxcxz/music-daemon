@@ -115,15 +115,18 @@ func TranscodeStagedAudio(ctx context.Context, ffmpegBin, srcPath, mode string, 
 		return "", fmt.Errorf("move transcoded staged file: %w", err)
 	}
 	if outPath != srcPath {
-		if guard == nil {
-			if rmErr := os.Remove(srcPath); rmErr != nil && !os.IsNotExist(rmErr) {
-				domain.Debugf("transcode remove source %s: %v", srcPath, rmErr)
-			}
-		} else if _, err := guard.AssertWritablePath(srcPath); err == nil {
-			if rmErr := os.Remove(srcPath); rmErr != nil && !os.IsNotExist(rmErr) {
-				domain.Debugf("transcode remove source %s: %v", srcPath, rmErr)
-			}
-		}
+		removeTranscodedSource(srcPath, guard)
 	}
 	return outPath, nil
+}
+
+func removeTranscodedSource(srcPath string, guard *tagger.PathGuard) {
+	if guard != nil {
+		if _, err := guard.AssertWritablePath(srcPath); err != nil {
+			return
+		}
+	}
+	if rmErr := os.Remove(srcPath); rmErr != nil && !os.IsNotExist(rmErr) {
+		domain.Debugf("transcode remove source %s: %v", srcPath, rmErr)
+	}
 }

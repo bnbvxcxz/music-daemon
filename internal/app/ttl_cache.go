@@ -93,24 +93,14 @@ func newCatalogCache() catalogCache {
 func (c *catalogCache) invalidate(mbids ...string) {
 	c.mu.Lock()
 	if len(mbids) == 0 {
-		if c.relCache != nil {
-			clear(c.relCache)
-		}
-		if c.labels != nil {
-			clear(c.labels)
-		}
-		if c.match != nil {
-			clear(c.match)
-		}
+		clear(c.relCache)
+		clear(c.labels)
+		clear(c.match)
 	} else {
 		for _, id := range mbids {
 			if norm := domain.NormalizeMBID(id); norm != "" {
-				if c.relCache != nil {
-					delete(c.relCache, norm)
-				}
-				if c.labels != nil {
-					delete(c.labels, norm)
-				}
+				delete(c.relCache, norm)
+				delete(c.labels, norm)
 			}
 		}
 	}
@@ -118,15 +108,20 @@ func (c *catalogCache) invalidate(mbids ...string) {
 	if c.searches != nil {
 		c.searches.Clear()
 	}
-	if c.artists != nil {
-		if len(mbids) == 0 {
-			c.artists.Clear()
-		} else {
-			for _, id := range mbids {
-				if norm := domain.NormalizeMBID(id); norm != "" {
-					c.artists.Delete(norm)
-				}
-			}
+	c.invalidateArtists(mbids)
+}
+
+func (c *catalogCache) invalidateArtists(mbids []string) {
+	if c.artists == nil {
+		return
+	}
+	if len(mbids) == 0 {
+		c.artists.Clear()
+		return
+	}
+	for _, id := range mbids {
+		if norm := domain.NormalizeMBID(id); norm != "" {
+			c.artists.Delete(norm)
 		}
 	}
 }

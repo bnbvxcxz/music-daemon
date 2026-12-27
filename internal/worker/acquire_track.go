@@ -255,6 +255,21 @@ func backupDestinationForOverwrite(dstPath, stagingRoot string, existedBefore, t
 	return backupPath, nil
 }
 
+func (w *Worker) maybeTranscodeStagedAudio(ctx context.Context, localSrc string, hyg HygieneConfig) (string, error) {
+	mode := NormalizeOnDiskTranscodeMode(hyg.OnDiskTranscode)
+	if mode == TranscodeModeOff {
+		return localSrc, nil
+	}
+	inTagsPre, _ := w.tagger.ReadTags(ctx, localSrc)
+	ffmpegBin := "ffmpeg"
+	if w.tagger != nil {
+		if ffBackend, ok := w.tagger.Backend().(*FFmpegTagBackend); ok && strings.TrimSpace(ffBackend.FFmpegBin) != "" {
+			ffmpegBin = ffBackend.FFmpegBin
+		}
+	}
+	return TranscodeStagedAudio(ctx, ffmpegBin, localSrc, mode, inTagsPre, w.guard)
+}
+
 func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, albumDirOverride string, multiDisc bool, usedDst map[string]bool, hygOpts HygieneOptions, forceReplace bool, rollbackBackups *[]rollbackEntry) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
@@ -273,20 +288,11 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 		return "", false, err
 	}
 	hyg := w.loadHygieneConfig(ctx)
-	if mode := NormalizeOnDiskTranscodeMode(hyg.OnDiskTranscode); mode != TranscodeModeOff {
-		inTagsPre, _ := w.tagger.ReadTags(ctx, localSrc)
-		ffmpegBin := "ffmpeg"
-		if w.tagger != nil {
-			if ffBackend, ok := w.tagger.Backend().(*FFmpegTagBackend); ok && strings.TrimSpace(ffBackend.FFmpegBin) != "" {
-				ffmpegBin = ffBackend.FFmpegBin
-			}
-		}
-		transcodedPath, tErr := TranscodeStagedAudio(ctx, ffmpegBin, localSrc, mode, inTagsPre, w.guard)
-		if tErr != nil {
-			return "", false, tErr
-		}
-		localSrc = transcodedPath
+	transcodedPath, tErr := w.maybeTranscodeStagedAudio(ctx, localSrc, hyg)
+	if tErr != nil {
+		return "", false, tErr
 	}
+	localSrc = transcodedPath
 	dstPath := w.computePromotedTrackPath(ctx, localSrc, musicRoot, rel, track, albumDirOverride, multiDisc, usedDst)
 
 	if w.scanner != nil {

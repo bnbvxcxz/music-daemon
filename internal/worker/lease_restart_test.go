@@ -194,7 +194,7 @@ type lostLeaseQueue struct {
 	stubCadenceQueue
 }
 
-func (lostLeaseQueue) ExtendLease(context.Context, int64, time.Duration) error {
+func (*lostLeaseQueue) ExtendLease(context.Context, int64, time.Duration) error {
 	return store.ErrNotFound
 }
 

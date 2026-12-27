@@ -177,7 +177,7 @@ func TestServeAudioFileTranscodeSaturationReturns503(t *testing.T) {
 
 	p := filepath.Join(t.TempDir(), "test.flac")
 	_ = os.WriteFile(p, []byte("fLaC"), 0o644)
-	r := httptest.NewRequest(http.MethodGet, "/stream/track/1?transcode=1", nil)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream/track/1?transcode=1", nil)
 	w := httptest.NewRecorder()
 	serveAudioFile(w, r, p)
 	if w.Code != http.StatusServiceUnavailable {
@@ -205,14 +205,16 @@ func TestServerShutdownWaitsForThumbWriteWG(t *testing.T) {
 }
 
 func TestHandleLogsStreamExitsOnCancelStreams(t *testing.T) {
-	lb := NewLogBuffer(16)
-	srv := &Server{logBuf: lb}
-	req := httptest.NewRequest(http.MethodGet, "/logs/stream", nil)
+	srv, err := NewServer(&fakeWebBackend{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs/stream", nil)
 	rec := httptest.NewRecorder()
 
 	done := make(chan struct{})
 	go func() {
-		srv.handleLogsStream(rec, req)
+		srv.Handler().ServeHTTP(rec, req)
 		close(done)
 	}()
 	time.Sleep(20 * time.Millisecond)

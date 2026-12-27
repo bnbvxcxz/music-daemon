@@ -112,7 +112,7 @@ func copyFileAtomic(_ context.Context, src, dst string, mode os.FileMode, guard 
 	}
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("open backup source %s: %w", src, err)
 	}
 	defer in.Close()
 
@@ -129,20 +129,20 @@ func copyFileAtomic(_ context.Context, src, dst string, mode os.FileMode, guard 
 	}()
 	if _, err := io.Copy(tmp, in); err != nil {
 		_ = tmp.Close()
-		return err
+		return fmt.Errorf("copy backup %s: %w", src, err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return err
+		return fmt.Errorf("sync backup %s: %w", tmpPath, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return fmt.Errorf("close backup %s: %w", tmpPath, err)
 	}
 	if err := os.Chmod(tmpPath, mode); err != nil {
-		return err
+		return fmt.Errorf("chmod backup %s: %w", tmpPath, err)
 	}
 	if err := os.Rename(tmpPath, dst); err != nil {
-		return err
+		return fmt.Errorf("rename backup %s -> %s: %w", tmpPath, dst, err)
 	}
 	cleanup = false
 	_ = tagger.SyncDir(dstDir)

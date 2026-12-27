@@ -46,17 +46,7 @@ func (r *ActiveDownloadRegistry) Register(wantedID, jobID int64, cancel context.
 		return func() {}
 	}
 	r.mu.Lock()
-	if wantedID > 0 {
-		if exp, wasCanceled := r.canceledWanted[wantedID]; wasCanceled {
-			if time.Now().Before(exp) {
-				if cancel != nil {
-					cancel()
-				}
-			} else {
-				delete(r.canceledWanted, wantedID)
-			}
-		}
-	}
+	r.applyTombstoneOnRegisterLocked(wantedID, cancel)
 	entry := &activeJobEntry{
 		wantedID: wantedID,
 		jobID:    jobID,
@@ -79,6 +69,23 @@ func (r *ActiveDownloadRegistry) Register(wantedID, jobID int64, cancel context.
 		if jobID > 0 && r.byJob[jobID] == entry {
 			delete(r.byJob, jobID)
 		}
+	}
+}
+
+func (r *ActiveDownloadRegistry) applyTombstoneOnRegisterLocked(wantedID int64, cancel context.CancelFunc) {
+	if wantedID <= 0 {
+		return
+	}
+	exp, wasCanceled := r.canceledWanted[wantedID]
+	if !wasCanceled {
+		return
+	}
+	if !time.Now().Before(exp) {
+		delete(r.canceledWanted, wantedID)
+		return
+	}
+	if cancel != nil {
+		cancel()
 	}
 }
 

@@ -94,6 +94,10 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		}
 	}
 
+	return w.acquireRecordingViaYtdlp(ctx, ytdlpCli, p, req, rel, tr, peerUsed)
+}
+
+func (w *Worker) acquireRecordingViaYtdlp(ctx context.Context, ytdlpCli YtdlpClient, p RecordingAcquirePayload, req matcher.TrackRequest, rel domain.Release, tr domain.TrackManifest, peerUsed string) error {
 	if ytdlpCli == nil {
 		err := fmt.Errorf("no slskd match and ytdlp client is nil for %s - %s", p.ArtistName, p.Title)
 		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)

@@ -122,7 +122,7 @@ func TestSingleflightCancelsUpstreamWhenAllWaitersCancel(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
 	upstreamCanceled := make(chan struct{}, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-r.Context().Done()
 		upstreamCanceled <- struct{}{}

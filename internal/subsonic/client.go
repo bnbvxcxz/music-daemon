@@ -424,9 +424,6 @@ func NewDebouncedScanner(ctx context.Context, client *Client, delay time.Duratio
 	if delay <= 0 {
 		delay = defaultDebounceDelay
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	scanCtx, cancel := context.WithCancel(ctx)
 	return &DebouncedScanner{
 		ctx:    scanCtx,

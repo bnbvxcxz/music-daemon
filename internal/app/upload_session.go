@@ -359,58 +359,52 @@ func (b *StoreBackend) CleanupExpiredUploadSessions(ctx context.Context) int {
 		if !e.IsDir() || !isSafeSessionID(e.Name()) {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		if b.guard != nil {
-			if ro, rErr := b.guard.IsReadOnlyPath(dir); rErr != nil || ro {
-				continue
-			}
+		if b.cleanupOneUploadSession(ctx, root, e, cutoff, doneCutoff) {
+			removed++
 		}
-		if b.hasActiveUploadJob(e.Name()) {
-			continue
-		}
-		unlock := LockUploadSession(e.Name())
-		if b.hasActiveUploadJob(e.Name()) {
-			unlock()
-			continue
-		}
-		sess, err := b.LoadUploadSession(ctx, e.Name())
-		if err != nil {
-			if info, serr := e.Info(); serr == nil && info.ModTime().Before(cutoff) {
-				b.CancelUploadSession(e.Name())
-				if os.RemoveAll(dir) == nil {
-					removed++
-				}
-			}
-			unlock()
-			continue
-		}
-		ts := sess.UpdatedAt
-		if ts.IsZero() {
-			ts = sess.CreatedAt
-		}
-		if sess.Status == "importing" || sess.Status == "extracting" {
-			if !ts.IsZero() && ts.Before(doneCutoff) {
-				b.CancelUploadSession(e.Name())
-				if os.RemoveAll(dir) == nil {
-					removed++
-				}
-			}
-			unlock()
-			continue
-		}
-		expCutoff := cutoff
-		if sess.Status == "done" {
-			expCutoff = doneCutoff
-		}
-		if !ts.IsZero() && ts.Before(expCutoff) {
-			b.CancelUploadSession(e.Name())
-			if os.RemoveAll(dir) == nil {
-				removed++
-			}
-		}
-		unlock()
 	}
 	return removed
+}
+
+func (b *StoreBackend) cleanupOneUploadSession(ctx context.Context, root string, e os.DirEntry, cutoff, doneCutoff time.Time) bool {
+	dir := filepath.Join(root, e.Name())
+	if b.guard != nil {
+		if ro, rErr := b.guard.IsReadOnlyPath(dir); rErr != nil || ro {
+			return false
+		}
+	}
+	if b.hasActiveUploadJob(e.Name()) {
+		return false
+	}
+	unlock := LockUploadSession(e.Name())
+	defer unlock()
+	if b.hasActiveUploadJob(e.Name()) {
+		return false
+	}
+	sess, err := b.LoadUploadSession(ctx, e.Name())
+	if err != nil {
+		if info, serr := e.Info(); serr == nil && info.ModTime().Before(cutoff) {
+			b.CancelUploadSession(e.Name())
+			return os.RemoveAll(dir) == nil
+		}
+		return false
+	}
+	ts := sess.UpdatedAt
+	if ts.IsZero() {
+		ts = sess.CreatedAt
+	}
+	expCutoff := cutoff
+	switch sess.Status {
+	case "importing", "extracting":
+		expCutoff = doneCutoff
+	case "done":
+		expCutoff = doneCutoff
+	}
+	if !ts.IsZero() && ts.Before(expCutoff) {
+		b.CancelUploadSession(e.Name())
+		return os.RemoveAll(dir) == nil
+	}
+	return false
 }
 
 // ListUploadSessions implements ListUploadSessions.

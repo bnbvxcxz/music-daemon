@@ -219,29 +219,36 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 		}
 	}
 	if len(stateErrs) == 0 {
-		_, _, sub := w.liveClients()
-		if sub != nil {
-			sub.TriggerScan()
-		}
-		w.mu.RLock()
-		sched := w.scheduler
-		w.mu.RUnlock()
-		if sched != nil && !wasImported {
-			if err := sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths}); err != nil {
-				log.Printf("WARN acquire: fire imported webhook failed (wanted=%d): %v", wantedID, err)
-			}
-		}
-		if len(importedPaths) > 0 && w.queue != nil {
-			if wantedID > 0 {
-				if _, err := w.queue.EnqueueIdempotent(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, "wanted_id", strconv.FormatInt(wantedID, 10), time.Now().UTC()); err != nil {
-					log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
-				}
-			} else if _, err := w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC()); err != nil {
-				log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
-			}
-		}
+		w.dispatchImportedSideEffects(ctx, wantedID, importedPaths, wasImported)
 	}
 	return errors.Join(stateErrs...)
+}
+
+func (w *Worker) dispatchImportedSideEffects(ctx context.Context, wantedID int64, importedPaths []string, wasImported bool) {
+	_, _, sub := w.liveClients()
+	if sub != nil {
+		sub.TriggerScan()
+	}
+	w.mu.RLock()
+	sched := w.scheduler
+	w.mu.RUnlock()
+	if sched != nil && !wasImported {
+		if err := sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths}); err != nil {
+			log.Printf("WARN acquire: fire imported webhook failed (wanted=%d): %v", wantedID, err)
+		}
+	}
+	if len(importedPaths) == 0 || w.queue == nil {
+		return
+	}
+	var err error
+	if wantedID > 0 {
+		_, err = w.queue.EnqueueIdempotent(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, "wanted_id", strconv.FormatInt(wantedID, 10), time.Now().UTC())
+	} else {
+		_, err = w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC())
+	}
+	if err != nil {
+		log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
+	}
 }
 
 func (w *Worker) indexImportedTracks(ctx context.Context, importedPaths []string) error {

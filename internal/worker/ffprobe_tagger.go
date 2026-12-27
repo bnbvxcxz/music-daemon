@@ -88,6 +88,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 
 func (b *boundedBuffer) String() string { return b.buf.String() }
 
+// ReadTags implements tagger.TagBackend.ReadTags.
 func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.AudioTags, error) {
 	if fastTags, _, complete, err := tagger.ReadTagsFast(path); err == nil && complete {
 		return fastTags, nil

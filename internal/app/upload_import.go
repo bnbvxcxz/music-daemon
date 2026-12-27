@@ -117,37 +117,45 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 			importErrs = append(importErrs, msg)
 		}
 	}
-	errSummary := ""
-	if len(importErrs) > 0 {
-		const maxShown = 5
-		if len(importErrs) > maxShown {
-			errSummary = fmt.Sprintf("%s (+%d more)", strings.Join(importErrs[:maxShown], "; "), len(importErrs)-maxShown)
-		} else {
-			errSummary = strings.Join(importErrs, "; ")
-		}
-	}
+	errSummary := formatImportErrSummary(importErrs)
 	partialTargets := len(req.Albums) > 0 && len(targetedSet) < len(audioPaths)
-	if IsValidUploadSessionID(id) {
-		if partialTargets || len(importErrs) > 0 {
-			for p := range succeededSet {
-				if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-					log.Printf("WARN upload[%s] remove imported source %s: %v", id, p, err)
-				}
-			}
-		} else {
-			if err := os.RemoveAll(rawDir); err != nil {
-				log.Printf("WARN upload[%s] remove raw dir: %v", id, err)
-			}
-			if err := os.RemoveAll(extDir); err != nil {
-				log.Printf("WARN upload[%s] remove extracted dir: %v", id, err)
-			}
-		}
-	}
+	cleanupUploadImportSources(id, rawDir, extDir, partialTargets, len(importErrs) > 0, succeededSet)
 	resultURL, resultLabel := b.resolveUploadResultLink(ctx, req.Mode, scanned)
 	if targetedTotal == 0 {
 		targetedTotal = len(audioPaths)
 	}
 	b.finishUploadSession(ctx, id, imported, targetedTotal, errSummary, partialTargets, importedRelSet, resultURL, resultLabel)
+}
+
+func formatImportErrSummary(importErrs []string) string {
+	if len(importErrs) == 0 {
+		return ""
+	}
+	const maxShown = 5
+	if len(importErrs) > maxShown {
+		return fmt.Sprintf("%s (+%d more)", strings.Join(importErrs[:maxShown], "; "), len(importErrs)-maxShown)
+	}
+	return strings.Join(importErrs, "; ")
+}
+
+func cleanupUploadImportSources(id, rawDir, extDir string, partialTargets, hasErrs bool, succeededSet map[string]bool) {
+	if !IsValidUploadSessionID(id) {
+		return
+	}
+	if partialTargets || hasErrs {
+		for p := range succeededSet {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				log.Printf("WARN upload[%s] remove imported source %s: %v", id, p, err)
+			}
+		}
+		return
+	}
+	if err := os.RemoveAll(rawDir); err != nil {
+		log.Printf("WARN upload[%s] remove raw dir: %v", id, err)
+	}
+	if err := os.RemoveAll(extDir); err != nil {
+		log.Printf("WARN upload[%s] remove extracted dir: %v", id, err)
+	}
 }
 
 func isSubpathRel(rel string) bool {

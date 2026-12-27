@@ -231,7 +231,7 @@ func containsAll(s string, subs ...string) bool {
 func TestDebouncedScannerRetriesOnceAndWaitsOnStop(t *testing.T) {
 	// 1. Single bounded retry on transient error.
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n := calls.Add(1)
 		if n == 1 {
 			w.WriteHeader(http.StatusBadGateway)
@@ -259,7 +259,7 @@ func TestDebouncedScannerRetriesOnceAndWaitsOnStop(t *testing.T) {
 
 	// 2. Stop cancels in-flight StartScan and waits for callback completion.
 	started := make(chan struct{})
-	srvBlock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srvBlock := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-r.Context().Done()
 	}))

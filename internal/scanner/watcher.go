@@ -110,50 +110,7 @@ func (w *Watcher) runOnce(ctx context.Context) error {
 
 	var triggerChange func()
 	triggerChange = func() {
-		if w.onChange == nil {
-			return
-		}
-		changeMu.Lock()
-		if changeRunning {
-			changePending = true
-			changeMu.Unlock()
-			return
-		}
-		changeRunning = true
-		changeMu.Unlock()
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var panicked bool
-			var shouldRetry bool
-			defer func() {
-				if r := recover(); r != nil {
-					panicked = true
-					domain.RecoverPanic("fsnotify watcher", r)
-					changeMu.Lock()
-					shouldRetry = changePending && ctx.Err() == nil
-					changeRunning = false
-					changePending = false
-					changeMu.Unlock()
-					if shouldRetry {
-						triggerChange()
-					}
-				}
-				_ = panicked
-			}()
-			for {
-				w.onChange(ctx)
-				changeMu.Lock()
-				if !changePending || ctx.Err() != nil {
-					changeRunning = false
-					changePending = false
-					changeMu.Unlock()
-					return
-				}
-				changePending = false
-				changeMu.Unlock()
-			}
-		}()
+		w.startWatcherChange(ctx, &wg, &changeMu, &changeRunning, &changePending, triggerChange)
 	}
 
 	for {
@@ -186,6 +143,55 @@ func (w *Watcher) runOnce(ctx context.Context) error {
 			triggerChange()
 		}
 	}
+}
+
+func (w *Watcher) startWatcherChange(
+	ctx context.Context,
+	wg *sync.WaitGroup,
+	changeMu *sync.Mutex,
+	changeRunning, changePending *bool,
+	retrigger func(),
+) {
+	if w.onChange == nil {
+		return
+	}
+	changeMu.Lock()
+	if *changeRunning {
+		*changePending = true
+		changeMu.Unlock()
+		return
+	}
+	*changeRunning = true
+	changeMu.Unlock()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				domain.RecoverPanic("fsnotify watcher", r)
+				changeMu.Lock()
+				shouldRetry := *changePending && ctx.Err() == nil
+				*changeRunning = false
+				*changePending = false
+				changeMu.Unlock()
+				if shouldRetry {
+					retrigger()
+				}
+			}
+		}()
+		for {
+			w.onChange(ctx)
+			changeMu.Lock()
+			if !*changePending || ctx.Err() != nil {
+				*changeRunning = false
+				*changePending = false
+				changeMu.Unlock()
+				return
+			}
+			*changePending = false
+			changeMu.Unlock()
+		}
+	}()
 }
 
 func (w *Watcher) watchConfiguredRoots(fw *fsnotify.Watcher) int {

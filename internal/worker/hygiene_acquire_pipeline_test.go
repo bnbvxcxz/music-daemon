@@ -3,6 +3,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -1053,7 +1055,7 @@ func TestAcoustIDClientReuseAndBudget(t *testing.T) {
 	}
 
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -1073,7 +1075,7 @@ func TestAcoustIDClientReuseAndBudget(t *testing.T) {
 
 func TestFetchCoverArtShortCircuitsOn5xx(t *testing.T) {
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
@@ -1091,5 +1093,85 @@ func TestFetchCoverArtShortCircuitsOn5xx(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("expected fetchCoverArt to break after first 5xx (1 hit), got %d hits", hits.Load())
+	}
+}
+
+func TestRecordCandidateFailureSinglePeerPenalty(t *testing.T) {
+	var failureStepCalls int
+	var quarIncArg int64
+	state := &workerStubState{
+		onQuery: func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			if strings.Contains(query, "slskd_peer_reputation") {
+				failureStepCalls++
+				if len(args) >= 3 {
+					if v, ok := args[2].Value.(int64); ok {
+						quarIncArg = v
+					}
+				}
+				return []string{"failure_streak"}, [][]driver.Value{{int64(1)}}, nil
+			}
+			return []string{"id"}, nil, nil
+		},
+	}
+	w := &Worker{st: openWorkerStubStore(t, state)}
+	w.recordCandidateFailure(context.Background(), 42, "badpeer", "rel-mbid", errors.New("bad audio"), true)
+	if failureStepCalls != 1 {
+		t.Fatalf("RecordPeerFailureStep calls = %d, want 1", failureStepCalls)
+	}
+	if quarIncArg != 1 {
+		t.Fatalf("quarInc = %d, want 1", quarIncArg)
+	}
+}
+
+type mbPausedRecordingClient struct {
+	errMBClient
+}
+
+func (mbPausedRecordingClient) GetRecording(context.Context, string) (domain.TrackManifest, error) {
+	return domain.TrackManifest{}, mb.ErrUpstreamPaused
+}
+
+func TestHandleRecordingAcquireMBBreakerDoesNotMarkWantedFailed(t *testing.T) {
+	tmp := t.TempDir()
+	musicDir := filepath.Join(tmp, "music")
+	stagingDir := filepath.Join(tmp, "staging")
+	if err := os.MkdirAll(musicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var markedFailed bool
+	state := &workerStubState{
+		onExec: func(query string, args []driver.NamedValue) (sql.Result, error) {
+			if strings.Contains(query, "UPDATE wanted") && len(args) > 0 && args[0].Value == string(domain.WantedStatusFailed) {
+				markedFailed = true
+			}
+			return driver.RowsAffected(1), nil
+		},
+	}
+	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
+	w := NewWorker(
+		Config{MusicRoot: musicDir, StagingRoot: stagingDir, MinFreeDiskBytes: -1},
+		openWorkerStubStore(t, state),
+		nil,
+		mbPausedRecordingClient{},
+		&fakeSlskdClient{},
+		nil,
+		tagger.New(guard, nil),
+		guard,
+		nil,
+		nil,
+		nil,
+	)
+	err := w.handleRecordingAcquire(context.Background(), RecordingAcquirePayload{
+		WantedID:      42,
+		RecordingMBID: "11111111-1111-4111-8111-111111111111",
+	})
+	if !errors.Is(err, mb.ErrUpstreamPaused) {
+		t.Fatalf("expected ErrUpstreamPaused, got %v", err)
+	}
+	if markedFailed {
+		t.Fatal("handleRecordingAcquire must not mark wanted item failed on MB breaker error")
 	}
 }

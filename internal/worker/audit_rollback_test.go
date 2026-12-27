@@ -177,7 +177,7 @@ type failingWriteTagBackend struct {
 	memTagBackend
 }
 
-func (failingWriteTagBackend) WriteTags(context.Context, string, tagger.TagPatch) error {
+func (*failingWriteTagBackend) WriteTags(context.Context, string, tagger.TagPatch) error {
 	return errors.New("tag write failed")
 }
 
