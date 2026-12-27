@@ -177,12 +177,15 @@ func (r *pgJobRepo) ExtendLease(ctx context.Context, jobID int64, now time.Time,
 	if leaseDuration <= 0 {
 		leaseDuration = 5 * time.Minute
 	}
-	_, err := r.db.ExecContext(ctx, `
+	res, err := r.db.ExecContext(ctx, `
 		UPDATE jobs
 		SET lease_expires_at = $2, updated_at = NOW()
 		WHERE id = $1 AND status = 'running'`, jobID, now.Add(leaseDuration))
 	if err != nil {
 		return fmt.Errorf("extend job lease: %w", err)
+	}
+	if n, rErr := res.RowsAffected(); rErr == nil && n == 0 {
+		return fmt.Errorf("extend job lease %d: %w", jobID, ErrNotFound)
 	}
 	return nil
 }

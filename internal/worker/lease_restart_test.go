@@ -11,6 +11,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -186,5 +187,38 @@ func TestWorkerRestartExpiredLeaseDoesNotOrphanOrDoublePromote(t *testing.T) {
 	}
 	if len(files) != 1 {
 		t.Fatalf("expected exactly 1 promoted file in MUSIC_ROOT, got %d: %v", len(files), files)
+	}
+}
+
+type lostLeaseQueue struct {
+	stubCadenceQueue
+}
+
+func (lostLeaseQueue) ExtendLease(context.Context, int64, time.Duration) error {
+	return store.ErrNotFound
+}
+
+func TestStartLeaseHeartbeatCancelsJobContextOnLostLease(t *testing.T) {
+	w := &Worker{
+		cfg:   Config{LeaseDuration: 150 * time.Millisecond},
+		queue: &lostLeaseQueue{},
+	}
+	jobCtx, stop := w.startLeaseHeartbeat(context.Background(), 99)
+	defer stop()
+
+	select {
+	case <-jobCtx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected jobCtx to cancel when ExtendLease returns ErrNotFound")
+	}
+
+	// Verify clearDeferCount removes tracked entry.
+	_ = w.deferLimitExceeded(99, time.Now())
+	w.clearDeferCount(99)
+	w.deferMu.Lock()
+	_, exists := w.deferCounts[99]
+	w.deferMu.Unlock()
+	if exists {
+		t.Fatal("expected clearDeferCount to remove job 99")
 	}
 }

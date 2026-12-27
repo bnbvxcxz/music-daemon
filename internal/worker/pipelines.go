@@ -440,8 +440,8 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 
 	log.Printf("worker claimed job_id=%d kind=%s attempt=%d", job.ID, job.Kind, job.Attempts)
 	start := time.Now()
-	stopLease := w.startLeaseHeartbeat(ctx, job.ID)
-	dispatchErr := w.dispatchSafe(ctx, job)
+	jobCtx, stopLease := w.startLeaseHeartbeat(ctx, job.ID)
+	dispatchErr := w.dispatchSafe(jobCtx, job)
 	stopLease()
 	dur := time.Since(start).Round(time.Millisecond)
 	if dispatchErr != nil {
@@ -454,6 +454,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		log.Printf("ERROR worker job_id=%d kind=%s dur=%s complete_err=%v", job.ID, job.Kind, dur, err)
 		return true, err
 	}
+	w.clearDeferCount(job.ID)
 	log.Printf("worker completed job_id=%d kind=%s dur=%s", job.ID, job.Kind, dur)
 	return true, nil
 }
@@ -488,6 +489,7 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	if !errors.Is(dispatchErr, context.Canceled) || ctx.Err() == nil {
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
+	w.clearDeferCount(job.ID)
 	if err := w.queue.Fail(failCtx, job.ID, dispatchErr); err != nil {
 		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 	}
@@ -503,11 +505,27 @@ const (
 	maxJobDeferAge  = 24 * time.Hour
 )
 
+func (w *Worker) clearDeferCount(jobID int64) {
+	if jobID <= 0 {
+		return
+	}
+	w.deferMu.Lock()
+	delete(w.deferCounts, jobID)
+	w.deferMu.Unlock()
+}
+
 func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
 	w.deferMu.Lock()
 	defer w.deferMu.Unlock()
 	if w.deferCounts == nil {
 		w.deferCounts = make(map[int64]deferTracker)
+	}
+	if len(w.deferCounts) > 1000 {
+		for id, entry := range w.deferCounts {
+			if !entry.firstSeen.IsZero() && now.Sub(entry.firstSeen) > maxJobDeferAge {
+				delete(w.deferCounts, id)
+			}
+		}
 	}
 	tr, ok := w.deferCounts[jobID]
 	if !ok {
@@ -638,10 +656,11 @@ func (w *Worker) logBreakerDeferral(jobID int64, runAt time.Time, err error) {
 	domain.Debugf("artist_monitor deferred until %s (job_id=%d): %v", runAt.UTC().Format(time.RFC3339), jobID, err)
 }
 
-func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) func() {
+func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) (context.Context, func()) {
+	jobCtx, jobCancel := context.WithCancel(ctx)
 	ext, ok := w.queue.(LeaseExtender)
 	if !ok || jobID <= 0 {
-		return func() {}
+		return jobCtx, jobCancel
 	}
 	lease := w.cfg.LeaseDuration
 	if lease <= 0 {
@@ -651,7 +670,7 @@ func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) func() {
 	if interval < 50*time.Millisecond {
 		interval = 50 * time.Millisecond
 	}
-	hbCtx, cancel := context.WithCancel(ctx)
+	hbCtx, hbCancel := context.WithCancel(jobCtx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -663,14 +682,20 @@ func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) func() {
 				return
 			case <-t.C:
 				extCtx, extCancel := context.WithTimeout(context.WithoutCancel(hbCtx), 5*time.Second)
-				_ = ext.ExtendLease(extCtx, jobID, lease)
+				err := ext.ExtendLease(extCtx, jobID, lease)
 				extCancel()
+				if errors.Is(err, store.ErrNotFound) {
+					log.Printf("WARN worker lost lease for job_id=%d; canceling job context", jobID)
+					jobCancel()
+					return
+				}
 			}
 		}
 	}()
-	return func() {
-		cancel()
+	return jobCtx, func() {
+		hbCancel()
 		<-done
+		jobCancel()
 	}
 }
 

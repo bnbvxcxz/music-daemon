@@ -197,4 +197,7 @@ func TestJobRepoDeferFinalAttemptAndRowsAffected(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Defer with 0 rows affected = %v, want ErrNotFound", err)
 	}
+	if err := st.Jobs().ExtendLease(context.Background(), 7, time.Now(), time.Minute); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ExtendLease with 0 rows affected = %v, want ErrNotFound", err)
+	}
 }
