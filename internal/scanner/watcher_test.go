@@ -76,3 +76,46 @@ func TestWatcherDebounceAndIgnores(t *testing.T) {
 		t.Fatalf("expected new subdir created during suppress window to trigger callback, got calls=%d", got)
 	}
 }
+
+func TestWatcherPanicPreservesPendingChange(t *testing.T) {
+	root := t.TempDir()
+	var calls atomic.Int32
+	inFirst := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	w := NewWatcher(WatcherConfig{
+		Roots:    []string{root},
+		Debounce: 25 * time.Millisecond,
+	}, func(context.Context) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(inFirst)
+			<-releaseFirst
+			panic("boom")
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = w.Run(ctx) }()
+
+	time.Sleep(50 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join(root, "a.flac"), []byte("a"), 0o644)
+	select {
+	case <-inFirst:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first onChange")
+	}
+
+	// Trigger a second change while first is running, then let first panic.
+	_ = os.WriteFile(filepath.Join(root, "b.flac"), []byte("b"), 0o644)
+	time.Sleep(60 * time.Millisecond)
+	close(releaseFirst)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if calls.Load() >= 2 {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("expected pending change to run after panic recovery, got calls=%d", calls.Load())
+}

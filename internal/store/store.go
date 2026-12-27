@@ -46,10 +46,18 @@ type Store struct {
 	nowFn                 func() time.Time
 }
 
+const (
+	summaryDebounceDelay = 1500 * time.Millisecond
+	summaryMaxDelay      = 10 * time.Second
+)
+
 type summaryScheduler struct {
-	mu      sync.Mutex
-	timer   *time.Timer
-	stopped bool
+	mu             sync.Mutex
+	timer          *time.Timer
+	firstScheduled time.Time
+	maxDelay       time.Duration
+	debounceDelay  time.Duration
+	stopped        bool
 }
 
 func (sc *summaryScheduler) schedule(fn func()) {
@@ -61,10 +69,33 @@ func (sc *summaryScheduler) schedule(fn func()) {
 	if sc.stopped {
 		return
 	}
+	debounce := sc.debounceDelay
+	if debounce <= 0 {
+		debounce = summaryDebounceDelay
+	}
+	maxD := sc.maxDelay
+	if maxD <= 0 {
+		maxD = summaryMaxDelay
+	}
+	now := time.Now()
+	if sc.firstScheduled.IsZero() {
+		sc.firstScheduled = now
+	}
+	delay := debounce
+	if elapsed := now.Sub(sc.firstScheduled); elapsed >= maxD {
+		delay = 0
+	} else if elapsed+delay > maxD {
+		delay = maxD - elapsed
+	}
 	if sc.timer != nil {
 		sc.timer.Stop()
 	}
-	sc.timer = time.AfterFunc(1500*time.Millisecond, fn)
+	sc.timer = time.AfterFunc(delay, func() {
+		sc.mu.Lock()
+		sc.firstScheduled = time.Time{}
+		sc.mu.Unlock()
+		fn()
+	})
 }
 
 func (sc *summaryScheduler) stop() {
@@ -73,6 +104,7 @@ func (sc *summaryScheduler) stop() {
 	}
 	sc.mu.Lock()
 	sc.stopped = true
+	sc.firstScheduled = time.Time{}
 	if sc.timer != nil {
 		sc.timer.Stop()
 		sc.timer = nil

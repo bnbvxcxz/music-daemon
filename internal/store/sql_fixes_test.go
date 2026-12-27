@@ -233,3 +233,31 @@ func TestReconcileStaleActiveWantedGuards(t *testing.T) {
 		t.Fatalf("expected first query to mark permanently failed jobs as failed: %s", queries[0])
 	}
 }
+
+func TestSummarySchedulerMaxDelayCeiling(t *testing.T) {
+	sc := &summaryScheduler{
+		debounceDelay: 40 * time.Millisecond,
+		maxDelay:      90 * time.Millisecond,
+	}
+	defer sc.stop()
+
+	fired := make(chan struct{}, 1)
+	start := time.Now()
+	for i := 0; i < 6; i++ {
+		sc.schedule(func() {
+			select {
+			case fired <- struct{}{}:
+			default:
+			}
+		})
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case <-fired:
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("summaryScheduler took too long: %v", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected summaryScheduler to fire despite continuous reschedules")
+	}
+}

@@ -108,7 +108,8 @@ func (w *Watcher) runOnce(ctx context.Context) error {
 		wg.Wait()
 	}()
 
-	triggerChange := func() {
+	var triggerChange func()
+	triggerChange = func() {
 		if w.onChange == nil {
 			return
 		}
@@ -123,14 +124,22 @@ func (w *Watcher) runOnce(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			var panicked bool
+			var shouldRetry bool
 			defer func() {
 				if r := recover(); r != nil {
+					panicked = true
 					domain.RecoverPanic("fsnotify watcher", r)
 					changeMu.Lock()
+					shouldRetry = changePending && ctx.Err() == nil
 					changeRunning = false
 					changePending = false
 					changeMu.Unlock()
+					if shouldRetry {
+						triggerChange()
+					}
 				}
+				_ = panicked
 			}()
 			for {
 				w.onChange(ctx)
@@ -155,8 +164,16 @@ func (w *Watcher) runOnce(ctx context.Context) error {
 			if !ok {
 				return nil
 			}
-			if w.handleWatchEvent(fw, ev) {
+			trigger, suppressed := w.handleWatchEvent(fw, ev)
+			if trigger {
 				timer, timerCh = resetDebounceTimer(timer, w.cfg.Debounce)
+			} else if suppressed && timer == nil {
+				until := time.Unix(0, w.suppressUntil.Load())
+				delay := time.Until(until) + w.cfg.Debounce
+				if delay < w.cfg.Debounce {
+					delay = w.cfg.Debounce
+				}
+				timer, timerCh = resetDebounceTimer(timer, delay)
 			}
 		case err, ok := <-fw.Errors:
 			if !ok {
@@ -185,19 +202,23 @@ func (w *Watcher) watchConfiguredRoots(fw *fsnotify.Watcher) int {
 	return added
 }
 
-func (w *Watcher) handleWatchEvent(fw *fsnotify.Watcher, ev fsnotify.Event) bool {
+func (w *Watcher) handleWatchEvent(fw *fsnotify.Watcher, ev fsnotify.Event) (trigger bool, suppressed bool) {
 	if w.shouldIgnorePath(ev.Name) {
-		return false
+		return false, false
 	}
 	if ev.Has(fsnotify.Create) {
 		if info, sErr := os.Stat(ev.Name); sErr == nil && info.IsDir() {
 			_ = w.addTree(fw, ev.Name)
 		}
 	}
-	if time.Now().UnixNano() < w.suppressUntil.Load() {
-		return false
+	relevant := ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write) || ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename)
+	if !relevant {
+		return false, false
 	}
-	return ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write) || ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename)
+	if time.Now().UnixNano() < w.suppressUntil.Load() {
+		return false, true
+	}
+	return true, false
 }
 
 func resetDebounceTimer(timer *time.Timer, debounce time.Duration) (*time.Timer, <-chan time.Time) {
