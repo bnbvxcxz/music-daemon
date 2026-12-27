@@ -661,19 +661,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("keydown", (e) => {
     const openModals = document.querySelectorAll(".modal-backdrop.open");
     if (!openModals.length) return;
-    const top = openModals[openModals.length - 1];
-    if (e.key === "Tab") {
-      const focusable = Array.from(top.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(el => el.offsetParent !== null);
-      if (!focusable.length) return;
-      const first = focusable[0], last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    } else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT" && e.target.type !== "file" && e.target.type !== "button" && e.target.type !== "submit") {
+    if (e.key === "Enter" && e.target && e.target.tagName === "INPUT" && e.target.type !== "file" && e.target.type !== "button" && e.target.type !== "submit") {
       const form = e.target.closest("form");
       if (form) {
         e.preventDefault();

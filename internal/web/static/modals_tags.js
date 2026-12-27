@@ -33,7 +33,8 @@ function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
   if (pstat) pstat.innerHTML = "";
   if (localGrid) localGrid.innerHTML = '<span class="muted">Checking folder images...</span>';
   if (grid) grid.innerHTML = '<span class="muted">Click "Search Remote Covers" to query remote providers.</span>';
-  m.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(m);
+  else m.classList.add("open");
 
   fetch("/covers/local-files?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || ""))
     .then(async r => {
@@ -128,7 +129,9 @@ function loadRemoteCoverProposals() {
 
 function closeCoverModal() {
   const m = document.getElementById("cover-picker-modal");
-  if (m) m.classList.remove("open");
+  if (!m) return;
+  if (window.OverlayManager) window.OverlayManager.closeElement(m);
+  else m.classList.remove("open");
 }
 
 function openCoverLightbox(src, title) {
@@ -148,12 +151,15 @@ function openCoverLightbox(src, title) {
     meta.className = label === "HQ" ? "badge badge-ok" : (label === "LQ" ? "badge badge-warn" : "badge");
   };
   img.src = src || FALLBACK_COVER;
-  m.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(m);
+  else m.classList.add("open");
 }
 
 function closeCoverLightbox() {
   const m = document.getElementById("cover-lightbox-modal");
-  if (m) m.classList.remove("open");
+  if (!m) return;
+  if (window.OverlayManager) window.OverlayManager.closeElement(m);
+  else m.classList.remove("open");
 }
 
 function setCoverPreviewFile(file) {
@@ -172,7 +178,8 @@ function openInspectModal(trackId) {
   if (!m || !body || !titleEl) return;
   titleEl.textContent = "Inspect File #" + trackId;
   body.innerHTML = '<span class="muted">Loading file details...</span>';
-  m.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(m);
+  else m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
     .then(async r => {
       if (!r.ok) {
@@ -224,7 +231,11 @@ function openInspectModal(trackId) {
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.textContent = "Edit Tags / Lyrics";
-      editBtn.addEventListener("click", () => { m.classList.remove("open"); openEditTrackModal(info.track_id); });
+      editBtn.addEventListener("click", () => {
+        if (window.OverlayManager) window.OverlayManager.closeElement(m);
+        else m.classList.remove("open");
+        openEditTrackModal(info.track_id);
+      });
       leftBtns.appendChild(playBtn);
       leftBtns.appendChild(specBtn);
       leftBtns.appendChild(editBtn);
@@ -271,7 +282,8 @@ function openInspectInline(btn) {
     + "<tr><th>Path</th><td><code>" + escHtml(d.path) + "</code></td></tr>"
     + (d.mbid ? "<tr><th>Release MBID</th><td><code>" + escHtml(d.mbid) + "</code></td></tr>" : "")
     + "</tbody></table></div>";
-  m.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(m);
+  else m.classList.add("open");
 }
 
 function openEditTrackModal(trackId) {
@@ -300,7 +312,8 @@ function openEditTrackModal(trackId) {
   }
   const srcBadge = document.getElementById("et-lyrics-src");
   if (srcBadge) { srcBadge.style.display = "none"; srcBadge.textContent = ""; }
-  m.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(m);
+  else m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
     .then(async r => {
       if (!r.ok) {
@@ -447,7 +460,9 @@ function openBatchTrackModal() {
     box.appendChild(inp);
   }
   document.getElementById("batch-track-redirect").value = window.location.pathname + window.location.search;
-  document.getElementById("batch-track-modal").classList.add("open");
+  const bm = document.getElementById("batch-track-modal");
+  if (window.OverlayManager) window.OverlayManager.openModal(bm);
+  else if (bm) bm.classList.add("open");
 }
 
 function openTranscodeModal(trackId, title) {
@@ -457,7 +472,8 @@ function openTranscodeModal(trackId, title) {
   if (!m || !body || !titleEl) return;
   titleEl.textContent = "Transcode Check — " + (title || "Track");
   body.innerHTML = "<span class='muted'>Analyzing spectrogram...</span>";
-  m.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(m);
+  else m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/transcode-check")
     .then(async r => {
       if (!r.ok) {

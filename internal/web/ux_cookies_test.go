@@ -62,6 +62,20 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	if strings.Contains(pJS, "playNextTrack") || strings.Contains(pJS, "playPrevTrack") || !strings.Contains(pJS, "nextAudioTrack(false)") || !strings.Contains(pJS, "prevAudioTrack()") {
 		t.Fatalf("player.js n/p shortcuts must call nextAudioTrack(false)/prevAudioTrack()")
 	}
+	for _, asset := range []string{"/static/modals_tags.js", "/static/modals_match.js", "/static/modals_context.js"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, asset, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", asset, rec.Code)
+		}
+		body := rec.Body.String()
+		if asset == "/static/modals_context.js" && strings.Contains(body, `e.key === "Tab"`) {
+			t.Fatalf("modals_context.js must not duplicate OverlayManager Tab focus trap")
+		}
+		if (asset == "/static/modals_tags.js" || asset == "/static/modals_match.js") && !strings.Contains(body, "OverlayManager.openModal") {
+			t.Fatalf("%s must use OverlayManager.openModal", asset)
+		}
+	}
 
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()

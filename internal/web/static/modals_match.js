@@ -140,7 +140,9 @@ function openSplitModal() {
     inp.type = "hidden"; inp.name = "track_ids"; inp.value = id;
     box.appendChild(inp);
   }
-  document.getElementById("split-modal").classList.add("open");
+  const sm = document.getElementById("split-modal");
+  if (window.OverlayManager) window.OverlayManager.openModal(sm);
+  else if (sm) sm.classList.add("open");
 }
 
 function collectLocalAlbumContext() {
@@ -443,7 +445,8 @@ function openReplaceTrackModal(tid, title) {
     sBtn.setAttribute("hx-get", "/tracks/" + encodeURIComponent(tid) + "/replace/candidates?redirect=" + encodeURIComponent(curLoc));
     if (window.htmx) window.htmx.process(sBtn);
   }
-  modal.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(modal);
+  else modal.classList.add("open");
 }
 
 function openReplaceAlbumModal(mbid, tid, title, artist) {
@@ -463,7 +466,8 @@ function openReplaceAlbumModal(mbid, tid, title, artist) {
   if (form) form.action = base + "/replace";
   const red = document.getElementById("replace-album-redirect");
   if (red) red.value = window.location.pathname + window.location.search;
-  modal.classList.add("open");
+  if (window.OverlayManager) window.OverlayManager.openModal(modal);
+  else modal.classList.add("open");
 }
 
 function runReplaceAlbumSearch() {
