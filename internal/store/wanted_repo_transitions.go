@@ -116,7 +116,13 @@ func (r *pgWantedRepo) OverrideReleaseMBID(ctx context.Context, wantedID int64, 
 	var artist, title string
 	err := r.db.QueryRowContext(ctx, `
 		UPDATE wanted_items
-		SET release_mbid = $1, status = 'pending', last_error = NULL, updated_at = NOW()
+		SET release_mbid = $1,
+		    status = 'pending',
+		    last_error = NULL,
+		    slskd_username = NULL,
+		    staged_path = NULL,
+		    failed_peers = '{}',
+		    updated_at = NOW()
 		WHERE id = $2
 		RETURNING artist_name, title`, releaseMBID, wantedID).Scan(&artist, &title)
 	if err != nil {
@@ -140,9 +146,9 @@ func (r *pgWantedRepo) BlacklistPeerAndRetry(ctx context.Context, wantedID int64
 		    last_error = NULL,
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING kind, COALESCE(release_mbid::text, ''), COALESCE(recording_mbid::text, ''), artist_name, title`,
+		RETURNING kind, COALESCE(release_mbid::text, ''), COALESCE(release_group_mbid::text, ''), COALESCE(recording_mbid::text, ''), artist_name, title`,
 		wantedID,
-	).Scan(&res.Kind, &res.ReleaseMBID, &res.RecordingMBID, &res.Artist, &res.Title)
+	).Scan(&res.Kind, &res.ReleaseMBID, &res.ReleaseGroupMBID, &res.RecordingMBID, &res.Artist, &res.Title)
 	if err != nil {
 		return res, fmt.Errorf("BlacklistPeerAndRetry: %w", err)
 	}
@@ -174,7 +180,7 @@ func (r *pgWantedRepo) ResetWantedFailedToPending(ctx context.Context, id int64)
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE wanted_items
 		SET status = 'pending', last_error = NULL, updated_at = NOW()
-		WHERE id = $1`, id)
+		WHERE id = $1 AND status = 'failed'`, id)
 	if err != nil {
 		return fmt.Errorf("ResetWantedFailedToPending: %w", err)
 	}

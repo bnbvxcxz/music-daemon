@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -433,11 +434,11 @@ func TestWantedRetryCancelOverride_Characterization(t *testing.T) {
 			case strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "failed_peers"):
 				id, _ := args[0].(int64)
 				if id == 20 {
-					return []string{"kind", "release_mbid", "recording_mbid", "artist_name", "title"},
-						[][]any{{"recording", "", recMBID, "Artist", "Track"}}
+					return []string{"kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title"},
+						[][]any{{"recording", "", "", recMBID, "Artist", "Track"}}
 				}
-				return []string{"kind", "release_mbid", "recording_mbid", "artist_name", "title"},
-					[][]any{{"release", relMBID, "", "Artist", "Alb"}}
+				return []string{"kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title"},
+					[][]any{{"release", relMBID, "", "", "Artist", "Alb"}}
 			}
 			return nil, nil
 		},
@@ -516,12 +517,14 @@ func TestWantedRetryCancelOverride_Characterization(t *testing.T) {
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.enqueued) != 3 {
-		t.Fatalf("expected 3 enqueued jobs (override + 2 blacklist retries), got %d", len(q.enqueued))
+	if len(q.enqueued) != 5 {
+		t.Fatalf("expected 5 enqueued jobs (2 retry-failed + override + 2 blacklist retries), got %d", len(q.enqueued))
 	}
 	if q.enqueued[0].kind != worker.JobKindReleaseAcquire ||
 		q.enqueued[1].kind != worker.JobKindReleaseAcquire ||
-		q.enqueued[2].kind != worker.JobKindRecordingAcquire {
+		q.enqueued[2].kind != worker.JobKindReleaseAcquire ||
+		q.enqueued[3].kind != worker.JobKindReleaseAcquire ||
+		q.enqueued[4].kind != worker.JobKindRecordingAcquire {
 		t.Fatalf("unexpected enqueued job kinds: %+v", q.enqueued)
 	}
 }
@@ -669,5 +672,81 @@ func TestBuildAlbumMatchPatchConsistency(t *testing.T) {
 	}
 	if patch.Date != nil || patch.Genres != nil || patch.ISRC != nil || patch.Label != nil {
 		t.Fatalf("sparse MB response must leave missing fields nil: %+v", patch)
+	}
+}
+
+func TestWantedRetryFailedAndBlacklistReleaseGroup(t *testing.T) {
+	ctx := context.Background()
+	rgMBID := "22222222-2222-4222-8222-222222222222"
+	recMBID := "33333333-3333-4333-8333-333333333333"
+	wantedCols := []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_username", "search_query", "staged_path", "failed_peers", "last_error", "added_by", "created_at", "updated_at"}
+	now := time.Now().UTC()
+	var queries []string
+	var clearedStatuses []string
+
+	db := newStubDB(
+		func(q string, args []any) ([]string, [][]any) {
+			queries = append(queries, q)
+			switch {
+			case strings.Contains(q, "FROM wanted_items") && strings.Contains(q, "WHERE ($1 = '' OR status = $1)"):
+				return wantedCols, [][]any{
+					{int64(10), "release_group", "", rgMBID, "", "Artist", "Album", "failed", "peer", "", "", "{}", "err", "", now, now},
+					{int64(11), "recording", "", "", recMBID, "Artist", "Track", "failed", "peer", "", "", "{}", "err", "", now, now},
+				}
+			case strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "SET release_mbid = $1"):
+				return []string{"artist_name", "title"}, [][]any{{"Artist", "Album"}}
+			case strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "RETURNING kind"):
+				return []string{"kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title"},
+					[][]any{{"release_group", "", rgMBID, "", "Artist", "Album"}}
+			}
+			return nil, nil
+		},
+		func(q string, args []any) (int64, error) {
+			queries = append(queries, q)
+			if strings.Contains(q, "DELETE FROM wanted_items") && len(args) > 0 {
+				clearedStatuses = append(clearedStatuses, fmt.Sprint(args[0]))
+			}
+			return 1, nil
+		},
+	)
+	defer db.Close()
+
+	st := store.New(db)
+	jq := &stubJobQueue{}
+	b := NewStoreBackend(ctx, st, jq, nil, nil)
+
+	n, err := b.RetryFailedWanted(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("RetryFailedWanted = (%d, %v), want (2, nil)", n, err)
+	}
+	if len(jq.enqueued) != 2 {
+		t.Fatalf("RetryFailedWanted enqueued %d jobs, want 2: %+v", len(jq.enqueued), jq.enqueued)
+	}
+
+	if err := b.BlacklistPeerAndRetry(ctx, 10); err != nil {
+		t.Fatalf("BlacklistPeerAndRetry: %v", err)
+	}
+	if len(jq.enqueued) != 3 {
+		t.Fatalf("BlacklistPeerAndRetry did not enqueue job: %+v", jq.enqueued)
+	}
+
+	if err := b.OverrideReleaseMBID(ctx, 10, rgMBID); err != nil {
+		t.Fatalf("OverrideReleaseMBID: %v", err)
+	}
+	var sawResetPeer bool
+	for _, q := range queries {
+		if strings.Contains(q, "slskd_username = NULL,") && strings.Contains(q, "failed_peers = '{}'") {
+			sawResetPeer = true
+		}
+	}
+	if !sawResetPeer {
+		t.Fatal("OverrideReleaseMBID must clear slskd_username, staged_path, and failed_peers")
+	}
+
+	if _, err := b.ClearWanted(ctx, "queue"); err != nil {
+		t.Fatalf("ClearWanted(queue): %v", err)
+	}
+	if len(clearedStatuses) == 0 || strings.Contains(clearedStatuses[0], "failed") {
+		t.Fatalf("ClearWanted(queue) must only clear non-failed prunable statuses, got %v", clearedStatuses)
 	}
 }

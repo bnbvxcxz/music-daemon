@@ -14,11 +14,12 @@ import (
 
 // BlacklistRetryResult holds the wanted item metadata returned when blacklisting a peer and retrying.
 type BlacklistRetryResult struct {
-	Kind          string
-	ReleaseMBID   string
-	RecordingMBID string
-	Artist        string
-	Title         string
+	Kind             string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	RecordingMBID    string
+	Artist           string
+	Title            string
 }
 
 // YtdlpResetResult holds the recording metadata returned when resetting a wanted item for yt-dlp.

@@ -150,7 +150,7 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 	var statuses []string
 	var cancelActive bool
 	switch strings.ToLower(strings.TrimSpace(scope)) {
-	case "imported", "history":
+	case "imported", "history", "queue":
 		statuses = domain.WantedStatusStrings(domain.WantedPrunableStatuses)
 	case "failed":
 		statuses = []string{string(domain.WantedStatusFailed)}
@@ -200,7 +200,23 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, r := range rows {
-		if b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID) == nil {
+		if b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID) != nil {
+			continue
+		}
+		var enqErr error
+		switch r.Kind {
+		case string(domain.WantedKindRecording):
+			enqErr = b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, r.ID, r.RecordingMBID, r.ArtistName, r.Title, false)
+		case string(domain.WantedKindReleaseGroup):
+			if domain.IsValidMBID(r.ReleaseGroupMBID) {
+				enqErr = b.enqueueReleaseJob(ctx, r.ID, r.ReleaseGroupMBID, false, r.ArtistName, r.Title)
+			} else {
+				enqErr = b.enqueueReleaseJob(ctx, r.ID, r.ReleaseMBID, true, r.ArtistName, r.Title)
+			}
+		default:
+			enqErr = b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, r.ID, r.ReleaseMBID, r.ArtistName, r.Title, false)
+		}
+		if enqErr == nil {
 			n++
 		}
 	}
@@ -382,7 +398,10 @@ func (b *StoreBackend) BlacklistPeerAndRetry(ctx context.Context, wantedID int64
 		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, res.ReleaseMBID, res.Artist, res.Title, false)
 	}
 	if res.Kind == string(domain.WantedKindReleaseGroup) {
-		return b.enqueueReleaseJob(ctx, wantedID, res.ReleaseMBID, false, res.Artist, res.Title)
+		if domain.IsValidMBID(res.ReleaseGroupMBID) {
+			return b.enqueueReleaseJob(ctx, wantedID, res.ReleaseGroupMBID, false, res.Artist, res.Title)
+		}
+		return b.enqueueReleaseJob(ctx, wantedID, res.ReleaseMBID, true, res.Artist, res.Title)
 	}
 	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, res.RecordingMBID, res.Artist, res.Title, false)
 }
