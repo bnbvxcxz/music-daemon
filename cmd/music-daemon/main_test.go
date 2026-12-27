@@ -360,3 +360,97 @@ func TestServeRuntimeCancelsOnExitAndShutsDownBackend(t *testing.T) {
 		t.Fatalf("Shutdown: %v", err)
 	}
 }
+
+type spyMonitorQueue struct {
+	worker.JobQueue
+	enqueued []struct {
+		keyVal string
+		runAt  time.Time
+	}
+}
+
+func (s *spyMonitorQueue) EnqueueIdempotent(_ context.Context, _ string, _ any, _ string, keyVal string, runAt time.Time) (int64, error) {
+	s.enqueued = append(s.enqueued, struct {
+		keyVal string
+		runAt  time.Time
+	}{keyVal: keyVal, runAt: runAt})
+	return int64(len(s.enqueued)), nil
+}
+
+type monitorArtistsDriver struct {
+	now time.Time
+}
+
+func (d *monitorArtistsDriver) Open(string) (driver.Conn, error) {
+	return &monitorArtistsConn{now: d.now}, nil
+}
+
+func (d *monitorArtistsDriver) Connect(context.Context) (driver.Conn, error) {
+	return &monitorArtistsConn{now: d.now}, nil
+}
+
+func (d *monitorArtistsDriver) Driver() driver.Driver { return d }
+
+type monitorArtistsConn struct {
+	now time.Time
+}
+
+func (c *monitorArtistsConn) Prepare(string) (driver.Stmt, error) { return nil, nil }
+func (c *monitorArtistsConn) Close() error                       { return nil }
+func (c *monitorArtistsConn) Begin() (driver.Tx, error)          { return nil, nil }
+func (c *monitorArtistsConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(q, "FROM artists") {
+		return &monitorArtistsRows{
+			rows: [][]driver.Value{
+				{"11111111-1111-4111-8111-111111111111", "NeverChecked", true, nil, "2020-01-01"},
+				{"22222222-2222-4222-8222-222222222222", "RecentNotDue", true, c.now.Add(-2 * time.Hour), "2026-01-01"},
+				{"33333333-3333-4333-8333-333333333333", "ActiveDue", true, c.now.Add(-25 * time.Hour), "2026-01-01"},
+			},
+		}, nil
+	}
+	return &daemonStubRows{}, nil
+}
+
+type monitorArtistsRows struct {
+	rows [][]driver.Value
+	idx  int
+}
+
+func (r *monitorArtistsRows) Columns() []string {
+	return []string{"mbid", "name", "monitored", "last_checked_at", "last_release_date"}
+}
+func (r *monitorArtistsRows) Close() error { return nil }
+func (r *monitorArtistsRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+func TestEnqueueDueMonitoredArtistsCadenceStaggerAndSleepGate(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	db := sql.OpenDB(&monitorArtistsDriver{now: now})
+	defer db.Close()
+	st := store.New(db)
+
+	q := &spyMonitorQueue{}
+	// Sleep-gated -> 0 enqueues.
+	enqueueDueMonitoredArtists(context.Background(), st, q, func(time.Time) bool { return false }, now)
+	if len(q.enqueued) != 0 {
+		t.Fatalf("expected 0 enqueues when sleep-gated, got %d", len(q.enqueued))
+	}
+
+	// Awake -> only NeverChecked and ActiveDue are enqueued, staggered 15s apart.
+	enqueueDueMonitoredArtists(context.Background(), st, q, func(time.Time) bool { return true }, now)
+	if len(q.enqueued) != 2 {
+		t.Fatalf("expected 2 due artists, got %d (%+v)", len(q.enqueued), q.enqueued)
+	}
+	if q.enqueued[0].keyVal != "11111111-1111-4111-8111-111111111111" || q.enqueued[1].keyVal != "33333333-3333-4333-8333-333333333333" {
+		t.Fatalf("unexpected enqueued artists: %+v", q.enqueued)
+	}
+	if !q.enqueued[0].runAt.Equal(now) || !q.enqueued[1].runAt.Equal(now.Add(15*time.Second)) {
+		t.Fatalf("expected 15s stagger, got %v and %v", q.enqueued[0].runAt, q.enqueued[1].runAt)
+	}
+}

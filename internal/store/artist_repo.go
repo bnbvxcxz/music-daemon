@@ -15,10 +15,11 @@ import (
 
 // ArtistRow represents a row in the artists table.
 type ArtistRow struct {
-	MBID          string
-	Name          string
-	Monitored     bool
-	LastCheckedAt *time.Time
+	MBID            string
+	Name            string
+	Monitored       bool
+	LastCheckedAt   *time.Time
+	LastReleaseDate string
 }
 
 // ReleaseGroupRow represents a row in the release_groups table.
@@ -197,15 +198,33 @@ func (r *pgArtistRepo) ListMonitoredArtists(ctx context.Context) ([]ArtistRow, e
 		return nil, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT mbid::text, name, monitored, last_checked_at
-		FROM artists
-		WHERE monitored = TRUE
-		ORDER BY COALESCE(last_checked_at, '1970-01-01'::timestamptz) ASC, mbid ASC`)
+		SELECT a.mbid::text, a.name, a.monitored, a.last_checked_at,
+		       COALESCE((SELECT MAX(rg.first_release_date) FROM release_groups rg WHERE rg.artist_mbid = a.mbid), '')
+		FROM artists a
+		WHERE a.monitored = TRUE
+		ORDER BY COALESCE(a.last_checked_at, '1970-01-01'::timestamptz) ASC, a.mbid ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list monitored artists: %w", err)
 	}
 	defer rows.Close()
-	return scanArtistRows(rows)
+	var out []ArtistRow
+	for rows.Next() {
+		var a ArtistRow
+		var checked sql.NullTime
+		if err := rows.Scan(&a.MBID, &a.Name, &a.Monitored, &checked, &a.LastReleaseDate); err != nil {
+			return nil, fmt.Errorf("scan artist: %w", err)
+		}
+		a.MBID = domain.NormalizeMBID(a.MBID)
+		if checked.Valid {
+			t := checked.Time
+			a.LastCheckedAt = &t
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate artists: %w", err)
+	}
+	return out, nil
 }
 
 func scanArtistRows(rows *sql.Rows) ([]ArtistRow, error) {

@@ -108,7 +108,7 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		SettingsEncryptionKey:  envOr("SETTINGS_ENCRYPTION_KEY", ""),
 		LogLevel:               envOr("LOG_LEVEL", "info"),
 		LogDedupeWindow:        app.DefaultLogDedupeWindow,
-		MonitorInterval:        6 * time.Hour,
+		MonitorInterval:        15 * time.Minute,
 		ScanConcurrency:        scanner.DefaultScanConcurrency,
 		DBStatementTimeout:     store.DefaultStatementTimeout,
 		MinFreeDiskMB:          int(tagger.DefaultMinFreeDiskBytes >> 20),
@@ -576,7 +576,9 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			domain.RunSafe("monitor ticker", func() { runMonitorTicker(runCtx, cfg.MonitorInterval, st, rt.queue) })
+			domain.RunSafe("monitor ticker", func() {
+				runMonitorTicker(runCtx, cfg.MonitorInterval, st, rt.queue, rt.wrk.AllowScheduledMonitor)
+			})
 		}()
 	}
 	var runErr error
@@ -599,24 +601,47 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	return runErr
 }
 
-func runMonitorTicker(ctx context.Context, interval time.Duration, st *store.Store, queue worker.JobQueue) {
+func runMonitorTicker(ctx context.Context, interval time.Duration, st *store.Store, queue worker.JobQueue, allowRun func(time.Time) bool) {
+	enqueueDueMonitoredArtists(ctx, st, queue, allowRun, time.Now().UTC())
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			artists, err := st.Artists().ListMonitoredArtists(ctx)
-			if err != nil {
+		case now := <-ticker.C:
+			enqueueDueMonitoredArtists(ctx, st, queue, allowRun, now.UTC())
+		}
+	}
+}
+
+func enqueueDueMonitoredArtists(ctx context.Context, st *store.Store, queue worker.JobQueue, allowRun func(time.Time) bool, now time.Time) {
+	if st == nil || queue == nil {
+		return
+	}
+	if allowRun != nil && !allowRun(now) {
+		return
+	}
+	artists, err := st.Artists().ListMonitoredArtists(ctx)
+	if err != nil {
+		log.Printf("WARN monitor ticker: list monitored artists: %v", err)
+		return
+	}
+	dueIdx := 0
+	for _, a := range artists {
+		if a.LastCheckedAt != nil {
+			cadence := worker.ArtistCheckCadence(a.LastReleaseDate, now)
+			if a.LastCheckedAt.Add(cadence).After(now) {
 				continue
 			}
-			for _, a := range artists {
-				_, _ = queue.EnqueueIdempotent(ctx, worker.JobKindArtistMonitor, worker.ArtistMonitorPayload{
-					ArtistMBID: a.MBID,
-					ArtistName: a.Name,
-				}, "artist_mbid", a.MBID, time.Now().UTC())
-			}
+		}
+		runAt := now.Add(time.Duration(dueIdx) * 15 * time.Second)
+		dueIdx++
+		if _, err := queue.EnqueueIdempotent(ctx, worker.JobKindArtistMonitor, worker.ArtistMonitorPayload{
+			ArtistMBID: a.MBID,
+			ArtistName: a.Name,
+		}, "artist_mbid", a.MBID, runAt); err != nil {
+			log.Printf("WARN monitor ticker: enqueue artist %s: %v", a.MBID, err)
 		}
 	}
 }

@@ -138,6 +138,20 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 	}
 }
 
+// AllowScheduledMonitor reports whether scheduled artist monitoring may run at now.
+func (w *Worker) AllowScheduledMonitor(now time.Time) bool {
+	if w == nil {
+		return true
+	}
+	w.mu.RLock()
+	sched := w.scheduler
+	w.mu.RUnlock()
+	if sched == nil {
+		return true
+	}
+	return sched.ShouldRunHeavyJob(now, false)
+}
+
 // ArtistCheckCadence returns a shorter refresh interval for recently active artists
 // and a longer interval for legacy/inactive artists.
 func ArtistCheckCadence(lastReleaseDate string, now time.Time) time.Duration {
