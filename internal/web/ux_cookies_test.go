@@ -77,6 +77,29 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 		}
 	}
 
+	// Verify /status/footer emits OOB #sidebar-nav, search scope toggle only marks active button, and Home renders flash toast.
+	ftRec := httptest.NewRecorder()
+	h.ServeHTTP(ftRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/status/footer", nil))
+	if ftRec.Code != http.StatusOK || !strings.Contains(ftRec.Body.String(), `id="sidebar-nav" hx-swap-oob="outerHTML"`) {
+		t.Fatalf("/status/footer missing OOB #sidebar-nav: code=%d", ftRec.Code)
+	}
+
+	srRec := httptest.NewRecorder()
+	h.ServeHTTP(srRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=local&q=nonexistent", nil))
+	if srRec.Code != http.StatusOK {
+		t.Fatalf("GET /search = %d", srRec.Code)
+	}
+	srBody := srRec.Body.String()
+	if strings.Contains(srBody, `class="btn active" href="/search?scope=unified`) {
+		t.Fatalf("unified button should not be active when scope=local")
+	}
+
+	homeRec := httptest.NewRecorder()
+	h.ServeHTTP(homeRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/?msg=Library+scan+started", nil))
+	if homeRec.Code != http.StatusOK || !strings.Contains(homeRec.Body.String(), "Library scan started") {
+		t.Fatalf("Home missing flash toast for msg param: code=%d", homeRec.Code)
+	}
+
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()
 	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))

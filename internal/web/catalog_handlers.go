@@ -420,12 +420,16 @@ func (s *Server) handleSearchRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.FormValue("q"))
+	scope := strings.TrimSpace(r.FormValue("scope"))
+	if scope == "" {
+		scope = "unified"
+	}
 	ctx := httpclient.WithInteractivePriority(r.Context())
 	if err := s.backend.RefreshSearch(ctx, q); err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/search?scope=remote&q="+url.QueryEscape(q), http.StatusSeeOther)
+	http.Redirect(w, r, "/search?scope="+url.QueryEscape(scope)+"&q="+url.QueryEscape(q), http.StatusSeeOther)
 }
 
 func resolveArtistsViewMode(w http.ResponseWriter, r *http.Request, ap *artistsPrefs) string {
@@ -1087,9 +1091,11 @@ func (s *Server) handleHomePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderPage(w, r, "home", map[string]any{
-		"Title": "Home",
-		"Nav":   "home",
-		"Home":  hv,
+		"Title":   "Home",
+		"Nav":     "home",
+		"Home":    hv,
+		"Message": r.URL.Query().Get("msg"),
+		"Error":   r.URL.Query().Get("err"),
 	})
 }
 

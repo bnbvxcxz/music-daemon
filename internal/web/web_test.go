@@ -2087,7 +2087,7 @@ func TestModalsSmartRedirectsSidebarAndThemeAssets(t *testing.T) {
 			t.Fatalf("/library?tab=tracks missing %q", want)
 		}
 	}
-	if strings.Index(libBody, "md_sidebar_collapsed") > strings.Index(libBody, `<aside class="sidebar">`) {
+	if strings.Index(libBody, "md_sidebar_collapsed") > strings.Index(libBody, `<aside class="sidebar"`) {
 		t.Fatal("sidebar collapse inline pre-paint script must execute before <aside class=\"sidebar\">")
 	}
 

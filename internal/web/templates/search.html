@@ -6,8 +6,8 @@
   </div>
   <div class="actions page-header-actions">
     <div class="btn-group view-toggle" role="group" aria-label="Search scope">
-      <a class="btn active" href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified" {{if ne .Search.Scope "local"}}{{end}}>Unified Search (Ctrl+/)</a>
-      <a class="btn active" href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local" {{if eq .Search.Scope "local"}}{{end}}>Local Only (/)</a>
+      <a class="btn{{if ne .Search.Scope "local"}} active{{end}}" href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified">Unified Search (Ctrl+/)</a>
+      <a class="btn{{if eq .Search.Scope "local"}} active{{end}}" href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local">Local Only (/)</a>
     </div>
   </div>
 </div>
@@ -24,6 +24,7 @@
     {{if .Search.Error}}<span class="badge badge-err">{{.Search.Error}}</span>{{end}}
     <form method="post" action="/search/refresh" class="inline">
       <input type="hidden" name="q" value="{{.Search.Query}}">
+      <input type="hidden" name="scope" value="{{.Search.Scope}}">
       <button type="submit">Refresh MB</button>
     </form>
   </div>
@@ -106,6 +107,7 @@
       {{end}}
     </tbody>
   </table></div>
+  {{template "pagination" (dict "Pagination" .ArtistPagination "BaseURL" (printf "/search?scope=%s&q=%s&apage=%d&tpage=%d" .Scope (urlquery .Query) .AlbumPagination.Page .TrackPagination.Page) "PageParam" "artpage" "HideLimit" true "Label" "artists")}}
   {{end}}
 
   {{if .UnifiedAlbums}}
@@ -149,8 +151,9 @@
       {{end}}{{end}}
     </tbody>
   </table></div>
+  {{template "pagination" (dict "Pagination" .ArtistPagination "BaseURL" (printf "/search?scope=%s&q=%s&apage=%d&tpage=%d" .Scope (urlquery .Query) .AlbumPagination.Page .TrackPagination.Page) "PageParam" "artpage" "HideLimit" true "Label" "artists")}}
   {{end}}
-  {{template "pagination" (dict "Pagination" .AlbumPagination "BaseURL" (printf "/search?scope=%s&q=%s&tpage=%d" .Scope (urlquery .Query) .TrackPagination.Page) "PageParam" "apage" "HideLimit" true "Label" "albums")}}
+  {{template "pagination" (dict "Pagination" .AlbumPagination "BaseURL" (printf "/search?scope=%s&q=%s&artpage=%d&tpage=%d" .Scope (urlquery .Query) .ArtistPagination.Page .TrackPagination.Page) "PageParam" "apage" "HideLimit" true "Label" "albums")}}
   {{end}}
 
   {{if .UnifiedTracks}}
@@ -164,12 +167,12 @@
       {{end}}
     </tbody>
   </table></div>
-  {{template "pagination" (dict "Pagination" .TrackPagination "BaseURL" (printf "/search?scope=%s&q=%s&apage=%d" .Scope (urlquery .Query) .AlbumPagination.Page) "PageParam" "tpage" "HideLimit" true "Label" "tracks")}}
+  {{template "pagination" (dict "Pagination" .TrackPagination "BaseURL" (printf "/search?scope=%s&q=%s&artpage=%d&apage=%d" .Scope (urlquery .Query) .ArtistPagination.Page .AlbumPagination.Page) "PageParam" "tpage" "HideLimit" true "Label" "tracks")}}
   {{end}}
 
-  {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks)}}
+  {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks) (ne .Status "loading")}}
   <div class="card">
-    <p class="muted">{{if .Error}}{{.Error}}{{else if .Query}}{{if and (ne .Scope "local") (eq .Status "loading")}}Searching catalog...{{else}}No matches found for "{{.Query}}". Try another term or Refresh.{{end}}{{else}}Enter an artist, album, or track query above.{{end}}</p>
+    <p class="muted">{{if .Error}}{{.Error}}{{else if .Query}}No matches found for "{{.Query}}". Try another term or Refresh.{{else}}Enter an artist, album, or track query above.{{end}}</p>
     {{if and .Query (eq .Scope "local")}}
     <div class="actions"><a class="btn" href="/search?scope=unified&q={{urlquery .Query}}">No local matches — Search MusicBrainz for '{{.Query}}' →</a></div>
     {{end}}

@@ -53,7 +53,7 @@
         {{$tbScope := "local"}}{{if or (eq .SearchScope "remote") (eq .SearchScope "unified")}}{{$tbScope = "remote"}}{{else if eq .SearchScope "local"}}{{$tbScope = "local"}}{{else if .TopbarSearchScope}}{{$tbScope = .TopbarSearchScope}}{{end}}
         <input id="global-search-scope" type="hidden" name="scope" value="{{$tbScope}}">
         <button type="button" id="global-search-mode" {{if eq $tbScope "remote"}}class="active" {{end}}data-ui-action="toggle-search-scope" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">{{if eq $tbScope "remote"}}MB{{else}}Local{{end}}</button>
-        <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="Search library or MBID... (/)" size="24">
+        <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="{{if eq $tbScope "remote"}}Search MusicBrainz... (Ctrl+/){{else}}Search library... (/){{end}}" size="24">
         <button type="submit">Search</button>
       </form>
       <button type="button" id="theme-mode-toggle" title="Cycle theme mode (Dark / Light / System)">Theme</button>
@@ -62,18 +62,7 @@
 
   <div class="sidebar-backdrop" data-ui-action="toggle-sidebar"></div>
   <div class="app-shell" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
-    <aside class="sidebar">
-      {{range .NavSections}}
-      <div>
-        <div class="nav-group-label">{{.Title}}</div>
-        <nav class="side-nav">
-          {{range .Items}}
-          <a href="{{.Href}}" {{if eq $.Nav .Key}}class="active"{{end}}><span>{{.Label}}</span>{{if gt .Badge 0}} <span class="badge {{if eq .BadgeKind "err"}}badge-err{{else if eq .BadgeKind "warn"}}badge-warn{{end}}">{{.Badge}}</span>{{end}}</a>
-          {{end}}
-        </nav>
-      </div>
-      {{end}}
-    </aside>
+    {{template "sidebar_nav" .}}
 
     {{template "main_body" .}}
   </div>
@@ -514,7 +503,36 @@
 </body>
 </html>{{end}}
 
+{{define "sidebar_nav"}}
+    <aside class="sidebar" id="sidebar-nav">
+      {{range .NavSections}}
+      <div>
+        <div class="nav-group-label">{{.Title}}</div>
+        <nav class="side-nav">
+          {{range .Items}}
+          <a href="{{.Href}}" {{if eq $.Nav .Key}}class="active"{{end}}><span>{{.Label}}</span>{{if gt .Badge 0}} <span class="badge {{if eq .BadgeKind "err"}}badge-err{{else if eq .BadgeKind "warn"}}badge-warn{{end}}">{{.Badge}}</span>{{end}}</a>
+          {{end}}
+        </nav>
+      </div>
+      {{end}}
+    </aside>
+{{end}}
+
 {{define "status_footer"}}
+{{if .NavSections}}
+    <aside class="sidebar" id="sidebar-nav" hx-swap-oob="outerHTML">
+      {{range .NavSections}}
+      <div>
+        <div class="nav-group-label">{{.Title}}</div>
+        <nav class="side-nav">
+          {{range .Items}}
+          <a href="{{.Href}}"><span>{{.Label}}</span>{{if gt .Badge 0}} <span class="badge {{if eq .BadgeKind "err"}}badge-err{{else if eq .BadgeKind "warn"}}badge-warn{{end}}">{{.Badge}}</span>{{end}}</a>
+          {{end}}
+        </nav>
+      </div>
+      {{end}}
+    </aside>
+{{end}}
 <footer id="status-footer" class="status-footer" hx-get="/status/footer" hx-trigger="every 5s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML">
   <div class="actions" style="gap:0.6rem;" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
     <span>Worker: {{if .Footer.QueuePaused}}<span class="badge badge-err">Paused</span>{{else}}<span class="badge badge-ok">Active</span>{{end}} · Active Queue: <strong>{{.Footer.PendingJobs}}</strong></span>

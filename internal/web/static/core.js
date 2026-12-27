@@ -159,7 +159,7 @@ function setSearchScope(scope, skipCookie) {
   const btn = document.getElementById("global-search-mode");
   const inp = document.getElementById("global-search");
   if (!sc || !btn || !inp) return;
-  sc.value = scope === "remote" ? "remote" : "local";
+  sc.value = (scope === "remote" || scope === "unified") ? "remote" : "local";
   if (!skipCookie) {
     document.cookie = "md_search_scope=" + sc.value + "; path=/; max-age=2592000; SameSite=Lax";
   }
@@ -978,7 +978,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const sp = new URLSearchParams(window.location.search);
       if (path === "/search" && sp.has("scope")) {
         const sc = sp.get("scope");
-        if (sc === "local" || sc === "remote") setSearchScope(sc, false);
+        if (sc === "local" || sc === "remote" || sc === "unified") setSearchScope(sc, false);
       }
     } catch (_) {}
     if (targetEl && targetEl.id === "main-content") {

@@ -224,9 +224,10 @@ window.mdSearchMusicBrainz = function(opts) {
         box.innerHTML = html;
         for (const li of box.querySelectorAll("li.mb-release-card, li")) {
           const mbid = li.dataset.mbid || (li.querySelector("code")?.textContent || "").trim();
-          const btn = li.querySelector(".mb-select-btn") || li;
-          if (mbid && typeof opts.onSelect === "function") {
-            btn.addEventListener("click", () => {
+          const btn = li.querySelector(".mb-select-btn");
+          if (btn && mbid && typeof opts.onSelect === "function") {
+            btn.addEventListener("click", (ev) => {
+              if (ev.target && ev.target.closest && ev.target.closest("a")) return;
               opts.onSelect(mbid, { id: mbid, title: li.dataset.title || "", artist: li.dataset.artist || "" });
               box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(mbid) + "</span>";
             });

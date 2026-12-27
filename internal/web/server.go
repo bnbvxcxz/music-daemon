@@ -687,6 +687,8 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, page string,
 	if !boostedMain {
 		s.populateShellTemplateData(r, data)
 		s.hydrateUserPreferences(r, data)
+	} else if _, ok := data["Footer"]; !ok {
+		data["Footer"] = s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
 	}
 	if _, ok := data["Query"]; !ok {
 		data["Query"] = r.URL.Query().Get("q")
@@ -793,8 +795,10 @@ func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	okRoots, _ := s.rootsWritable(r.Context())
+	ft := s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
 	data := map[string]any{
-		"Footer":            s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context())),
+		"Footer":            ft,
+		"NavSections":       BuildNavSections(ft),
 		"RootsReadOnlyMode": !okRoots,
 		"ScanDisabled":      !okRoots && !s.hasReadableRoots(r.Context()),
 	}
