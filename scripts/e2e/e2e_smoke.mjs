@@ -330,12 +330,12 @@ async function runForBrowser(browserName) {
     }
     await page.goto(`${BASE_URL}/library?tab=tracks&q=test`, { waitUntil: "networkidle" });
     const activeChip = page.locator("#library-active-filters");
-    if ((await activeChip.count()) !== 1) {
+    if ((await activeChip.count()) !== 1 || !(await activeChip.isVisible())) {
       failures.push(`[${browserName}] expected #library-active-filters chip on filtered /library`);
     } else {
       await activeChip.locator("a.btn").click();
-      await page.locator("#library-active-filters").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
-      if ((await page.locator("#library-active-filters").count()) !== 0) {
+      await page.locator("#library-active-filters").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+      if (await page.locator("#library-active-filters").isVisible()) {
         failures.push(`[${browserName}] clicking Clear on #library-active-filters did not clear filter`);
       }
     }

@@ -212,6 +212,7 @@ table.activity-mbz-table th:nth-child(2) { width: 24%; }
 table.activity-mbz-table th:nth-child(3) { width: 12%; }
 table.activity-mbz-table th:nth-child(4) { width: 32%; }
 table.activity-mbz-table th:nth-child(5) { width: 16%; }
+table.activity-mbz-table td .badge-err { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-align: left; max-width: 100%; }
 table.health-missing-tags-table th:nth-child(1), table.health-missing-tags-table td:nth-child(1) { width: 18%; overflow: hidden; text-overflow: ellipsis; }
 table.health-missing-tags-table th:nth-child(2), table.health-missing-tags-table td:nth-child(2) { width: 16%; overflow: hidden; text-overflow: ellipsis; }
 table.health-missing-tags-table th:nth-child(3), table.health-missing-tags-table td:nth-child(3) { width: 16%; overflow: hidden; text-overflow: ellipsis; }

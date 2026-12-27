@@ -168,6 +168,9 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	if !strings.Contains(libTrackRec.Body.String(), "Select Visible") || !strings.Contains(libTrackRec.Body.String(), `id="replace-album-auto-query"`) || !strings.Contains(libTrackRec.Body.String(), `hx-disabled-elt="this"`) {
 		t.Fatalf("layout missing Select Visible, replace-album-auto-query, or hx-disabled-elt")
 	}
+	if !strings.Contains(cssRec.Body.String(), "table.activity-mbz-table td .badge-err { white-space: normal;") {
+		t.Fatalf("app.css missing wrapping rule for activity-mbz-table error badges")
+	}
 	if strings.Count(pJS, `addEventListener("waiting"`) != 1 || !strings.Contains(pJS, "Audio preview failed to load.") {
 		t.Fatalf("player.js waiting listener or error recovery check failed")
 	}
