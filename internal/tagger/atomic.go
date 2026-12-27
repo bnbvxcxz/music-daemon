@@ -377,7 +377,6 @@ func isDisposableOrphanTempName(name string) bool {
 	return strings.HasPrefix(name, tempWritePrefix) ||
 		strings.HasPrefix(name, ".music-daemon-") ||
 		strings.HasPrefix(name, ".md-perm-") ||
-		strings.HasPrefix(name, ".md-rollback-") ||
 		strings.HasPrefix(name, ".quarantine-copy-") ||
 		strings.HasPrefix(name, ".upload-") ||
 		strings.Contains(name, ".ffmpeg-tag-") ||

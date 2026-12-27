@@ -25,10 +25,11 @@ type rollbackEntry struct {
 }
 
 func backupFileForRollback(src, stagingRoot string) (string, error) {
-	tmpDir := strings.TrimSpace(stagingRoot)
-	if tmpDir == "" {
-		tmpDir = os.TempDir()
+	baseDir := strings.TrimSpace(stagingRoot)
+	if baseDir == "" {
+		baseDir = os.TempDir()
 	}
+	tmpDir := filepath.Join(baseDir, ".rollback-recovery")
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return "", fmt.Errorf("mkdir rollback dir: %w", err)
 	}

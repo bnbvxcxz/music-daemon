@@ -49,3 +49,25 @@ func TestSweepOrphanedStagingRemovesOldTempDirs(t *testing.T) {
 		t.Fatalf("expected fresh dir %s to remain: %v", freshDir, err)
 	}
 }
+
+func TestRollbackBackupProtectedFromTempCleanup(t *testing.T) {
+	t.Parallel()
+	stagingRoot := t.TempDir()
+	src := filepath.Join(t.TempDir(), "old.flac")
+	if err := os.WriteFile(src, []byte("audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	backupPath, err := backupFileForRollback(src, stagingRoot)
+	if err != nil {
+		t.Fatalf("backupFileForRollback: %v", err)
+	}
+	if filepath.Base(filepath.Dir(backupPath)) != ".rollback-recovery" {
+		t.Fatalf("expected backup inside .rollback-recovery, got %s", backupPath)
+	}
+	if _, err := tagger.CleanupOrphanedTempFiles(context.Background(), stagingRoot, 0, nil); err != nil {
+		t.Fatalf("CleanupOrphanedTempFiles: %v", err)
+	}
+	if _, err := os.Stat(backupPath); err != nil {
+		t.Fatalf("expected rollback backup %s to survive temp cleanup: %v", backupPath, err)
+	}
+}
