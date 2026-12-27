@@ -368,3 +368,55 @@ func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
 		t.Fatalf("expected interactive request to bypass outage pause, got %v", err)
 	}
 }
+
+func TestClient503SmallRetryAfterSurvives3RetriesWithJitter(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n <= 3 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"11111111-1111-4111-8111-111111111111"}`))
+	}))
+	defer srv.Close()
+
+	cli := NewClient(
+		WithBaseURL(srv.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithBusyBackoff(10*time.Millisecond),
+	)
+	// Verify computeBusyBackoff honors Retry-After >= 1s while adding jitter.
+	errWithRA := &APIError{StatusCode: http.StatusServiceUnavailable, RetryAfter: time.Second}
+	d := cli.computeBusyBackoff(context.Background(), 2, errWithRA, 30*time.Second)
+	if d < time.Second {
+		t.Fatalf("computeBusyBackoff = %s, want >= 1s", d)
+	}
+
+	// Verify 3 default retries (4 total attempts) succeed when server returns 3x 503.
+	var callsFast atomic.Int32
+	srvFast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if callsFast.Add(1) <= 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srvFast.Close()
+
+	cliFast := NewClient(
+		WithBaseURL(srvFast.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithBusyBackoff(5*time.Millisecond),
+	)
+	var out map[string]any
+	if err := cliFast.getJSON(context.Background(), "/release/test", nil, &out); err != nil {
+		t.Fatalf("expected 3x 503 to succeed within default 3 retries, got %v", err)
+	}
+	if callsFast.Load() != 4 {
+		t.Fatalf("calls = %d, want 4", callsFast.Load())
+	}
+}

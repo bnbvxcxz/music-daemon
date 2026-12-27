@@ -261,15 +261,15 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 	consecPollErrs := 0
 
 	for {
+		if sleepErr := sleepWithContext(ctx, pollInterval); sleepErr != nil {
+			return Search{}, sleepErr
+		}
 		search, err := c.GetSearch(ctx, searchID, true)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 2 || !c.nowFn().Before(deadline) {
+			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 5 || !c.nowFn().Before(deadline) {
 				return Search{}, err
 			}
 			consecPollErrs++
-			if sleepErr := sleepWithContext(ctx, pollInterval); sleepErr != nil {
-				return Search{}, sleepErr
-			}
 			continue
 		}
 		consecPollErrs = 0
@@ -292,10 +292,6 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 				c.searchCache.Set(cacheKey, search)
 			}
 			return search, nil
-		}
-
-		if sleepErr := sleepWithContext(ctx, pollInterval); sleepErr != nil {
-			return Search{}, sleepErr
 		}
 	}
 }

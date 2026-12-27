@@ -210,7 +210,7 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 		}
 	}
 
-	maxRetries := maxBusyRetriesFromContext(ctx, 2)
+	maxRetries := maxBusyRetriesFromContext(ctx, 3)
 	sfKey := fmt.Sprintf("%s?%s#r=%d#i=%t", path, params.Encode(), maxRetries, httpclient.IsInteractivePriority(ctx))
 	ch := c.sf.DoChan(sfKey, func() (any, error) {
 		sfTimeout := defaultTimeout * 3
@@ -273,7 +273,13 @@ func (c *Client) computeBusyBackoff(_ context.Context, attempt int, reqErr error
 	if retryAfter > sfTimeout {
 		return -1
 	}
-	return min(httpclient.JitterBackoff(attempt, base, sfTimeout, retryAfter), sfTimeout)
+	jittered := httpclient.JitterBackoff(attempt, base, sfTimeout, 0)
+	if retryAfter > 0 {
+		// Honor small Retry-After headers (e.g. 1s) while adding jittered exponential backoff
+		// on retries so concurrent workers do not wake up in lockstep and trigger a 503 storm.
+		return min(max(retryAfter, retryAfter/2+jittered), sfTimeout)
+	}
+	return min(jittered, sfTimeout)
 }
 
 func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([]byte, error) {

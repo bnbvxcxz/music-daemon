@@ -17,6 +17,8 @@ var (
 	parenRe       = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
 	relSuffixRe   = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$`)
 	versionSufRe  = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$`)
+	featTokenRe   = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?)\b`)
+	artistSplitRe = regexp.MustCompile(`(?i)\s*(?:,|;|/|、|&|\+|×|\band\b|\bvs\.?\b)\s*`)
 	multiSpaceRe  = regexp.MustCompile(`\s+`)
 	volumeRe      = regexp.MustCompile(`(?i)\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b`)
 	yearPrefixRe  = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
@@ -69,20 +71,68 @@ func SoulseekQueryText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// BypassBannedArtistTerm prefixes words >= 3 chars with '*' to evade Soulseek banned-word filters.
+// BypassBannedArtistTerm prefixes words >= 3 chars with '*' to evade Soulseek banned-word filters,
+// skipping featuring connector tokens like "feat" or "ft".
 func BypassBannedArtistTerm(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if len([]rune(trimmed)) < 2 {
 		return trimmed
 	}
 	words := strings.Fields(trimmed)
-	for i, w := range words {
+	out := make([]string, 0, len(words))
+	for _, w := range words {
+		if isFeatConnector(w) {
+			continue
+		}
 		runes := []rune(w)
 		if len(runes) >= 3 && runes[0] != '*' {
+			w = "*" + w
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
+}
+
+func isFeatConnector(w string) bool {
+	switch strings.ToLower(strings.Trim(w, ".")) {
+	case "feat", "ft", "featuring":
+		return true
+	default:
+		return false
+	}
+}
+
+func wildcardArtistTerm(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if !isMultiWordLatinArtist(trimmed) {
+		return BypassBannedArtistTerm(trimmed)
+	}
+	words := strings.Fields(trimmed)
+	for i, w := range words {
+		if isFeatConnector(w) {
+			continue
+		}
+		if len([]rune(w)) >= 3 && !strings.HasPrefix(w, "*") {
 			words[i] = "*" + w
+			break
 		}
 	}
 	return strings.Join(words, " ")
+}
+
+func isMultiWordLatinArtist(name string) bool {
+	words := strings.Fields(strings.TrimSpace(name))
+	if len(words) < 2 {
+		return false
+	}
+	for _, w := range words {
+		for _, r := range w {
+			if r > unicode.MaxASCII && !unicode.Is(unicode.Latin, r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // BuildAlbumSearchTiers performs BuildAlbumSearchTiers.
@@ -111,7 +161,7 @@ func BuildTrackSearchTiers(ctx TrackSearchContext) []SearchTier {
 		trackVariants = r.trackVariants[1:]
 	}
 	strippedTrack := stripVersionSuffix(track)
-	wildcardArtist := BypassBannedArtistTerm(r.trackArtist)
+	wildcardArtist := wildcardArtistTerm(r.trackArtist)
 
 	var primary []string
 	if r.trackArtist != "" && track != "" {
@@ -135,7 +185,7 @@ func BuildTrackSearchTiers(ctx TrackSearchContext) []SearchTier {
 	if !r.selfTitled && !r.shortAlbum && r.albumName != "" {
 		tiers = append(tiers, SearchTier{Name: "album_only", BroadFallback: true, Queries: []string{r.albumName}})
 	}
-	if wildcardArtist != r.trackArtist && track != "" {
+	if wildcardArtist != "" && wildcardArtist != r.trackArtist && track != "" {
 		tiers = append(tiers, SearchTier{Name: "wildcard_track", BroadFallback: true, Queries: []string{joinParts(wildcardArtist, track)}})
 	}
 	return orderTiers(tiers)
@@ -268,7 +318,7 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 
 	var artistName string
 	if !comp {
-		artistName = SoulseekQueryText(rawArtist)
+		artistName = SoulseekQueryText(normalizeArtistForSearch(rawArtist))
 	}
 	albumName := SoulseekQueryText(rawAlbum)
 	core := SoulseekQueryText(coreAlbumTitle(rawAlbum))
@@ -311,7 +361,8 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 	year := yearPrefixRe.FindString(ctx.ReleaseYear)
 	var trackVars []string
 	for _, v := range buildTrackVariants(ctx.TrackName) {
-		if q := SoulseekQueryText(v); q != "" {
+		cleaned := strings.TrimSpace(multiSpaceRe.ReplaceAllString(featTokenRe.ReplaceAllString(v, " "), " "))
+		if q := SoulseekQueryText(cleaned); q != "" {
 			trackVars = append(trackVars, q)
 		}
 	}
@@ -331,9 +382,9 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 }
 
 func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
-	wildcard := BypassBannedArtistTerm(r.artistName)
 	var wildcardQueries []string
-	if wildcard != r.artistName {
+	wildcard := wildcardArtistTerm(r.artistName)
+	if wildcard != "" && wildcard != r.artistName {
 		if q := domain.FirstNonEmpty(artistAlbumQuery(r, wildcard, false), artistAlbumQuery(r, wildcard, true)); q != "" {
 			wildcardQueries = []string{q}
 		}
@@ -540,6 +591,33 @@ func uniqueNonEmpty(vals []string, limit int) []string {
 		}
 	}
 	return out
+}
+
+func normalizeArtistForSearch(raw string) string {
+	t := strings.TrimSpace(raw)
+	if t == "" {
+		return ""
+	}
+	// If featuring credits are present, extract the primary artist before feat./ft./featuring.
+	if loc := featTokenRe.FindStringIndex(t); loc != nil {
+		if primary := strings.TrimSpace(t[:loc[0]]); primary != "" {
+			t = primary
+		} else {
+			t = strings.TrimSpace(featTokenRe.ReplaceAllString(t, " "))
+		}
+	}
+	// Avoid stuffing 4+ artist names into a single AND-query; pick primary artist when bloated.
+	parts := artistSplitRe.Split(t, -1)
+	var nonEmpty []string
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			nonEmpty = append(nonEmpty, s)
+		}
+	}
+	if len(nonEmpty) >= 4 {
+		return nonEmpty[0]
+	}
+	return t
 }
 
 func coreAlbumTitle(s string) string {

@@ -144,6 +144,9 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 	if err != nil {
 		return domain.Release{}, "", err
 	}
+	if rel.ReleaseGroupMBID == "" && domain.IsValidMBID(p.ReleaseGroupMBID) {
+		rel.ReleaseGroupMBID = domain.NormalizeMBID(p.ReleaseGroupMBID)
+	}
 
 	var officialTitle string
 	if NeedsCanonicalTracklist(rel) {

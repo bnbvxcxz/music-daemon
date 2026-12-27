@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -706,5 +708,101 @@ func TestTestConnectionUploadThrottleOptions(t *testing.T) {
 					st.UploadSlots, st.UploadSpeedLimit, st.UploadThrottled, tc.wantSlots, tc.wantSpeed, tc.wantOK)
 			}
 		})
+	}
+}
+
+func TestSearchQueryHygieneFeatMultiArtistAndWildcardLatin(t *testing.T) {
+	// 1. Strip feat. tokens and never wildcard-prefix them.
+	if got := BypassBannedArtistTerm("doriko feat 初音ミク"); got != "*doriko *初音ミク" {
+		t.Fatalf("BypassBannedArtistTerm(feat) = %q, want %q", got, "*doriko *初音ミク")
+	}
+	albumTiers := BuildAlbumSearchTiers(TrackSearchContext{
+		ArtistName: "doriko feat. 初音ミク",
+		AlbumName:  "Nostalgia",
+	})
+	for _, tier := range albumTiers {
+		for _, q := range tier.Queries {
+			if strings.Contains(strings.ToLower(q), "feat") {
+				t.Fatalf("album query unexpectedly retained feat token: %q", q)
+			}
+		}
+	}
+	trackTiers := BuildTrackSearchTiers(TrackSearchContext{
+		ArtistName: "Twinfield feat. 初音ミク",
+		TrackName:  "Feel out",
+	})
+	for _, tier := range trackTiers {
+		for _, q := range tier.Queries {
+			if strings.Contains(strings.ToLower(q), "feat") {
+				t.Fatalf("track query unexpectedly retained feat token: %q", q)
+			}
+		}
+	}
+
+	// 2. Cap 4+ artist names to primary artist instead of stuffing all into one AND-query.
+	bloatTiers := BuildAlbumSearchTiers(TrackSearchContext{
+		ArtistName: "Artist One, Artist Two, Artist Three, Artist Four",
+		AlbumName:  "Compilation",
+	})
+	if len(bloatTiers) == 0 || len(bloatTiers[0].Queries) == 0 {
+		t.Fatal("expected non-empty bloat tiers")
+	}
+	if strings.Contains(bloatTiers[0].Queries[0], "Artist Four") {
+		t.Fatalf("expected 4+ artist names capped to primary artist, got %q", bloatTiers[0].Queries[0])
+	}
+
+	// 3. Multi-word Latin artist names must not wildcard-prefix every word.
+	latinTiers := BuildAlbumSearchTiers(TrackSearchContext{
+		ArtistName: "Liz Triangle",
+		AlbumName:  "laglange point",
+	})
+	for _, tier := range latinTiers {
+		for _, q := range tier.Queries {
+			if strings.Contains(q, "*Liz *Triangle") {
+				t.Fatalf("unexpected multi-word wildcard prefix on Latin artist: %q", q)
+			}
+		}
+	}
+}
+
+func TestSearchAndPollToleratesTransientPollErrors(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v0/searches":
+			_, _ = w.Write([]byte(`{"id":"s-transient"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v0/searches/s-transient":
+			n := polls.Add(1)
+			if n <= 3 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(Search{
+				ID:         "s-transient",
+				State:      "Completed",
+				IsComplete: true,
+				Responses: []SearchResponse{
+					{Username: "peer1", Files: []SearchFile{{Filename: `@@peer1\A\B\01.flac`, Size: 1000, Length: 60}}},
+				},
+			})
+		case r.Method == http.MethodPut || r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(
+		srv.URL,
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithPollInterval(5*time.Millisecond),
+		WithSearchTimeouts(2*time.Second, time.Second),
+	)
+	res, err := c.SearchAndPoll(context.Background(), "bare title", SearchOptions{})
+	if err != nil {
+		t.Fatalf("SearchAndPoll failed after 3 transient poll errors: %v", err)
+	}
+	if len(res.Responses) != 1 {
+		t.Fatalf("expected 1 response, got %d", len(res.Responses))
 	}
 }
