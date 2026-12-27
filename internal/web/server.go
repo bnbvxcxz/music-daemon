@@ -305,7 +305,7 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		}
 		parsed[name] = t
 	}
-	rowsTmpl, err := template.New("queue_rows").Funcs(funcs).ParseFS(templateFS, "templates/queue_rows.html")
+	rowsTmpl, err := template.New("queue_rows").Funcs(funcs).ParseFS(templateFS, "templates/_partials.html", "templates/queue_rows.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse queue_rows template: %w", err)
 	}

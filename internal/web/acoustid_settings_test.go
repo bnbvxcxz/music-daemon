@@ -187,11 +187,11 @@ func TestSettingsRoundtripAcoustIDAndCoverArt(t *testing.T) {
 		t.Fatalf("POST /settings/extended status = %d", extRec.Code)
 	}
 
-	// Verify downloaders tab renders saved AcoustID fields
+	// Verify downloaders tab indicates AcoustID is configured without leaking raw secret in DOM
 	getDL := httptest.NewRecorder()
 	h.ServeHTTP(getDL, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
-	if getDL.Code != http.StatusOK || !strings.Contains(getDL.Body.String(), "aid-key-123") {
-		t.Fatalf("downloaders settings tab missing saved AcoustID fields")
+	if getDL.Code != http.StatusOK || strings.Contains(getDL.Body.String(), "aid-key-123") || !strings.Contains(getDL.Body.String(), "Configured — leave blank to keep") {
+		t.Fatalf("downloaders settings tab should mask AcoustID secret in DOM")
 	}
 
 	// Verify schedule tab renders saved cover art flags
