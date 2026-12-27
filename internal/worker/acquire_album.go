@@ -706,9 +706,13 @@ func cleanupSlskdTransfers(ctx context.Context, slskdCli SlskdClient, username s
 }
 
 func (w *Worker) recordCandidateFailure(ctx context.Context, wantedID int64, username, releaseMBID string, err error, quarantined bool) {
-	w.blacklistPeer(ctx, wantedID, username, err)
-	w.RecordPeerOutcome(ctx, username, false, quarantined, err.Error())
-	w.RecordRejectedSource(ctx, "slskd:"+username+":"+releaseMBID, "peer", err.Error(), 6*time.Hour)
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	w.blacklistPeerWanted(ctx, wantedID, username, err)
+	w.RecordPeerOutcome(ctx, username, false, quarantined, msg)
+	w.RecordRejectedSource(ctx, "slskd:"+username+":"+releaseMBID, "peer", msg, 6*time.Hour)
 }
 
 func isQuarantineStageErr(err error) bool {

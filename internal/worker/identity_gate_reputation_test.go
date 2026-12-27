@@ -4,9 +4,11 @@ package worker
 import (
 	"container/list"
 	"context"
+	"database/sql/driver"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -269,5 +271,32 @@ func TestQuarantineHardeningHelpers(t *testing.T) {
 	}
 	if _, pChecked, pErr := runFFprobeStream(context.Background(), "/nonexistent-ffprobe-binary-xyz", "/tmp/nonexistent.flac", false, 0); pChecked || pErr != nil {
 		t.Fatalf("expected unchecked (false, nil) for missing ffprobe, got (%v, %v)", pChecked, pErr)
+	}
+}
+
+func TestRecordCandidateFailureSinglePeerPenalty(t *testing.T) {
+	var failureStepCalls int
+	var quarIncArg int64
+	state := &workerStubState{
+		onQuery: func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			if strings.Contains(query, "slskd_peer_reputation") {
+				failureStepCalls++
+				if len(args) >= 3 {
+					if v, ok := args[2].Value.(int64); ok {
+						quarIncArg = v
+					}
+				}
+				return []string{"failure_streak"}, [][]driver.Value{{int64(1)}}, nil
+			}
+			return []string{"id"}, nil, nil
+		},
+	}
+	w := &Worker{st: openWorkerStubStore(t, state)}
+	w.recordCandidateFailure(context.Background(), 42, "badpeer", "rel-mbid", errors.New("bad audio"), true)
+	if failureStepCalls != 1 {
+		t.Fatalf("RecordPeerFailureStep calls = %d, want 1", failureStepCalls)
+	}
+	if quarIncArg != 1 {
+		t.Fatalf("quarInc = %d, want 1", quarIncArg)
 	}
 }

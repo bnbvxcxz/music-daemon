@@ -297,9 +297,9 @@ func (w *Worker) loadFailedPeers(ctx context.Context, wantedID int64) []string {
 	return peers
 }
 
-func (w *Worker) blacklistPeer(ctx context.Context, wantedID int64, peer string, err error) {
+func (w *Worker) blacklistPeerWanted(ctx context.Context, wantedID int64, peer string, err error) string {
 	if !w.st.HasDB() || strings.TrimSpace(peer) == "" {
-		return
+		return ""
 	}
 	msg := ""
 	if err != nil {
@@ -311,6 +311,14 @@ func (w *Worker) blacklistPeer(ctx context.Context, wantedID int64, peer string,
 			_ = w.st.Wanted().UpdateWantedStatus(ctx, wantedID, "", msg)
 		}
 	}
+	return msg
+}
+
+func (w *Worker) blacklistPeer(ctx context.Context, wantedID int64, peer string, err error) {
+	if !w.st.HasDB() || strings.TrimSpace(peer) == "" {
+		return
+	}
+	msg := w.blacklistPeerWanted(ctx, wantedID, peer, err)
 	w.RecordPeerOutcome(ctx, peer, false, false, msg)
 }
 
