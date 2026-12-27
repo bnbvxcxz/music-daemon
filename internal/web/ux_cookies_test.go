@@ -47,6 +47,21 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	if strings.Contains(js, `window.mdNavigate("/library?"`) {
 		t.Fatalf("syncLibraryPrefs should not perform client-side redirect")
 	}
+	if strings.Index(js, "const bindTransientCleanup") > strings.Index(js, "window.mdNavigate =") {
+		t.Fatalf("bindTransientCleanup must be hoisted above window.mdNavigate")
+	}
+	if strings.Count(js, `if (form.dataset.confirm &&`) != 1 {
+		t.Fatalf("expected exactly 1 submit data-confirm listener in core.js, got %d", strings.Count(js, `if (form.dataset.confirm &&`))
+	}
+	if !strings.Contains(js, `[data-ui-action="player-queue-pop"]`) || !strings.Contains(js, `isErr ? "alert" : "status"`) {
+		t.Fatalf("core.js missing queue-pop selector or alert role")
+	}
+	pRec := httptest.NewRecorder()
+	h.ServeHTTP(pRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/player.js", nil))
+	pJS := pRec.Body.String()
+	if strings.Contains(pJS, "playNextTrack") || strings.Contains(pJS, "playPrevTrack") || !strings.Contains(pJS, "nextAudioTrack(false)") || !strings.Contains(pJS, "prevAudioTrack()") {
+		t.Fatalf("player.js n/p shortcuts must call nextAudioTrack(false)/prevAudioTrack()")
+	}
 
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()

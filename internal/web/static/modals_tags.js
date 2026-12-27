@@ -484,7 +484,7 @@ function openEditAlbumModal(opts) {
   const form = document.getElementById("edit-album-form");
   if (!modal || !form) return;
   form.action = opts.action || "";
-  const setVal = typeof mdSetVal === "function" ? mdSetVal : ((id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; });
+  const setVal = window.mdSetVal;
   setVal("edit-album-redirect", window.location.pathname + window.location.search);
   setVal("edit-album-title", opts.title);
   setVal("edit-album-artist", opts.artist);

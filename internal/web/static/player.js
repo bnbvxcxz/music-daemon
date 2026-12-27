@@ -747,6 +747,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const ae = document.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return;
     if (e.code === "Space") {
+      const tag = ae ? ae.tagName : "";
+      if (ae?.id !== "player-play-btn" && (tag === "BUTTON" || tag === "A" || tag === "SUMMARY")) return;
       e.preventDefault();
       toggleAudioPlay();
     } else if (e.key === "ArrowLeft") {
@@ -759,10 +761,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (el) seekAudioToTime(playerSeekOffsetSec + (el.currentTime || 0) + 5);
     } else if (e.key === "n" || e.key === "N") {
       e.preventDefault();
-      playNextTrack();
+      nextAudioTrack(false);
     } else if (e.key === "p" || e.key === "P") {
       e.preventDefault();
-      playPrevTrack();
+      prevAudioTrack();
     }
   });
 

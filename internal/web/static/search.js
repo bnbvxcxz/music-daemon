@@ -87,9 +87,8 @@ window.mdSearchMusicBrainz = function(opts) {
   box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching MusicBrainz from browser...</span>';
 
   const fmtDurMs = (ms) => {
-    const sec = Math.round(Number(ms || 0) / 1000);
-    if (!sec || sec <= 0) return "";
-    return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+    const out = typeof window.mdFormatDurationMs === "function" ? window.mdFormatDurationMs(ms) : "-";
+    return out === "-" ? "" : out;
   };
 
   const normalizeItems = (rawList) => {

@@ -54,9 +54,6 @@ function fmtBytes(bytes) {
   return (u === 0 ? Math.round(val) : val.toFixed(1)) + " " + units[u];
 }
 
-window.mdNavigate = function(targetUrl, replace) {
-  if (!targetUrl) return;
-  const hashIdx = targetUrl.indexOf("#");
 const bindTransientCleanup = (el) => {
   const cleanup = () => { if (el.parentNode) el.remove(); };
   el.addEventListener("htmx:afterRequest", cleanup, { once: true });
@@ -68,6 +65,10 @@ window.mdFormatDurationMs = (ms) => {
   const n = Number(ms || 0);
   return n > 0 ? (Math.floor(n / 60000) + ":" + String(Math.floor((n % 60000) / 1000)).padStart(2, "0")) : "-";
 };
+
+window.mdNavigate = function(targetUrl, replace) {
+  if (!targetUrl) return;
+  const hashIdx = targetUrl.indexOf("#");
 
   const hashPart = hashIdx >= 0 ? targetUrl.slice(hashIdx) : "";
   if (hashPart) window.__mdPendingHash = hashPart;
@@ -337,7 +338,7 @@ window.OverlayManager = (function() {
       if (!transientKinds.has(entry.kind)) continue;
       if (target && entry.el && entry.el.contains(target)) continue;
       if (entry.el && entry.el.id === "album-ctx-menu" && target && target.closest(".card-more, .track-more")) continue;
-      if (entry.el && entry.el.id === "player-queue-pop" && target && target.closest('[onclick*="togglePlayerQueuePop"]')) continue;
+      if (entry.el && entry.el.id === "player-queue-pop" && target && target.closest('[data-ui-action="player-queue-pop"], [onclick*="togglePlayerQueuePop"]')) continue;
       stack.splice(i, 1);
       if (isElOpen(entry.el)) closeElement(entry.el);
     }
@@ -436,12 +437,6 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     setSearchScope("local");
     if (search) { search.focus(); search.select(); }
-  } else if ((e.key === " " || e.code === "Space") && !e.ctrlKey && !e.metaKey && !e.altKey && !inField) {
-    const tag = ae ? ae.tagName : "";
-    if (document.body.classList.contains("has-audio-preview") && (ae?.id === "player-play-btn" || (tag !== "BUTTON" && tag !== "A" && tag !== "SUMMARY"))) {
-      e.preventDefault();
-      if (typeof toggleAudioPlay === "function") toggleAudioPlay();
-    }
   } else if (e.key === "Escape") {
     if (ae === search) search.blur();
     if (window.OverlayManager) window.OverlayManager.closeTop();
@@ -526,7 +521,7 @@ function showFlashToast(msg, isErr) {
   capFlashToastStack(stack, 2);
   const el = document.createElement("div");
   el.className = "flash-toast" + (isErr ? " flash-toast-err" : "");
-  el.setAttribute("role", "status");
+  el.setAttribute("role", isErr ? "alert" : "status");
   const txt = document.createElement("span");
   txt.textContent = msg;
   const close = document.createElement("button");
@@ -959,13 +954,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
   }, true);
-
-  document.addEventListener("submit", (e) => {
-    const form = e.target.closest("form[data-confirm]");
-    if (form && !confirm(form.dataset.confirm)) {
-      e.preventDefault();
-    }
-  });
 
   function syncSideNavActive() {
     const path = window.location.pathname;
