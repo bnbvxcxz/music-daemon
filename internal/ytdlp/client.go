@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -697,15 +698,45 @@ func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
 		return nil, err
 	}
 	cmd := exec.CommandContext(runCtx, bin, finalArgs...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 5 * time.Second
+
+	stdout := &limitedBuffer{limit: 4 << 20}
+	stderr := &limitedBuffer{limit: 256 << 10}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		return nil, c.classifyRunError(err, stderr.String(), stdout.String())
 	}
 	return stdout.Bytes(), nil
 }
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.limit > 0 && b.buf.Len() < b.limit {
+		rem := b.limit - b.buf.Len()
+		if len(p) <= rem {
+			b.buf.Write(p)
+		} else {
+			b.buf.Write(p[:rem])
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *limitedBuffer) String() string { return b.buf.String() }
 
 func (c *Client) classifyRunError(err error, stderrStr, stdoutStr string) error {
 	errText := strings.TrimSpace(stderrStr)

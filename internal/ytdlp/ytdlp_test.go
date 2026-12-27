@@ -253,3 +253,32 @@ exit 1
 		t.Fatalf("expected ErrRateLimited without running binary, got %v", err)
 	}
 }
+
+func TestRunKillsProcessGroupAndCapsOutput(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "bg.pid")
+	bin := writeFakeYtdlp(t, `
+sleep 30 &
+echo $! > "`+pidFile+`"
+wait
+`)
+	client := NewClient(WithBinary(bin))
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := client.run(ctx, []string{"--version"})
+	if err == nil {
+		t.Fatal("expected timeout error from run")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("run took too long to kill process group: %v", time.Since(start))
+	}
+
+	// Verify limitedBuffer caps at limit while reporting full len(p).
+	var lb limitedBuffer
+	lb.limit = 5
+	n, wErr := lb.Write([]byte("0123456789"))
+	if wErr != nil || n != 10 || lb.String() != "01234" {
+		t.Fatalf("limitedBuffer = (%d, %v, %q), want (10, nil, \"01234\")", n, wErr, lb.String())
+	}
+}
