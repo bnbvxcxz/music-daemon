@@ -201,3 +201,35 @@ func TestJobRepoDeferFinalAttemptAndRowsAffected(t *testing.T) {
 		t.Fatalf("ExtendLease with 0 rows affected = %v, want ErrNotFound", err)
 	}
 }
+
+func TestReconcileStaleActiveWantedGuards(t *testing.T) {
+	var queries []string
+	drv := &fnDriver{
+		execFn: func(q string, _ []driver.NamedValue) (driver.Result, error) {
+			queries = append(queries, q)
+			return driver.RowsAffected(1), nil
+		},
+	}
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	n, err := st.Wanted().ReconcileStaleActiveWanted(context.Background())
+	if err != nil || n != 2 {
+		t.Fatalf("ReconcileStaleActiveWanted = (%d, %v), want (2, nil)", n, err)
+	}
+	if len(queries) != 2 {
+		t.Fatalf("expected 2 SQL updates (failed + pending), got %d", len(queries))
+	}
+	for i, q := range queries {
+		if !strings.Contains(q, "INTERVAL '2 minutes'") {
+			t.Fatalf("query %d missing updated_at grace window: %s", i, q)
+		}
+		if !strings.Contains(q, "~ '^[0-9]+$'") {
+			t.Fatalf("query %d missing safe integer cast regex: %s", i, q)
+		}
+	}
+	if !strings.Contains(queries[0], "SET status = 'failed'") {
+		t.Fatalf("expected first query to mark permanently failed jobs as failed: %s", queries[0])
+	}
+}

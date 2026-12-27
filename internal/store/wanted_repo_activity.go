@@ -253,21 +253,54 @@ func (r *pgWantedRepo) ReconcileStaleActiveWanted(ctx context.Context) (int64, e
 	if r.db == nil {
 		return 0, nil
 	}
-	res, err := r.db.ExecContext(ctx, `
+	var total int64
+	resFail, err := r.db.ExecContext(ctx, `
 		UPDATE wanted_items w
-		SET status = 'pending', updated_at = NOW()
+		SET status = 'failed',
+		    last_error = COALESCE(NULLIF(w.last_error, ''), 'acquisition job failed'),
+		    updated_at = NOW()
 		WHERE w.status IN ('searching', 'downloading')
+		  AND w.updated_at < NOW() - INTERVAL '2 minutes'
 		  AND NOT EXISTS (
 			SELECT 1 FROM jobs j
 			WHERE j.status IN ('pending', 'running')
 			  AND j.payload ? 'wanted_id'
+			  AND (j.payload->>'wanted_id') ~ '^[0-9]+$'
+			  AND (j.payload->>'wanted_id')::bigint = w.id
+		  )
+		  AND EXISTS (
+			SELECT 1 FROM jobs j
+			WHERE j.status = 'failed'
+			  AND j.payload ? 'wanted_id'
+			  AND (j.payload->>'wanted_id') ~ '^[0-9]+$'
 			  AND (j.payload->>'wanted_id')::bigint = w.id
 		  )`)
 	if err != nil {
-		return 0, fmt.Errorf("ReconcileStaleActiveWanted: %w", err)
+		return 0, fmt.Errorf("ReconcileStaleActiveWanted(failed): %w", err)
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	if n, err := resFail.RowsAffected(); err == nil {
+		total += n
+	}
+
+	resPending, err := r.db.ExecContext(ctx, `
+		UPDATE wanted_items w
+		SET status = 'pending', updated_at = NOW()
+		WHERE w.status IN ('searching', 'downloading')
+		  AND w.updated_at < NOW() - INTERVAL '2 minutes'
+		  AND NOT EXISTS (
+			SELECT 1 FROM jobs j
+			WHERE j.status IN ('pending', 'running')
+			  AND j.payload ? 'wanted_id'
+			  AND (j.payload->>'wanted_id') ~ '^[0-9]+$'
+			  AND (j.payload->>'wanted_id')::bigint = w.id
+		  )`)
+	if err != nil {
+		return total, fmt.Errorf("ReconcileStaleActiveWanted: %w", err)
+	}
+	if n, err := resPending.RowsAffected(); err == nil {
+		total += n
+	}
+	return total, nil
 }
 
 func (r *pgWantedRepo) PruneCompletedHistory(ctx context.Context, maxAge time.Duration, keepMin int) (int64, error) {

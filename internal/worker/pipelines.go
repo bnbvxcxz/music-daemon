@@ -352,6 +352,15 @@ func (w *Worker) startBackgroundLoops(ctx context.Context, sweepInterval, health
 				if w.queue != nil {
 					domain.RunSafe("worker sweepExpiredLeases", func() { _, _ = w.queue.SweepExpiredLeases(ctx) })
 				}
+				if w.st != nil && w.st.HasDB() {
+					domain.RunSafe("worker reconcileStaleActiveWanted", func() {
+						if n, err := w.st.Wanted().ReconcileStaleActiveWanted(ctx); err != nil {
+							log.Printf("WARN reconcile stale active wanted: %v", err)
+						} else if n > 0 {
+							log.Printf("worker reconciled %d stale searching/downloading wanted item(s)", n)
+						}
+					})
+				}
 			}
 		}
 	}()
