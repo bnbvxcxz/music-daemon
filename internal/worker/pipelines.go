@@ -326,6 +326,65 @@ func NewWorker(
 	}
 }
 
+func (w *Worker) startBackgroundLoops(ctx context.Context, sweepInterval, healthInterval, cadenceInterval time.Duration) func() {
+	if sweepInterval <= 0 {
+		sweepInterval = 30 * time.Second
+	}
+	if healthInterval <= 0 {
+		healthInterval = 10 * time.Second
+	}
+	if cadenceInterval <= 0 {
+		cadenceInterval = 1 * time.Minute
+	}
+	cadenceState := w.loadCadenceTracker(ctx, time.Now())
+	var bgWG sync.WaitGroup
+
+	bgWG.Add(3)
+	go func() {
+		defer bgWG.Done()
+		t := time.NewTicker(sweepInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if w.queue != nil {
+					domain.RunSafe("worker sweepExpiredLeases", func() { _, _ = w.queue.SweepExpiredLeases(ctx) })
+				}
+			}
+		}
+	}()
+	go func() {
+		defer bgWG.Done()
+		domain.RunSafe("worker probeServices", func() { w.probeServices(ctx) })
+		t := time.NewTicker(healthInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				domain.RunSafe("worker probeServices", func() { w.probeServices(ctx) })
+			}
+		}
+	}()
+	go func() {
+		defer bgWG.Done()
+		t := time.NewTicker(cadenceInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case tick := <-t.C:
+				domain.RunSafe("worker runPeriodicCadence", func() { w.runPeriodicCadence(ctx, tick, &cadenceState) })
+			}
+		}
+	}()
+	return bgWG.Wait
+}
+
 // Start implements Start.
 func (w *Worker) Start(ctx context.Context) error {
 	w.cleanupOrphanedTempRoots(ctx, time.Second)
@@ -336,36 +395,11 @@ func (w *Worker) Start(ctx context.Context) error {
 			log.Printf("worker reconciled %d stale searching/downloading wanted item(s) back to pending", n)
 		}
 	}
-	sweepTicker := time.NewTicker(w.cfg.SweepInterval)
-	defer sweepTicker.Stop()
-	cadenceTicker := time.NewTicker(1 * time.Minute)
-	defer cadenceTicker.Stop()
-	healthTicker := time.NewTicker(10 * time.Second)
-	defer healthTicker.Stop()
-
 	if w.queue != nil {
 		_, _ = w.queue.SweepExpiredLeases(ctx)
 	}
-	cadenceState := w.loadCadenceTracker(ctx, time.Now())
-	var bgWG sync.WaitGroup
-	bgWG.Add(1)
-	go func() {
-		defer bgWG.Done()
-		domain.RunSafe("worker probeServices", func() { w.probeServices(ctx) })
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-sweepTicker.C:
-				domain.RunSafe("worker sweepExpiredLeases", func() { _, _ = w.queue.SweepExpiredLeases(ctx) })
-			case <-healthTicker.C:
-				domain.RunSafe("worker probeServices", func() { w.probeServices(ctx) })
-			case t := <-cadenceTicker.C:
-				domain.RunSafe("worker runPeriodicCadence", func() { w.runPeriodicCadence(ctx, t, &cadenceState) })
-			}
-		}
-	}()
-	defer bgWG.Wait()
+	stopLoops := w.startBackgroundLoops(ctx, w.cfg.SweepInterval, 10*time.Second, 1*time.Minute)
+	defer stopLoops()
 
 	for {
 		select {

@@ -160,3 +160,30 @@ func TestRunPeriodicCadenceGatesHeavyJobsOnSleepScheduler(t *testing.T) {
 	}
 	_ = domain.LyricStatusSynced
 }
+
+func TestStartBackgroundLoopsDecouplesSweepAndHealth(t *testing.T) {
+	q := &stubCadenceQueue{}
+	w := &Worker{queue: q}
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := w.startBackgroundLoops(ctx, 15*time.Millisecond, 20*time.Millisecond, time.Hour)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		q.mu.Lock()
+		sweeps := q.sweeps
+		q.mu.Unlock()
+		if sweeps >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	stop()
+
+	q.mu.Lock()
+	sweeps := q.sweeps
+	q.mu.Unlock()
+	if sweeps < 2 {
+		t.Fatalf("expected at least 2 sweeps while cadence ticker is idle, got %d", sweeps)
+	}
+}
