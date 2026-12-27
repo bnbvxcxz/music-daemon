@@ -17,7 +17,7 @@
 <div class="card">
   <div class="muted">Failed acquisitions awaiting retry, MBID override, or removal.</div>
   <div class="actions">
-    <form method="post" action="/queue/retry-failed" class="inline">
+    <form method="post" action="/queue/retry-failed" class="inline" data-confirm="Retry {{.ItemsTotal}} failed item(s)?">
       <input type="hidden" name="redirect" value="/review?tab=failed">
       <button type="submit" {{if eq .ItemsTotal 0}}disabled{{end}}>Retry Failed</button>
     </form>
@@ -36,7 +36,7 @@
     {{range .Items}}
     <tr>
       <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}} — {{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="badge">{{.Kind}}</span></td>
-      <td>{{if .LastError}}<span class="badge badge-err">{{.LastError}}</span>{{else}}—{{end}}</td>
+      <td>{{if .LastError}}<span class="badge badge-err" title="{{.LastError}}">{{formatReadableError .LastError}}</span>{{else}}—{{end}}</td>
       <td class="muted">{{.FailedPeersJoined}}</td>
       <td class="col-actions">
         <div class="actions">
@@ -54,7 +54,10 @@
               {{if eq .Kind "release"}}
               <div style="display:flex;flex-direction:column;gap:0.25rem;">
                 <input type="text" name="release_mbid" placeholder="Override Release MBID">
-                <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-vals='{"redirect":"/review?tab=failed"}' hx-include="closest div" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
+                <div class="actions" style="gap:0.25rem;">
+                  <button type="button" data-ui-action="pick-release-mbid" data-query="{{.ArtistName}} {{.Title}}">Pick Release...</button>
+                  <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-vals='{"redirect":"/review?tab=failed"}' hx-include="closest td" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
+                </div>
               </div>
               {{end}}
             </div>

@@ -259,6 +259,9 @@ type diagnosticsCache struct {
 	dupRunning  bool
 	dupLastErr  string
 	scanRunning       bool
+	scanStage         string
+	scanDone          int
+	scanTotal         int
 	lastScanAt        time.Time
 	lastScanErr       string
 	organizeRunning   bool

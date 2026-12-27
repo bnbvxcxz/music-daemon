@@ -79,6 +79,27 @@ window.mdSearchMusicBrainz = function(opts) {
   };
 
   const kind = opts.kind === "recording" ? "recording" : "release";
+  const rawInput = String(opts.query || "").trim();
+  const uuidMatch = rawInput.match(/(?:musicbrainz\.org\/(?:release|release-group|recording|artist)\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+  if (uuidMatch) {
+    const directMBID = uuidMatch[1].toLowerCase();
+    box.innerHTML = "";
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.6rem;border:1px solid var(--accent);border-radius:var(--radius-sm);";
+    const info = document.createElement("div");
+    info.innerHTML = '<strong>Direct MusicBrainz ID</strong><div class="muted" style="font-size:0.75rem;"><code>' + escHtml(directMBID) + "</code></div>";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-primary";
+    btn.textContent = "Use MBID";
+    btn.addEventListener("click", () => {
+      if (typeof opts.onSelect === "function") opts.onSelect(directMBID, { id: directMBID, title: "Direct MBID: " + directMBID });
+      box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(directMBID) + "</span>";
+    });
+    row.append(info, btn);
+    box.appendChild(row);
+    return Promise.resolve([{ id: directMBID }]);
+  }
   const lucene = mdBuildMBQuery(kind, opts);
   const plainQuery = [mdStripPlaceholder(opts.title || opts.album || opts.query), mdStripPlaceholder(opts.artist)].filter(Boolean).join(" ").trim();
   if (!lucene && !plainQuery) {

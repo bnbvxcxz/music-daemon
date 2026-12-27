@@ -180,6 +180,30 @@ func isSingleArtistAlbum(relArtist string, tracks []TrackRow) bool {
 	return ra != ""
 }
 
+func formatReadableError(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(low, "duration mismatch"):
+		return "Duration mismatch (file length differs from expected track)"
+	case strings.Contains(low, "timed out") || strings.Contains(low, "timeout") || strings.Contains(low, "stalled"):
+		return "Transfer or search timed out"
+	case strings.Contains(low, "peer rejected") || strings.Contains(low, "rejected"):
+		return "Peer rejected transfer"
+	case strings.Contains(low, "format") || strings.Contains(low, "unsupported media") || strings.Contains(low, "corrupt"):
+		return "Unsupported or corrupt audio format"
+	case strings.Contains(low, "identity") || strings.Contains(low, "conflict"):
+		return "Tag identity conflict (wrong track or edition)"
+	case strings.Contains(low, "no matching release"):
+		return "No matching release found on peers"
+	default:
+		return s
+	}
+}
+
 func templateFuncs() template.FuncMap {
 	return template.FuncMap{
 		"formatGenreAliases": func(m map[string]string) string {
@@ -197,8 +221,9 @@ func templateFuncs() template.FuncMap {
 			}
 			return strings.Join(parts, ", ")
 		},
-		"join":      strings.Join,
-		"hasPrefix": strings.HasPrefix,
+		"join":                strings.Join,
+		"hasPrefix":           strings.HasPrefix,
+		"formatReadableError": formatReadableError,
 		"sub":       func(a, b int) int { return a - b },
 		"thumbURL":  thumbURLForCover,
 		"eqFold": func(a, b string) bool {

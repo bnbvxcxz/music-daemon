@@ -11,8 +11,22 @@
   </div>
   <div class="actions page-header-actions">
     <form method="post" action="/library/scan" class="inline"><button type="submit" class="btn-primary" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button></form>
+    {{if .Home.SubsonicConfigured}}
+    <button type="button" hx-post="/settings/subsonic/scan" hx-swap="none" hx-on::after-request="if(event.detail.successful &amp;&amp; window.showFlashToast) window.showFlashToast('Navidrome scan triggered', false);">Scan Navidrome</button>
+    {{end}}
     <a class="btn" href="/library">Open Library</a>
   </div>
+</div>
+
+<div id="home-scan-progress" {{if .Home.Scan.Scanning}}hx-get="/" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#home-scan-progress" hx-target="#home-scan-progress" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+  {{if .Home.Scan.Scanning}}
+  <div class="card banner-warn" style="margin-bottom:0.85rem;padding:0.45rem 0.75rem;justify-content:space-between;gap:0.75rem;">
+    <span><span class="md-spinner"></span><strong>Library Scan:</strong> {{if .Home.Scan.Stage}}{{.Home.Scan.Stage}}{{else}}scanning{{end}}{{if gt .Home.Scan.Done 0}} ({{.Home.Scan.Done}}{{if gt .Home.Scan.Total 0}} / {{.Home.Scan.Total}}{{end}} tracks){{end}}</span>
+    {{if and (gt .Home.Scan.Total 0) (gt .Home.Scan.Done 0)}}
+    <progress value="{{.Home.Scan.Done}}" max="{{.Home.Scan.Total}}" style="width:160px;height:8px;"></progress>
+    {{end}}
+  </div>
+  {{end}}
 </div>
 
 {{if .Message}}<div class="flash-toast" role="status"><span>{{.Message}}</span></div>{{end}}
@@ -80,7 +94,7 @@
       {{range .Home.ActiveQueue}}
       <tr>
         <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}}</td>
-        <td>{{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
+        <td>{{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}} <span class="muted" title="{{.LastError}}">({{formatReadableError .LastError}})</span>{{end}}</td>
         <td><span class="badge {{.HomeStatusBadgeClass}}">{{.Status}}</span></td>
       </tr>
       {{end}}

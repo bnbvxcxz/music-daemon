@@ -48,6 +48,9 @@ type PageMeta struct {
 // LibraryScanStatus represents LibraryScanStatus data.
 type LibraryScanStatus struct {
 	Scanning   bool
+	Stage      string
+	Done       int
+	Total      int
 	LastScanAt string
 	TrackCount int
 	LastError  string
@@ -350,8 +353,9 @@ type HomeView struct {
 	QuarantineCnt  int
 	ErrorLogCount  int
 	WarnLogCount   int
-	RecentIssues   []LogEntry
-	UpgradeEnabled bool
+	RecentIssues       []LogEntry
+	UpgradeEnabled     bool
+	SubsonicConfigured bool
 }
 
 // CoverCandidate represents CoverCandidate data.

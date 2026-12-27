@@ -5,7 +5,7 @@
     {{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}} —
     {{$ak := .ActiveMBIDKind}}
     {{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
-    {{if .StagedPath}}<div class="muted"><code>{{.StagedPath}}</code></div>{{end}}
+    {{if .StagedPath}}<div class="muted"><code>{{.StagedPath}}</code> <button type="button" class="play-preview-btn" data-src="/stream/quarantine?path={{urlquery .StagedPath}}" data-title="{{.Title}}" title="Play staged file">▶</button></div>{{end}}
   </td>
   <td>
     <span class="badge">{{.Kind}}</span>
@@ -38,7 +38,7 @@
       </div>
     {{end}}
     {{if .FailedPeers}}<div class="muted">Blocked: {{.FailedPeersJoined}}</div>{{end}}
-    {{if .LastError}}<div class="badge-err">{{.LastError}}</div>{{end}}
+    {{if .LastError}}<div class="badge-err" title="{{.LastError}}">{{formatReadableError .LastError}}</div>{{end}}
   </td>
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
@@ -58,7 +58,10 @@
           {{if eq .Kind "release"}}
           <div style="display:flex;flex-direction:column;gap:0.25rem;">
             <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
-            <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest div" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
+            <div class="actions" style="gap:0.25rem;">
+              <button type="button" data-ui-action="pick-release-mbid" data-query="{{.ArtistName}} {{.Title}}">Pick Release...</button>
+              <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest td" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
+            </div>
           </div>
           {{end}}
         </div>

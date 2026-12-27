@@ -4,6 +4,9 @@
     <h2>Settings</h2>
     <p class="page-subtitle">Manage storage roots, downloaders, quality profiles, schedules, appearance themes, and backups.</p>
   </div>
+  <div class="actions page-header-actions">
+    <input id="settings-filter" type="search" placeholder="Filter settings..." aria-label="Filter settings" size="20" oninput="(function(q){const ql=q.trim().toLowerCase();for(const c of document.querySelectorAll('#main-content .card')){if(!ql||c.textContent.toLowerCase().includes(ql)){c.style.display='';}else{c.style.display='none';}}})(this.value)">
+  </div>
 </div>
 <div class="tabs">
   <a href="/settings?tab=roots" {{if or (eq .SettingsTab "roots") (eq .SettingsTab "")}}class="active"

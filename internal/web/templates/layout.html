@@ -554,6 +554,28 @@
     </div>
   </div>
 
+  <div id="pick-release-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Pick Release">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+        <strong>Pick MusicBrainz Release</strong>
+        <button type="button" data-modal-close="pick-release-modal">✕</button>
+      </div>
+      <div class="actions" style="margin-bottom:0.65rem;">
+        <input type="search" id="pick-release-query" placeholder="Artist Album or Release MBID..." style="flex:1;">
+        <button type="button" id="pick-release-search-btn" class="btn-primary">Search</button>
+      </div>
+      <div id="pick-release-results" style="max-height:300px;overflow:auto;"></div>
+    </div>
+  </div>
+
+  <nav id="mobile-tab-bar" class="mobile-tab-bar" aria-label="Mobile navigation" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+    <a href="/"><span>Home</span></a>
+    <a href="/library"><span>Music</span></a>
+    <a href="/search"><span>Search</span></a>
+    <a href="/activity?tab=queue"><span>Queue</span></a>
+    <button type="button" data-ui-action="toggle-sidebar" aria-label="More navigation"><span>More</span></button>
+  </nav>
+
   <div id="flash-toast-stack" aria-live="polite"></div>
   <div id="upload-float-popup" class="upload-float-pill" style="display:none;" role="status" aria-live="polite"></div>
 </body>

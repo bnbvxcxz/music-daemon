@@ -541,14 +541,54 @@
       resumeBtn.addEventListener("click", resumeLastUpload);
     }
 
+    let preUploadPreviewURL = null;
+    function revokePreUploadPreview() {
+      if (preUploadPreviewURL) {
+        URL.revokeObjectURL(preUploadPreviewURL);
+        preUploadPreviewURL = null;
+      }
+      const old = document.getElementById("import-preupload-preview");
+      if (old) old.remove();
+    }
+    function maybeShowPreUploadAudioPreview(items) {
+      revokePreUploadPreview();
+      if (!items || items.length !== 1 || !items[0].file) return;
+      const f = items[0].file;
+      if (!/\.(flac|mp3|opus|ogg|m4a|wav)$/i.test(f.name || "")) return;
+      preUploadPreviewURL = URL.createObjectURL(f);
+      const wrap = document.createElement("div");
+      wrap.id = "import-preupload-preview";
+      wrap.className = "actions";
+      wrap.style.cssText = "margin-top:0.5rem;align-items:center;";
+      const lbl = document.createElement("span");
+      lbl.className = "muted";
+      lbl.style.fontSize = "0.8rem";
+      lbl.textContent = "Preview: " + f.name;
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.src = preUploadPreviewURL;
+      audio.style.height = "32px";
+      wrap.append(lbl, audio);
+      dz.insertAdjacentElement("afterend", wrap);
+    }
+    if (!window.__mdImportPreviewCleanup) {
+      window.__mdImportPreviewCleanup = true;
+      window.addEventListener("pagehide", revokePreUploadPreview);
+      document.body.addEventListener("htmx:beforeSwap", (ev) => {
+        if (ev && ev.detail && ev.detail.target && ev.detail.target.id === "main-content") revokePreUploadPreview();
+      });
+    }
+
     folderInp.addEventListener("change", () => {
       const items = Array.from(folderInp.files || []).map(f => ({ file: f, relpath: f.webkitRelativePath || f.name }));
       folderInp.value = "";
+      maybeShowPreUploadAudioPreview(items);
       startUploadFiles(items);
     });
     fileInp.addEventListener("change", () => {
       const items = Array.from(fileInp.files || []).map(f => ({ file: f, relpath: f.name }));
       fileInp.value = "";
+      maybeShowPreUploadAudioPreview(items);
       startUploadFiles(items);
     });
     dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });

@@ -417,6 +417,9 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		return nil
 	}
 	b.diag.scanRunning = true
+	b.diag.scanStage = "scanning"
+	b.diag.scanDone = 0
+	b.diag.scanTotal = 0
 	b.diag.lastScanErr = ""
 	b.diag.mu.Unlock()
 
@@ -425,6 +428,7 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		defer func() {
 			b.diag.mu.Lock()
 			b.diag.scanRunning = false
+			b.diag.scanStage = ""
 			b.diag.mu.Unlock()
 		}()
 		b.scanner.LockScan()
@@ -433,9 +437,15 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		const scanBatchSize = 300
 		dirtyCount := 0
 		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
+			b.diag.mu.Lock()
+			b.diag.scanDone += len(batch)
+			b.diag.mu.Unlock()
 			return b.persistScanBatch(scanCtx, batch, &dirtyCount)
 		})
 		if err == nil && b.st.HasDB() {
+			b.diag.mu.Lock()
+			b.diag.scanStage = "finalizing"
+			b.diag.mu.Unlock()
 			err = b.finalizeLibraryScan(bgCtx, res, dirtyCount)
 		}
 		b.diag.mu.Lock()

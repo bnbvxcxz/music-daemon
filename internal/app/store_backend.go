@@ -1013,12 +1013,16 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 	b.diag.mu.RLock()
 	hv.Scan = LibraryScanStatus{
 		Scanning:  b.diag.scanRunning,
+		Stage:     b.diag.scanStage,
+		Done:      b.diag.scanDone,
+		Total:     b.diag.scanTotal,
 		LastError: b.diag.lastScanErr,
 	}
 	if !b.diag.lastScanAt.IsZero() {
 		hv.Scan.LastScanAt = FormatTimeInCtx(ctx, b.diag.lastScanAt, "2006-01-02 15:04:05 MST")
 	}
 	b.diag.mu.RUnlock()
+	hv.SubsonicConfigured = strings.TrimSpace(b.loadDownloaderConfig(ctx).SubsonicURL) != ""
 
 	var wg sync.WaitGroup
 	wg.Add(3)

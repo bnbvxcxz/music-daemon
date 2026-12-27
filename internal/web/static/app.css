@@ -419,3 +419,30 @@ button.is-loading {
   opacity: 0.65;
   cursor: wait;
 }
+.mobile-tab-bar { display: none; }
+@media (max-width: 768px) {
+  .mobile-tab-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--dock-h, 0px);
+    z-index: 45;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--surface, #161b22);
+    border-top: 1px solid var(--border);
+    padding: 0.25rem 0;
+  }
+  .mobile-tab-bar a,
+  .mobile-tab-bar button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    font-size: 0.78rem;
+    color: var(--fg);
+    background: transparent;
+    border: none;
+    text-decoration: none;
+  }
+}

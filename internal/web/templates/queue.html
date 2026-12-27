@@ -32,7 +32,7 @@
   </form>
   {{if or (eq .Activity.Tab "queue") (eq .Activity.Tab "history")}}
   <div class="actions">
-    <form method="post" action="/queue/retry-failed" class="inline">
+    <form method="post" action="/queue/retry-failed" class="inline" data-confirm="Retry failed items in the queue?">
       <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
       <button type="submit">Retry Failed</button>
     </form>
