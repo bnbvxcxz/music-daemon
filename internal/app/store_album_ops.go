@@ -975,14 +975,12 @@ func (b *StoreBackend) OrganizePaths(ctx context.Context, paths []string) (int, 
 		defer unlockScan()
 	}
 	moved, err := tagger.ExecuteOrganize(ctx, filtered, b.guard)
-	if err != nil {
-		return moved, err
-	}
-	dbErr := b.recordOrganizeDBUpdates(ctx, filtered.Actions)
+	var dbErr error
 	if moved > 0 {
+		dbErr = b.recordOrganizeDBUpdates(ctx, filtered.Actions)
 		b.triggerSubsonicScan(ctx)
 	}
-	return moved, dbErr
+	return moved, errors.Join(err, dbErr)
 }
 
 func (b *StoreBackend) recordOrganizeDBUpdates(ctx context.Context, actions []tagger.OrganizeAction) error {

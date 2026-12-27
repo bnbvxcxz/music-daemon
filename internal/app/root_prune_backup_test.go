@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
 type appStubState struct {
@@ -188,5 +191,47 @@ func TestExportImportBackupPreservesArtistsAndRulesWithoutTracks(t *testing.T) {
 	}
 	if !savedDefRule || !setUnmonitored {
 		t.Fatalf("expected default rule saved (%v) and unmonitored state preserved (%v); execs=%v", savedDefRule, setUnmonitored, execs)
+	}
+}
+
+func TestRecordOrganizeDBUpdatesOnPartialMove(t *testing.T) {
+	musicRoot := t.TempDir()
+	src1 := filepath.Join(musicRoot, "old1.flac")
+	dst1 := filepath.Join(musicRoot, "Artist", "Album", "01.flac")
+	src2 := filepath.Join(musicRoot, "missing2.flac")
+	dst2 := filepath.Join(musicRoot, "Artist", "Album", "02.flac")
+	if err := os.WriteFile(src1, []byte("flac1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	guard := tagger.NewPathGuard([]string{musicRoot}, nil)
+	plan := tagger.OrganizePlan{
+		Actions: []tagger.OrganizeAction{
+			{Status: "move", Root: musicRoot, Src: src1, Dst: dst1},
+			{Status: "move", Root: musicRoot, Src: src2, Dst: dst2},
+		},
+	}
+	moved, err := tagger.ExecuteOrganize(context.Background(), plan, guard)
+	if moved != 1 || err == nil {
+		t.Fatalf("ExecuteOrganize = (%d, %v), want (1, non-nil err)", moved, err)
+	}
+
+	st := &appStubState{}
+	b := NewStoreBackend(context.Background(), openAppStubStore(t, st), nil, nil, guard)
+	if dbErr := b.recordOrganizeDBUpdates(context.Background(), plan.Actions); dbErr != nil {
+		t.Fatalf("recordOrganizeDBUpdates: %v", dbErr)
+	}
+
+	st.mu.Lock()
+	execs := append([]string(nil), st.execs...)
+	st.mu.Unlock()
+	var updatedTrack int
+	for _, q := range execs {
+		if strings.Contains(q, "UPDATE library_tracks SET path = $2") {
+			updatedTrack++
+		}
+	}
+	if updatedTrack != 1 {
+		t.Fatalf("expected 1 UpdateTrackPathByOldPath call for moved file, got %d (execs=%v)", updatedTrack, execs)
 	}
 }
