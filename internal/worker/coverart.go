@@ -88,8 +88,12 @@ func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte,
 		})
 		if err != nil {
 			lastErr = err
+			var co *httpclient.CircuitOpenError
+			if errors.As(err, &co) {
+				break
+			}
 			var se *httpclient.HTTPStatusError
-			if errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited()) {
+			if errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited() || se.StatusCode >= 500) {
 				break
 			}
 			continue

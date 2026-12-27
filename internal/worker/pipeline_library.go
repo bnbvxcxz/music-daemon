@@ -306,8 +306,9 @@ func (w *Worker) handleLyricsBackfill(ctx context.Context, p LyricsBackfillPaylo
 	for _, tr := range tracks {
 		res, err := w.lyrics.ProcessTrack(ctx, tr)
 		if err != nil {
+			var co *httpclient.CircuitOpenError
 			var se *httpclient.HTTPStatusError
-			if (errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited())) || strings.Contains(err.Error(), "cooldown") {
+			if errors.As(err, &co) || (errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited())) || strings.Contains(err.Error(), "cooldown") {
 				log.Printf("WARN lyrics_backfill paused early: %v", err)
 				break
 			}

@@ -1070,3 +1070,26 @@ func TestAcoustIDClientReuseAndBudget(t *testing.T) {
 		t.Fatalf("expected 0 HTTP hits when budget denied, got %d", hits.Load())
 	}
 }
+
+func TestFetchCoverArtShortCircuitsOn5xx(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	w := &Worker{
+		cfg: Config{CoverArtBaseURL: srv.URL},
+	}
+	rel := domain.Release{
+		MBID:             "11111111-1111-4111-8111-111111111111",
+		ReleaseGroupMBID: "22222222-2222-4222-8222-222222222222",
+	}
+	if _, _, err := w.fetchCoverArt(context.Background(), rel); err == nil {
+		t.Fatal("expected error from 502 cover art response")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected fetchCoverArt to break after first 5xx (1 hit), got %d hits", hits.Load())
+	}
+}
