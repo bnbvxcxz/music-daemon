@@ -144,6 +144,28 @@ func TestUsageSchedulerSleepWindowAndActivity(t *testing.T) {
 	if !sched.ShouldRunHeavyJob(noon, true) {
 		t.Fatal("manual trigger must always run immediately")
 	}
+
+	// Missed SetNowPlaying(false) expires after nowPlayingTTL so heavy jobs aren't starved forever.
+	nowWall := time.Date(2026, 12, 11, 22, 0, 0, 0, time.UTC)
+	schedTTL := NewUsageScheduler(SleepConfig{
+		Enabled:          true,
+		WindowStart:      "22:00",
+		WindowEnd:        "06:00",
+		IdleGraceMinutes: 5,
+		Timezone:         "America/New_York",
+	}, nowWall.Add(-time.Hour))
+	schedTTL.nowPlayingTTL = 10 * time.Minute
+	schedTTL.nowFn = func() time.Time { return nowWall }
+	schedTTL.SetNowPlaying(true)
+	// 07:30 UTC == 02:30 EST (inside 22:00-06:00 NY window, outside 22:00-06:00 UTC).
+	nySleepTime := time.Date(2026, 12, 12, 7, 30, 0, 0, time.UTC)
+	if m := schedTTL.Mode(nySleepTime); m != ScheduleModeActive {
+		t.Fatalf("expected active while nowPlaying TTL is valid, got %s", m)
+	}
+	nowWall = nowWall.Add(11 * time.Minute)
+	if m := schedTTL.Mode(nySleepTime); m != ScheduleModeSleep {
+		t.Fatalf("expected sleep in America/New_York timezone after nowPlaying TTL expired, got %s", m)
+	}
 }
 
 func TestReleasePreferencesSeederAuditUndoAndHygiene(t *testing.T) {

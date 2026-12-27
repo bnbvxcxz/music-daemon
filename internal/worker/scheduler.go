@@ -32,6 +32,7 @@ type SleepConfig struct {
 	WindowEnd        string `json:"window_end"`   // HH:MM local time, default 06:00
 	IdleGraceMinutes int    `json:"idle_grace_minutes"`
 	ManualSleep      bool   `json:"manual_sleep"`
+	Timezone         string `json:"timezone,omitempty"`
 	WebhookURL       string `json:"webhook_url"`
 	ScanMinutes      int    `json:"scan_minutes"`
 	DiscoHours       int    `json:"discography_hours"`
@@ -53,14 +54,19 @@ func DefaultSleepConfig() SleepConfig {
 	}
 }
 
+const defaultNowPlayingTTL = 15 * time.Minute
+
 // UsageScheduler combines a configured sleep window with actual observed UI/API
 // and playback/scrobble activity to gate heavy background maintenance batches.
 type UsageScheduler struct {
-	mu           sync.RWMutex
-	cfg          SleepConfig
-	lastActivity time.Time
-	nowPlaying   atomic.Int64
-	httpClient   *http.Client
+	mu              sync.RWMutex
+	cfg             SleepConfig
+	lastActivity    time.Time
+	nowPlaying      atomic.Int64
+	nowPlayingUntil atomic.Int64
+	nowPlayingTTL   time.Duration
+	nowFn           func() time.Time
+	httpClient      *http.Client
 }
 
 func normalizeSleepConfig(cfg SleepConfig) SleepConfig {
@@ -80,9 +86,11 @@ func normalizeSleepConfig(cfg SleepConfig) SleepConfig {
 // NewUsageScheduler performs NewUsageScheduler.
 func NewUsageScheduler(cfg SleepConfig, now time.Time) *UsageScheduler {
 	return &UsageScheduler{
-		cfg:          normalizeSleepConfig(cfg),
-		lastActivity: now,
-		httpClient:   httpclient.NewSafeClient(4 * time.Second),
+		cfg:           normalizeSleepConfig(cfg),
+		lastActivity:  now,
+		nowPlayingTTL: defaultNowPlayingTTL,
+		nowFn:         time.Now,
+		httpClient:    httpclient.NewSafeClient(4 * time.Second),
 	}
 }
 
@@ -108,9 +116,21 @@ func (s *UsageScheduler) RecordActivity(now time.Time) {
 	s.mu.Unlock()
 }
 
+func (s *UsageScheduler) currentNow() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
+}
+
 // BeginNowPlaying implements BeginNowPlaying.
 func (s *UsageScheduler) BeginNowPlaying() {
+	ttl := s.nowPlayingTTL
+	if ttl <= 0 {
+		ttl = defaultNowPlayingTTL
+	}
 	s.nowPlaying.Add(1)
+	s.nowPlayingUntil.Store(s.currentNow().Add(ttl).UnixNano())
 }
 
 // EndNowPlaying implements EndNowPlaying.
@@ -121,6 +141,9 @@ func (s *UsageScheduler) EndNowPlaying() {
 			return
 		}
 		if s.nowPlaying.CompareAndSwap(cur, cur-1) {
+			if cur-1 == 0 {
+				s.nowPlayingUntil.Store(0)
+			}
 			return
 		}
 	}
@@ -149,6 +172,13 @@ func (s *UsageScheduler) Mode(now time.Time) ScheduleMode {
 	last := s.lastActivity
 	s.mu.RUnlock()
 	playing := s.nowPlaying.Load() > 0
+	if playing {
+		if until := s.nowPlayingUntil.Load(); until > 0 && s.currentNow().UnixNano() > until {
+			s.nowPlaying.Store(0)
+			s.nowPlayingUntil.Store(0)
+			playing = false
+		}
+	}
 
 	if cfg.ManualSleep {
 		return ScheduleModeSleep
@@ -156,7 +186,13 @@ func (s *UsageScheduler) Mode(now time.Time) ScheduleMode {
 	if !cfg.Enabled || playing {
 		return ScheduleModeActive
 	}
-	if !inClockWindow(now, cfg.WindowStart, cfg.WindowEnd) {
+	windowNow := now
+	if tz := strings.TrimSpace(cfg.Timezone); tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			windowNow = now.In(loc)
+		}
+	}
+	if !inClockWindow(windowNow, cfg.WindowStart, cfg.WindowEnd) {
 		return ScheduleModeActive
 	}
 	grace := time.Duration(cfg.IdleGraceMinutes) * time.Minute
