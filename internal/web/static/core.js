@@ -1027,6 +1027,23 @@ document.addEventListener("DOMContentLoaded", () => {
     document.body.classList.toggle("has-bulk-bar", anyOpen);
   };
 
+  function syncLayoutChromeHeights() {
+    const root = document.documentElement;
+    const topbar = document.querySelector(".topbar");
+    const dock = document.querySelector(".bottom-dock");
+    if (topbar) root.style.setProperty("--topbar-h", Math.ceil(topbar.getBoundingClientRect().height) + "px");
+    if (dock) root.style.setProperty("--dock-h", Math.ceil(dock.getBoundingClientRect().height) + "px");
+  }
+  syncLayoutChromeHeights();
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(syncLayoutChromeHeights);
+    const topbar = document.querySelector(".topbar");
+    const dock = document.querySelector(".bottom-dock");
+    if (topbar) ro.observe(topbar);
+    if (dock) ro.observe(dock);
+  }
+  window.addEventListener("resize", syncLayoutChromeHeights);
+
   function collectInflightButtons(elt) {
     if (!elt) return [];
     const btns = [];

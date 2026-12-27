@@ -100,6 +100,13 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 		t.Fatalf("Home missing flash toast for msg param: code=%d", homeRec.Code)
 	}
 
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.css", nil))
+	cssBody := cssRec.Body.String()
+	if !strings.Contains(cssBody, "--dock-h") || !strings.Contains(cssBody, "max-height: 38vh") || !strings.Contains(cssBody, "var(--topbar-h, 6.5rem)") {
+		t.Fatalf("app.css missing --dock-h / --topbar-h / max-height: 38vh rules")
+	}
+
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()
 	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))
