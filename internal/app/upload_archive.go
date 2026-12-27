@@ -49,6 +49,20 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 	b.UpdateUploadSessionProgress(ctx, id, "extracting", "Extracting archive...", 0, 0)
 	// Extract any archives found in rawDir.
 	if extractErr := extractUploadArchives(rawDir, extDir); extractErr != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			log.Printf("ERROR upload[%s] stage=extract: timed out: %v", id, extractErr)
+			saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			unlock := LockUploadSession(id)
+			if sess, err := b.LoadUploadSession(saveCtx, id); err == nil {
+				sess.Status = "error"
+				sess.Message = "Extract timed out"
+				sess.Error = "Extract timed out: please split large archives and retry"
+				_ = b.SaveUploadSession(saveCtx, sess)
+			}
+			unlock()
+			saveCancel()
+			return
+		}
 		if ctx.Err() != nil {
 			return
 		}

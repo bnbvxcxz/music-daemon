@@ -288,6 +288,11 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 
 	sumRecv, status, errMsg := s.recordUploadChunkProgress(r.Context(), id, rel, offset, offset+n, total)
 	if errMsg != "" {
+		if status == http.StatusNotFound {
+			delUnlock := LockUploadSession(id)
+			_ = os.RemoveAll(filepath.Join(s.backend.UploadRoot(r.Context()), id))
+			delUnlock()
+		}
 		writeJSONError(w, status, errMsg)
 		return
 	}
@@ -534,18 +539,24 @@ func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Reques
 	}
 	unlock := LockUploadSession(id)
 	sess, err := s.backend.LoadUploadSession(r.Context(), id)
-	alreadyDone := err == nil && sess.Status == "done"
-	if err == nil && !alreadyDone {
+	if err != nil {
+		unlock()
+		writeJSONError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if sess.Status == "importing" || sess.Status == "extracting" || sess.Status == "uploading" {
+		unlock()
+		writeJSONError(w, http.StatusConflict, "upload session is currently "+sess.Status)
+		return
+	}
+	alreadyDone := sess.Status == "done"
+	if !alreadyDone {
 		sess.Status = "importing"
 		sess.Message = "Validating, tagging, and importing tracks..."
 		sess.Error = ""
 		_ = s.backend.SaveUploadSession(r.Context(), sess)
 	}
 	unlock()
-	if err != nil {
-		writeJSONError(w, http.StatusNotFound, "session not found")
-		return
-	}
 
 	if !alreadyDone {
 		if req.Actor == "" {
