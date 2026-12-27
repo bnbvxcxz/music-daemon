@@ -92,13 +92,29 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	progressIdx := 0
 	var importErrs []string
 	seenImportErr := make(map[string]bool)
+	succeededSet := make(map[string]bool)
 	for _, rt := range resolvedTargets {
-		grpScanned, grpImported, grpErr := b.importUploadTargetWithSession(ctx, id, req, rt.tgt, rt.paths, coverSrc, len(targets) == 1, defaultGenres, rawDir, extDir, sessDir, dirs, stView.PathRules, qv, sessTrackByRel, &progressIdx, &imported, targetedTotal)
+		grpScanned, grpImported, grpSucceeded, grpErrs := b.importUploadTargetWithSession(ctx, id, req, rt.tgt, rt.paths, coverSrc, len(targets) == 1, defaultGenres, rawDir, extDir, sessDir, dirs, stView.PathRules, qv, sessTrackByRel, &progressIdx, &imported, targetedTotal)
 		scanned = append(scanned, grpScanned...)
 		imported += grpImported
-		if grpErr != "" && !seenImportErr[grpErr] {
-			seenImportErr[grpErr] = true
-			importErrs = append(importErrs, grpErr)
+		for _, sp := range grpSucceeded {
+			succeededSet[sp] = true
+		}
+		for _, grpErr := range grpErrs {
+			if grpErr != "" && !seenImportErr[grpErr] {
+				seenImportErr[grpErr] = true
+				importErrs = append(importErrs, grpErr)
+			}
+		}
+	}
+	if len(scanned) > 0 && !strings.EqualFold(req.Mode, "staging") {
+		b.UpdateUploadSessionProgress(ctx, id, "importing", "Scanning library...", imported, targetedTotal)
+	}
+	if scanErr := b.persistUploadScan(ctx, id, req.Mode, scanned); scanErr != nil {
+		msg := fmt.Sprintf("Scan library failed: %v", scanErr)
+		if !seenImportErr[msg] {
+			seenImportErr[msg] = true
+			importErrs = append(importErrs, msg)
 		}
 	}
 	errSummary := ""
@@ -112,19 +128,21 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	}
 	partialTargets := len(req.Albums) > 0 && len(targetedSet) < len(audioPaths)
 	if IsValidUploadSessionID(id) {
-		if partialTargets {
-			for p := range targetedSet {
-				_ = os.Remove(p)
+		if partialTargets || len(importErrs) > 0 {
+			for p := range succeededSet {
+				if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+					log.Printf("WARN upload[%s] remove imported source %s: %v", id, p, err)
+				}
 			}
 		} else {
-			_ = os.RemoveAll(rawDir)
-			_ = os.RemoveAll(extDir)
+			if err := os.RemoveAll(rawDir); err != nil {
+				log.Printf("WARN upload[%s] remove raw dir: %v", id, err)
+			}
+			if err := os.RemoveAll(extDir); err != nil {
+				log.Printf("WARN upload[%s] remove extracted dir: %v", id, err)
+			}
 		}
 	}
-	if len(scanned) > 0 && !strings.EqualFold(req.Mode, "staging") {
-		b.UpdateUploadSessionProgress(ctx, id, "importing", "Scanning library...", imported, targetedTotal)
-	}
-	b.persistUploadScan(ctx, id, req.Mode, scanned)
 	resultURL, resultLabel := b.resolveUploadResultLink(ctx, req.Mode, scanned)
 	if targetedTotal == 0 {
 		targetedTotal = len(audioPaths)
@@ -258,7 +276,7 @@ func (b *StoreBackend) importUploadTargetWithSession(
 	sessTrackByRel map[string]UploadTrackPreview,
 	progressIdx, totalImported *int,
 	targetedTotal int,
-) ([]scanner.ScannedTrack, int, string) {
+) ([]scanner.ScannedTrack, int, []string, []string) {
 	overrides := make(map[string]UploadTrackOverride, len(tgt.Tracks))
 	for _, ov := range tgt.Tracks {
 		if ov.RelPath != "" {
@@ -273,7 +291,9 @@ func (b *StoreBackend) importUploadTargetWithSession(
 	multiDisc := b.detectUploadMultiDisc(ctx, grpPaths, sessDir, overrides)
 
 	var scanned []scanner.ScannedTrack
-	var grpAlbumDir, lastErr string
+	var grpAlbumDir string
+	var errs []string
+	var succeeded []string
 	imported := 0
 	for i, src := range grpPaths {
 		var sessPrev UploadTrackPreview
@@ -283,7 +303,7 @@ func (b *StoreBackend) importUploadTargetWithSession(
 		*progressIdx++
 		tr, dstDir, errMsg := b.ImportSingleUploadTrackWithSession(ctx, sessID, req.Mode, tgt, src, i, len(grpPaths), multiDisc, tgtMBID, tgtGenres, rawDir, extDir, sessDir, overrides, dirs, rules, qv, sessPrev, *progressIdx, *totalImported, targetedTotal)
 		if errMsg != "" {
-			lastErr = errMsg
+			errs = append(errs, errMsg)
 			continue
 		}
 		if dstDir == "" {
@@ -294,6 +314,7 @@ func (b *StoreBackend) importUploadTargetWithSession(
 		}
 		imported++
 		*totalImported++
+		succeeded = append(succeeded, src)
 		scanned = append(scanned, tr)
 	}
 	if grpAlbumDir != "" && !strings.EqualFold(req.Mode, "staging") {
@@ -303,7 +324,7 @@ func (b *StoreBackend) importUploadTargetWithSession(
 		}
 		b.moveUploadGroupCover(ctx, filepath.Dir(grpPaths[0]), grpAlbumDir, fallbackCover)
 	}
-	return scanned, imported, lastErr
+	return scanned, imported, succeeded, errs
 }
 
 func (b *StoreBackend) detectUploadMultiDisc(ctx context.Context, grpPaths []string, sessDir string, overrides map[string]UploadTrackOverride) bool {
@@ -552,16 +573,17 @@ func (b *StoreBackend) moveUploadGroupCover(ctx context.Context, srcDir, grpAlbu
 	}
 }
 
-func (b *StoreBackend) persistUploadScan(ctx context.Context, sessID, mode string, scanned []scanner.ScannedTrack) {
+func (b *StoreBackend) persistUploadScan(ctx context.Context, sessID, mode string, scanned []scanner.ScannedTrack) error {
 	if len(scanned) == 0 || !b.st.HasDB() || strings.EqualFold(mode, "staging") {
-		return
+		return nil
 	}
 	if err := scanner.PersistTracks(ctx, b.st, scanned); err != nil {
 		log.Printf("ERROR upload[%s] stage=scan_library PersistTracks: %v", sessID, err)
-		return
+		return err
 	}
 	if err := scanner.PersistTrackMeta(ctx, b.st, scanned); err != nil {
 		log.Printf("ERROR upload[%s] stage=scan_library PersistTrackMeta: %v", sessID, err)
+		return err
 	}
 	if err := b.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
 		log.Printf("WARN upload[%s] stage=scan_library RefreshLibrarySummaries: %v", sessID, err)
@@ -569,6 +591,7 @@ func (b *StoreBackend) persistUploadScan(ctx context.Context, sessID, mode strin
 	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(ctx)
 	b.InvalidateCatalogCaches()
 	b.triggerSubsonicScan(ctx)
+	return nil
 }
 
 func firstNonPlaceholderUploadMeta(preferred, fallback string, placeholders ...string) string {

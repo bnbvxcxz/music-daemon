@@ -340,3 +340,21 @@ func TestUploadSessionCancelAndCleanupSkipsActiveJobs(t *testing.T) {
 		t.Fatalf("expected extracting session dir preserved: %v", err)
 	}
 }
+
+func TestPersistUploadScanReturnsErrorOnDBFailure(t *testing.T) {
+	st := &appStubState{
+		onExec: func(q string) error {
+			if strings.Contains(q, "library_tracks") {
+				return errors.New("persist tracks failed")
+			}
+			return nil
+		},
+	}
+	b := NewStoreBackend(context.Background(), openAppStubStore(t, st), nil, nil, nil)
+	err := b.persistUploadScan(context.Background(), "sess-err", "library", []scanner.ScannedTrack{
+		{Path: "/music/Artist/Album/01.flac", TrackTitle: "Song", ArtistCredit: "Artist", AlbumTitle: "Album"},
+	})
+	if err == nil {
+		t.Fatal("expected persistUploadScan to return DB error")
+	}
+}
