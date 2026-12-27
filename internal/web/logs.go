@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -248,6 +249,7 @@ func (s *Server) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 		lb = DefaultLogBuffer()
 	}
 	lb.Clear()
+	log.Printf("logs cleared (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(r.Context()), s.clientIP(r)))
 	http.Redirect(w, r, "/logs", http.StatusSeeOther)
 }
 
@@ -257,6 +259,7 @@ func (s *Server) handleLogsProblemsAck(w http.ResponseWriter, r *http.Request) {
 		lb = DefaultLogBuffer()
 	}
 	lb.AckProblems()
+	log.Printf("logs problems acknowledged (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(r.Context()), s.clientIP(r)))
 	redirectWithFlash(w, r, "/logs?tab=problems", "Problems list cleared")
 }
 
@@ -270,6 +273,7 @@ func (s *Server) handleToggleDebugLogs(w http.ResponseWriter, r *http.Request) {
 	if domain.IsDebugEnabled() {
 		mode = "debug"
 	}
+	log.Printf("log level set to %s (actor=%s)", mode, domain.FirstNonEmpty(domain.ActorFromContext(r.Context()), s.clientIP(r)))
 	redirectWithFlash(w, r, "/logs", "Log level set to "+mode)
 }
 

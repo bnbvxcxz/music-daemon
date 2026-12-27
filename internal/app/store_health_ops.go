@@ -768,6 +768,12 @@ func (b *StoreBackend) DeleteAllCorruptTracks(ctx context.Context) (deleted int,
 		}
 		b.InvalidateCatalogCaches()
 		b.triggerSubsonicScan(ctx)
+		b.recordAudit(ctx, "delete_all_corrupt", "library", fmt.Sprintf("deleted=%d skipped_ro=%d", deleted, skippedRO))
+	}
+	if err != nil {
+		log.Printf("WARN delete_all_corrupt partial: deleted=%d skipped_ro=%d err=%v", deleted, skippedRO, err)
+	} else {
+		log.Printf("delete_all_corrupt completed: deleted=%d skipped_ro=%d (actor=%s)", deleted, skippedRO, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	}
 	return deleted, skippedRO, err
 }
@@ -955,7 +961,12 @@ func (b *StoreBackend) DismissHealthJob(ctx context.Context, jobID int64) error 
 	if b.st == nil || !b.st.HasDB() {
 		return fmt.Errorf("database unavailable")
 	}
-	return b.st.Jobs().DismissJob(ctx, jobID)
+	if err := b.st.Jobs().DismissJob(ctx, jobID); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "health_job_dismiss", fmt.Sprintf("%d", jobID), "dismissed failed/stale job")
+	log.Printf("health job dismissed id=%d (actor=%s)", jobID, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 // ClearHealthJobs deletes all failed or stale background jobs from the queue.
@@ -963,7 +974,12 @@ func (b *StoreBackend) ClearHealthJobs(ctx context.Context) (int64, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
 	}
-	return b.st.Jobs().ClearFailedOrStale(ctx)
+	n, err := b.st.Jobs().ClearFailedOrStale(ctx)
+	if err == nil {
+		b.recordAudit(ctx, "health_jobs_clear", "jobs", fmt.Sprintf("cleared=%d", n))
+		log.Printf("health jobs cleared count=%d (actor=%s)", n, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	}
+	return n, err
 }
 
 func summarizeJobPayload(raw json.RawMessage) string {

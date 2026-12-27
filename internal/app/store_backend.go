@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -535,7 +536,12 @@ func (b *StoreBackend) SetQueuePaused(ctx context.Context, paused bool) error {
 	if b.queue == nil {
 		return nil
 	}
-	return b.queue.SetQueuePaused(ctx, paused)
+	if err := b.queue.SetQueuePaused(ctx, paused); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "queue_pause", "queue", fmt.Sprintf("paused=%t", paused))
+	log.Printf("queue paused=%t (actor=%s)", paused, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 func (b *StoreBackend) countQuarantineFiles(ctx context.Context) int {

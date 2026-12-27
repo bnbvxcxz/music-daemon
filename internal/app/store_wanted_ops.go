@@ -140,7 +140,12 @@ func (b *StoreBackend) DeleteWanted(ctx context.Context, id int64) error {
 			b.cancelSlskdTransfersForPeers(ctx, []string{wr.SlskdUsername})
 		}
 	}
-	return b.st.Wanted().DeleteWanted(ctx, id)
+	if err := b.st.Wanted().DeleteWanted(ctx, id); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "wanted_delete", fmt.Sprintf("%d", id), "deleted wanted item")
+	log.Printf("wanted deleted id=%d (actor=%s)", id, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 // ClearWanted implements ClearWanted.
@@ -187,6 +192,10 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 		}
 	}
 	n, err := b.st.Wanted().ClearWantedByStatuses(ctx, statuses)
+	if err == nil {
+		b.recordAudit(ctx, "wanted_clear", scope, fmt.Sprintf("deleted=%d", n))
+		log.Printf("wanted cleared scope=%q deleted=%d (actor=%s)", scope, n, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	}
 	return int(n), err
 }
 
@@ -201,8 +210,14 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 	}
 	_ = b.st.Wanted().ClearAutoRejectedSources(ctx)
 	n := 0
+	failed := 0
+	var firstErr error
 	for _, r := range rows {
-		if b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID) != nil {
+		if rErr := b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID); rErr != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = rErr
+			}
 			continue
 		}
 		var enqErr error
@@ -220,9 +235,19 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 		}
 		if enqErr == nil {
 			n++
+		} else {
+			failed++
+			if firstErr == nil {
+				firstErr = enqErr
+			}
 		}
 	}
-	return n, nil
+	if failed > 0 {
+		log.Printf("WARN retry_failed_wanted partial: retried=%d failed=%d err=%v", n, failed, firstErr)
+	} else if n > 0 {
+		log.Printf("retry_failed_wanted retried=%d (actor=%s)", n, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	}
+	return n, firstErr
 }
 
 // ErrAlreadyInLibrary is returned when attempting to queue a MusicBrainz entity
@@ -358,21 +383,39 @@ func (b *StoreBackend) GrabAllMissing(ctx context.Context) (int, error) {
 	}
 	items := b.loadActivityMissingItems(ctx, "")
 	queued := 0
+	failed := 0
+	var firstErr error
 	bulkCtx := domain.WithActor(ctx, "bulk_missing")
 	for _, item := range items {
 		if item.Partial && item.ReleaseMBID != "" {
-			if n, err := b.GrabMissingReleaseTracks(bulkCtx, item.ReleaseMBID); err == nil && n > 0 {
+			n, err := b.GrabMissingReleaseTracks(bulkCtx, item.ReleaseMBID)
+			if err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else if n > 0 {
 				queued++
 			}
 			continue
 		}
 		if item.ReleaseGroupMBID != "" {
-			if _, err := b.AddWanted(bulkCtx, domain.WantedKindReleaseGroup, item.ReleaseGroupMBID, item.ArtistName, item.Title); err == nil {
+			if _, err := b.AddWanted(bulkCtx, domain.WantedKindReleaseGroup, item.ReleaseGroupMBID, item.ArtistName, item.Title); err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
 				queued++
 			}
 		}
 	}
-	return queued, nil
+	if failed > 0 {
+		log.Printf("WARN grab_all_missing partial: queued=%d failed=%d err=%v", queued, failed, firstErr)
+	} else {
+		log.Printf("grab_all_missing queued=%d (actor=%s)", queued, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	}
+	return queued, firstErr
 }
 
 // OverrideReleaseMBID implements OverrideReleaseMBID.
@@ -384,7 +427,12 @@ func (b *StoreBackend) OverrideReleaseMBID(ctx context.Context, wantedID int64, 
 	if err != nil {
 		return err
 	}
-	return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, releaseMBID, artist, title, false)
+	if err := b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, releaseMBID, artist, title, false); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "wanted_override_release", fmt.Sprintf("%d", wantedID), releaseMBID)
+	log.Printf("wanted override release id=%d release=%s (actor=%s)", wantedID, releaseMBID, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 // BlacklistPeerAndRetry implements BlacklistPeerAndRetry.
@@ -396,6 +444,8 @@ func (b *StoreBackend) BlacklistPeerAndRetry(ctx context.Context, wantedID int64
 	if err != nil {
 		return err
 	}
+	b.recordAudit(ctx, "wanted_blacklist_peer", fmt.Sprintf("%d", wantedID), res.Artist+" - "+res.Title)
+	log.Printf("wanted blacklist peer & retry id=%d (actor=%s)", wantedID, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	if res.Kind == string(domain.WantedKindRelease) {
 		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, res.ReleaseMBID, res.Artist, res.Title, false)
 	}
