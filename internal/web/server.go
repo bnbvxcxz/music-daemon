@@ -191,7 +191,7 @@ func formatReadableError(raw string) string {
 		return "Duration mismatch (file length differs from expected track)"
 	case strings.Contains(low, "timed out") || strings.Contains(low, "timeout") || strings.Contains(low, "stalled"):
 		return "Transfer or search timed out"
-	case strings.Contains(low, "peer rejected") || strings.Contains(low, "rejected"):
+	case strings.Contains(low, "peer rejected") || strings.Contains(low, "reject"):
 		return "Peer rejected transfer"
 	case strings.Contains(low, "format") || strings.Contains(low, "unsupported media") || strings.Contains(low, "corrupt"):
 		return "Unsupported or corrupt audio format"
