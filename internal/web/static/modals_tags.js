@@ -25,22 +25,45 @@ function openTranscodeModalFromBtn(btn) {
   openTranscodeModal(btn.dataset.trackId || "", btn.dataset.title || "");
 }
 
+function resetCoverSources(keepSource) {
+  const m = document.getElementById("cover-picker-modal");
+  const localInp = document.getElementById("cover-local-file-input");
+  const urlInp = document.getElementById("cover-url-input");
+  const fileInp = document.getElementById("cover-file-input");
+  const fileLbl = document.getElementById("cover-file-label");
+  if (keepSource !== "local") {
+    if (localInp) localInp.value = "";
+    const lg = document.getElementById("cover-local-grid");
+    if (lg) for (const el of lg.querySelectorAll(".cover-option")) el.classList.remove("selected");
+  }
+  if (keepSource !== "url") {
+    if (urlInp) urlInp.value = "";
+    const pg = document.getElementById("cover-proposals-grid");
+    if (pg) for (const el of pg.querySelectorAll(".cover-option")) el.classList.remove("selected");
+  }
+  if (keepSource !== "file") {
+    if (fileInp) fileInp.value = "";
+    if (fileLbl) fileLbl.textContent = "or click to choose a file";
+    revokeCoverPreviewObjURL();
+  }
+  if (!keepSource && m) {
+    for (const el of m.querySelectorAll(".cover-option")) el.classList.remove("selected");
+  }
+}
+
 function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
   const m = document.getElementById("cover-picker-modal");
   if (!m) return;
-  revokeCoverPreviewObjURL();
+  resetCoverSources("");
   const seq = ++coverModalSeq;
+  remoteCoverSeq++;
   activeCoverCtx = { currentSrc: currentSrc || "", mbid: mbid || "", trackId: trackId || "" };
   document.getElementById("cover-modal-form").action = actionUrl;
   const covRed = document.getElementById("cover-modal-redirect");
   if (covRed) covRed.value = window.location.pathname + window.location.search;
   const localInp = document.getElementById("cover-local-file-input");
-  if (localInp) localInp.value = "";
   document.getElementById("cover-modal-current").src = currentSrc || FALLBACK_COVER;
   document.getElementById("cover-modal-title").textContent = "Change Artwork — " + (title || "Album");
-  document.getElementById("cover-url-input").value = "";
-  document.getElementById("cover-file-input").value = "";
-  document.getElementById("cover-file-label").textContent = "or click to choose a file";
   const localGrid = document.getElementById("cover-local-grid");
   const grid = document.getElementById("cover-proposals-grid");
   const pstat = document.getElementById("cover-picard-status");
@@ -73,11 +96,9 @@ function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
         d.title = fname;
         d.innerHTML = '<img src="' + escHtml(thumbUrl) + '" loading="lazy"><div style="font-size:0.72rem;margin-top:0.2rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(fname) + "</div>";
         d.addEventListener("click", () => {
-          for (const el of m.querySelectorAll(".cover-option")) el.classList.remove("selected");
+          resetCoverSources("local");
           d.classList.add("selected");
           if (localInp) localInp.value = fname;
-          document.getElementById("cover-url-input").value = "";
-          document.getElementById("cover-file-input").value = "";
           document.getElementById("cover-modal-current").src = thumbUrl;
         });
         localGrid.appendChild(d);
@@ -130,10 +151,8 @@ function loadRemoteCoverProposals() {
         const safeThumb = (/^(https?:\/\/|\/)/i.test(rawThumb)) ? rawThumb : "";
         d.innerHTML = '<img src="' + escHtml(safeThumb) + '" loading="lazy"><div style="font-size:0.7rem;margin-top:0.2rem;display:flex;justify-content:space-between;gap:0.25rem;align-items:center;"><span class="badge">' + escHtml(prov) + '</span><span class="muted">' + escHtml(dims || c.label || "Cover") + "</span></div>";
         d.addEventListener("click", () => {
-          for (const el of (m ? m.querySelectorAll(".cover-option") : grid.querySelectorAll(".cover-option"))) el.classList.remove("selected");
+          resetCoverSources("url");
           d.classList.add("selected");
-          revokeCoverPreviewObjURL();
-          if (localInp) localInp.value = "";
           const rawFull = String(c.url || "");
           const safeFull = (/^(https?:\/\/|\/)/i.test(rawFull)) ? rawFull : "";
           document.getElementById("cover-url-input").value = safeFull;
@@ -184,10 +203,7 @@ function closeCoverLightbox() {
 }
 
 function setCoverPreviewFile(file) {
-  if (coverPreviewObjURL) {
-    URL.revokeObjectURL(coverPreviewObjURL);
-    coverPreviewObjURL = null;
-  }
+  resetCoverSources("file");
   coverPreviewObjURL = URL.createObjectURL(file);
   document.getElementById("cover-modal-current").src = coverPreviewObjURL;
 }
@@ -618,9 +634,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if (fi) {
     fi.addEventListener("change", () => {
       if (fi.files && fi.files[0]) {
+        resetCoverSources("file");
         lbl.textContent = fi.files[0].name;
         setCoverPreviewFile(fi.files[0]);
       }
+    });
+  }
+  const urlIn = document.getElementById("cover-url-input");
+  if (urlIn) {
+    urlIn.addEventListener("input", () => {
+      if (urlIn.value.trim()) resetCoverSources("url");
     });
   }
   if (dz && fi) {

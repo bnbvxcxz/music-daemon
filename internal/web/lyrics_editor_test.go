@@ -132,4 +132,16 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 			t.Fatalf("expected %q in rendered layout", want)
 		}
 	}
+
+	// 6. htmx:responseError extracts real server error & cover picker uses resetCoverSources
+	coreRec := httptest.NewRecorder()
+	h.ServeHTTP(coreRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
+	if !strings.Contains(coreRec.Body.String(), "extractXHRMessage") || !strings.Contains(coreRec.Body.String(), "modal-htmx-error") {
+		t.Fatal("expected core.js to surface real server errors via extractXHRMessage and .modal-htmx-error")
+	}
+	tagsRec := httptest.NewRecorder()
+	h.ServeHTTP(tagsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_tags.js", nil))
+	if !strings.Contains(tagsRec.Body.String(), "resetCoverSources") {
+		t.Fatal("expected modals_tags.js to use shared resetCoverSources helper")
+	}
 }

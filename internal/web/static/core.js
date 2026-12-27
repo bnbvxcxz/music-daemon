@@ -1368,18 +1368,48 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
   });
+  function extractXHRMessage(xhr, fallback) {
+    const raw = (xhr && typeof xhr.responseText === "string") ? xhr.responseText.trim() : "";
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && (parsed.error || parsed.message)) return String(parsed.error || parsed.message);
+    } catch (_) {}
+    const plain = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    return plain ? plain.slice(0, 280) : fallback;
+  }
+  document.body.addEventListener("htmx:beforeRequest", (ev) => {
+    const elt = ev && ev.detail && ev.detail.elt;
+    const modal = elt && elt.closest ? elt.closest(".modal-backdrop") : null;
+    if (modal) {
+      const prevErr = modal.querySelector(".modal-htmx-error");
+      if (prevErr) prevErr.remove();
+    }
+  });
   document.body.addEventListener("htmx:responseError", (ev) => {
     const elt = ev && ev.detail && ev.detail.elt;
-    const status = ev && ev.detail && ev.detail.xhr ? ev.detail.xhr.status : 0;
+    const xhr = ev && ev.detail ? ev.detail.xhr : null;
+    const status = xhr ? xhr.status : 0;
     if (isRecoverablePollElt(elt)) {
       stopPollingWithNotice(elt, "Live update failed (HTTP " + (status || "error") + ").");
       return;
     }
-    if (status === 404) {
-      showFlashToast("Item no longer exists — refresh to update view.", true);
-      return;
+    const msg = extractXHRMessage(xhr, status === 404 ? "Item no longer exists — refresh to update view." : ("Request failed (HTTP " + (status || "error") + ") — please try again."));
+    const openModal = (elt && elt.closest && elt.closest(".modal-backdrop.open")) || document.querySelector(".modal-backdrop.open");
+    if (openModal) {
+      const host = openModal.querySelector("form") || openModal.querySelector(".modal-box");
+      if (host) {
+        let errBanner = host.querySelector(".modal-htmx-error");
+        if (!errBanner) {
+          errBanner = document.createElement("div");
+          errBanner.className = "modal-htmx-error banner-warn";
+          errBanner.style.cssText = "padding:0.45rem 0.65rem;border:1px solid var(--err);border-radius:var(--radius);margin-bottom:0.65rem;font-size:0.84rem;color:var(--err);";
+          host.prepend(errBanner);
+        }
+        errBanner.textContent = msg;
+      }
     }
-    showFlashToast("Request failed — please try again.", true);
+    showFlashToast(msg, true);
   });
   document.body.addEventListener("htmx:sendError", (ev) => {
     const elt = ev && ev.detail && ev.detail.elt;
