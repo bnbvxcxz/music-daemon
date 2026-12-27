@@ -323,7 +323,8 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]SearchR
 		if err := json.Unmarshal(line, &item); err != nil {
 			continue
 		}
-		if item.LiveStatus == "is_live" || item.LiveStatus == "is_upcoming" {
+		switch item.LiveStatus {
+		case "is_live", "is_upcoming", "was_live", "post_live":
 			continue
 		}
 		results = append(results, item)
@@ -497,11 +498,15 @@ func SelectBestCandidate(req matcher.TrackRequest, results []SearchResult, polic
 	candidates := make([]matcher.Candidate, len(filtered))
 	for i, r := range filtered {
 		var artists []string
-		if a := r.EffectiveArtist(); a != "" {
-			artists = []string{a}
+		if a := strings.TrimSpace(r.Artist); a != "" {
+			artists = append(artists, a)
+		}
+		if a := r.EffectiveArtist(); a != "" && !domain.ContainsFold(artists, a) {
+			artists = append(artists, a)
 		}
 		candidates[i] = matcher.Candidate{
-			Title:      r.Title,
+			Title:      domain.FirstNonEmpty(strings.TrimSpace(r.Track), r.Title),
+			Album:      strings.TrimSpace(r.Album),
 			Artists:    artists,
 			DurationMS: int(r.Duration * 1000),
 		}

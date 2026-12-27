@@ -2,7 +2,10 @@
 package ytdlp
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -68,5 +71,45 @@ func TestSelectBestCandidateNegativeEvidenceAndISRC(t *testing.T) {
 	cli.mu.Unlock()
 	if !errors.Is(limitErr, ErrBotCheck) || !time.Now().Before(limitedUntil) {
 		t.Fatalf("expected ErrBotCheck cooldown, got (%v, %v)", limitErr, limitedUntil)
+	}
+}
+
+func TestSearchRejectsWasLiveAndPostLiveAndPassesTrackAlbum(t *testing.T) {
+	// Verify SelectBestCandidate prefers structured Track/Artist/Album fields when present.
+	req := matcher.TrackRequest{
+		Title:      "Midnight City",
+		Artists:    []string{"M83"},
+		DurationMS: 243000,
+	}
+	results := []SearchResult{
+		{ID: "1", Title: "Some Channel Upload", Channel: "Random", Duration: 243},
+		{ID: "2", Title: "Midnight City (Official)", Track: "Midnight City", Artist: "M83", Album: "Hurry Up, We're Dreaming", Channel: "M83 - Topic", Duration: 243},
+	}
+	chosen, dec := SelectBestCandidate(req, results, matcher.DefaultPolicy)
+	if chosen == nil || chosen.ID != "2" {
+		t.Fatalf("expected structured YTMusic candidate 2, got %+v (dec=%+v)", chosen, dec)
+	}
+
+	// Verify Search filters out is_live, is_upcoming, was_live, post_live.
+	bin := filepath.Join(t.TempDir(), "yt-dlp")
+	script := `#!/bin/sh
+cat <<'EOF'
+{"id":"l1","title":"Song","live_status":"is_live"}
+{"id":"l2","title":"Song","live_status":"is_upcoming"}
+{"id":"l3","title":"Song","live_status":"was_live"}
+{"id":"l4","title":"Song","live_status":"post_live"}
+{"id":"ok1","title":"Song","live_status":"not_live","duration":200}
+EOF
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake yt-dlp: %v", err)
+	}
+	cli := NewClient(WithBinary(bin))
+	got, err := cli.Search(context.Background(), "M83 Midnight City", 5)
+	if err != nil {
+		t.Fatalf("Search error: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "ok1" {
+		t.Fatalf("expected only non-live result ok1, got %+v", got)
 	}
 }
