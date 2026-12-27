@@ -181,10 +181,12 @@
   {{if .Audit.ActorFilter}}
   <form method="post" action="/audit/revert-actor" class="inline" data-confirm="Revert all safe unreverted actions by '{{.Audit.ActorFilter}}'? Files modified later or externally will be skipped to avoid overwriting newer edits.">
     <input type="hidden" name="actor" value="{{.Audit.ActorFilter}}">
+    <input type="hidden" name="redirect" value="{{$baseURL}}">
     <button type="submit" class="btn-danger">Revert Unreverted Actions by {{.Audit.ActorFilter}}</button>
   </form>
   {{else if .Audit.Actors}}
   <form method="post" action="/audit/revert-actor" class="actions" style="gap:0.45rem;" data-confirm="Revert all safe unreverted actions by the selected actor? Files modified later or externally will be skipped.">
+    <input type="hidden" name="redirect" value="{{$baseURL}}">
     <select name="actor" aria-label="Actor to revert" required>
       <option value="">Select actor...</option>
       {{range .Audit.Actors}}<option value="{{.}}">{{.}}</option>{{end}}
@@ -207,7 +209,7 @@
         {{if $diffs}}<div style="margin-top:0.2rem;font-size:0.8rem;">{{range $diffs}}<div><strong>{{.Field}}:</strong> <span class="muted">"{{.Old}}"</span> → <span>"{{.New}}"</span></div>{{end}}</div>{{else}}<div class="muted">{{.Detail}}</div>{{end}}
       </td>
       <td class="col-actions">
-        {{if .Reverted}}<span class="badge">Reverted</span>{{else if .UndoKind}}<button type="button" hx-post="/audit/{{.ID}}/undo">Safe Undo ({{.UndoKind}})</button>{{else}}<span class="muted">—</span>{{end}}
+        {{if .Reverted}}<span class="badge">Reverted</span>{{else if .UndoKind}}<button type="button" hx-post="/audit/{{.ID}}/undo" hx-vals='js:{redirect: window.location.pathname + window.location.search}'>Safe Undo ({{undoKindLabel .UndoKind}})</button>{{else}}<span class="muted">—</span>{{end}}
       </td>
     </tr>
     {{else}}

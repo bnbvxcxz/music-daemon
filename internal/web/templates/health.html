@@ -207,9 +207,9 @@
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
       <button type="submit">Retry All</button>
     </form>
-    <form method="post" action="/maintenance/health/corrupt/delete-all" class="inline" data-confirm="Delete all corrupt / zero-duration files from writable roots and remove stale DB entries?">
+    <form method="post" action="/maintenance/health/corrupt/delete-all" class="inline" data-confirm="Delete all {{index .HealthCounts "corrupt"}} corrupt / zero-duration file(s) from writable roots and remove stale DB entries?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
-      <button type="submit" class="btn-danger">Delete All</button>
+      <button type="submit" class="btn-danger" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Delete All ({{index .HealthCounts "corrupt"}})</button>
     </form>
   </div>
   {{end}}

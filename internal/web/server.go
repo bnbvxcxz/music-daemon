@@ -232,6 +232,18 @@ func templateFuncs() template.FuncMap {
 		},
 		"hasItem":        domain.ContainsFold,
 		"parseAuditDiff": parseAuditDiffRows,
+		"undoKindLabel": func(k string) string {
+			switch k {
+			case "file_restore":
+				return "Restore File"
+			case "tag_rollback":
+				return "Rollback Tags"
+			case "move_back":
+				return "Move Back"
+			default:
+				return k
+			}
+		},
 		"formatDuration": func(ms int) string {
 			if ms <= 0 {
 				return "--:--"

@@ -596,9 +596,19 @@ func (s *Server) handleRevertActorAudit(w http.ResponseWriter, r *http.Request) 
 	if summary.Skipped > 0 {
 		msg += fmt.Sprintf(", skipped %d conflict(s)", summary.Skipped)
 	}
-	target := "/audit?actor=" + url.QueryEscape(summary.Actor)
+	target := redirectTarget(r, "/audit?actor="+url.QueryEscape(summary.Actor))
 	if summary.Skipped > 0 && len(summary.Errors) > 0 {
-		http.Redirect(w, r, target+"&msg="+url.QueryEscape(msg)+"&err="+url.QueryEscape(strings.Join(summary.Errors, "; ")), http.StatusSeeOther)
+		shownErrs := summary.Errors
+		suffix := ""
+		if len(shownErrs) > 3 {
+			suffix = fmt.Sprintf(" (+%d more)", len(shownErrs)-3)
+			shownErrs = shownErrs[:3]
+		}
+		sep := "?"
+		if strings.Contains(target, "?") {
+			sep = "&"
+		}
+		http.Redirect(w, r, target+sep+"msg="+url.QueryEscape(msg)+"&err="+url.QueryEscape(strings.Join(shownErrs, "; ")+suffix), http.StatusSeeOther)
 		return
 	}
 	redirectWithFlash(w, r, target, msg)
@@ -613,7 +623,7 @@ func (s *Server) handleUndoAudit(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/audit", "Action reverted")
+	redirectWithFlash(w, r, redirectTarget(r, "/audit"), "Action reverted")
 }
 
 func (s *Server) handleSaveExtendedSettings(w http.ResponseWriter, r *http.Request) {
@@ -788,6 +798,9 @@ func (s *Server) handleQuarantinePage(w http.ResponseWriter, r *http.Request) {
 	if msg := strings.TrimSpace(r.URL.Query().Get("msg")); msg != "" {
 		target += "&msg=" + url.QueryEscape(msg)
 	}
+	if errMsg := strings.TrimSpace(r.URL.Query().Get("err")); errMsg != "" {
+		target += "&err=" + url.QueryEscape(errMsg)
+	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
@@ -805,7 +818,7 @@ func (s *Server) handlePurgeQuarantine(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/quarantine", "Purged quarantined file")
+	redirectWithFlash(w, r, redirectTarget(r, "/quarantine"), "Purged quarantined file")
 }
 
 func (s *Server) handleRetryQuarantine(w http.ResponseWriter, r *http.Request) {
@@ -818,7 +831,7 @@ func (s *Server) handleRetryQuarantine(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, "/quarantine", "Rescan queued")
+	redirectWithFlash(w, r, redirectTarget(r, "/quarantine"), "Rescan queued")
 }
 
 func (s *Server) handleSaveUpgradePolicy(w http.ResponseWriter, r *http.Request) {
@@ -868,7 +881,7 @@ func (s *Server) handleForceImportQuarantine(w http.ResponseWriter, r *http.Requ
 	if mbid != "" {
 		msg = "Attached to release and queued rescan"
 	}
-	redirectWithFlash(w, r, "/quarantine", msg)
+	redirectWithFlash(w, r, redirectTarget(r, "/quarantine"), msg)
 }
 
 func (s *Server) handleFingerprintQuarantine(w http.ResponseWriter, r *http.Request) {

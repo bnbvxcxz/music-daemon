@@ -577,6 +577,10 @@ function wireBulk(allId, itemCls, countId) {
       const dupBtn = document.getElementById("dup-bulk-delete-btn");
       if (dupBtn && itemCls === "dup-check") {
         dupBtn.dataset.confirm = "Delete " + cnt + " selected duplicate file(s)? (Staged for undo in the Audit Log)";
+        if (cnt === 0) {
+          const note = document.getElementById("dup-poll-paused-note");
+          if (note) note.remove();
+        }
       }
     }
   };
@@ -1198,6 +1202,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (target && target.id === "duplicates-container") {
       if (target.querySelector("input.dup-check:checked")) {
         ev.detail.shouldSwap = false;
+        if (!document.getElementById("dup-poll-paused-note")) {
+          const note = document.createElement("div");
+          note.id = "dup-poll-paused-note";
+          note.className = "badge badge-warn";
+          note.style.marginBottom = "0.5rem";
+          note.textContent = "Live refresh paused while items are selected.";
+          target.prepend(note);
+        }
       }
     }
   });

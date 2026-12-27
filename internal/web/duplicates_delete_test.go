@@ -32,6 +32,12 @@ func (s *stubDupPartialBackend) GetDuplicatesView(_ context.Context) (Duplicates
 	return DuplicatesView{Groups: s.dups}, nil
 }
 
+type stubRORootsBackend struct{ *fakeWebBackend }
+
+func (s *stubRORootsBackend) RootsWritableStatus(_ context.Context) (bool, string) {
+	return false, "roots not configured"
+}
+
 func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 	dir := t.TempDir()
 	rwDir := filepath.Join(dir, "rw")
@@ -103,5 +109,21 @@ func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 	srv2.Handler().ServeHTTP(relRec, httptest.NewRequest(http.MethodGet, "/albums/local/77", nil))
 	if !strings.Contains(relRec.Body.String(), "Delete Files") {
 		t.Fatal("expected Delete Files option for writable local album")
+	}
+
+	// 4. Quarantine /quarantine forwards err=, read-only notice renders on /review?tab=quarantine, and core.js pauses dup refresh.
+	qRedir := httptest.NewRecorder()
+	h.ServeHTTP(qRedir, httptest.NewRequest(http.MethodGet, "/quarantine?err=oops", nil))
+	if loc := qRedir.Header().Get("Location"); !strings.Contains(loc, "err=oops") {
+		t.Fatalf("expected /quarantine to forward err=, got %q", loc)
+	}
+	roSrv, err := NewServer(&stubRORootsBackend{&fakeWebBackend{}}, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	qRev := httptest.NewRecorder()
+	roSrv.Handler().ServeHTTP(qRev, httptest.NewRequest(http.MethodGet, "/review?tab=quarantine", nil))
+	if !strings.Contains(qRev.Body.String(), "Search-Only / Read-Only Mode:") {
+		t.Fatal("expected read-only notice on Quarantine when RootsReadOnlyMode is active")
 	}
 }

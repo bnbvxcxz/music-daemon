@@ -70,6 +70,11 @@
   </tbody>
 </table></div>
 {{else}}
+{{if $.RootsReadOnlyMode}}
+<div class="banner-warn" style="padding:0.55rem 0.75rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.75rem;font-size:0.86rem;">
+  <strong style="color:var(--warn);">Search-Only / Read-Only Mode:</strong> Configure writable <code>music_root</code> and <code>staging_root</code> in <a href="/settings?tab=roots">Settings</a> before recovering or attaching quarantined files.
+</div>
+{{end}}
 <div class="table-wrap"><table>
   <thead>
     <tr>
@@ -87,19 +92,20 @@
       <td class="muted">{{formatBytes .SizeBytes}}<br>{{.ModifiedAt}}</td>
       <td class="col-actions">
         <div class="actions">
-          <button type="button" hx-post="/quarantine/retry" hx-vals='{"path":{{printf "%q" .Path}}}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Validate &amp; Recover</button>
+          <button type="button" hx-post="/quarantine/retry" hx-vals='{"path":{{printf "%q" .Path}},"redirect":"/review?tab=quarantine"}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Validate &amp; Recover</button>
           <details class="menu">
             <summary title="More quarantine actions">⋯</summary>
             <div class="menu-pop">
               <button type="button" class="identify-quarantine-btn" data-path="{{.Path}}">Identify (AcoustID)</button>
-              <button type="button" hx-post="/quarantine/force-import" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Bypass strict validation and force-import this file?" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Force Import</button>
+              <button type="button" hx-post="/quarantine/force-import" hx-vals='{"path":{{printf "%q" .Path}},"redirect":"/review?tab=quarantine"}' hx-confirm="Bypass strict validation and force-import this file?" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Force Import</button>
               <div style="display:flex;flex-direction:column;gap:0.25rem;">
                 <input type="hidden" name="path" value="{{.Path}}">
                 <input type="hidden" name="require_mbid" value="1">
+                <input type="hidden" name="redirect" value="/review?tab=quarantine">
                 <input type="text" name="release_mbid" class="quarantine-attach-mbid" placeholder="Release MBID">
                 <button type="button" hx-post="/quarantine/force-import" hx-include="closest div" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
               </div>
-              <button type="button" class="btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file? (Cannot be undone from Audit Log)">Purge</button>
+              <button type="button" class="btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}},"redirect":"/review?tab=quarantine"}' hx-confirm="Permanently delete this quarantined file? (Cannot be undone from Audit Log)">Purge</button>
             </div>
           </details>
         </div>
