@@ -114,7 +114,7 @@
     </div>
     {{template "status_footer" .}}
   </div>
-  <div id="cover-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="cover-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cover-modal-title">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between; margin-bottom:0.75rem;">
         <strong id="cover-modal-title">Change Artwork</strong>
@@ -131,7 +131,7 @@
           </div>
           <div>
             <div class="muted" style="margin-bottom:0.3rem;">Upload Image</div>
-            <div id="cover-dropzone" class="dropzone cover-drop-240" data-ui-action="trigger-click" data-target-id="cover-file-input">
+            <div id="cover-dropzone" class="dropzone cover-drop-240" tabindex="0" role="button" aria-label="Choose or drop cover image" data-ui-action="trigger-click" data-target-id="cover-file-input">
               <div><strong>Drop an image here</strong></div>
               <div class="muted" id="cover-file-label">or click to choose a file</div>
             </div>
@@ -164,7 +164,7 @@
     </div>
   </div>
 
-  <div id="cover-lightbox-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="cover-lightbox-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cover-lightbox-title">
     <div class="modal-box" style="width:min(90vw,780px);text-align:center;">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
         <div class="actions">
@@ -268,7 +268,7 @@
     </div>
   </div>
 
-  <div id="inspect-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="inspect-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="inspect-modal-title">
     <div class="modal-box" style="width:min(680px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="inspect-modal-title">Inspect File</strong>
@@ -278,7 +278,7 @@
     </div>
   </div>
 
-  <div id="edit-track-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="edit-track-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-track-modal-title">
     <div class="modal-box" style="width:min(680px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-track-modal-title">Edit Track Tags / Match</strong>
@@ -365,7 +365,7 @@
     </div>
   </div>
 
-  <div id="transcode-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="transcode-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="transcode-modal-title">
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="transcode-modal-title">Transcode / Spectrogram Check</strong>
@@ -433,7 +433,7 @@
     </div>
   </div>
 
-  <div id="edit-album-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="edit-album-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-album-heading">
     <div class="modal-box" style="width:min(620px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-album-heading">Edit Album Tags</strong>
@@ -519,6 +519,38 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="md-confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="md-confirm-title" data-backdrop-close="1">
+    <div class="modal-box" style="width:min(440px, 100%);">
+      <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
+        <strong id="md-confirm-title">Confirm Action</strong>
+        <button type="button" id="md-confirm-cancel-x" aria-label="Close">✕</button>
+      </div>
+      <p id="md-confirm-message" class="muted" style="margin:0 0 0.75rem 0;"></p>
+      <input type="text" id="md-confirm-input" style="display:none;width:100%;margin-bottom:0.85rem;">
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="button" id="md-confirm-cancel">Cancel</button>
+        <button type="button" id="md-confirm-ok" class="btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="md-shortcuts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="md-shortcuts-title" data-backdrop-close="1">
+    <div class="modal-box" style="width:min(460px, 100%);">
+      <div class="actions" style="justify-content:space-between;margin-bottom:0.65rem;">
+        <strong id="md-shortcuts-title">Keyboard Shortcuts</strong>
+        <button type="button" data-modal-close="md-shortcuts-modal" aria-label="Close">✕</button>
+      </div>
+      <div class="table-wrap"><table><tbody>
+        <tr><td><code>?</code></td><td>Show this shortcuts help</td></tr>
+        <tr><td><code>Esc</code></td><td>Close topmost modal, menu, or popover</td></tr>
+        <tr><td><code>/</code></td><td>Focus global search</td></tr>
+        <tr><td><code>Space</code></td><td>Play / Pause preview audio</td></tr>
+        <tr><td><code>←</code> / <code>→</code></td><td>Seek backward / forward</td></tr>
+        <tr><td><code>Shift</code> + Click</td><td>Range-select rows or albums</td></tr>
+      </tbody></table></div>
     </div>
   </div>
 

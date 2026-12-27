@@ -292,8 +292,16 @@ function openInspectModal(trackId) {
         delForm.setAttribute("hx-boost", "true");
         delForm.setAttribute("hx-target", "#main-content");
         delForm.setAttribute("hx-select", "#main-content");
-        delForm.setAttribute("hx-swap", "outerHTML show:window:top");
-        delForm.addEventListener("submit", (ev) => { if (!window.confirm("Delete this file from disk?")) ev.preventDefault(); });
+        delForm.setAttribute("hx-swap", "outerHTML");
+        delForm.addEventListener("submit", async (ev) => {
+          if (delForm.dataset.confirmed === "1") { delForm.dataset.confirmed = ""; return; }
+          ev.preventDefault();
+          const ok = await window.mdConfirmDialog({ title: "Delete File", message: "Delete this file from disk?", danger: true });
+          if (ok) {
+            delForm.dataset.confirmed = "1";
+            delForm.requestSubmit();
+          }
+        });
         const red = document.createElement("input");
         red.type = "hidden"; red.name = "redirect"; red.value = window.location.pathname + window.location.search;
         const delBtn = document.createElement("button");

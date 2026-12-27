@@ -64,7 +64,7 @@
         </div>
       </details>
       {{end}}
-      <button type="button" class="btn-danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this item from the queue?">Delete</button>
+      <button type="button" class="btn-danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this item from the queue?" hx-on::after-request="if(event.detail.successful &amp;&amp; window.showFlashToast) window.showFlashToast('Removed item from queue', false);">Delete</button>
     </div>
   </td>
 </tr>

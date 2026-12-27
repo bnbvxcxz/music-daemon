@@ -1,4 +1,4 @@
-function submitAlbumBatch(action, confirmAction) {
+async function submitAlbumBatch(action, confirmAction) {
   const bar = document.getElementById("album-bulk-bar");
   const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
   if (!ids.length) return;
@@ -6,7 +6,8 @@ function submitAlbumBatch(action, confirmAction) {
     const promptMsg = action === "organize"
       ? "Auto-organize (move/rename) writable files for " + ids.length + " selected album(s)?"
       : "Delete writable files for " + ids.length + " selected album(s)?";
-    if (!window.confirm(promptMsg)) return;
+    const ok = await window.mdConfirmDialog({ title: action === "organize" ? "Auto-Organize Albums" : "Delete Album Files", message: promptMsg, danger: action === "delete" });
+    if (!ok) return;
   }
   const f = document.createElement("form");
   f.method = "post"; f.action = "/library/albums/batch";
@@ -23,7 +24,7 @@ function exportAlbumBatchM3U() {
   if (ids) window.location.href = "/export/playlist.m3u?album_ids=" + encodeURIComponent(ids);
 }
 
-function submitTrackBatch(action, confirmAction) {
+async function submitTrackBatch(action, confirmAction) {
   const bar = document.getElementById("track-bulk-bar");
   const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
   if (!ids.length) return;
@@ -31,7 +32,8 @@ function submitTrackBatch(action, confirmAction) {
     const promptMsg = action === "organize"
       ? "Auto-organize (move/rename) writable files for " + ids.length + " selected track(s)?"
       : "Delete writable files for " + ids.length + " selected track(s)?";
-    if (!window.confirm(promptMsg)) return;
+    const ok = await window.mdConfirmDialog({ title: action === "organize" ? "Auto-Organize Tracks" : "Delete Track Files", message: promptMsg, danger: action === "delete" });
+    if (!ok) return;
   }
   const f = document.createElement("form");
   f.method = "post"; f.action = "/library/tracks/batch";
@@ -43,11 +45,16 @@ function submitTrackBatch(action, confirmAction) {
   window.mdSubmitBoostedForm(f);
 }
 
-function pushBatchToNavidrome(kind) {
+async function pushBatchToNavidrome(kind) {
   const bar = document.getElementById(kind === "album" ? "album-bulk-bar" : "track-bulk-bar");
   const ids = (bar?.dataset.selectedIds || "");
   if (!ids) return;
-  const name = window.prompt("Navidrome playlist name:", "music-daemon " + new Date().toISOString().slice(0, 10));
+  const name = await window.mdConfirmDialog({
+    title: "Push to Navidrome",
+    message: "Navidrome playlist name:",
+    defaultValue: "music-daemon " + new Date().toISOString().slice(0, 10),
+    confirmLabel: "Push"
+  });
   if (name === null) return;
   const f = document.createElement("form");
   f.method = "post"; f.action = "/library/push-playlist";
@@ -136,8 +143,11 @@ document.addEventListener("DOMContentLoaded", () => {
     container.appendChild(btn);
   };
   const addCtxPost = (container, label, action, danger, confirmMsg, hiddenFields) => {
-    addCtxBtn(container, label, () => {
-      if (confirmMsg && !window.confirm(confirmMsg)) return;
+    addCtxBtn(container, label, async () => {
+      if (confirmMsg) {
+        const ok = await window.mdConfirmDialog({ title: label, message: confirmMsg, danger: !!danger });
+        if (!ok) return;
+      }
       const f = document.createElement("form");
       f.method = "post";
       f.action = action;
@@ -681,7 +691,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (h !== "#album-tags") return;
     window.__mdPendingHash = "";
     const modal = document.getElementById("edit-album-modal");
-    if (modal) { modal.classList.add("open"); return; }
+    if (modal) {
+      if (window.OverlayManager) window.OverlayManager.openModal(modal);
+      else modal.classList.add("open");
+      return;
+    }
     const d = document.querySelector("#album-tags details.drawer");
     if (d) d.setAttribute("open", "");
   };

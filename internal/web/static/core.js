@@ -1048,6 +1048,78 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
   }, true);
+  window.mdConfirmDialog = function mdConfirmDialog(opts) {
+    const modal = document.getElementById("md-confirm-modal");
+    if (!modal) {
+      if (opts && opts.defaultValue !== undefined) {
+        return Promise.resolve(window.prompt(opts.message || "", opts.defaultValue));
+      }
+      return Promise.resolve(window.confirm((opts && opts.message) || "Confirm?"));
+    }
+    const titleEl = document.getElementById("md-confirm-title");
+    const msgEl = document.getElementById("md-confirm-message");
+    const inpEl = document.getElementById("md-confirm-input");
+    const okBtn = document.getElementById("md-confirm-ok");
+    const cancelBtn = document.getElementById("md-confirm-cancel");
+    const cancelX = document.getElementById("md-confirm-cancel-x");
+    const isPrompt = opts && opts.defaultValue !== undefined;
+    if (titleEl) titleEl.textContent = (opts && opts.title) || (isPrompt ? "Enter Value" : "Confirm Action");
+    if (msgEl) msgEl.textContent = (opts && opts.message) || "";
+    if (inpEl) {
+      inpEl.style.display = isPrompt ? "block" : "none";
+      inpEl.value = isPrompt ? String(opts.defaultValue || "") : "";
+    }
+    if (okBtn) {
+      okBtn.textContent = (opts && opts.confirmLabel) || (isPrompt ? "OK" : "Confirm");
+      okBtn.className = (opts && opts.danger) ? "btn-danger" : "btn-primary";
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        okBtn?.removeEventListener("click", onOK);
+        cancelBtn?.removeEventListener("click", onCancel);
+        cancelX?.removeEventListener("click", onCancel);
+        inpEl?.removeEventListener("keydown", onInpKey);
+        OverlayManager.closeElement(modal);
+        resolve(val);
+      };
+      const onOK = () => finish(isPrompt ? (inpEl ? inpEl.value : "") : true);
+      const onCancel = () => finish(isPrompt ? null : false);
+      const onInpKey = (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); onOK(); }
+      };
+      okBtn?.addEventListener("click", onOK);
+      cancelBtn?.addEventListener("click", onCancel);
+      cancelX?.addEventListener("click", onCancel);
+      inpEl?.addEventListener("keydown", onInpKey);
+      OverlayManager.openModal(modal);
+      if (isPrompt && inpEl) { inpEl.focus(); inpEl.select(); }
+    });
+  };
+  // Shortcut precedence: Esc closes topmost OverlayManager overlay; ? opens shortcuts help; / focuses search; Space/arrows control player when no modal/input is focused.
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "?" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      const ae = document.activeElement;
+      if (ae && ae.matches("input, textarea, select, [contenteditable]")) return;
+      const sm = document.getElementById("md-shortcuts-modal");
+      if (sm) {
+        ev.preventDefault();
+        OverlayManager.openModal(sm);
+      }
+    }
+  });
+  const dz = document.getElementById("cover-dropzone");
+  if (dz && !dz.dataset.keyWired) {
+    dz.dataset.keyWired = "1";
+    dz.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        document.getElementById("cover-file-input")?.click();
+      }
+    });
+  }
   window.syncBulkBarBodyClass = function syncBulkBarBodyClass() {
     const anyOpen = !!document.querySelector(".floating-bulk-bar.open");
     document.body.classList.toggle("has-bulk-bar", anyOpen);

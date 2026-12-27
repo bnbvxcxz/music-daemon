@@ -63,3 +63,44 @@ func TestResponsiveCSSAndZIndexScale(t *testing.T) {
 		t.Error("expected duplicates.html to use .floating-bulk-bar instead of .bulk-toolbar")
 	}
 }
+
+func TestAccessibilityDialogsAndNoNativePrompts(t *testing.T) {
+	layoutRaw, err := os.ReadFile(filepath.Join("templates", "layout.html"))
+	if err != nil {
+		t.Fatalf("read layout.html: %v", err)
+	}
+	layout := string(layoutRaw)
+	for _, want := range []string{
+		`id="cover-dropzone" class="dropzone cover-drop-240" tabindex="0" role="button"`,
+		`aria-labelledby="cover-modal-title"`,
+		`aria-labelledby="edit-track-modal-title"`,
+		`aria-labelledby="edit-album-heading"`,
+		`id="md-confirm-modal"`,
+		`id="md-shortcuts-modal"`,
+	} {
+		if !strings.Contains(layout, want) {
+			t.Errorf("layout.html missing %q", want)
+		}
+	}
+
+	for _, jsName := range []string{"modals_context.js", "modals_tags.js"} {
+		raw, rErr := os.ReadFile(filepath.Join("static", jsName))
+		if rErr != nil {
+			t.Fatalf("read %s: %v", jsName, rErr)
+		}
+		src := string(raw)
+		for _, bad := range []string{"window.confirm(", "window.prompt(", "alert("} {
+			if strings.Contains(src, bad) {
+				t.Errorf("%s still contains native dialog %q", jsName, bad)
+			}
+		}
+	}
+
+	qRaw, err := os.ReadFile(filepath.Join("templates", "queue_rows.html"))
+	if err != nil {
+		t.Fatalf("read queue_rows.html: %v", err)
+	}
+	if !strings.Contains(string(qRaw), "Removed item from queue") {
+		t.Error("queue_rows.html missing toast notification on inline delete")
+	}
+}
