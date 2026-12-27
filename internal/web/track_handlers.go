@@ -520,7 +520,7 @@ func writeReleaseMatchListHTML(b *strings.Builder, rels []domain.Release) {
 		if len(meta) > 0 {
 			metaSuffix = " · " + html.EscapeString(strings.Join(meta, " · "))
 		}
-		b.WriteString(`<li class="mb-release-card" data-mbid="` + html.EscapeString(rel.MBID) + `" style="border:1px solid var(--border);border-radius:var(--radius);padding:0.45rem 0.6rem;background:#13161d;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">`)
+		b.WriteString(`<li class="mb-release-card" data-mbid="` + html.EscapeString(rel.MBID) + `" style="border:1px solid var(--border);border-radius:var(--radius);padding:0.45rem 0.6rem;background:var(--bg-elevated,var(--bg-card));display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">`)
 		b.WriteString(`<div><strong><a href="https://musicbrainz.org/release/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener noreferrer">` + html.EscapeString(rel.Title) + `</a></strong> <span class="muted">— ` + html.EscapeString(rel.ArtistCredit) + `</span><div class="muted" style="font-size:0.76rem;"><code>` + html.EscapeString(rel.MBID) + `</code> <a href="https://musicbrainz.org/release/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener noreferrer" class="muted">MB ↗</a> · <a href="/releases/mbz/` + html.EscapeString(rel.MBID) + `" target="_blank" rel="noopener noreferrer" class="muted">Preview ↗</a>` + metaSuffix + `</div></div>`)
 		b.WriteString(`<button type="button" class="mb-select-btn" style="min-height:0;padding:0.2rem 0.5rem;white-space:nowrap;">Select &amp; Map Tracks</button>`)
 		b.WriteString(`</li>`)

@@ -120,7 +120,7 @@
         <strong id="cover-modal-title">Change Artwork</strong>
         <button type="button" data-ui-action="close-cover-modal">✕</button>
       </div>
-      <form id="cover-modal-form" method="post" enctype="multipart/form-data" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+      <form id="cover-modal-form" method="post" enctype="multipart/form-data" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
         <input type="hidden" id="cover-modal-redirect" name="redirect" value="">
         <input type="hidden" id="cover-local-file-input" name="local_cover_file" value="">
         <div id="cover-picard-status" class="muted" style="margin-bottom:0.55rem;"></div>
@@ -218,7 +218,7 @@
         <button type="button" data-modal-close="merge-modal">✕</button>
       </div>
       <div id="merge-preview-box" style="margin-bottom:0.85rem;"><span class="muted">Loading merge preview...</span></div>
-      <form id="merge-modal-form" method="post" action="/library/merge" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+      <form id="merge-modal-form" method="post" action="/library/merge" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
         <div id="merge-modal-ids"></div>
         <input type="hidden" id="merge-modal-redirect" name="redirect" value="">
         <div class="form-grid" style="margin-bottom:0.75rem;">
@@ -253,7 +253,7 @@
       <div class="banner-warn" style="padding:0.45rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.75rem;font-size:0.82rem;">
         Splitting detaches selected tracks into a new local album and clears their <code>release_mbid</code>.
       </div>
-      <form id="split-modal-form" method="post" action="/library/tracks/split" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+      <form id="split-modal-form" method="post" action="/library/tracks/split" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
         <input type="hidden" id="split-modal-redirect" name="redirect" value="">
         <div id="split-modal-ids"></div>
         <div class="form-grid" style="margin-bottom:0.85rem;">
@@ -284,7 +284,7 @@
         <strong id="edit-track-modal-title">Edit Track Tags / Match</strong>
         <button type="button" data-modal-close="edit-track-modal">✕</button>
       </div>
-      <form id="edit-track-form" method="post" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+      <form id="edit-track-form" method="post" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
         <input type="hidden" id="et-redirect" name="redirect" value="">
         <div class="form-grid" style="margin-bottom:0.75rem;">
           <div><label class="muted">Disc #</label><input type="number" id="et-disc" name="disc_number"></div>
@@ -335,7 +335,7 @@
         <strong>Batch Edit Selected Tracks</strong>
         <button type="button" data-modal-close="batch-track-modal">✕</button>
       </div>
-      <form id="batch-track-form" method="post" action="/library/tracks/batch" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+      <form id="batch-track-form" method="post" action="/library/tracks/batch" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
         <div id="batch-track-ids"></div>
         <input type="hidden" name="action" value="edit_tags">
         <input type="hidden" id="batch-track-redirect" name="redirect" value="">
@@ -496,7 +496,7 @@
           <div><label class="muted">Artist MBID</label><input type="text" id="match-artist-mbid" name="artist_mbid" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
         </div>
         <div class="actions" style="justify-content:space-between;">
-          <button type="submit" name="remove_match" value="1" formnovalidate class="btn-danger">Remove Match</button>
+          <button type="submit" id="match-artist-remove-btn" name="remove_match" value="1" formnovalidate class="btn-danger">Remove Match</button>
           <div class="actions">
             <button type="button" data-ui-action="close-top-modal">Cancel</button>
             <button type="submit" class="btn-primary">Save</button>

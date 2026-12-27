@@ -228,6 +228,8 @@ window.OverlayManager = (function() {
     if (el.id === "cover-picker-modal" && typeof closeCoverModal === "function") { closeCoverModal(); return; }
     if (el.id === "match-artist-modal" && typeof window.cancelArtistModalSearch === "function") { window.cancelArtistModalSearch("match-artist-mb-results"); }
     if (el.id === "artist-merge-modal" && typeof window.cancelArtistModalSearch === "function") { window.cancelArtistModalSearch("artist-merge-mb-results"); }
+    if (el.id === "match-album-modal" && typeof window.mdClearPendingMBSearch === "function") { window.mdClearPendingMBSearch(document.getElementById("match-album-results")); }
+    if (el.id === "replace-album-modal" && typeof window.cancelReplaceAlbumSearch === "function") { window.cancelReplaceAlbumSearch(); }
     if (el.id === "album-ctx-menu") { closeCtx(); return; }
     if (el.tagName === "DETAILS") { el.removeAttribute("open"); return; }
     el.classList.remove("open");
@@ -1021,6 +1023,20 @@ document.addEventListener("DOMContentLoaded", () => {
       window.initImportPage();
     }
   }
+  window.mdExtractMBID = function mdExtractMBID(val) {
+    const s = String(val || "").trim();
+    const m = s.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    return m ? m[0].toLowerCase() : s;
+  };
+  document.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (!form || !(form instanceof HTMLFormElement)) return;
+    if (form.id === "match-album-form" || form.id === "match-artist-form" || form.id === "artist-merge-form") {
+      for (const inp of form.querySelectorAll('input[name="target_release_mbid"], input[name="artist_mbid"], input[name="target_mbid"]')) {
+        if (inp.value) inp.value = window.mdExtractMBID(inp.value);
+      }
+    }
+  }, true);
   window.syncBulkBarBodyClass = function syncBulkBarBodyClass() {
     const anyOpen = !!document.querySelector(".floating-bulk-bar.open");
     document.body.classList.toggle("has-bulk-bar", anyOpen);

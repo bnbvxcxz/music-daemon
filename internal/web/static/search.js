@@ -58,6 +58,7 @@ function mdLockMatchSource(box, source) {
   box.dataset.mdMatchLockSeq = String(seq);
   return seq;
 }
+window.mdClearPendingMBSearch = mdClearPendingMBSearch;
 
 window.mdSearchMusicBrainz = function(opts) {
   const box = opts && opts.resultsEl;

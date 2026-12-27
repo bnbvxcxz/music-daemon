@@ -364,7 +364,12 @@
           if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
           const matches = Array.isArray(data.matches) ? data.matches : [];
           if (!matches.length) {
-            box.innerHTML = '<span class="muted">' + escHtml(data.error || "No AcoustID release match found (verify AcoustID API key in Settings).") + '</span>';
+            const errTxt = data.error || "";
+            if (/acoustid|api key|not configured/i.test(errTxt)) {
+              box.innerHTML = '<span class="badge badge-warn">AcoustID API key is not configured. <a href="/settings?tab=downloaders">Configure in Settings →</a></span>';
+            } else {
+              box.innerHTML = '<span class="muted">' + escHtml(errTxt || "No AcoustID release match found for these tracks.") + '</span>';
+            }
             return;
           }
           let html = '<ul class="match-list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.35rem;max-height:220px;overflow:auto;">';
@@ -380,7 +385,7 @@
               + (hasRel ? `<code>${escHtml(m.release_mbid)}</code>` : `<span class="muted" style="font-size:0.75rem;">Recording matched — click Search MB to pick release</span>`)
               + `</div>`
               + (hasRel
-                ? `<button type="button" class="ma-aid-use" data-idx="${i}">Use Release</button>`
+                ? `<button type="button" class="ma-aid-use" data-idx="${i}">Use MBID</button>`
                 : `<button type="button" class="ma-aid-fill" data-idx="${i}">Search MB</button>`)
               + `</li>`;
           }
@@ -424,13 +429,31 @@
             });
           }
         }).catch(err => {
-          box.innerHTML = '<span class="badge badge-err">AcoustID failed: ' + escHtml(err.message || "lookup error") + '</span>';
+          const msg = (err && err.message) ? err.message : "lookup error";
+          if (/acoustid|api key|not configured/i.test(msg)) {
+            box.innerHTML = '<span class="badge badge-warn">AcoustID API key is not configured. <a href="/settings?tab=downloaders">Configure in Settings →</a></span>';
+          } else {
+            box.innerHTML = '<span class="badge badge-err">AcoustID failed: ' + escHtml(msg) + '</span>';
+          }
         });
+      }
+      for (const inpId of ["match-album-q", "match-album-artist"]) {
+        const inpEl = document.getElementById(inpId);
+        if (inpEl && !inpEl.dataset.enterWired) {
+          inpEl.dataset.enterWired = "1";
+          inpEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              runMatchAlbumSearch();
+            }
+          });
+        }
       }
       function openMatchAlbumModal() {
         const m = document.getElementById("match-album-modal");
         if (!m) return;
-        m.classList.add("open");
+        if (window.OverlayManager) window.OverlayManager.openModal(m);
+        else m.classList.add("open");
         runMatchAlbumSearch();
       }
     </script>

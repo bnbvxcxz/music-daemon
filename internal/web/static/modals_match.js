@@ -229,7 +229,7 @@ function cancelArtistModalSearch(resultsId) {
 }
 window.cancelArtistModalSearch = cancelArtistModalSearch;
 
-function openMatchArtistModal(artistName, albumsStr) {
+function openMatchArtistModal(artistName, albumsStr, existingMBID) {
   const modal = document.getElementById("match-artist-modal");
   if (!modal) return;
   cancelArtistModalSearch("match-artist-mb-results");
@@ -238,8 +238,14 @@ function openMatchArtistModal(artistName, albumsStr) {
   setVal("match-artist-current", artistName);
   setVal("match-artist-query", cleanName);
   setVal("match-artist-canonical", cleanName);
-  setVal("match-artist-mbid", "");
+  setVal("match-artist-mbid", existingMBID || "");
   setVal("match-artist-redirect", window.location.pathname + window.location.search);
+  const rmBtn = document.getElementById("match-artist-remove-btn");
+  if (rmBtn) {
+    const linked = !!(existingMBID && String(existingMBID).trim());
+    rmBtn.style.display = linked ? "" : "none";
+    rmBtn.disabled = !linked;
+  }
   const res = document.getElementById("match-artist-mb-results");
   if (res) res.innerHTML = "";
   const albums = (albumsStr || "").trim() || collectLocalAlbumContext();
@@ -519,7 +525,7 @@ if (!window.__mdMatchArtistDelegated) {
   document.addEventListener("click", (e) => {
     const btn = e.target.closest(".js-match-artist-btn");
     if (btn) {
-      openMatchArtistModal(btn.dataset.artist || "", btn.dataset.albums || "");
+      openMatchArtistModal(btn.dataset.artist || "", btn.dataset.albums || "", btn.dataset.mbid || "");
       return;
     }
     const mergeBtn = e.target.closest(".js-suggested-merge-btn");
@@ -632,6 +638,7 @@ window.refreshMergePreview = refreshMergePreview;
 window.openMergeModal = openMergeModal;
 window.openSplitModal = openSplitModal;
 window.openMatchArtistModal = openMatchArtistModal;
+window.cancelReplaceAlbumSearch = function() { replaceAlbumSearchSeq++; };
 window.openArtistMergeModal = openArtistMergeModal;
 window.openSelectedArtistsMergeModal = openSelectedArtistsMergeModal;
 window.searchArtistForModal = searchArtistForModal;

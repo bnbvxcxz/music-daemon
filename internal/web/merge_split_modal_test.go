@@ -112,3 +112,37 @@ func TestLibraryGenreClearAndArtistTogglePreserveFilters(t *testing.T) {
 		t.Fatal("expected album context menu label renamed from 'Edit Tags / Match' to 'Edit Tags'")
 	}
 }
+
+func TestMatchModalPolishAndScrollPreservation(t *testing.T) {
+	srv, err := NewServer(&fakeWebBackend{}, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/library", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="match-artist-remove-btn"`) {
+		t.Fatal("expected #match-artist-remove-btn in layout")
+	}
+	for _, modalForm := range []string{`id="cover-modal-form"`, `id="merge-modal-form"`, `id="split-modal-form"`, `id="edit-track-form"`, `id="batch-track-form"`} {
+		idx := strings.Index(body, modalForm)
+		if idx < 0 {
+			t.Fatalf("missing %s", modalForm)
+		}
+		snippet := body[idx:min(len(body), idx+160)]
+		if strings.Contains(snippet, "show:window:top") {
+			t.Fatalf("expected %s to preserve scroll (no show:window:top), got %s", modalForm, snippet)
+		}
+	}
+
+	coreRec := httptest.NewRecorder()
+	h.ServeHTTP(coreRec, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	coreJS := coreRec.Body.String()
+	for _, want := range []string{"mdExtractMBID", "mdClearPendingMBSearch", "cancelReplaceAlbumSearch"} {
+		if !strings.Contains(coreJS, want) {
+			t.Fatalf("expected %q in core.js", want)
+		}
+	}
+}
