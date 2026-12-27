@@ -761,6 +761,9 @@ func (b *StoreBackend) DeleteAllCorruptTracks(ctx context.Context) (deleted int,
 		}
 	}
 	if deleted > 0 {
+		if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
+			log.Printf("WARN delete missing/corrupt refresh summaries: %v", rErr)
+		}
 		b.InvalidateCatalogCaches()
 		b.triggerSubsonicScan(ctx)
 	}

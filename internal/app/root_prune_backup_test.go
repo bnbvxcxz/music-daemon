@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -271,5 +272,26 @@ func TestDeleteTrackFileWithAuditRestoresOnTxError(t *testing.T) {
 	raw, rErr := os.ReadFile(track)
 	if rErr != nil || string(raw) != "audio-data" {
 		t.Fatalf("expected staged delete to be restored on tx failure: raw=%q err=%v", string(raw), rErr)
+	}
+}
+
+func TestPersistUploadScanRefreshesLibrarySummaries(t *testing.T) {
+	st := &appStubState{}
+	b := NewStoreBackend(context.Background(), openAppStubStore(t, st), nil, nil, nil)
+	b.persistUploadScan(context.Background(), "sess1", "library", []scanner.ScannedTrack{
+		{Path: "/music/Artist/Album/01.flac", TrackTitle: "Song", ArtistCredit: "Artist", AlbumTitle: "Album"},
+	})
+	st.mu.Lock()
+	execs := append([]string(nil), st.execs...)
+	st.mu.Unlock()
+	var refreshed bool
+	for _, q := range execs {
+		if strings.Contains(q, "library_album_summaries") {
+			refreshed = true
+			break
+		}
+	}
+	if !refreshed {
+		t.Fatalf("expected RefreshLibrarySummaries to run after persistUploadScan, execs=%v", execs)
 	}
 }

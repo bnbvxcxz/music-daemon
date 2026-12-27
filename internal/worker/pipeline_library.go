@@ -167,7 +167,7 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	var reconciled int64
 	if w.st.HasDB() {
 		var pErr error
-		pruned, reconciled, pErr = w.persistWorkerScanResult(ctx, res)
+		pruned, reconciled, pErr = w.persistWorkerScanResult(ctx, res, changed)
 		if pErr != nil {
 			return pErr
 		}
@@ -181,7 +181,7 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	return nil
 }
 
-func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult) (int64, int64, error) {
+func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanResult, changed int) (int64, int64, error) {
 	if err := scanner.PersistTracks(ctx, w.st, res.Tracks); err != nil {
 		return 0, 0, err
 	}
@@ -210,7 +210,7 @@ func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanRe
 	if err := scanner.UpdateScannedAlbumCoverPresence(ctx, w.st, res.Tracks); err != nil {
 		log.Printf("WARN update album cover presence: %v", err)
 	}
-	if pruned > 0 {
+	if changed > 0 || pruned > 0 {
 		if err := w.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
 			log.Printf("WARN refresh library summaries: %v", err)
 		}

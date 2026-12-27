@@ -561,6 +561,9 @@ func (b *StoreBackend) persistUploadScan(ctx context.Context, sessID, mode strin
 	if err := scanner.PersistTrackMeta(ctx, b.st, scanned); err != nil {
 		log.Printf("ERROR upload[%s] stage=scan_library PersistTrackMeta: %v", sessID, err)
 	}
+	if err := b.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+		log.Printf("WARN upload[%s] stage=scan_library RefreshLibrarySummaries: %v", sessID, err)
+	}
 	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(ctx)
 	b.InvalidateCatalogCaches()
 	b.triggerSubsonicScan(ctx)
