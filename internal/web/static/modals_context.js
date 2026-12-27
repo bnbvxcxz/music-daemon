@@ -1,8 +1,13 @@
-function submitAlbumBatch(action, confirmDel) {
+function submitAlbumBatch(action, confirmAction) {
   const bar = document.getElementById("album-bulk-bar");
   const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
   if (!ids.length) return;
-  if (confirmDel && !window.confirm("Delete writable files for " + ids.length + " selected album(s)?")) return;
+  if (confirmAction) {
+    const promptMsg = action === "organize"
+      ? "Auto-organize (move/rename) writable files for " + ids.length + " selected album(s)?"
+      : "Delete writable files for " + ids.length + " selected album(s)?";
+    if (!window.confirm(promptMsg)) return;
+  }
   const f = document.createElement("form");
   f.method = "post"; f.action = "/library/albums/batch";
   const act = document.createElement("input"); act.type = "hidden"; act.name = "action"; act.value = action; f.appendChild(act);
@@ -18,11 +23,16 @@ function exportAlbumBatchM3U() {
   if (ids) window.location.href = "/export/playlist.m3u?album_ids=" + encodeURIComponent(ids);
 }
 
-function submitTrackBatch(action, confirmDel) {
+function submitTrackBatch(action, confirmAction) {
   const bar = document.getElementById("track-bulk-bar");
   const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
   if (!ids.length) return;
-  if (confirmDel && !window.confirm("Delete writable files for " + ids.length + " selected track(s)?")) return;
+  if (confirmAction) {
+    const promptMsg = action === "organize"
+      ? "Auto-organize (move/rename) writable files for " + ids.length + " selected track(s)?"
+      : "Delete writable files for " + ids.length + " selected track(s)?";
+    if (!window.confirm(promptMsg)) return;
+  }
   const f = document.createElement("form");
   f.method = "post"; f.action = "/library/tracks/batch";
   const act = document.createElement("input"); act.type = "hidden"; act.name = "action"; act.value = action; f.appendChild(act);

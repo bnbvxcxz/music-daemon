@@ -197,7 +197,7 @@
   </div>
   <div class="actions">
     <form method="post" action="/settings/organize/preview" hx-post="/settings/organize/preview" hx-target="#organize-preview-result" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML" class="inline"><button type="submit">Dry-Run Preview</button></form>
-    <form method="post" action="/settings/organize/execute" class="inline"><button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Execute Organize</button></form>
+    <form method="post" action="/settings/organize/execute" class="inline" data-confirm="Move/rename files across writable roots according to your Path Naming Rules? Run Dry-Run Preview first to inspect changes."><button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Execute Organize</button></form>
   </div>
 </div>
 
@@ -227,6 +227,18 @@
 {{end}}
 </div>
 <script>
+  const PATH_PRESETS = {
+    standard: {
+      std: "{{"{{AlbumArtist}}/{{Album}}/{{DiscTrack}} - {{Title}}"}}",
+      comp: "{{"Various Artists/{{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}",
+      sng: "{{"{{Artist}}/Singles/{{Title}}"}}"
+    },
+    year_album: {
+      std: "{{"{{AlbumArtist}}/({{Year}}) {{Album}}/{{DiscTrack}} - {{Title}}"}}",
+      comp: "{{"Various Artists/({{Year}}) {{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}",
+      sng: "{{"{{Artist}}/Singles/{{Title}}"}}"
+    }
+  };
   function applyPathPreset(val) {
     const custom = document.getElementById("custom-path-fields");
     const std = document.getElementById("std-tmpl");
@@ -234,16 +246,26 @@
     const sng = document.getElementById("sng-tmpl");
     if (val === "custom") { custom.style.display = "grid"; return; }
     custom.style.display = "none";
-    if (val === "standard") {
-      std.value = "{{"{{AlbumArtist}}/{{Album}}/{{DiscTrack}} - {{Title}}"}}";
-      comp.value = "{{"Various Artists/{{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}";
-      sng.value = "{{"{{Artist}}/Singles/{{Title}}"}}";
-    } else if (val === "year_album") {
-      std.value = "{{"{{AlbumArtist}}/({{Year}}) {{Album}}/{{DiscTrack}} - {{Title}}"}}";
-      comp.value = "{{"Various Artists/({{Year}}) {{Album}}/{{DiscTrack}} - {{Artist}} - {{Title}}"}}";
-      sng.value = "{{"{{Artist}}/Singles/{{Title}}"}}";
+    if (PATH_PRESETS[val]) {
+      std.value = PATH_PRESETS[val].std;
+      comp.value = PATH_PRESETS[val].comp;
+      sng.value = PATH_PRESETS[val].sng;
     }
   }
+  (function syncSavedPathPreset() {
+    const sel = document.getElementById("path-preset");
+    const custom = document.getElementById("custom-path-fields");
+    const std = document.getElementById("std-tmpl")?.value || "";
+    const comp = document.getElementById("comp-tmpl")?.value || "";
+    const sng = document.getElementById("sng-tmpl")?.value || "";
+    if (!sel || !custom) return;
+    let matched = "custom";
+    for (const [k, p] of Object.entries(PATH_PRESETS)) {
+      if (std === p.std && comp === p.comp && sng === p.sng) { matched = k; break; }
+    }
+    sel.value = matched;
+    custom.style.display = matched === "custom" ? "grid" : "none";
+  })();
 </script>
 
 {{end}}

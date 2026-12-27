@@ -189,3 +189,37 @@ func TestBatchAndMergeFastValidation(t *testing.T) {
 		t.Fatalf("expected fast 400 on invalid target_release_mbid, got code=%d", rec2.Code)
 	}
 }
+
+func TestOrganizePreviewSortingCapAndConfirmGuards(t *testing.T) {
+	actions := make([]tagger.OrganizeAction, 0, 205)
+	for i := 0; i < 203; i++ {
+		actions = append(actions, tagger.OrganizeAction{Status: "unchanged", Src: "/music/u.flac", Dst: "/music/u.flac"})
+	}
+	actions = append(actions,
+		tagger.OrganizeAction{Status: "move", Src: "/music/m.flac", Dst: "/music/m2.flac"},
+		tagger.OrganizeAction{Status: "collision", Src: "/music/c.flac", Dst: "/music/m2.flac"},
+	)
+	rec := httptest.NewRecorder()
+	writeOrganizePreviewHTMX(rec, tagger.OrganizePlan{Actions: actions}, nil)
+	out := rec.Body.String()
+	idxCol := strings.Index(out, "<td><span class=\"badge\">collision</span></td>")
+	idxMove := strings.Index(out, "<td><span class=\"badge\">move</span></td>")
+	idxUnch := strings.Index(out, "<td><span class=\"badge\">unchanged</span></td>")
+	if idxCol < 0 || idxMove < 0 || idxUnch < 0 || !(idxCol < idxMove && idxMove < idxUnch) {
+		t.Fatalf("expected actionable rows sorted before unchanged (col=%d move=%d unch=%d)", idxCol, idxMove, idxUnch)
+	}
+	if !strings.Contains(out, "Hide unchanged") {
+		t.Fatal("expected Hide unchanged toggle in organize preview")
+	}
+
+	srv, err := NewServer(&fakeWebBackend{}, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	h := srv.Handler()
+	libRec := httptest.NewRecorder()
+	h.ServeHTTP(libRec, httptest.NewRequest(http.MethodGet, "/library", nil))
+	if !strings.Contains(libRec.Body.String(), `data-batch-action="organize" data-confirm-batch="1"`) {
+		t.Fatal("expected Auto-Organize bulk buttons to require confirmation")
+	}
+}

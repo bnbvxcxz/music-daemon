@@ -7,6 +7,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -332,12 +333,13 @@ func writeOrganizePreviewHTMX(w http.ResponseWriter, plan tagger.OrganizePlan, e
 		statusCounts[act.Status]++
 	}
 	b.WriteString(`<div class="card" style="margin-top:0.75rem;">`)
-	b.WriteString(`<div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">`)
+	b.WriteString(`<div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;flex-wrap:wrap;gap:0.5rem;">`)
 	b.WriteString(`<h4 style="margin:0;">Organize Preview (` + fmt.Sprintf("%d", len(plan.Actions)) + ` evaluated)</h4>`)
-	b.WriteString(`<div class="actions">`)
-	for st, cnt := range statusCounts {
-		b.WriteString(`<span class="badge">` + html.EscapeString(st) + `: ` + fmt.Sprintf("%d", cnt) + `</span>`)
+	b.WriteString(`<div class="actions" style="flex-wrap:wrap;gap:0.4rem;">`)
+	for _, st := range sortedOrganizeStatuses(statusCounts) {
+		b.WriteString(`<span class="badge">` + html.EscapeString(st) + `: ` + fmt.Sprintf("%d", statusCounts[st]) + `</span>`)
 	}
+	b.WriteString(`<label class="muted" style="font-size:0.82rem;"><input type="checkbox" onchange="const tbl=this.closest('.card')?.querySelector('table');if(tbl){for(const r of tbl.querySelectorAll('tr[data-org-status=unchanged]'))r.style.display=this.checked?'none':'';}"> Hide unchanged</label>`)
 	b.WriteString(`<span class="badge badge-ok">Dry-run complete</span></div></div>`)
 	if len(cols) > 0 {
 		b.WriteString(`<div class="flash-toast flash-toast-err" role="alert"><span class="badge badge-err">` + fmt.Sprintf("Detected %d destination collision(s); Execute Organize will abort until templates/tags are unique.", len(cols)) + `</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>`)
@@ -348,24 +350,63 @@ func writeOrganizePreviewHTMX(w http.ResponseWriter, plan tagger.OrganizePlan, e
 	_, _ = w.Write([]byte(b.String()))
 }
 
+func organizeStatusPriority(st string) int {
+	switch st {
+	case "collision":
+		return 0
+	case "move":
+		return 1
+	case "skip_readonly":
+		return 2
+	case "unchanged":
+		return 3
+	default:
+		return 4
+	}
+}
+
+func sortedOrganizeStatuses(counts map[string]int) []string {
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi, pj := organizeStatusPriority(keys[i]), organizeStatusPriority(keys[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
 func writeOrganizePreviewRows(b *strings.Builder, actions []tagger.OrganizeAction) {
 	if len(actions) == 0 {
 		b.WriteString(`<tr><td colspan="4" class="muted">No files evaluated.</td></tr>`)
 		return
 	}
+	sorted := make([]tagger.OrganizeAction, len(actions))
+	copy(sorted, actions)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		pi, pj := organizeStatusPriority(sorted[i].Status), organizeStatusPriority(sorted[j].Status)
+		if pi != pj {
+			return pi < pj
+		}
+		return sorted[i].Src < sorted[j].Src
+	})
 	const previewCap = 200
-	shown := actions
+	shown := sorted
 	if len(shown) > previewCap {
 		shown = shown[:previewCap]
 	}
 	for _, act := range shown {
-		b.WriteString(`<tr><td><span class="badge">` + html.EscapeString(act.Status) + `</span></td>`)
+		b.WriteString(`<tr data-org-status="` + html.EscapeString(act.Status) + `"><td><span class="badge">` + html.EscapeString(act.Status) + `</span></td>`)
 		b.WriteString(`<td><code>` + html.EscapeString(act.Src) + `</code></td>`)
 		b.WriteString(`<td><code>` + html.EscapeString(act.Dst) + `</code></td>`)
 		b.WriteString(`<td class="muted">` + html.EscapeString(act.Reason) + `</td></tr>`)
 	}
-	if len(actions) > previewCap {
-		b.WriteString(`<tr><td colspan="4" class="muted">Showing first ` + fmt.Sprintf("%d of %d", previewCap, len(actions)) + ` actions.</td></tr>`)
+	if len(sorted) > previewCap {
+		b.WriteString(`<tr><td colspan="4" class="muted">Showing first ` + fmt.Sprintf("%d of %d", previewCap, len(sorted)) + ` actions.</td></tr>`)
 	}
 }
 
@@ -400,7 +441,7 @@ func (s *Server) handleOrganizeExecute(w http.ResponseWriter, r *http.Request) {
 			handlePathGuardError(w, err, false)
 			return
 		}
-		redirectWithFlash(w, r, "/settings", "Library organization started in background")
+		redirectWithFlash(w, r, "/settings?tab=roots", "Library organization started in background")
 		return
 	}
 	moved, err := s.backend.ExecuteOrganize(r.Context())
@@ -408,7 +449,7 @@ func (s *Server) handleOrganizeExecute(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/settings", fmt.Sprintf("Organized %d file(s)", moved))
+	redirectWithFlash(w, r, "/settings?tab=roots", fmt.Sprintf("Organized %d file(s)", moved))
 }
 
 type statsPager interface {
