@@ -1058,7 +1058,7 @@ func (s *Server) handleMergeArtists(w http.ResponseWriter, r *http.Request) {
 		if skippedRO > 0 {
 			msg += fmt.Sprintf(" (%d read-only linked in DB only)", skippedRO)
 		}
-		redirectWithFlash(w, r, fallback, msg)
+		redirectWithFlash(w, r, redirectTarget(r, fallback), msg)
 		return
 	}
 	http.Redirect(w, r, fallback, http.StatusSeeOther)

@@ -37,6 +37,12 @@ type MergeCandidateGroup struct {
 	SuggestedMBID   string
 	AlbumIDsCSV     string
 	AutoDiscs       bool
+	TotalTracks     int
+	TotalDiscs      int
+	HasReadOnly     bool
+	HasMatched      bool
+	HasUnmatched    bool
+	PreferPreview   bool
 	Albums          []MergeCandidateAlbum
 }
 
@@ -110,7 +116,7 @@ func groupMergeCandidatesByMBID(rows []store.AlbumPageRow, used map[int64]bool) 
 			cands = append(cands, albumPageRowToCandidate(r))
 			ids = append(ids, strconv.FormatInt(r.FirstTrackID, 10))
 		}
-		groups = append(groups, MergeCandidateGroup{
+		g := MergeCandidateGroup{
 			Key:             "mbid:" + mbid,
 			Reason:          "Matching Release MBID",
 			Artist:          list[0].AlbumArtist,
@@ -120,7 +126,9 @@ func groupMergeCandidatesByMBID(rows []store.AlbumPageRow, used map[int64]bool) 
 			SuggestedMBID:   mbid,
 			AlbumIDsCSV:     strings.Join(ids, ","),
 			Albums:          cands,
-		})
+		}
+		finalizeMergeGroupMetrics(&g)
+		groups = append(groups, g)
 	}
 	return groups
 }
@@ -155,7 +163,7 @@ func buildTitleMergeGroup(artistKey, titleKey string, list []store.AlbumPageRow,
 	} else if hasMatched && hasUnmatched {
 		reason = "Mixed Matched & Unmatched"
 	}
-	return MergeCandidateGroup{
+	g := MergeCandidateGroup{
 		Key:             "title:" + artistKey + ":" + titleKey,
 		Reason:          reason,
 		Artist:          suggestedArtist,
@@ -167,6 +175,32 @@ func buildTitleMergeGroup(artistKey, titleKey string, list []store.AlbumPageRow,
 		AutoDiscs:       isDisc,
 		Albums:          cands,
 	}
+	finalizeMergeGroupMetrics(&g)
+	return g
+}
+
+func finalizeMergeGroupMetrics(g *MergeCandidateGroup) {
+	for _, a := range g.Albums {
+		g.TotalTracks += a.TrackCount
+		if g.AutoDiscs {
+			d := a.DiscCount
+			if d < 1 {
+				d = 1
+			}
+			g.TotalDiscs += d
+		} else if a.DiscCount > g.TotalDiscs {
+			g.TotalDiscs = a.DiscCount
+		}
+		if a.ReadOnly {
+			g.HasReadOnly = true
+		}
+		if domain.IsValidMBID(a.ReleaseMBID) {
+			g.HasMatched = true
+		} else {
+			g.HasUnmatched = true
+		}
+	}
+	g.PreferPreview = (g.HasMatched && g.HasUnmatched) || g.HasReadOnly
 }
 
 // GroupAlbumMergeCandidates groups local album rows into merge candidates by:

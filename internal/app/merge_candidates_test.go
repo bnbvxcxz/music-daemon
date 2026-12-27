@@ -34,10 +34,10 @@ func TestGroupAlbumMergeCandidates(t *testing.T) {
 	if g, ok := byReason["Matching Release MBID"]; !ok || len(g.Albums) != 2 || g.SuggestedMBID != relMBID {
 		t.Fatalf("expected Matching Release MBID group, got %+v", byReason)
 	}
-	if g, ok := byReason["Split Multi-Disc"]; !ok || len(g.Albums) != 2 || !g.AutoDiscs || g.SuggestedTitle != "Double" {
-		t.Fatalf("expected Split Multi-Disc group with AutoDiscs=true and SuggestedTitle=Double, got %+v", g)
+	if g, ok := byReason["Split Multi-Disc"]; !ok || len(g.Albums) != 2 || !g.AutoDiscs || g.SuggestedTitle != "Double" || g.TotalTracks != 20 || g.TotalDiscs != 2 {
+		t.Fatalf("expected Split Multi-Disc group with AutoDiscs=true, TotalTracks=20, TotalDiscs=2, got %+v", g)
 	}
-	if g, ok := byReason["Mixed Matched & Unmatched"]; !ok || len(g.Albums) != 2 || g.SuggestedMBID != relMBID2 {
-		t.Fatalf("expected Mixed Matched & Unmatched group, got %+v", g)
+	if g, ok := byReason["Mixed Matched & Unmatched"]; !ok || len(g.Albums) != 2 || g.SuggestedMBID != relMBID2 || !g.HasMatched || !g.HasUnmatched || !g.PreferPreview || g.TotalTracks != 16 {
+		t.Fatalf("expected Mixed Matched & Unmatched group with PreferPreview=true, got %+v", g)
 	}
 }

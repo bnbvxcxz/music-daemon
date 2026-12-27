@@ -251,41 +251,85 @@ function openMatchArtistModal(artistName, albumsStr) {
   }
 }
 
-function openArtistMergeModal(sources, targetName, targetMBID, sourceMBIDs) {
+function updateArtistMergeMBIDWarning() {
+  const list = document.getElementById("artist-merge-sources-list");
+  const warnBox = document.getElementById("artist-merge-mbid-warning");
+  if (!list || !warnBox) return;
+  const byMBID = new Map();
+  for (const cb of list.querySelectorAll('input[name="source_artists"]:checked')) {
+    const mbid = (cb.dataset.mbid || "").trim().toLowerCase();
+    if (!mbid) continue;
+    if (!byMBID.has(mbid)) byMBID.set(mbid, []);
+    byMBID.get(mbid).push(cb.value);
+  }
+  if (byMBID.size > 1) {
+    const parts = Array.from(byMBID.entries()).map(([uuid, owners]) => owners.join(", ") + " (" + uuid + ")");
+    warnBox.style.display = "block";
+    warnBox.textContent = "Warning: Selected artists carry conflicting MusicBrainz IDs: " + parts.join(" vs ") + ". Merging will collapse distinct artists.";
+  } else {
+    warnBox.style.display = "none";
+    warnBox.textContent = "";
+  }
+}
+
+function openArtistMergeModal(sources, targetName, targetMBID, sourceMBIDs, sourceDetails) {
   const modal = document.getElementById("artist-merge-modal");
   const list = document.getElementById("artist-merge-sources-list");
   if (!modal || !list) return;
   list.innerHTML = "";
-  const warnBox = document.getElementById("artist-merge-mbid-warning");
-  const mbidSet = new Set((sourceMBIDs || []).map(m => String(m || "").trim().toLowerCase()).filter(Boolean));
-  if (warnBox) {
-    if (mbidSet.size > 1) {
-      warnBox.style.display = "block";
-      warnBox.textContent = "Warning: Selected artists carry conflicting MusicBrainz IDs (" + Array.from(mbidSet).join(", ") + "). Merging will collapse distinct artists.";
-    } else {
-      warnBox.style.display = "none";
-      warnBox.textContent = "";
-    }
-  }
   const uniq = Array.from(new Set((sources || []).map(s => String(s || "").trim()).filter(Boolean)));
+  const detailByName = new Map();
+  if (Array.isArray(sourceDetails)) {
+    for (const d of sourceDetails) {
+      if (d && d.name) detailByName.set(String(d.name).trim(), d);
+    }
+  } else if (Array.isArray(sourceMBIDs)) {
+    sources.forEach((s, idx) => {
+      const k = String(s || "").trim();
+      if (k && !detailByName.has(k)) detailByName.set(k, { name: k, mbid: String(sourceMBIDs[idx] || "").trim() });
+    });
+  }
   const hdr = document.createElement("div");
   hdr.className = "muted";
   hdr.style.marginBottom = "0.35rem";
   hdr.textContent = "Source artists to merge (" + uniq.length + "):";
   list.appendChild(hdr);
   uniq.forEach((name) => {
+    const info = detailByName.get(name) || {};
+    const mbid = String(info.mbid || "").trim();
     const row = document.createElement("div");
-    row.style.cssText = "display:flex;align-items:center;gap:0.4rem;margin-bottom:0.2rem;";
+    row.style.cssText = "display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.25rem;";
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.name = "source_artists";
     cb.value = name;
     cb.checked = true;
+    cb.dataset.mbid = mbid;
+    cb.addEventListener("change", updateArtistMergeMBIDWarning);
     const lbl = document.createElement("span");
     lbl.textContent = name;
     row.append(cb, lbl);
+    if (info.albums || info.tracks) {
+      const cnt = document.createElement("span");
+      cnt.className = "muted";
+      cnt.style.fontSize = "0.78rem";
+      cnt.textContent = "(" + (info.albums || 0) + " albums · " + (info.tracks || 0) + " tracks)";
+      row.appendChild(cnt);
+    }
+    const mbBadge = document.createElement("span");
+    if (mbid) {
+      mbBadge.className = "badge";
+      mbBadge.innerHTML = "<code>" + escHtml(mbid) + "</code>";
+    } else {
+      mbBadge.className = "badge badge-warn";
+      mbBadge.textContent = "Unmatched";
+    }
+    row.appendChild(mbBadge);
     list.appendChild(row);
   });
+  updateArtistMergeMBIDWarning();
+  const redirEl = document.getElementById("artist-merge-redirect");
+  if (redirEl) redirEl.value = window.location.pathname + window.location.search;
   const tn = document.getElementById("artist-merge-target-name");
   if (tn) tn.value = targetName || uniq[0] || "";
   const tm = document.getElementById("artist-merge-target-mbid");
@@ -304,8 +348,14 @@ function openSelectedArtistsMergeModal() {
   }
   const names = checked.map(cb => cb.value);
   const mbids = checked.map(cb => cb.dataset.mbid || "").filter(Boolean);
+  const details = checked.map(cb => ({
+    name: cb.value,
+    mbid: cb.dataset.mbid || "",
+    albums: parseInt(cb.dataset.albums || "0", 10) || 0,
+    tracks: parseInt(cb.dataset.tracks || "0", 10) || 0
+  }));
   const mbid = mbids[0] || "";
-  openArtistMergeModal(names, names[0], mbid, mbids);
+  openArtistMergeModal(names, names[0], mbid, mbids, details);
 }
 
 const mdArtistSearchTimers = new WeakMap();

@@ -216,7 +216,7 @@
   <tbody>
     {{range .Library.Artists}}
     <tr class="artist-row" data-local-view="1" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="/artists/local?name={{urlquery .Name}}">
-      <td class="col-check"><input type="checkbox" class="artist-lib-select" value="{{.Name}}" data-mbid="{{.MBID}}" aria-label="Select artist"></td>
+      <td class="col-check"><input type="checkbox" class="artist-lib-select" value="{{.Name}}" data-mbid="{{.MBID}}" data-albums="{{.AlbumCount}}" data-tracks="{{.TrackCount}}" aria-label="Select artist"></td>
       <td>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "LocalOnly" true)}}</td>
       <td><a href="/artists/local?name={{urlquery .Name}}">{{.AlbumCount}}</a></td>
       <td><a href="/artists/local?name={{urlquery .Name}}">{{.TrackCount}}</a></td>
@@ -296,10 +296,13 @@
     <div>
       <a href="/artists/local?name={{urlquery .Artist}}"><strong>{{.Artist}}</strong></a> — {{if .SuggestedMBID}}<a href="/releases/mbz/{{.SuggestedMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
       <span class="badge badge-warn">{{.Reason}}</span>
+      <span class="badge">{{.TotalTracks}} tracks{{if gt .TotalDiscs 1}} · {{.TotalDiscs}} discs{{end}}</span>
+      {{if .HasReadOnly}}<span class="badge badge-warn">Contains Read-Only</span>{{end}}
+      {{if and .HasMatched .HasUnmatched}}<span class="badge badge-warn">Mixed MBID / Unmatched</span>{{end}}
       {{if .SuggestedMBID}}<span class="badge badge-ok">Target MBID: <code>{{.SuggestedMBID}}</code></span>{{end}}
     </div>
     <div class="actions">
-      <button type="button" data-ui-action="open-merge-candidate" data-album-ids="{{.AlbumIDsCSV}}" data-title="{{.SuggestedTitle}}" data-artist="{{.SuggestedArtist}}" data-mbid="{{.SuggestedMBID}}" data-auto-discs="{{if .AutoDiscs}}1{{else}}0{{end}}">Preview &amp; Merge</button>
+      <button type="button" {{if .PreferPreview}}class="btn-primary"{{end}} data-ui-action="open-merge-candidate" data-album-ids="{{.AlbumIDsCSV}}" data-title="{{.SuggestedTitle}}" data-artist="{{.SuggestedArtist}}" data-mbid="{{.SuggestedMBID}}" data-auto-discs="{{if .AutoDiscs}}1{{else}}0{{end}}">Preview &amp; Merge</button>
       <form method="post" action="/library/merge" class="inline" data-confirm="Merge these {{len .Albums}} album entries into &quot;{{.SuggestedTitle}}&quot;?">
         <input type="hidden" name="album_ids" value="{{.AlbumIDsCSV}}">
         <input type="hidden" name="target_title" value="{{.SuggestedTitle}}">
@@ -307,7 +310,7 @@
         <input type="hidden" name="target_release_mbid" value="{{.SuggestedMBID}}">
         {{if .AutoDiscs}}<input type="hidden" name="auto_discs" value="1">{{end}}
         <input type="hidden" name="redirect" value="/library?tab=merge_candidates">
-        <button type="submit" class="btn-primary">Quick Merge</button>
+        <button type="submit" {{if not .PreferPreview}}class="btn-primary"{{end}}>Quick Merge</button>
       </form>
     </div>
   </div>
