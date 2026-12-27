@@ -73,14 +73,15 @@ window.mdNavigate = function(targetUrl, replace) {
   const hashPart = hashIdx >= 0 ? targetUrl.slice(hashIdx) : "";
   if (hashPart) window.__mdPendingHash = hashPart;
   if (window.htmx) {
+    const destUrl = hashIdx >= 0 ? targetUrl.slice(0, hashIdx) : targetUrl;
     const a = document.createElement("a");
-    a.href = hashIdx >= 0 ? targetUrl.slice(0, hashIdx) : targetUrl;
+    a.href = destUrl;
     a.style.display = "none";
-    a.setAttribute("hx-boost", "true");
+    a.setAttribute("hx-get", destUrl);
     a.setAttribute("hx-target", "#main-content");
     a.setAttribute("hx-select", "#main-content");
     a.setAttribute("hx-swap", "outerHTML show:window:top");
-    if (replace) a.setAttribute("hx-replace-url", "true");
+    a.setAttribute(replace ? "hx-replace-url" : "hx-push-url", "true");
     bindTransientCleanup(a);
     document.body.appendChild(a);
     window.htmx.process(a);
