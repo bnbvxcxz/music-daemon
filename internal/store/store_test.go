@@ -517,8 +517,8 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 			sawItem3Checks++
 		case strings.Contains(c.query, "UPDATE jobs") && strings.Contains(c.query, "status = 'running'"):
 			sawJobFencing++
-			if strings.Contains(c.query, "attempts - 1") && !strings.Contains(c.query, "attempts < max_attempts") {
-				t.Fatalf("Defer missing attempts < max_attempts guard: %s", c.query)
+			if strings.Contains(c.query, "attempts - 1") && strings.Contains(c.query, "attempts < max_attempts") {
+				t.Fatalf("Defer should not restrict attempts < max_attempts: %s", c.query)
 			}
 		case strings.Contains(c.query, "INSERT INTO artists"):
 			if strings.Contains(c.query, "sort_name") {

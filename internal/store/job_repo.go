@@ -287,7 +287,7 @@ func (r *pgJobRepo) Defer(ctx context.Context, jobID int64, runAt time.Time, err
 	if r.db == nil {
 		return fmt.Errorf("store is nil")
 	}
-	if _, err := r.db.ExecContext(ctx, `
+	res, err := r.db.ExecContext(ctx, `
 		UPDATE jobs
 		SET status = 'pending',
 		    attempts = GREATEST(0, attempts - 1),
@@ -295,8 +295,12 @@ func (r *pgJobRepo) Defer(ctx context.Context, jobID int64, runAt time.Time, err
 		    run_at = $1,
 		    last_error = $2,
 		    updated_at = NOW()
-		WHERE id = $3 AND status = 'running' AND attempts < max_attempts`, runAt.UTC(), errMsg, jobID); err != nil {
+		WHERE id = $3 AND status = 'running'`, runAt.UTC(), errMsg, jobID)
+	if err != nil {
 		return fmt.Errorf("defer job %d: %w", jobID, err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("defer job %d: %w", jobID, ErrNotFound)
 	}
 	return nil
 }

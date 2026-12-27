@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
@@ -167,5 +169,32 @@ func TestTrackRepoPagesAlbArtistAndStarredCutoff(t *testing.T) {
 	whereSQL, _ := buildTrackPageWhere(TrackPageQuery{StarredCutoff: true})
 	if !strings.Contains(whereSQL, "ignore_cutoff = FALSE") || !strings.Contains(whereSQL, "NOT (LOWER(COALESCE(m.format, '')) IN") {
 		t.Fatalf("buildTrackWhereSQL(StarredCutoff) missing quality cutoff predicate: %q", whereSQL)
+	}
+}
+
+func TestJobRepoDeferFinalAttemptAndRowsAffected(t *testing.T) {
+	var queries []string
+	var affected int64 = 1
+	drv := &fnDriver{
+		execFn: func(q string, _ []driver.NamedValue) (driver.Result, error) {
+			queries = append(queries, q)
+			return driver.RowsAffected(affected), nil
+		},
+	}
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	if err := st.Jobs().Defer(context.Background(), 7, time.Now().Add(time.Minute), "rate limited"); err != nil {
+		t.Fatalf("Defer with 1 row affected failed: %v", err)
+	}
+	if len(queries) == 0 || strings.Contains(queries[0], "attempts < max_attempts") {
+		t.Fatalf("Defer SQL must not restrict attempts < max_attempts, got: %v", queries)
+	}
+
+	affected = 0
+	err := st.Jobs().Defer(context.Background(), 7, time.Now().Add(time.Minute), "rate limited")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Defer with 0 rows affected = %v, want ErrNotFound", err)
 	}
 }
