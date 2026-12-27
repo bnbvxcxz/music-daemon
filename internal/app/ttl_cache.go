@@ -250,10 +250,14 @@ type diagnosticsCache struct {
 	dup         ttlEntry[dupSnapshot]
 	dupRunning  bool
 	dupLastErr  string
-	scanRunning bool
-	lastScanAt  time.Time
-	lastScanErr string
-	binDiag     ttlEntry[binDiagSnapshot]
+	scanRunning       bool
+	lastScanAt        time.Time
+	lastScanErr       string
+	organizeRunning   bool
+	lastOrganizeAt    time.Time
+	lastOrganizeErr   string
+	lastOrganizeMoved int
+	binDiag           ttlEntry[binDiagSnapshot]
 }
 
 func (c *diagnosticsCache) invalidateDups() {

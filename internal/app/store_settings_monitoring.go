@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -117,21 +118,50 @@ func (b *StoreBackend) PreviewOrganize(ctx context.Context) (tagger.OrganizePlan
 
 // TriggerOrganizeAsync runs ExecuteOrganize in a tracked background goroutine with actor context preserved.
 func (b *StoreBackend) TriggerOrganizeAsync(ctx context.Context) error {
+	b.diag.mu.Lock()
+	if b.diag.organizeRunning {
+		b.diag.mu.Unlock()
+		return fmt.Errorf("library organization is already running")
+	}
+	b.diag.organizeRunning = true
+	b.diag.lastOrganizeErr = ""
+	b.diag.mu.Unlock()
+
 	actor := domain.ActorFromContext(ctx)
+	log.Printf("library organize started (actor=%s)", domain.FirstNonEmpty(actor, "system"))
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		defer func() {
+			b.diag.mu.Lock()
+			b.diag.organizeRunning = false
+			b.diag.mu.Unlock()
+		}()
 		runCtx, cancel := context.WithTimeout(bgCtx, 15*time.Minute)
 		defer cancel()
 		if actor != "" {
 			runCtx = domain.WithActor(runCtx, actor)
 		}
-		if moved, err := b.ExecuteOrganize(runCtx); err != nil {
+		moved, err := b.ExecuteOrganize(runCtx)
+		b.diag.mu.Lock()
+		b.diag.lastOrganizeAt = time.Now().UTC()
+		if err != nil {
+			b.diag.lastOrganizeErr = err.Error()
+			b.diag.mu.Unlock()
 			log.Printf("ERROR async organize failed: %v", err)
-		} else {
-			log.Printf("async organize completed (%d file(s) moved)", moved)
-			b.InvalidateCatalogCaches()
+			return
 		}
+		b.diag.lastOrganizeMoved = moved
+		b.diag.mu.Unlock()
+		log.Printf("async organize completed (%d file(s) moved)", moved)
+		b.InvalidateCatalogCaches()
 	})
 	return nil
+}
+
+// OrganizeStatus returns the current or most recent background library organization status.
+func (b *StoreBackend) OrganizeStatus() (running bool, lastMoved int, lastErr string, lastAt time.Time) {
+	b.diag.mu.RLock()
+	defer b.diag.mu.RUnlock()
+	return b.diag.organizeRunning, b.diag.lastOrganizeMoved, b.diag.lastOrganizeErr, b.diag.lastOrganizeAt
 }
 
 func (b *StoreBackend) recordOrganizeMove(ctx context.Context, act tagger.OrganizeAction) (bool, error) {

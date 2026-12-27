@@ -442,6 +442,10 @@ func (s *Server) handleOrganizePreview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOrganizeExecute(w http.ResponseWriter, r *http.Request) {
 	if asyncOrg, ok := s.backend.(interface{ TriggerOrganizeAsync(context.Context) error }); ok {
 		if err := asyncOrg.TriggerOrganizeAsync(r.Context()); err != nil {
+			if strings.Contains(err.Error(), "already running") {
+				redirectWithError(w, r, "/settings?tab=roots", err.Error())
+				return
+			}
 			handlePathGuardError(w, err, false)
 			return
 		}

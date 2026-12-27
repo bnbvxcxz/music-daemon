@@ -411,14 +411,16 @@ func (b *StoreBackend) ImportArtistList(ctx context.Context, entries []ArtistLis
 
 	if len(pending) > 0 && b.catalog != nil {
 		res.QueuedResolve = len(pending)
-		go b.resolveArtistImportQueue(b.bgCtxOr(ctx), pending, rule)
+		b.goTracked(ctx, func(bgCtx context.Context) {
+			b.resolveArtistImportQueue(bgCtx, pending, rule, presetByName)
+		})
 	} else {
 		res.Skipped += len(pending)
 	}
 	return res, nil
 }
 
-func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entries []ArtistListEntry, rule domain.MonitoringRule) {
+func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entries []ArtistListEntry, rule domain.MonitoringRule, presetByName map[string]int64) {
 	b.mu.RLock()
 	fetcher := b.catalog
 	b.mu.RUnlock()
@@ -429,20 +431,41 @@ func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entri
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
 
-	for _, e := range entries {
+	log.Printf("artist import queue started entries=%d", len(entries))
+	added, failed, skipped := 0, 0, 0
+	canceled := false
+	defer func() {
+		log.Printf("artist import queue completed added=%d failed=%d skipped=%d canceled=%t", added, failed, skipped, canceled)
+	}()
+
+	for i, e := range entries {
 		if ctx.Err() != nil {
+			canceled = true
+			skipped += len(entries) - i
 			return
 		}
 		mbid, name, blocked := resolveArtistImportEntry(ctx, fetcher, e)
 		if blocked {
+			failed++
+			canceled = true
+			skipped += len(entries) - i - 1
 			return
 		}
-		if domain.IsValidMBID(mbid) && name != "" {
-			_ = b.AddArtist(ctx, mbid, name, domain.ArtistRuleAssignment{
-				Mode: domain.RuleModeCustom,
-				Rule: rule,
-			})
+		if !domain.IsValidMBID(mbid) || name == "" {
+			failed++
+			log.Printf("WARN artist import queue lookup failed for name=%q mbid=%q", e.Name, e.MBID)
+			continue
 		}
+		asgn := resolveImportedArtistAssignment(e, rule, presetByName)
+		if err := b.AddArtist(ctx, mbid, name, asgn); err != nil {
+			failed++
+			log.Printf("WARN artist import queue AddArtist failed for %s (%s): %v", name, mbid, err)
+			continue
+		}
+		if e.Monitored != nil && !*e.Monitored {
+			_ = b.ToggleArtist(ctx, mbid)
+		}
+		added++
 	}
 }
 
