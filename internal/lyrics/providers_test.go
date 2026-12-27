@@ -312,10 +312,10 @@ func TestLyricsValidationAndWordBoundaries(t *testing.T) {
 
 func TestMultiProviderUnavailableAndNetEaseLRCLIBGuards(t *testing.T) {
 	// 1. Single provider 429 does not return ErrAllProvidersUnavailable when another provider succeeds or returns NotFound.
-	f429 := fetcherFunc(func(ctx context.Context, req LookupRequest) (LookupResult, error) {
+	f429 := fetcherFunc(func(_ context.Context, _ LookupRequest) (LookupResult, error) {
 		return LookupResult{}, &httpclient.HTTPStatusError{StatusCode: 429}
 	})
-	fNotFound := fetcherFunc(func(ctx context.Context, req LookupRequest) (LookupResult, error) {
+	fNotFound := fetcherFunc(func(_ context.Context, _ LookupRequest) (LookupResult, error) {
 		return LookupResult{Status: domain.LyricStatusNotFound}, nil
 	})
 	mp := NewMultiProvider(

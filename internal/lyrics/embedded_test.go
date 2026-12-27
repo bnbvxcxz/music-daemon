@@ -101,7 +101,9 @@ func TestSYLTLatin1BOMAndCRLineEndings(t *testing.T) {
 	// First entry has BE BOM (0xFE 0xFF) -> "A", second entry has no BOM -> still BE "B".
 	entry1 := []byte{0xFE, 0xFF, 0x00, 'A', 0x00, 0x00}
 	entry2 := []byte{0x00, 'B', 0x00, 0x00}
-	combined := append(entry1, entry2...)
+	combined := make([]byte, 0, len(entry1)+len(entry2))
+	combined = append(combined, entry1...)
+	combined = append(combined, entry2...)
 	s1, n1, be1 := readEncodedStringUntilNull(combined, 1, false)
 	if s1 != "A" || !be1 {
 		t.Fatalf("entry1 = (%q, be=%v), want (\"A\", true)", s1, be1)
