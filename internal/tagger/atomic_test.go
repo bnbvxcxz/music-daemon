@@ -114,3 +114,51 @@ func TestCreateTempFileSuffix(t *testing.T) {
 		t.Fatalf("expected .tmp suffix, got %q", name)
 	}
 }
+
+func TestCleanupOrphanedTempFilesAndReconcileIntent(t *testing.T) {
+	root := t.TempDir()
+	ro := t.TempDir()
+	guard := NewPathGuard([]string{root}, []string{ro})
+
+	// 1. .ffmpeg-transcode- and .md-tmp- are cleaned up when older than maxAge.
+	f1 := filepath.Join(root, "track.ffmpeg-transcode-123.flac")
+	f2 := filepath.Join(root, ".md-tmp-abc.tmp")
+	_ = os.WriteFile(f1, []byte("a"), 0o644)
+	_ = os.WriteFile(f2, []byte("b"), 0o644)
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(f1, old, old)
+	_ = os.Chtimes(f2, old, old)
+
+	// 2. Move intent targeting a read-only root must be rejected by reconcileMoveIntent.
+	stageRO := filepath.Join(root, tempMovePrefix+"ro")
+	intentRO := stageRO + tempIntentSuffix
+	_ = os.WriteFile(stageRO, []byte("data"), 0o644)
+	_ = os.WriteFile(intentRO, []byte(filepath.Join(ro, "escape.flac")+"\n"), 0o644)
+
+	// 3. Move intent targeting a valid writable path succeeds (including EXDEV fallback).
+	stageOK := filepath.Join(root, tempMovePrefix+"ok")
+	intentOK := stageOK + tempIntentSuffix
+	targetOK := filepath.Join(root, "Artist", "01.flac")
+	_ = os.WriteFile(stageOK, []byte("audio-ok"), 0o644)
+	_ = os.WriteFile(intentOK, []byte(targetOK+"\n"), 0o644)
+
+	cleaned, err := CleanupOrphanedTempFiles(context.Background(), root, 10*time.Minute, guard)
+	if err != nil {
+		t.Fatalf("CleanupOrphanedTempFiles: %v", err)
+	}
+	if cleaned != 3 {
+		t.Fatalf("cleaned = %d, want 3 (2 temp files + 1 valid intent)", cleaned)
+	}
+	if _, err := os.Stat(f1); !os.IsNotExist(err) {
+		t.Fatal("expected .ffmpeg-transcode- file removed")
+	}
+	if _, err := os.Stat(f2); !os.IsNotExist(err) {
+		t.Fatal("expected .md-tmp- file removed")
+	}
+	if _, err := os.Stat(stageRO); err != nil {
+		t.Fatal("expected read-only targeted stage file not to be moved")
+	}
+	if _, err := os.Stat(targetOK); err != nil {
+		t.Fatalf("expected valid intent target %s to exist: %v", targetOK, err)
+	}
+}

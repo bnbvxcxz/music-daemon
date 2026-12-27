@@ -396,7 +396,7 @@ func (w *Worker) startBackgroundLoops(ctx context.Context, sweepInterval, health
 
 // Start implements Start.
 func (w *Worker) Start(ctx context.Context) error {
-	w.cleanupOrphanedTempRoots(ctx, time.Second)
+	w.cleanupOrphanedTempRoots(ctx, 5*time.Minute)
 	if w.st.HasDB() {
 		if n, err := w.st.Wanted().ReconcileStaleActiveWanted(ctx); err != nil {
 			log.Printf("WARN reconcile stale active wanted: %v", err)

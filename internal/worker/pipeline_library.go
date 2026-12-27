@@ -138,9 +138,9 @@ func (w *Worker) handleLibraryScanMode(ctx context.Context, full bool) error {
 	} else {
 		domain.Debugf("worker library_scan started (full=false)")
 	}
-	w.cleanupOrphanedTempRoots(ctx, 10*time.Minute)
 	w.scanner.LockScan()
 	defer w.scanner.UnlockScan()
+	w.cleanupOrphanedTempRoots(ctx, 10*time.Minute)
 	if full {
 		w.scanner.WithExistingTracks(nil)
 	} else if w.st.HasDB() {

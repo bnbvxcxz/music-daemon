@@ -311,7 +311,7 @@ func CleanupOrphanedTempFiles(ctx context.Context, root string, maxAge time.Dura
 				return filepath.SkipDir
 			}
 			if !d.IsDir() {
-				cleaned += handleOrphanWalkFile(p, trimmed, cutoff, d)
+				cleaned += handleOrphanWalkFile(ctx, p, trimmed, cutoff, d, guard)
 			}
 		}
 		return nil
@@ -322,10 +322,10 @@ func CleanupOrphanedTempFiles(ctx context.Context, root string, maxAge time.Dura
 	return cleaned, nil
 }
 
-func handleOrphanWalkFile(p, root string, cutoff time.Time, d fs.DirEntry) int {
+func handleOrphanWalkFile(ctx context.Context, p, root string, cutoff time.Time, d fs.DirEntry, guard *PathGuard) int {
 	name := d.Name()
 	if strings.HasPrefix(name, tempMovePrefix) && strings.HasSuffix(name, tempIntentSuffix) {
-		if reconcileMoveIntent(p, root) {
+		if reconcileMoveIntent(ctx, p, root, guard) {
 			return 1
 		}
 		return 0
@@ -342,15 +342,29 @@ func handleOrphanWalkFile(p, root string, cutoff time.Time, d fs.DirEntry) int {
 	return 0
 }
 
-func reconcileMoveIntent(intentPath, root string) bool {
+func reconcileMoveIntent(ctx context.Context, intentPath, root string, guard *PathGuard) bool {
 	stagePath := strings.TrimSuffix(intentPath, tempIntentSuffix)
 	raw, err := os.ReadFile(intentPath)
 	if err != nil {
 		return false
 	}
 	target := filepath.Clean(strings.TrimSpace(string(raw)))
-	if target == "" || !isPathWithin(target, root) {
+	if target == "" {
 		return false
+	}
+	if guard != nil {
+		resolved, gErr := guard.AssertWritablePath(target)
+		if gErr != nil {
+			return false
+		}
+		target = resolved
+	} else {
+		resolvedTarget := resolvePathSymlinkParent(target)
+		resolvedRoot := resolvePathSymlinkParent(root)
+		if !isPathWithin(resolvedTarget, resolvedRoot) {
+			return false
+		}
+		target = resolvedTarget
 	}
 	if _, err := os.Lstat(stagePath); errors.Is(err, os.ErrNotExist) {
 		// Move already completed before crash removed the intent file.
@@ -365,7 +379,13 @@ func reconcileMoveIntent(intentPath, root string) bool {
 		return false
 	}
 	if err := renameFunc(stagePath, target); err != nil {
-		return false
+		if info, sErr := os.Lstat(stagePath); sErr == nil && !info.IsDir() && isCrossDeviceErr(err) {
+			if cErr := copySyncRenameAndRemove(ctx, stagePath, target); cErr != nil {
+				return false
+			}
+		} else {
+			return false
+		}
 	}
 	_ = SyncDir(filepath.Dir(target))
 	_ = os.Remove(intentPath)
@@ -373,13 +393,27 @@ func reconcileMoveIntent(intentPath, root string) bool {
 	return true
 }
 
+func resolvePathSymlinkParent(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	dir := filepath.Dir(clean)
+	if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Join(filepath.Clean(resolvedDir), filepath.Base(clean))
+	}
+	return clean
+}
+
 func isDisposableOrphanTempName(name string) bool {
 	return strings.HasPrefix(name, tempWritePrefix) ||
 		strings.HasPrefix(name, ".music-daemon-") ||
 		strings.HasPrefix(name, ".md-perm-") ||
+		strings.HasPrefix(name, ".md-tmp-") ||
 		strings.HasPrefix(name, ".quarantine-copy-") ||
 		strings.HasPrefix(name, ".upload-") ||
 		strings.Contains(name, ".ffmpeg-tag-") ||
 		strings.Contains(name, ".ffmpeg-cover-") ||
-		strings.Contains(name, ".ffmpeg-hygiene-")
+		strings.Contains(name, ".ffmpeg-hygiene-") ||
+		strings.Contains(name, ".ffmpeg-transcode-")
 }
