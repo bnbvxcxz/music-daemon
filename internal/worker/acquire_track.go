@@ -19,7 +19,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-func (w *Worker) findExistingTrackMeetingCutoff(ctx context.Context, recordingMBID string, profile judge.QualityProfile) (string, bool) {
+func (w *Worker) findExistingTrackMeetingCutoff(ctx context.Context, recordingMBID string, expectedDurationMS int, profile judge.QualityProfile) (string, bool) {
 	if !w.st.HasDB() || !domain.IsValidMBID(recordingMBID) {
 		return "", false
 	}
@@ -35,6 +35,15 @@ func (w *Worker) findExistingTrackMeetingCutoff(ctx context.Context, recordingMB
 		}
 		if info, sErr := os.Stat(p); sErr != nil || info.IsDir() {
 			continue
+		}
+		if expectedDurationMS > 0 && qr.DurationMS > 0 {
+			diff := expectedDurationMS - qr.DurationMS
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 10_000 {
+				continue
+			}
 		}
 		if qr.IgnoreCutoff {
 			return p, true

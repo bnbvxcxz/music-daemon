@@ -93,6 +93,7 @@ type TrackQualityRow struct {
 	BitrateKbps  int
 	BitDepth     int
 	SampleRate   int
+	DurationMS   int
 	IgnoreCutoff bool
 }
 
@@ -695,7 +696,7 @@ func (r *pgTrackRepo) ListTrackQualityByRecording(ctx context.Context, recording
 		return nil, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT lt.path, COALESCE(m.bitrate_kbps, 0), COALESCE(m.bit_depth, 0), COALESCE(m.sample_rate, 0), lt.ignore_cutoff
+		SELECT lt.path, COALESCE(m.bitrate_kbps, 0), COALESCE(m.bit_depth, 0), COALESCE(m.sample_rate, 0), COALESCE(lt.duration_ms, 0), lt.ignore_cutoff
 		FROM library_tracks lt
 		LEFT JOIN library_track_meta m ON m.path = lt.path
 		WHERE lt.recording_mbid = $1::uuid`, domain.NormalizeMBID(recordingMBID))
@@ -706,7 +707,7 @@ func (r *pgTrackRepo) ListTrackQualityByRecording(ctx context.Context, recording
 	var out []TrackQualityRow
 	for rows.Next() {
 		var row TrackQualityRow
-		if rows.Scan(&row.Path, &row.BitrateKbps, &row.BitDepth, &row.SampleRate, &row.IgnoreCutoff) == nil && row.Path != "" {
+		if rows.Scan(&row.Path, &row.BitrateKbps, &row.BitDepth, &row.SampleRate, &row.DurationMS, &row.IgnoreCutoff) == nil && row.Path != "" {
 			out = append(out, row)
 		}
 	}

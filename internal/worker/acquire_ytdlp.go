@@ -49,7 +49,7 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 	if !p.ForceReplace && domain.IsValidMBID(p.RecordingMBID) {
 		profile := w.liveQualityProfile(ctx)
 		prefs := w.liveReleasePrefs(ctx)
-		if existingPath, ok := w.findExistingTrackMeetingCutoff(ctx, p.RecordingMBID, profile); ok && (!prefs.PerReleaseDedupe || p.AlbumName == "") {
+		if existingPath, ok := w.findExistingTrackMeetingCutoff(ctx, p.RecordingMBID, p.DurationMS, profile); ok && (!prefs.PerReleaseDedupe || p.AlbumName == "") {
 			return w.finalizeImported(ctx, p.WantedID, existingPath, nil)
 		} else if ok && prefs.CrossReleaseCopy {
 			copyRel := domain.Release{Title: domain.FirstNonEmpty(p.AlbumName, "Singles"), ArtistCredit: p.ArtistName}

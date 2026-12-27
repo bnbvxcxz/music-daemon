@@ -64,11 +64,13 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 	prefs := w.liveReleasePrefs(ctx)
 	hyg := w.loadHygieneConfig(ctx)
 	if !p.ForceReplace {
-		if reusedPaths, ok := w.reuseExistingReleaseTracks(ctx, rel, profile, prefs, hyg); ok {
+		reusedPaths, partialMap, allReused := w.reuseExistingReleaseTracks(ctx, rel, profile, prefs, hyg)
+		if allReused {
 			domain.Debugf("acquire: reused %d existing track(s) for release=%s", len(reusedPaths), rel.MBID)
 			w.postProcessRelease(ctx, rel, reusedPaths, hyg)
 			return w.finalizeImported(ctx, p.WantedID, "", reusedPaths)
 		}
+		p.ReusedTracksByRec = partialMap
 	}
 
 	failedPeers := w.loadFailedPeers(ctx, p.WantedID)

@@ -20,30 +20,59 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
-func (w *Worker) reuseExistingReleaseTracks(ctx context.Context, rel domain.Release, profile judge.QualityProfile, prefs ReleasePreferences, hyg HygieneConfig) ([]string, bool) {
+func (w *Worker) reuseExistingReleaseTracks(ctx context.Context, rel domain.Release, profile judge.QualityProfile, prefs ReleasePreferences, hyg HygieneConfig) ([]string, map[string]string, bool) {
 	if len(rel.Tracks) == 0 {
-		return nil, false
+		return nil, nil, false
 	}
+	var srcMap map[int]string
 	if !prefs.CrossReleaseCopy && prefs.PerReleaseDedupe {
 		// In per-release dedupe mode without cross-release copy, only reuse tracks already in this release.
-		return w.allReleaseTracksMeetCutoff(ctx, rel, profile)
+		srcMap, _ = w.allReleaseTracksMeetCutoff(ctx, rel, profile)
+	} else {
+		srcMap, _ = w.allTracksMeetCutoff(ctx, rel, profile)
 	}
-	srcPaths, ok := w.allTracksMeetCutoff(ctx, rel, profile)
-	if !ok {
-		return nil, false
+	if len(srcMap) == 0 {
+		return nil, nil, false
 	}
 	if !prefs.CrossReleaseCopy {
-		return srcPaths, true
+		if len(srcMap) == len(rel.Tracks) {
+			out := make([]string, len(rel.Tracks))
+			for i := range rel.Tracks {
+				out[i] = srcMap[i]
+			}
+			return out, nil, true
+		}
+		return nil, trackIndexMapToRecordingMap(rel, srcMap), false
 	}
-	copied, err := w.copyExistingTracksIntoRelease(ctx, rel, srcPaths, hyg)
+	copiedMap, err := w.copyExistingTracksMapIntoRelease(ctx, rel, srcMap, hyg)
 	if err != nil {
 		log.Printf("WARN cross-release copy for %s failed: %v", rel.MBID, err)
-		return nil, false
+		return nil, nil, false
 	}
-	return copied, len(copied) == len(rel.Tracks)
+	if len(copiedMap) == len(rel.Tracks) {
+		out := make([]string, len(rel.Tracks))
+		for i := range rel.Tracks {
+			out[i] = copiedMap[i]
+		}
+		return out, nil, true
+	}
+	return nil, trackIndexMapToRecordingMap(rel, copiedMap), false
 }
 
-func (w *Worker) allReleaseTracksMeetCutoff(ctx context.Context, rel domain.Release, profile judge.QualityProfile) ([]string, bool) {
+func trackIndexMapToRecordingMap(rel domain.Release, byIdx map[int]string) map[string]string {
+	out := make(map[string]string, len(byIdx))
+	for i, p := range byIdx {
+		if i < 0 || i >= len(rel.Tracks) || p == "" {
+			continue
+		}
+		if rec := domain.NormalizeMBID(rel.Tracks[i].RecordingMBID); rec != "" {
+			out[rec] = p
+		}
+	}
+	return out
+}
+
+func (w *Worker) allReleaseTracksMeetCutoff(ctx context.Context, rel domain.Release, profile judge.QualityProfile) (map[int]string, bool) {
 	if !w.st.HasDB() || !domain.IsValidMBID(rel.MBID) {
 		return nil, false
 	}
@@ -52,8 +81,8 @@ func (w *Worker) allReleaseTracksMeetCutoff(ctx context.Context, rel domain.Rele
 		return nil, false
 	}
 	cutoffRank := judge.RankTier(profile.Cutoff, profile)
-	reused := make([]string, 0, len(rel.Tracks))
-	for _, tr := range rel.Tracks {
+	reused := make(map[int]string, len(rel.Tracks))
+	for i, tr := range rel.Tracks {
 		found := ""
 		wantRec := domain.NormalizeMBID(tr.RecordingMBID)
 		for _, row := range rows {
@@ -74,10 +103,9 @@ func (w *Worker) allReleaseTracksMeetCutoff(ctx context.Context, rel domain.Rele
 				break
 			}
 		}
-		if found == "" {
-			return nil, false
+		if found != "" {
+			reused[i] = found
 		}
-		reused = append(reused, found)
 	}
 	return reused, len(reused) == len(rel.Tracks)
 }
@@ -86,19 +114,43 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 	if len(srcPaths) != len(rel.Tracks) {
 		return nil, fmt.Errorf("source track count %d != manifest %d", len(srcPaths), len(rel.Tracks))
 	}
+	srcMap := make(map[int]string, len(srcPaths))
+	for i, p := range srcPaths {
+		srcMap[i] = p
+	}
+	copiedMap, err := w.copyExistingTracksMapIntoRelease(ctx, rel, srcMap, hyg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(rel.Tracks))
+	for i := range rel.Tracks {
+		out[i] = copiedMap[i]
+	}
+	return out, nil
+}
+
+func (w *Worker) copyExistingTracksMapIntoRelease(ctx context.Context, rel domain.Release, srcMap map[int]string, hyg HygieneConfig) (map[int]string, error) {
+	if len(srcMap) == 0 {
+		return nil, nil
+	}
 	musicRoot, stagingRoot, _ := w.dirs()
 	multiDisc := hasMultipleDiscs(rel.Tracks)
 	usedDst := make(map[string]bool, len(rel.Tracks))
-	var out []string
+	out := make(map[int]string, len(srcMap))
+	var outList []string
 	var rollbacks []rollbackEntry
 	hygOpts := HygieneOptions{SkipReplayGain: true}
 
 	for i, tr := range rel.Tracks {
-		src := srcPaths[i]
+		src, ok := srcMap[i]
+		if !ok || strings.TrimSpace(src) == "" {
+			continue
+		}
 		dstPath := w.computePromotedTrackPath(ctx, src, musicRoot, rel, tr, "", multiDisc, usedDst)
 		if _, err := os.Stat(dstPath); err == nil {
 			usedDst[dstPath] = true
-			out = append(out, dstPath)
+			out[i] = dstPath
+			outList = append(outList, dstPath)
 			continue
 		}
 		staged, copied, err := w.ensureStagedCopy(src)
@@ -111,7 +163,7 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 			return nil, fmt.Errorf("expected staged copy for cross-release reuse of %s", src)
 		}
 		patch := tagger.PlanReleaseTags(rel, tr, nil)
-		if _, err := w.tagger.ApplyTags(ctx, staged, patch, tagger.ApplyOptions{}); err != nil {
+		if _, err := w.tagger.ApplyTags(ctx, staged, patch, tagger.ApplyOptions{ClearStaleEditionFields: true}); err != nil {
 			w.removeWritableFile(staged, stagingRoot)
 			w.rollbackCandidate(ctx, rollbacks, musicRoot)
 			return nil, err
@@ -121,6 +173,7 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 			w.rollbackCandidate(ctx, rollbacks, musicRoot)
 			return nil, err
 		}
+		copySidecarLRCIfPresent(ctx, src, dstPath, w.guard)
 		if stagingRoot != "" {
 			_ = tagger.CleanupEmptyDirs(filepath.Dir(staged), stagingRoot, w.guard)
 		}
@@ -132,13 +185,29 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 			log.Printf("WARN apply cross-release track hygiene on %s: %v", dstPath, hErr)
 		}
 		usedDst[dstPath] = true
-		out = append(out, dstPath)
+		out[i] = dstPath
+		outList = append(outList, dstPath)
 	}
-	if idxErr := w.indexImportedTracks(ctx, out); idxErr != nil {
+	if idxErr := w.indexImportedTracks(ctx, outList); idxErr != nil {
 		log.Printf("WARN index cross-release tracks: %v", idxErr)
 	}
 	w.cleanupRollbackAndSuperseded(ctx, rollbacks)
 	return out, nil
+}
+
+func copySidecarLRCIfPresent(ctx context.Context, srcAudio, dstAudio string, guard *tagger.PathGuard) {
+	srcLRC := strings.TrimSuffix(srcAudio, filepath.Ext(srcAudio)) + ".lrc"
+	raw, err := os.ReadFile(srcLRC)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	dstLRC := strings.TrimSuffix(dstAudio, filepath.Ext(dstAudio)) + ".lrc"
+	if guard != nil {
+		if _, gErr := guard.AssertWritablePath(dstLRC); gErr != nil {
+			return
+		}
+	}
+	_ = tagger.AtomicWriteFile(ctx, dstLRC, raw, 0o644, guard)
 }
 
 func (w *Worker) trackRowSatisfiesCutoff(ctx context.Context, qr store.TrackQualityRow, profile judge.QualityProfile, cutoffRank int) (string, bool) {
@@ -164,20 +233,19 @@ func (w *Worker) trackRowSatisfiesCutoff(ctx context.Context, qr store.TrackQual
 	return "", false
 }
 
-func (w *Worker) allTracksMeetCutoff(ctx context.Context, rel domain.Release, profile judge.QualityProfile) ([]string, bool) {
+func (w *Worker) allTracksMeetCutoff(ctx context.Context, rel domain.Release, profile judge.QualityProfile) (map[int]string, bool) {
 	if len(rel.Tracks) == 0 {
 		return nil, false
 	}
-	reusedPaths := make([]string, 0, len(rel.Tracks))
-	for _, tr := range rel.Tracks {
+	reusedPaths := make(map[int]string, len(rel.Tracks))
+	for i, tr := range rel.Tracks {
 		if !domain.IsValidMBID(tr.RecordingMBID) {
-			return nil, false
+			continue
 		}
-		ep, ok := w.findExistingTrackMeetingCutoff(ctx, tr.RecordingMBID, profile)
-		if !ok {
-			return nil, false
+		ep, ok := w.findExistingTrackMeetingCutoff(ctx, tr.RecordingMBID, tr.DurationMS, profile)
+		if ok {
+			reusedPaths[i] = ep
 		}
-		reusedPaths = append(reusedPaths, ep)
 	}
 	return reusedPaths, len(reusedPaths) == len(rel.Tracks)
 }
@@ -568,7 +636,26 @@ func (w *Worker) attemptCandidateDownload(
 		targetRel = rel
 	}
 	enqueueFiles, paired, isCue, cueRemotePath, imgRemotePath := buildCandidateEnqueuePlan(targetRel, cand)
+	var partialReusedPaths []string
+	if !isCue && len(p.ReusedTracksByRec) > 0 && targetRel.MBID == rel.MBID && len(enqueueFiles) == len(paired) {
+		var keptFiles []slskd.EnqueueFile
+		var keptPaired []pairedReleaseTrack
+		for i, pt := range paired {
+			rec := domain.NormalizeMBID(pt.manifestTrack.RecordingMBID)
+			if rp := p.ReusedTracksByRec[rec]; rp != "" {
+				partialReusedPaths = append(partialReusedPaths, rp)
+				continue
+			}
+			keptFiles = append(keptFiles, enqueueFiles[i])
+			keptPaired = append(keptPaired, pt)
+		}
+		enqueueFiles = keptFiles
+		paired = keptPaired
+	}
 	if len(enqueueFiles) == 0 {
+		if len(partialReusedPaths) == len(targetRel.Tracks) && len(partialReusedPaths) > 0 {
+			return partialReusedPaths, "", true, nil
+		}
 		return nil, "", false, nil
 	}
 
@@ -654,6 +741,9 @@ func (w *Worker) attemptCandidateDownload(
 		cleanedAt = &now
 	}
 	w.recordAlbumTransferHistory(ctx, slskdCli, p.WantedID, cand.folder.Username, ids, enqueueFiles, importedPaths, "imported", "", cleanedAt)
+	if len(partialReusedPaths) > 0 {
+		importedPaths = append(importedPaths, partialReusedPaths...)
+	}
 	if len(importedPaths) > 0 && targetRel.MBID != "" && targetRel.MBID != rel.MBID {
 		w.persistFallbackRelease(ctx, p.WantedID, targetRel)
 	}

@@ -845,8 +845,8 @@ func TestPromoteStagedTrackIgnoreCutoffCrossExtRollbackAndCoverDir(t *testing.T)
 	st := openWorkerStubStore(t, &workerStubState{
 		onQuery: func(q string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
 			if strings.Contains(q, "lt.ignore_cutoff") && strings.Contains(q, "recording_mbid =") {
-				return []string{"path", "bitrate_kbps", "bit_depth", "sample_rate", "ignore_cutoff"},
-					[][]driver.Value{{mp3Path, int64(192), int64(0), int64(0), true}}, nil
+				return []string{"path", "bitrate_kbps", "bit_depth", "sample_rate", "duration_ms", "ignore_cutoff"},
+					[][]driver.Value{{mp3Path, int64(192), int64(0), int64(0), int64(180000), true}}, nil
 			}
 			if strings.Contains(q, "FROM library_tracks lt") {
 				return []string{"id", "path", "release_mbid", "recording_mbid", "artist_credit", "album_title", "track_title", "disc_number", "track_number", "duration_ms", "read_only", "ignore_cutoff", "starred", "lyric_status", "lyric_checked_at", "search_norm", "created_at", "format", "bitrate_kbps", "bit_depth", "sample_rate", "size_bytes", "genres", "release_group_mbid", "release_track_mbid", "album_artist", "year", "ctime", "ignore_mb_matching"},
@@ -861,8 +861,11 @@ func TestPromoteStagedTrackIgnoreCutoffCrossExtRollbackAndCoverDir(t *testing.T)
 		PathRules:      tagger.DefaultPathRulesConfig(),
 		QualityProfile: judge.DefaultQualityProfile(),
 	}, st, nil, nil, nil, nil, tgr, guard, nil, nil, nil)
-	if ep, ok := w.findExistingTrackMeetingCutoff(ctx, recMBID, judge.DefaultQualityProfile()); !ok || ep != mp3Path {
+	if ep, ok := w.findExistingTrackMeetingCutoff(ctx, recMBID, 0, judge.DefaultQualityProfile()); !ok || ep != mp3Path {
 		t.Fatalf("expected IgnoreCutoff track to satisfy cutoff check: ok=%v ep=%q", ok, ep)
+	}
+	if _, ok := w.findExistingTrackMeetingCutoff(ctx, recMBID, 240000, judge.DefaultQualityProfile()); ok {
+		t.Fatal("expected >10s duration mismatch to reject existing track reuse")
 	}
 	rel := domain.Release{MBID: "11111111-1111-1111-1111-111111111111", Title: "Album", ArtistCredit: "Artist"}
 	tr1 := domain.TrackManifest{DiscNumber: 1, Position: 1, Title: "Song", ArtistCredit: "Artist", RecordingMBID: recMBID}
