@@ -143,7 +143,18 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 	}
 
 	lastBytes := make(map[string]int64, len(transferIDs))
-	lastProgress := time.Now()
+	lastQueue := make(map[string]int, len(transferIDs))
+	started := time.Now()
+	lastProgress := started
+	var missingSince time.Time
+	missingGrace := min(c.stallTimeout, 30*time.Second)
+	if missingGrace <= 0 {
+		missingGrace = 30 * time.Second
+	}
+	maxWait := max(c.stallTimeout*6, 30*time.Minute)
+	if c.stallTimeout > 0 && c.stallTimeout < time.Minute {
+		maxWait = c.stallTimeout * 10
+	}
 	if c.poller == nil {
 		c.poller = newDownloadPoller()
 	}
@@ -162,13 +173,13 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 				return nil, ctx.Err()
 			}
 			if time.Since(lastProgress) >= c.stallTimeout {
-				return nil, fmt.Errorf("%w (slskd unreachable: %w)", ErrTransferStalled, err)
+				return nil, fmt.Errorf("%w: slskd unreachable: %w", ErrTransientOutage, err)
 			}
 			domain.Debugf("slskd: transient ListDownloads error during transfer poll (retrying): %v", err)
 			continue
 		}
 
-		matched, succeeded, evalErr := evalTransferSnapshot(username, wanted, all, lastBytes, &lastProgress)
+		matched, succeeded, evalErr := evalTransferSnapshot(username, wanted, all, lastBytes, lastQueue, &lastProgress)
 		if evalErr != nil {
 			return matched, evalErr
 		}
@@ -176,14 +187,27 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			domain.Debugf("slskd: transfers complete user=%s count=%d", username, len(matched))
 			return matched, nil
 		}
+		if len(matched) < len(transferIDs) {
+			if missingSince.IsZero() {
+				missingSince = time.Now()
+			} else if time.Since(missingSince) >= missingGrace {
+				return matched, fmt.Errorf("%w: transfer disappeared from slskd queue for peer %s", ErrTransferFailed, username)
+			}
+		} else {
+			missingSince = time.Time{}
+		}
 		if time.Since(lastProgress) >= c.stallTimeout {
 			c.markPeerStalled(username)
 			return matched, fmt.Errorf("%w after %s for peer %s", ErrTransferStalled, c.stallTimeout, username)
 		}
+		if time.Since(started) >= maxWait {
+			c.markPeerStalled(username)
+			return matched, fmt.Errorf("%w: exceeded max transfer time %s for peer %s", ErrTransferStalled, maxWait, username)
+		}
 	}
 }
 
-func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfer, lastBytes map[string]int64, lastProgress *time.Time) ([]Transfer, int, error) {
+func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfer, lastBytes map[string]int64, lastQueue map[string]int, lastProgress *time.Time) ([]Transfer, int, error) {
 	matched := make([]Transfer, 0, len(wanted))
 	succeeded := 0
 	for _, tr := range all {
@@ -197,6 +221,12 @@ func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfe
 		if prev, ok := lastBytes[tr.ID]; !ok || tr.BytesTransferred > prev {
 			lastBytes[tr.ID] = tr.BytesTransferred
 			*lastProgress = time.Now()
+		}
+		if tr.PlaceInQueue > 0 {
+			if prevQ, ok := lastQueue[tr.ID]; !ok || tr.PlaceInQueue < prevQ {
+				lastQueue[tr.ID] = tr.PlaceInQueue
+				*lastProgress = time.Now()
+			}
 		}
 		if IsPeerRejection(tr.State, tr.Exception) {
 			return matched, succeeded, fmt.Errorf("%w: %s (%s)", ErrPeerRejected, tr.Filename, tr.State)

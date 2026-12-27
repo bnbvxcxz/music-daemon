@@ -1,9 +1,14 @@
 package slskd
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestResolveSearchCtxTable(t *testing.T) {
@@ -103,5 +108,63 @@ func TestSoulseekQueryTextNFCAndSingleRuneCJK(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected 1-rune CJK artist query preserved, got %+v", tiers)
+	}
+}
+
+func TestWaitForTransfersOutageVanishedAndQueueProgress(t *testing.T) {
+	// 1. Sustained ListDownloads failures return ErrTransientOutage.
+	srvErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srvErr.Close()
+	cliErr := NewClient(srvErr.URL, WithPollInterval(10*time.Millisecond), WithStallTimeout(40*time.Millisecond))
+	if _, err := cliErr.WaitForTransfers(context.Background(), "peer1", []string{"tr-1"}); !errors.Is(err, ErrTransientOutage) {
+		t.Fatalf("sustained ListDownloads error = %v, want ErrTransientOutage", err)
+	}
+
+	// 2. Vanished transfer fails fast with ErrTransferFailed.
+	srvVanish := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srvVanish.Close()
+	cliVanish := NewClient(srvVanish.URL, WithPollInterval(10*time.Millisecond), WithStallTimeout(50*time.Millisecond))
+	if _, err := cliVanish.WaitForTransfers(context.Background(), "peer1", []string{"tr-missing"}); !errors.Is(err, ErrTransferFailed) {
+		t.Fatalf("vanished transfer error = %v, want ErrTransferFailed", err)
+	}
+
+	// 3. Queue-progress (decreasing PlaceInQueue) resets stall timer until completion.
+	var calls atomic.Int32
+	srvQueue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		state := "Queued, Remotely"
+		place := max(1, 5-int(n))
+		var bytes int64
+		if n >= 5 {
+			state = "Completed, Succeeded"
+			bytes = 100
+			place = 0
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"username": "peer1",
+			"directories": []map[string]any{{
+				"directory": "Album",
+				"files": []map[string]any{{
+					"id":               "tr-q",
+					"filename":         "01.flac",
+					"state":            state,
+					"bytesTransferred": bytes,
+					"size":             100,
+					"placeInQueue":     place,
+				}},
+			}},
+		}})
+	}))
+	defer srvQueue.Close()
+	cliQueue := NewClient(srvQueue.URL, WithPollInterval(15*time.Millisecond), WithStallTimeout(80*time.Millisecond))
+	trs, err := cliQueue.WaitForTransfers(context.Background(), "peer1", []string{"tr-q"})
+	if err != nil || len(trs) != 1 {
+		t.Fatalf("queue progress transfer failed: trs=%+v err=%v", trs, err)
 	}
 }
