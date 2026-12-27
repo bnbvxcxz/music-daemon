@@ -70,26 +70,34 @@ function removeFromMerge(firstTrackId) {
   for (const cb of document.querySelectorAll(".album-select")) {
     if (String(cb.value) === target) cb.checked = false;
   }
-  if (window.syncAlbumSelection) window.syncAlbumSelection();
+  const box = document.getElementById("merge-modal-ids");
+  const curIds = box ? Array.from(box.querySelectorAll('input[name="album_ids"]')).map(el => el.value).filter(Boolean) : [];
+  const nextIds = curIds.filter(id => String(id) !== target);
   const bar = document.getElementById("album-bulk-bar");
-  const ids = (bar?.dataset.selectedIds || "").split(",").filter(Boolean);
-  if (!ids.length) {
-    document.getElementById("merge-modal").classList.remove("open");
+  if (bar && (bar.dataset.selectedIds || "").split(",").filter(Boolean).length > 0 && window.syncAlbumSelection) {
+    window.syncAlbumSelection();
+  }
+  if (!nextIds.length) {
+    const mm = document.getElementById("merge-modal");
+    if (window.OverlayManager) window.OverlayManager.closeElement(mm);
+    else if (mm) mm.classList.remove("open");
     return;
   }
-  const box = document.getElementById("merge-modal-ids");
-  box.innerHTML = "";
-  for (const id of ids) {
-    const inp = document.createElement("input");
-    inp.type = "hidden"; inp.name = "album_ids"; inp.value = id;
-    box.appendChild(inp);
+  if (box) {
+    box.innerHTML = "";
+    for (const id of nextIds) {
+      const inp = document.createElement("input");
+      inp.type = "hidden"; inp.name = "album_ids"; inp.value = id;
+      box.appendChild(inp);
+    }
   }
   const mbid = document.getElementById("merge-target-mbid")?.value || "";
-  loadMergePreview(ids, mbid);
+  loadMergePreview(nextIds, mbid);
 }
 
 function refreshMergePreview() {
-  const ids = (document.getElementById("album-bulk-bar")?.dataset.selectedIds || "").split(",").filter(Boolean);
+  const box = document.getElementById("merge-modal-ids");
+  const ids = box ? Array.from(box.querySelectorAll('input[name="album_ids"]')).map(el => el.value).filter(Boolean) : [];
   const mbid = document.getElementById("merge-target-mbid")?.value || "";
   if (ids.length) loadMergePreview(ids, mbid);
 }
@@ -141,6 +149,8 @@ function openSplitModal() {
     box.appendChild(inp);
   }
   const sm = document.getElementById("split-modal");
+  const red = document.getElementById("split-modal-redirect");
+  if (red) red.value = window.location.pathname + window.location.search;
   if (window.OverlayManager) window.OverlayManager.openModal(sm);
   else if (sm) sm.classList.add("open");
 }
@@ -419,7 +429,8 @@ if (!window.__mdMatchArtistDelegated) {
     const mergeBtn = e.target.closest(".js-suggested-merge-btn");
     if (mergeBtn) {
       const sources = (mergeBtn.dataset.sources || "").split("|").map(s => s.trim()).filter(Boolean);
-      openArtistMergeModal(sources, mergeBtn.dataset.target || "", mergeBtn.dataset.mbid || "");
+      const sourceMBIDs = (mergeBtn.dataset.sourceMbids || "").split("|").map(s => s.trim()).filter(Boolean);
+      openArtistMergeModal(sources, mergeBtn.dataset.target || "", mergeBtn.dataset.mbid || "", sourceMBIDs);
     }
   });
 }

@@ -52,7 +52,7 @@ func (s *Server) handleRescanDuplicates(w http.ResponseWriter, r *http.Request) 
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, "/duplicates", "Rescan started in background")
+	redirectWithFlash(w, r, redirectTarget(r, "/duplicates"), "Rescan started in background")
 }
 
 func (s *Server) handleDeleteDuplicate(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +73,7 @@ func (s *Server) handleDeleteDuplicate(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/duplicates", "Deleted duplicate")
+	redirectWithFlash(w, r, redirectTarget(r, "/duplicates"), "Deleted duplicate")
 }
 
 func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +95,7 @@ func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Reque
 		paths = append(paths, p)
 	}
 	if len(paths) == 0 {
-		redirectWithFlash(w, r, "/duplicates", "No items selected")
+		redirectWithFlash(w, r, redirectTarget(r, "/duplicates"), "No items selected")
 		return
 	}
 	if err := s.assertAllWritable(paths); err != nil {
@@ -107,7 +107,7 @@ func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Reque
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/duplicates", fmt.Sprintf("Deleted %d duplicate(s)", deleted))
+	redirectWithFlash(w, r, redirectTarget(r, "/duplicates"), fmt.Sprintf("Deleted %d duplicate(s)", deleted))
 }
 
 func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
@@ -424,11 +424,18 @@ func buildPageMeta(total, page, limit int) PageMeta {
 	if page > totalPages {
 		page = totalPages
 	}
+	start, end := 0, 0
+	if total > 0 && limit > 0 {
+		start = (page-1)*limit + 1
+		end = min(total, page*limit)
+	}
 	return PageMeta{
 		Page:       page,
 		Limit:      limit,
 		Total:      total,
 		TotalPages: totalPages,
+		Start:      start,
+		End:        end,
 		HasPrev:    page > 1,
 		HasNext:    page < totalPages,
 		PrevPage:   page - 1,

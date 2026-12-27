@@ -178,9 +178,12 @@ document.addEventListener("DOMContentLoaded", () => {
       addCtxBtn(ctxMenu, "Play Preview", () => playAudioPreview("/stream/track/" + encodeURIComponent(trackId), title));
     }
     if (localOnly) {
-      const localAlbumTarget = href || (trackId ? ("/albums/local/" + encodeURIComponent(trackId)) : "");
+      const localAlbumTarget = localHref || href || (trackId ? ("/albums/local/" + encodeURIComponent(trackId)) : "");
       if (localAlbumTarget) addCtxLink(ctxMenu, "Open Album", localAlbumTarget);
-      if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+      if (artist) {
+        const primaryArtist = artist.split(/\s*(?:,|;|\/|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*/i)[0].trim() || artist;
+        addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(primaryArtist));
+      }
     } else {
       if (href) {
         addCtxLink(ctxMenu, rgMbid && !mbid ? "Open Release Group" : "Open Album", href);
@@ -198,9 +201,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (trackId) {
       addCtxBtn(ctxMenu, "Play Album", () => {
-        if (typeof playAudioQueue === "function") {
-          playAudioQueue([{ trackId: trackId, url: "/stream/track/" + encodeURIComponent(trackId), title: title, artist: artist, album: title, albumUrl: href, coverUrl: coverUrl }], 0);
-        }
+        if (typeof playAudioQueue !== "function") return;
+        const albumUrl = localOnly ? (localHref || href || ("/albums/local/" + encodeURIComponent(trackId))) : (href || "");
+        const apiUrl = (!localOnly && mbid) ? ("/api/releases/mbz/" + encodeURIComponent(mbid) + "/tracks") : ("/api/albums/local/" + encodeURIComponent(trackId) + "/tracks");
+        fetch(apiUrl, { credentials: "same-origin" })
+          .then(r => r.ok ? r.json() : null)
+          .then(data => {
+            const list = (data && Array.isArray(data.tracks) && data.tracks.length)
+              ? data.tracks.map(t => ({ trackId: String(t.id), url: "/stream/track/" + encodeURIComponent(t.id), title: t.title || title, artist: t.artist || artist, album: title, albumUrl: albumUrl, coverUrl: coverUrl }))
+              : [{ trackId: trackId, url: "/stream/track/" + encodeURIComponent(trackId), title: title, artist: artist, album: title, albumUrl: albumUrl, coverUrl: coverUrl }];
+            playAudioQueue(list, 0);
+          })
+          .catch(() => {
+            playAudioQueue([{ trackId: trackId, url: "/stream/track/" + encodeURIComponent(trackId), title: title, artist: artist, album: title, albumUrl: albumUrl, coverUrl: coverUrl }], 0);
+          });
       });
       addCtxBtn(ctxMenu, card.classList.contains("selected") ? "Deselect" : "Select", () => {
         card.classList.toggle("selected");
@@ -208,18 +222,18 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
     const sub = buildSubmenu(ctxMenu, "Manage");
-    const coverAction = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid) + "/cover") : (trackId ? ("/albums/local/" + encodeURIComponent(trackId) + "/cover") : "");
+    const coverAction = (localOnly || !mbid) ? (trackId ? ("/albums/local/" + encodeURIComponent(trackId) + "/cover") : "") : ("/releases/mbz/" + encodeURIComponent(mbid) + "/cover");
     if (!ro && coverAction) {
-      addCtxBtn(sub, "Change Artwork", () => openCoverModal(coverAction, coverUrl, mbid, trackId, title));
+      addCtxBtn(sub, "Change Artwork", () => openCoverModal(coverAction, coverUrl, localOnly ? "" : mbid, trackId, title));
     }
     if (!ro && (mbid || trackId)) {
-      const tagAction = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid) + "/tags") : ("/albums/local/" + encodeURIComponent(trackId) + "/tags");
+      const tagAction = (localOnly || !mbid) ? ("/albums/local/" + encodeURIComponent(trackId) + "/tags") : ("/releases/mbz/" + encodeURIComponent(mbid) + "/tags");
       addCtxBtn(sub, "Edit Tags / Match", () => openEditAlbumModal({ action: tagAction, title: title, artist: artist }));
     }
     if (!ro && (mbid || trackId)) {
-      addCtxBtn(sub, "Replace / Upgrade Album...", () => openReplaceAlbumModal(mbid, trackId, title, artist));
+      addCtxBtn(sub, "Replace / Upgrade Album...", () => openReplaceAlbumModal(localOnly ? "" : mbid, trackId, title, artist));
     }
-    if (mbid) {
+    if (!localOnly && mbid) {
       addCtxPost(sub, "Sync MusicBrainz", "/releases/mbz/" + encodeURIComponent(mbid) + "/refresh", false, "", { redirect: curLoc });
       addCtxPost(sub, "Grab Missing", "/wanted", false, "", { kind: "release", mbid: mbid, artist_name: artist, title: title, mode: "grab_now", redirect: curLoc });
       if (!ro) {
@@ -232,7 +246,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (trackId) {
       addCtxLink(sub, "Export M3U", "/export/playlist.m3u?track_id=" + encodeURIComponent(trackId));
     }
-    if (mbid && !ro) {
+    if (!localOnly && mbid && !ro) {
       const div = document.createElement("div"); div.className = "ctx-divider"; ctxMenu.appendChild(div);
       addCtxPost(ctxMenu, "Delete Album Files...", "/releases/mbz/" + encodeURIComponent(mbid) + "/delete", true, "Delete writable files for \"" + title + "\"?", { redirect: curLoc });
     }
@@ -286,8 +300,10 @@ document.addEventListener("DOMContentLoaded", () => {
         addCtxBtn(sub, "Edit Tags / Match", () => openEditTrackModal(tid));
         addCtxBtn(sub, "Replace Track File...", () => openReplaceTrackModal(tid, title));
       }
-      addCtxPost(sub, "Toggle Cutoff Lock (Keep As-Is)", "/tracks/" + encodeURIComponent(tid) + "/toggle-cutoff-lock", false, "", { redirect: curLoc });
-      addCtxPost(sub, "Toggle Ignore MB Matching", "/tracks/" + encodeURIComponent(tid) + "/toggle-ignore-mb", false, "", { redirect: curLoc });
+      const cutoffLocked = row.dataset.ignoreCutoff === "1" || row.dataset.ignoreCutoff === "true";
+      const mbIgnored = row.dataset.ignoreMb === "1" || row.dataset.ignoreMb === "true";
+      addCtxPost(sub, cutoffLocked ? "Unlock Cutoff (Allow Upgrades)" : "Lock Cutoff (Keep As-Is)", "/tracks/" + encodeURIComponent(tid) + "/toggle-cutoff-lock", false, "", { redirect: curLoc });
+      addCtxPost(sub, mbIgnored ? "Enable MB Matching" : "Ignore MB Matching", "/tracks/" + encodeURIComponent(tid) + "/toggle-ignore-mb", false, "", { redirect: curLoc });
       addCtxBtn(sub, "Inspect File Info", () => openInspectModal(tid));
       addCtxBtn(sub, "Check Transcode / Spectrogram", () => openTranscodeModal(tid, title));
       if (mbid && !ro) {
@@ -514,7 +530,7 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       e.stopPropagation();
       const r = moreBtn.getBoundingClientRect();
-      openCtx(moreBtn.closest(".album-card"), r.left, r.bottom + 4);
+      openCtx(moreBtn.closest(".album-card, .album-row"), r.left, r.bottom + 4);
       return;
     }
     const tMoreBtn = e.target.closest(".track-more");

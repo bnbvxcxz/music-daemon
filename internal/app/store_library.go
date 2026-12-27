@@ -1066,11 +1066,14 @@ func (b *StoreBackend) suggestOfflineArtistMerges(ctx context.Context, artists [
 			return group[i].TrackCount > group[j].TrackCount
 		})
 		names := make([]string, 0, len(group))
+		sourceMBIDs := make([]string, 0, len(group))
 		var targetMBID string
 		distinctMBIDs := make(map[string]bool)
 		for _, g := range group {
 			names = append(names, g.Name)
-			if m := domain.NormalizeMBID(g.MBID); m != "" {
+			m := domain.NormalizeMBID(g.MBID)
+			sourceMBIDs = append(sourceMBIDs, m)
+			if m != "" {
 				distinctMBIDs[m] = true
 				if targetMBID == "" {
 					targetMBID = m
@@ -1087,6 +1090,7 @@ func (b *StoreBackend) suggestOfflineArtistMerges(ctx context.Context, artists [
 		seenGroup[key] = true
 		out = append(out, ArtistMergeSuggestion{
 			SourceArtists: names,
+			SourceMBIDs:   sourceMBIDs,
 			TargetName:    group[0].Name,
 			TargetMBID:    targetMBID,
 			Reason:        reason,

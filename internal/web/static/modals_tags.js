@@ -444,8 +444,14 @@ function saveTrackLyricsOnly() {
     body: body.toString()
   }).then(r => {
     if (!r.ok) return r.text().then(t => { throw new Error(t || "Failed"); });
-    document.getElementById("edit-track-modal").classList.remove("open");
-  }).catch(err => alert("Could not save lyrics: " + err.message));
+    const em = document.getElementById("edit-track-modal");
+    if (window.OverlayManager) window.OverlayManager.closeElement(em);
+    else if (em) em.classList.remove("open");
+    if (typeof showFlashToast === "function") showFlashToast("Lyrics saved", false);
+  }).catch(err => {
+    if (typeof showFlashToast === "function") showFlashToast("Could not save lyrics: " + err.message, true);
+    else alert("Could not save lyrics: " + err.message);
+  });
 }
 
 function openBatchTrackModal() {

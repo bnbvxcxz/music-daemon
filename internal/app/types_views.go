@@ -125,6 +125,7 @@ type LibraryFolderRow struct {
 // ArtistMergeSuggestion represents an offline candidate merge of duplicate local artists.
 type ArtistMergeSuggestion struct {
 	SourceArtists []string
+	SourceMBIDs   []string
 	TargetName    string
 	TargetMBID    string
 	Reason        string

@@ -145,14 +145,13 @@
 {{else}}
 <div class="card">
   <div class="actions">
-    <a class="btn active" href="/artists/mbz/{{.Detail.Artist.MBID}}?view=grid&filter={{or .Filter "all"}}" {{if eq .View "grid"}}{{end}}>Grid</a>
-    <a class="btn active" href="/artists/mbz/{{.Detail.Artist.MBID}}?view=list&filter={{or .Filter "all"}}" {{if eq .View "list"}}{{end}}>List</a>
-    <a class="btn active" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=all" {{if eq .Filter "all"}}{{end}}>All</a>
-    <a class="btn active" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=owned" {{if eq .Filter "owned"}}{{end}}>Owned Only</a>
-    <a class="btn active" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=monitored" {{if eq .Filter "monitored"}}{{end}}>Monitored</a>
+    <a class="btn{{if eq .View "grid"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view=grid&filter={{or .Filter "all"}}">Grid</a>
+    <a class="btn{{if eq .View "list"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view=list&filter={{or .Filter "all"}}">List</a>
+    <a class="btn{{if eq .Filter "all"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=all">All</a>
+    <a class="btn{{if eq .Filter "owned"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=owned">Owned Only</a>
+    <a class="btn{{if eq .Filter "monitored"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=monitored">Monitored</a>
   </div>
   <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/monitoring" class="inline">
-    <input type="hidden" name="monitoring_submitted" value="1">
     <strong>Monitoring Rules:</strong>
     {{$mode := .Detail.Artist.RuleMode}}
     {{$pid := .Detail.Artist.RulePresetID}}

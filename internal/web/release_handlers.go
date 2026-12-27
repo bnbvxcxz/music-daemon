@@ -37,7 +37,7 @@ func (s *Server) handleUpdateAlbumTags(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/releases/mbz/"+mbid, "Album tags updated")
+	redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+mbid), "Album tags updated")
 }
 
 func (s *Server) handleUpdateAlbumCover(w http.ResponseWriter, r *http.Request) {
@@ -77,14 +77,14 @@ func (s *Server) handleMatchAlbum(w http.ResponseWriter, r *http.Request) {
 			handlePathGuardError(w, err, false)
 			return
 		}
-		redirectWithFlash(w, r, "/releases/mbz/"+targetMBID, "Album match started in background")
+		redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+targetMBID), "Album match started in background")
 		return
 	}
 	if err := s.backend.MatchAlbum(r.Context(), mbid, targetMBID); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/releases/mbz/"+targetMBID, "Album matched")
+	redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+targetMBID), "Album matched")
 }
 
 func (s *Server) handleSeedRelease(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +132,7 @@ func (s *Server) handleSwitchEdition(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, "/releases/mbz/"+targetMBID, "Switched edition")
+	redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+targetMBID), "Switched edition")
 }
 
 func (s *Server) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +190,7 @@ func (s *Server) handleUpdateLocalAlbumTags(w http.ResponseWriter, r *http.Reque
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, fmt.Sprintf("/albums/local/%d", id), "Album tags updated")
+	redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Album tags updated")
 }
 
 func (s *Server) resolveAlbumRef(ctx context.Context, trackID int64) domain.AlbumRef {
@@ -425,14 +425,14 @@ func (s *Server) handleReassignReleaseTracks(w http.ResponseWriter, r *http.Requ
 	}
 	assignments := parseReassignFormAssignments(r)
 	if len(assignments) == 0 {
-		http.Redirect(w, r, "/releases/mbz/"+mbid, http.StatusSeeOther)
+		redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+mbid), "No track assignments selected")
 		return
 	}
 	if _, err := s.backend.ReassignReleaseTracks(r.Context(), mbid, assignments); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	http.Redirect(w, r, "/releases/mbz/"+mbid, http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+mbid), "Updated track assignments")
 }
 
 func parseReassignFormAssignments(r *http.Request) []TrackAssignment {

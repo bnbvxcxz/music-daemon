@@ -1176,6 +1176,11 @@ document.addEventListener("DOMContentLoaded", () => {
         ev.detail.shouldSwap = false;
       }
     }
+    if (target && target.id === "duplicates-container") {
+      if (target.querySelector("input.dup-check:checked")) {
+        ev.detail.shouldSwap = false;
+      }
+    }
   });
 
   const clearHtmxInflight = (ev) => {

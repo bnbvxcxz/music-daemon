@@ -46,7 +46,7 @@ func (s *Server) handleUpdateTrackTags(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "Track tags updated")
 }
 
 func (s *Server) handleSaveTrackLyrics(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +73,7 @@ func (s *Server) handleSaveTrackLyrics(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "Lyrics saved")
 }
 
 func (s *Server) handleUpdateTrackCover(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +90,7 @@ func (s *Server) handleUpdateTrackCover(w http.ResponseWriter, r *http.Request) 
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "Track cover updated")
 }
 
 func (s *Server) handleMatchTrack(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +113,7 @@ func (s *Server) handleMatchTrack(w http.ResponseWriter, r *http.Request) {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/"), "")
+	redirectWithFlash(w, r, redirectTarget(r, "/"), "Track matched to MusicBrainz")
 }
 
 func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {

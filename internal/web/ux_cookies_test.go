@@ -142,6 +142,25 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 		t.Fatalf("POST /tracks/batch action=edit_tags on non-writable roots = %d, want 409", batchRec.Code)
 	}
 
+	statsRec := httptest.NewRecorder()
+	h.ServeHTTP(statsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats", nil))
+	if statsRec.Code != http.StatusOK || !strings.Contains(statsRec.Body.String(), "/stats?smart=below_cutoff") {
+		t.Fatalf("GET /stats missing below_cutoff smart view link: code=%d", statsRec.Code)
+	}
+
+	libTrackRec := httptest.NewRecorder()
+	h.ServeHTTP(libTrackRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=tracks&starred=1", nil))
+	if libTrackRec.Code != http.StatusOK || !strings.Contains(libTrackRec.Body.String(), `hx-select-oob="#library-active-filters"`) {
+		t.Fatalf("GET /library?tab=tracks missing hx-select-oob=#library-active-filters: code=%d", libTrackRec.Code)
+	}
+
+	dupPageRec := httptest.NewRecorder()
+	h.ServeHTTP(dupPageRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
+	dupPageBody := dupPageRec.Body.String()
+	if dupPageRec.Code != http.StatusOK || strings.Contains(dupPageBody, `class="btn active" href="/duplicates?tab=cross"`) || !strings.Contains(dupPageBody, `data-confirm="Delete selected duplicate files from disk?"`) {
+		t.Fatalf("GET /duplicates missing active toggle fix or bulk delete confirm: code=%d", dupPageRec.Code)
+	}
+
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()
 	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))

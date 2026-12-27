@@ -250,6 +250,7 @@
         <button type="button" data-modal-close="split-modal">✕</button>
       </div>
       <form id="split-modal-form" method="post" action="/library/tracks/split" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
+        <input type="hidden" id="split-modal-redirect" name="redirect" value="">
         <div id="split-modal-ids"></div>
         <div class="form-grid" style="margin-bottom:0.85rem;">
           <div><label class="muted">New Album Title</label><input type="text" name="new_title" required></div>

@@ -854,7 +854,7 @@ func (s *Server) handleArtistRefresh(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/artists/mbz/"+mbid, http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "Refreshed artist from MusicBrainz")
 }
 
 func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) {
@@ -873,11 +873,11 @@ func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) 
 	}
 	if r.FormValue("prune_disallowed") == "1" {
 		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
-			redirectWithFlash(w, r, "/artists/mbz/"+mbid, fmt.Sprintf("Saved monitoring rules · Pruned %d disallowed queued item(s)", n))
+			redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), fmt.Sprintf("Saved monitoring rules · Pruned %d disallowed queued item(s)", n))
 			return
 		}
 	}
-	http.Redirect(w, r, "/artists/mbz/"+mbid, http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "Saved monitoring rules")
 }
 
 func (s *Server) handleToggleArtist(w http.ResponseWriter, r *http.Request) {
