@@ -1,8 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -48,12 +50,16 @@ var WithMBMaxBusyRetries = mb.WithMaxBusyRetries
 // RankMBReleaseMatches ranks MusicBrainz release candidates for web matching.
 var RankMBReleaseMatches = mb.RankReleaseMatches
 
-// WithInteractivePriority marks a context as interactive UI priority.
-var WithInteractivePriority = httpclient.WithInteractivePriority
-
 // ProxySubsonicTrackStream proxies a Subsonic audio stream for title to w.
+// Uses httpclient.NewClient rather than NewSafeClient because admin-configured
+// Subsonic/Navidrome instances commonly run on loopback, Docker, or LAN hosts;
+// redirects are restricted to the configured Subsonic host.
 func ProxySubsonicTrackStream(w http.ResponseWriter, r *http.Request, dc DownloaderConfig, title string) bool {
 	if strings.TrimSpace(dc.SubsonicURL) == "" || strings.TrimSpace(title) == "" {
+		return false
+	}
+	baseParsed, err := url.Parse(strings.TrimSpace(dc.SubsonicURL))
+	if err != nil || baseParsed.Host == "" {
 		return false
 	}
 	sc := subsonic.NewClient(dc.SubsonicURL, dc.SubsonicUser, dc.SubsonicPass)
@@ -72,7 +78,17 @@ func ProxySubsonicTrackStream(w http.ResponseWriter, r *http.Request, dc Downloa
 	if rng := r.Header.Get("Range"); rng != "" {
 		req.Header.Set("Range", rng)
 	}
-	sResp, err := httpclient.NewClient(30 * time.Second).Do(req)
+	client := httpclient.NewClient(30 * time.Second)
+	client.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		if !strings.EqualFold(nextReq.URL.Host, baseParsed.Host) {
+			return fmt.Errorf("blocked cross-host subsonic redirect to %q", nextReq.URL.Host)
+		}
+		return nil
+	}
+	sResp, err := client.Do(req)
 	if err != nil {
 		return false
 	}

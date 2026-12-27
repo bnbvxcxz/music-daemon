@@ -16,6 +16,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 )
 
@@ -126,7 +127,7 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 			q = fielded
 		}
 	}
-	searchCtx, cancel := context.WithTimeout(app.WithMBMaxBusyRetries(app.WithInteractivePriority(r.Context()), 1), 6*time.Second)
+	searchCtx, cancel := context.WithTimeout(app.WithMBMaxBusyRetries(httpclient.WithInteractivePriority(r.Context()), 1), 6*time.Second)
 	defer cancel()
 	if kind == "artist" {
 		s.handleMatchArtistSearch(searchCtx, w, q, r.URL.Query().Get("albums"))
