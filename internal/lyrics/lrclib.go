@@ -214,10 +214,18 @@ func (c *Client) GetLyrics(ctx context.Context, req LookupRequest) (LookupResult
 			}
 		}
 		for len(c.cache) >= lrclibMaxCacheEntries {
-			for k := range c.cache {
-				delete(c.cache, k)
+			var oldestKey string
+			var oldestExp time.Time
+			for k, v := range c.cache {
+				if oldestKey == "" || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+				}
+			}
+			if oldestKey == "" {
 				break
 			}
+			delete(c.cache, oldestKey)
 		}
 	}
 	c.cache[cacheKey] = cachedLyricEntry{result: res, expiresAt: now.Add(ttl)}
@@ -242,6 +250,9 @@ func (c *Client) fetchGet(ctx context.Context, artist, title, album string, durS
 		return LookupResult{}, false, err
 	}
 	if !found {
+		return LookupResult{Status: domain.LyricStatusNotFound}, false, nil
+	}
+	if !lrclibTrackMatches(tr, artist, title, durSec) {
 		return LookupResult{Status: domain.LyricStatusNotFound}, false, nil
 	}
 	res := classifyLRCLIBTrack(tr)
@@ -271,13 +282,7 @@ func (c *Client) fetchSearch(ctx context.Context, artist, title, album string, d
 	var bestPlain *LookupResult
 	var bestInstrumental *LookupResult
 	for _, cand := range candidates {
-		if durSec > 0 && cand.Duration > 0 && math.Abs(cand.Duration-float64(durSec)) > searchDurationTolSec {
-			continue
-		}
-		if cand.TrackName != "" && !matcher.MatchEquivalent(cand.TrackName, title) {
-			continue
-		}
-		if cand.ArtistName != "" && !matcher.MatchEquivalent(cand.ArtistName, artist) {
+		if !lrclibTrackMatches(cand, artist, title, durSec) {
 			continue
 		}
 		res := classifyLRCLIBTrack(cand)
@@ -303,6 +308,19 @@ func (c *Client) fetchSearch(ctx context.Context, artist, title, album string, d
 		return *bestInstrumental, nil
 	}
 	return LookupResult{Status: domain.LyricStatusNotFound}, nil
+}
+
+func lrclibTrackMatches(cand lrclibTrack, artist, title string, durSec int) bool {
+	if durSec > 0 && cand.Duration > 0 && math.Abs(cand.Duration-float64(durSec)) > searchDurationTolSec {
+		return false
+	}
+	if cand.TrackName != "" && !matcher.MatchEquivalent(cand.TrackName, title) {
+		return false
+	}
+	if cand.ArtistName != "" && !matcher.MatchEquivalent(cand.ArtistName, artist) {
+		return false
+	}
+	return true
 }
 
 func (c *Client) getJSON(ctx context.Context, op, endpoint string, dst any) (bool, error) {

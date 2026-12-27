@@ -297,11 +297,71 @@ func TestLyricsValidationAndWordBoundaries(t *testing.T) {
 		t.Fatal("expected 'Rain' not to match artist 'Ai'")
 	}
 
-	// 3. lyrics.ovh 400 on artist with '/' returns NotFound without error/cooldown.
+	// 3. lyrics.ovh 400 on artist or title with '/' returns NotFound without error/cooldown.
 	ovh := NewOVHClient(WithOVHBaseURL(srv.URL))
 	ovh.httpClient = srv.Client()
 	ovhRes, ovhErr := ovh.GetLyrics(context.Background(), LookupRequest{Artist: "AC/DC", Title: "Thunderstruck"})
 	if ovhErr != nil || ovhRes.Status != domain.LyricStatusNotFound {
 		t.Fatalf("lyricsovh AC/DC = (%+v, %v), want NotFound without error", ovhRes, ovhErr)
 	}
+	ovhTitleRes, ovhTitleErr := ovh.GetLyrics(context.Background(), LookupRequest{Artist: "Artist", Title: "Love/Hate"})
+	if ovhTitleErr != nil || ovhTitleRes.Status != domain.LyricStatusNotFound {
+		t.Fatalf("lyricsovh Love/Hate = (%+v, %v), want NotFound without error", ovhTitleRes, ovhTitleErr)
+	}
+}
+
+func TestMultiProviderUnavailableAndNetEaseLRCLIBGuards(t *testing.T) {
+	// 1. Single provider 429 does not return ErrAllProvidersUnavailable when another provider succeeds or returns NotFound.
+	f429 := fetcherFunc(func(ctx context.Context, req LookupRequest) (LookupResult, error) {
+		return LookupResult{}, &httpclient.HTTPStatusError{StatusCode: 429}
+	})
+	fNotFound := fetcherFunc(func(ctx context.Context, req LookupRequest) (LookupResult, error) {
+		return LookupResult{Status: domain.LyricStatusNotFound}, nil
+	})
+	mp := NewMultiProvider(
+		WithInitialConfig(Config{
+			Priority:         []string{ProviderLRCLIB, ProviderLyricsOVH},
+			EnabledProviders: map[string]bool{ProviderLRCLIB: true, ProviderLyricsOVH: true, ProviderNetEase: false},
+		}),
+		WithProviderFetcher(ProviderLRCLIB, f429),
+		WithProviderFetcher(ProviderLyricsOVH, fNotFound),
+	)
+	if _, err := mp.GetLyrics(context.Background(), LookupRequest{Artist: "A", Title: "B"}); errors.Is(err, ErrAllProvidersUnavailable) {
+		t.Fatalf("single provider 429 should not return ErrAllProvidersUnavailable, got %v", err)
+	}
+
+	// 2. All enabled providers 429 -> ErrAllProvidersUnavailable.
+	mpAll := NewMultiProvider(
+		WithInitialConfig(Config{
+			Priority:         []string{ProviderLRCLIB, ProviderLyricsOVH},
+			EnabledProviders: map[string]bool{ProviderLRCLIB: true, ProviderLyricsOVH: true, ProviderNetEase: false},
+		}),
+		WithProviderFetcher(ProviderLRCLIB, f429),
+		WithProviderFetcher(ProviderLyricsOVH, f429),
+	)
+	if _, err := mpAll.GetLyrics(context.Background(), LookupRequest{Artist: "A", Title: "B"}); !errors.Is(err, ErrAllProvidersUnavailable) {
+		t.Fatalf("expected ErrAllProvidersUnavailable, got %v", err)
+	}
+
+	// 3. pickNetEaseSong rejects empty Name or empty Artists.
+	songs := []netEaseSong{
+		{ID: 1, Name: "", Artists: []struct {
+			Name string `json:"name"`
+		}{{Name: "Artist"}}},
+		{ID: 2, Name: "Song", Artists: nil},
+	}
+	if id := pickNetEaseSong(songs, LookupRequest{Artist: "Artist", Title: "Song"}); id != 0 {
+		t.Fatalf("pickNetEaseSong = %d, want 0 for empty name/artists", id)
+	}
+
+	// 4. lrclibTrackMatches rejects mismatched title/artist/duration.
+	if lrclibTrackMatches(lrclibTrack{ArtistName: "Other", TrackName: "Song", Duration: 200}, "Artist", "Song", 200) {
+		t.Fatal("expected mismatched artist to be rejected")
+	}
+}
+
+type fetcherFunc func(ctx context.Context, req LookupRequest) (LookupResult, error)
+
+func (f fetcherFunc) GetLyrics(ctx context.Context, req LookupRequest) (LookupResult, error) {
+	return f(ctx, req)
 }

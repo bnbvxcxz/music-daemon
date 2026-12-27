@@ -148,10 +148,13 @@ func pickNetEaseSong(songs []netEaseSong, req LookupRequest) int64 {
 				continue
 			}
 		}
-		if len(song.Artists) > 0 && !netEaseArtistMatches(song.Artists, req.Artist) {
+		if len(song.Artists) == 0 || !netEaseArtistMatches(song.Artists, req.Artist) {
 			continue
 		}
-		if song.Name == "" || matcher.MatchEquivalent(song.Name, req.Title) {
+		if strings.TrimSpace(song.Name) == "" {
+			continue
+		}
+		if matcher.MatchEquivalent(song.Name, req.Title) {
 			return song.ID
 		}
 		if fallbackID == 0 && containsWordBoundaryText(song.Name, req.Title) {

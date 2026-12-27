@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
 const (
@@ -84,6 +85,9 @@ func NormalizeConfig(cfg Config) Config {
 		EnabledProviders: enabled,
 	}
 }
+
+// ErrAllProvidersUnavailable is returned when every enabled lyrics provider is in cooldown or unavailable.
+var ErrAllProvidersUnavailable = errors.New("all enabled lyrics providers unavailable")
 
 // ProviderOption configures MultiProvider construction.
 type ProviderOption func(*MultiProvider)
@@ -181,17 +185,26 @@ func (m *MultiProvider) GetLyrics(ctx context.Context, req LookupRequest) (Looku
 	var bestSynced *LookupResult
 	var bestPlain *LookupResult
 	var firstErr error
-	enabledCount := 0
+	configuredEnabled := 0
+	unavailableCount := 0
 
 	for _, name := range cfg.Priority {
+		if cfg.EnabledProviders[name] && clients[name] != nil {
+			configuredEnabled++
+		}
 		fetcher := activeProviderFetcher(cfg, clients, cooldowns, name, now)
 		if fetcher == nil {
+			if cfg.EnabledProviders[name] && clients[name] != nil {
+				unavailableCount++
+			}
 			continue
 		}
-		enabledCount++
 		res, err := fetcher.GetLyrics(ctx, req)
 		if err != nil {
 			m.recordProviderErr(name, err)
+			if isProviderUnavailableErr(err) {
+				unavailableCount++
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", name, err)
 			}
@@ -209,13 +222,28 @@ func (m *MultiProvider) GetLyrics(ctx context.Context, req LookupRequest) (Looku
 	if bestPlain != nil {
 		return *bestPlain, nil
 	}
-	if enabledCount == 0 {
+	if configuredEnabled == 0 {
 		return LookupResult{Status: domain.LyricStatusNotFound}, nil
+	}
+	if unavailableCount == configuredEnabled {
+		if firstErr != nil {
+			return LookupResult{}, fmt.Errorf("%w: %w", ErrAllProvidersUnavailable, firstErr)
+		}
+		return LookupResult{}, ErrAllProvidersUnavailable
 	}
 	if firstErr != nil {
 		return LookupResult{}, firstErr
 	}
 	return LookupResult{Status: domain.LyricStatusNotFound}, nil
+}
+
+func isProviderUnavailableErr(err error) bool {
+	var co *httpclient.CircuitOpenError
+	var se *httpclient.HTTPStatusError
+	if errors.As(err, &co) || (errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited())) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "cooldown")
 }
 
 func (m *MultiProvider) snapshotState() (Config, map[string]Fetcher, map[string]time.Time, time.Time) {
