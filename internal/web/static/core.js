@@ -238,7 +238,7 @@ window.OverlayManager = (function() {
   function positionMenuPop(detailsEl) {
     if (!detailsEl || !detailsEl.hasAttribute("open")) return;
     const summary = detailsEl.querySelector("summary");
-    const pop = detailsEl.querySelector(".menu-pop");
+    const pop = detailsEl.querySelector(".menu-pop, .queue-row-more-menu");
     if (!summary || !pop) return;
     pop.style.position = "fixed";
     pop.style.right = "auto";
@@ -355,7 +355,7 @@ window.OverlayManager = (function() {
   }
 
   function repositionOpenMenus() {
-    for (const d of document.querySelectorAll("details.menu[open]")) positionMenuPop(d);
+    for (const d of document.querySelectorAll("details.menu[open], details.queue-row-more[open]")) positionMenuPop(d);
   }
 
   function init() {
@@ -364,7 +364,7 @@ window.OverlayManager = (function() {
     document.addEventListener("toggle", (e) => {
       const d = e.target;
       if (!d || d.tagName !== "DETAILS") return;
-      if (d.hasAttribute("open")) push(d.classList.contains("menu") ? "menu" : "details", d);
+      if (d.hasAttribute("open")) push((d.classList.contains("menu") || d.classList.contains("queue-row-more")) ? "menu" : "details", d);
       else remove(d);
     }, true);
     window.addEventListener("resize", repositionOpenMenus);
@@ -572,8 +572,11 @@ function wireBulk(allId, itemCls, countId) {
     const el = document.getElementById(countId);
     if (el) {
       el.textContent = cnt + " selected";
-      const bar = el.closest(".bulk-toolbar");
-      if (bar) bar.style.display = cnt > 0 ? "flex" : "none";
+      const bar = el.closest(".floating-bulk-bar");
+      if (bar) {
+        bar.classList.toggle("open", cnt > 0);
+        if (typeof window.syncBulkBarBodyClass === "function") window.syncBulkBarBodyClass();
+      }
       const dupBtn = document.getElementById("dup-bulk-delete-btn");
       if (dupBtn && itemCls === "dup-check") {
         dupBtn.dataset.confirm = "Delete " + cnt + " selected duplicate file(s)? (Staged for undo in the Audit Log)";
