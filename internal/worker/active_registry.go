@@ -47,8 +47,14 @@ func (r *ActiveDownloadRegistry) Register(wantedID, jobID int64, cancel context.
 	}
 	r.mu.Lock()
 	if wantedID > 0 {
-		if _, wasCanceled := r.canceledWanted[wantedID]; wasCanceled && cancel != nil {
-			cancel()
+		if exp, wasCanceled := r.canceledWanted[wantedID]; wasCanceled {
+			if time.Now().Before(exp) {
+				if cancel != nil {
+					cancel()
+				}
+			} else {
+				delete(r.canceledWanted, wantedID)
+			}
 		}
 	}
 	entry := &activeJobEntry{
@@ -85,7 +91,14 @@ func (r *ActiveDownloadRegistry) TrackTransfers(ctx context.Context, wantedID in
 	var toDelete []activeTransferRef
 	r.mu.Lock()
 	entry, ok := r.byWanted[wantedID]
-	_, tombstoned := r.canceledWanted[wantedID]
+	var tombstoned bool
+	if exp, hasTomb := r.canceledWanted[wantedID]; hasTomb {
+		if time.Now().Before(exp) {
+			tombstoned = true
+		} else {
+			delete(r.canceledWanted, wantedID)
+		}
+	}
 	alreadyCanceled := tombstoned || (ok && entry.canceled)
 	for _, id := range transferIDs {
 		cleanID := strings.TrimSpace(id)
@@ -118,8 +131,11 @@ func (r *ActiveDownloadRegistry) IsCanceled(wantedID, jobID int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if wantedID > 0 {
-		if _, ok := r.canceledWanted[wantedID]; ok {
-			return true
+		if exp, ok := r.canceledWanted[wantedID]; ok {
+			if time.Now().Before(exp) {
+				return true
+			}
+			delete(r.canceledWanted, wantedID)
 		}
 		if ent, ok := r.byWanted[wantedID]; ok && ent.canceled {
 			return true
@@ -178,6 +194,7 @@ func (r *ActiveDownloadRegistry) CancelJob(ctx context.Context, jobID int64) boo
 		return false
 	}
 	if entry.wantedID > 0 {
+		r.pruneTombstonesLocked(time.Now())
 		r.canceledWanted[entry.wantedID] = time.Now().Add(10 * time.Minute)
 	}
 	cancelFn, transfers := r.markCanceledLocked(entry)

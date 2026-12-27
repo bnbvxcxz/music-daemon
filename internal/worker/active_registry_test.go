@@ -248,3 +248,37 @@ func TestLateCompletionAfterCancelNeverPromotesToMusicRoot(t *testing.T) {
 	}
 	assertMusicRootEmpty(t, musicRoot)
 }
+
+func TestActiveDownloadRegistryExpiredTombstone(t *testing.T) {
+	reg := NewActiveDownloadRegistry()
+	reg.mu.Lock()
+	reg.canceledWanted[55] = time.Now().Add(-time.Second)
+	reg.mu.Unlock()
+
+	if reg.IsCanceled(55, 0) {
+		t.Fatal("expected expired tombstone to return IsCanceled=false")
+	}
+	reg.mu.Lock()
+	_, stillPresent := reg.canceledWanted[55]
+	reg.mu.Unlock()
+	if stillPresent {
+		t.Fatal("expected expired tombstone to be deleted on IsCanceled")
+	}
+
+	reg.mu.Lock()
+	reg.canceledWanted[56] = time.Now().Add(-time.Second)
+	reg.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	unreg := reg.Register(56, 100, cancel)
+	defer unreg()
+	if ctx.Err() != nil {
+		t.Fatal("expected Register not to cancel ctx for expired tombstone")
+	}
+	reg.mu.Lock()
+	_, stillPresent56 := reg.canceledWanted[56]
+	reg.mu.Unlock()
+	if stillPresent56 {
+		t.Fatal("expected expired tombstone 56 to be deleted on Register")
+	}
+}
