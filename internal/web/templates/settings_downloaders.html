@@ -5,15 +5,12 @@
     <input type="hidden" name="has_source_controls" value="1">
     <input type="hidden" id="downloader-priority-input" name="downloader_priority" value="{{join .Settings.Downloaders.Priority ","}}">
     <input type="hidden" name="slskd_url" id="dl-h-slskd-url" value="{{.Settings.Downloaders.SlskdURL}}">
-    <input type="hidden" name="slskd_api_key" id="dl-h-slskd-key" value="{{.Settings.Downloaders.SlskdAPIKey}}">
     <input type="hidden" name="slskd_download_root" id="dl-h-slskd-rroot" value="{{.Settings.Downloaders.SlskdDownloadRoot}}">
     <input type="hidden" name="slskd_local_download_root" id="dl-h-slskd-lroot" value="{{.Settings.Downloaders.SlskdLocalDownloadRoot}}">
     <input type="hidden" name="ytdlp_bin" id="dl-h-ytdlp-bin" value="{{.Settings.Downloaders.YtdlpBin}}">
     <input type="hidden" name="ytdlp_cookies" id="dl-h-ytdlp-cookies" value="{{.Settings.Downloaders.YtdlpCookies}}">
     <input type="hidden" name="subsonic_url" id="dl-h-subsonic-url" value="{{.Settings.Downloaders.SubsonicURL}}">
     <input type="hidden" name="subsonic_user" id="dl-h-subsonic-user" value="{{.Settings.Downloaders.SubsonicUser}}">
-    <input type="hidden" name="subsonic_pass" id="dl-h-subsonic-pass" value="{{.Settings.Downloaders.SubsonicPass}}">
-    <input type="hidden" name="acoustid_api_key" id="dl-h-acoustid-key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}">
     <input type="hidden" name="listenbrainz_url" id="dl-h-listenbrainz-url" value="{{.Settings.Downloaders.ListenBrainzURL}}">
 
     <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.75rem;flex-wrap:wrap;gap:0.5rem;">
@@ -118,7 +115,7 @@
       <input type="hidden" id="dl-cfg-section" name="section" value="">
       <div id="dl-cfg-sec-slskd" class="form-grid" style="display:none;margin-bottom:0.85rem;">
         <div><label class="muted">slskd URL</label><input type="text" name="slskd_url" value="{{.Settings.Downloaders.SlskdURL}}" placeholder="http://slskd:5030" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
-        <div><label class="muted">slskd API Key (optional)</label><input type="text" name="slskd_api_key" value="{{.Settings.Downloaders.SlskdAPIKey}}" placeholder="API key (optional)" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">slskd API Key (optional)</label><input type="password" name="slskd_api_key" value="" placeholder="{{if .Settings.Downloaders.SlskdAPIKey}}Configured — leave blank to keep{{else}}API key (optional){{end}}" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
         <div><label class="muted">slskd Remote Download Root</label><input type="text" name="slskd_download_root" value="{{.Settings.Downloaders.SlskdDownloadRoot}}" placeholder="/downloads" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
         <div><label class="muted">slskd Local Download Root</label><input type="text" name="slskd_local_download_root" value="{{.Settings.Downloaders.SlskdLocalDownloadRoot}}" placeholder="/downloads" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
       </div>
@@ -129,12 +126,12 @@
       <div id="dl-cfg-sec-subsonic" class="form-grid" style="display:none;margin-bottom:0.85rem;">
         <div><label class="muted">OpenSubsonic URL</label><input type="text" name="subsonic_url" value="{{.Settings.Downloaders.SubsonicURL}}" placeholder="http://navidrome:4533" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
         <div><label class="muted">OpenSubsonic User</label><input type="text" name="subsonic_user" value="{{.Settings.Downloaders.SubsonicUser}}" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
-        <div><label class="muted">OpenSubsonic Password</label><input type="password" name="subsonic_pass" value="{{.Settings.Downloaders.SubsonicPass}}" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
+        <div><label class="muted">OpenSubsonic Password</label><input type="password" name="subsonic_pass" value="" placeholder="{{if .Settings.Downloaders.SubsonicPass}}Configured — leave blank to keep{{else}}Password{{end}}" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true"></div>
       </div>
       <div id="dl-cfg-sec-acoustid" class="form-grid" style="display:none;margin-bottom:0.85rem;">
         <div style="grid-column:1 / -1;">
           <label class="muted">AcoustID Application API Key</label>
-          <input type="text" name="acoustid_api_key" value="{{.Settings.Downloaders.AcoustIDAPIKey}}" placeholder="Application client key (not personal User API key)" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
+          <input type="password" name="acoustid_api_key" value="" placeholder="{{if .Settings.Downloaders.AcoustIDAPIKey}}Configured — leave blank to keep{{else}}Application client key (not personal User API key){{end}}" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
           <div class="muted" style="font-size:0.75rem;margin-top:0.3rem;">Register an application at <a href="https://acoustid.org/new-application" target="_blank" rel="noopener noreferrer">acoustid.org/new-application</a> to get an Application API key (the personal User API key on Your Account is only for submissions and returns HTTP 400 code 4 on lookups).</div>
         </div>
       </div>

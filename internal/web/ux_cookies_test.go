@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,6 +175,55 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	h.ServeHTTP(mtRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_tags.js", nil))
 	if !strings.Contains(mtRec.Body.String(), "revokeCoverPreviewObjURL") || !strings.Contains(mtRec.Body.String(), "editTrackSeq") {
 		t.Fatalf("modals_tags.js missing revokeCoverPreviewObjURL or editTrackSeq")
+	}
+
+	// Section 8: logs SSE/export/ProblemsTotal, fs_browse writable+symlinks, downloaders secrets not in DOM, backup restore confirm.
+	logsRec := httptest.NewRecorder()
+	h.ServeHTTP(logsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/logs?level=WARN&q=timeout", nil))
+	logsBody := logsRec.Body.String()
+	if logsRec.Code != http.StatusOK || !strings.Contains(logsBody, `href="/logs/export?level=WARN`) || !strings.Contains(logsBody, `q=timeout"`) || !strings.Contains(logsBody, `document.getElementById("log-rows")`) {
+		t.Fatalf("/logs missing filtered export link or dynamic #log-rows lookup: code=%d", logsRec.Code)
+	}
+
+	dlRec := httptest.NewRecorder()
+	h.ServeHTTP(dlRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=downloaders", nil))
+	dlBody := dlRec.Body.String()
+	if dlRec.Code != http.StatusOK || strings.Contains(dlBody, `id="dl-h-slskd-key"`) || strings.Contains(dlBody, `id="dl-h-acoustid-key"`) {
+		t.Fatalf("/settings?tab=downloaders must not round-trip secrets in hidden inputs")
+	}
+
+	bkRec := httptest.NewRecorder()
+	h.ServeHTTP(bkRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/settings?tab=backup", nil))
+	if bkRec.Code != http.StatusOK || !strings.Contains(bkRec.Body.String(), `.json,.gz,application/gzip`) || !strings.Contains(bkRec.Body.String(), `Restore this backup and overwrite`) {
+		t.Fatalf("/settings?tab=backup missing gzip accept or restore confirm")
+	}
+
+	hlRec := httptest.NewRecorder()
+	h.ServeHTTP(hlRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=corrupt", nil))
+	if hlRec.Code != http.StatusOK {
+		t.Fatalf("GET /maintenance/health = %d", hlRec.Code)
+	}
+
+	fsRoot := t.TempDir()
+	realSub := filepath.Join(fsRoot, "real_dir")
+	linkSub := filepath.Join(fsRoot, "sym_dir")
+	if err := os.MkdirAll(realSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realSub, linkSub); err != nil {
+		t.Fatal(err)
+	}
+	fsGuard := tagger.NewPathGuard([]string{fsRoot}, nil)
+	fsSB := NewStoreBackend(context.Background(), nil, nil, nil, fsGuard)
+	fsSB.SetDirectoryConfig(DirectoryConfig{MusicRoot: fsRoot, StagingRoot: t.TempDir()})
+	fsSrv, err := NewServer(fsSB, fsGuard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsRec := httptest.NewRecorder()
+	fsSrv.Handler().ServeHTTP(fsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/fs/browse?path="+url.QueryEscape(fsRoot), nil))
+	if fsRec.Code != http.StatusOK || !strings.Contains(fsRec.Body.String(), `"writable":true`) || !strings.Contains(fsRec.Body.String(), `"real_dir"`) {
+		t.Fatalf("/api/fs/browse missing writable:true or real_dir: code=%d body=%s", fsRec.Code, fsRec.Body.String())
 	}
 
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.

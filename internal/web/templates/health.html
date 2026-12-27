@@ -203,7 +203,7 @@
   <h3 style="margin:0;">Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
   {{if gt (index .HealthCounts "corrupt") 0}}
   <div class="actions">
-    <form method="post" action="/maintenance/health/corrupt/retry-all" class="inline" hx-boost="false">
+    <form method="post" action="/maintenance/health/corrupt/retry-all" class="inline" hx-boost="false" data-confirm="Retry all corrupt / zero-duration tracks?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
       <button type="submit">Retry All</button>
     </form>

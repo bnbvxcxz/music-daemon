@@ -191,7 +191,9 @@ func (s *Server) handleSaveDownloaders(w http.ResponseWriter, r *http.Request) {
 	sec := strings.TrimSpace(r.FormValue("section"))
 	if sec == "" || sec == "slskd" {
 		cfg.SlskdURL = strings.TrimSpace(r.FormValue("slskd_url"))
-		cfg.SlskdAPIKey = strings.TrimSpace(r.FormValue("slskd_api_key"))
+		if key := strings.TrimSpace(r.FormValue("slskd_api_key")); key != "" {
+			cfg.SlskdAPIKey = key
+		}
 		cfg.SlskdDownloadRoot = strings.TrimSpace(r.FormValue("slskd_download_root"))
 		cfg.SlskdLocalDownloadRoot = strings.TrimSpace(r.FormValue("slskd_local_download_root"))
 	}
@@ -202,10 +204,14 @@ func (s *Server) handleSaveDownloaders(w http.ResponseWriter, r *http.Request) {
 	if sec == "" || sec == "subsonic" {
 		cfg.SubsonicURL = strings.TrimSpace(r.FormValue("subsonic_url"))
 		cfg.SubsonicUser = strings.TrimSpace(r.FormValue("subsonic_user"))
-		cfg.SubsonicPass = strings.TrimSpace(r.FormValue("subsonic_pass"))
+		if pass := strings.TrimSpace(r.FormValue("subsonic_pass")); pass != "" {
+			cfg.SubsonicPass = pass
+		}
 	}
 	if sec == "" || sec == "acoustid" {
-		cfg.AcoustIDAPIKey = strings.TrimSpace(r.FormValue("acoustid_api_key"))
+		if key := strings.TrimSpace(r.FormValue("acoustid_api_key")); key != "" {
+			cfg.AcoustIDAPIKey = key
+		}
 	}
 	if sec == "" || sec == "listenbrainz" {
 		cfg.ListenBrainzURL = strings.TrimSpace(r.FormValue("listenbrainz_url"))

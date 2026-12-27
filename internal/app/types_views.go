@@ -329,10 +329,11 @@ type LogsView struct {
 	Tab          string // all | problems
 	Level        string
 	Query        string
-	Total        int
-	Entries      []LogEntry
-	Problems     []ProblemGroup
-	DebugEnabled bool
+	Total         int
+	Entries       []LogEntry
+	Problems      []ProblemGroup
+	ProblemsTotal int
+	DebugEnabled  bool
 	Paused       bool
 }
 

@@ -14,7 +14,7 @@
         <button type="submit">Start fresh</button>
       </form>
     {{end}}
-    <a class="btn" href="/logs/export?level=ALL" hx-boost="false" download="music-daemon.log">Download .log</a>
+    <a id="logs-export-link" class="btn" href="/logs/export?level={{or .Logs.Level "INFO+" | urlquery}}&q={{.Logs.Query | urlquery}}" hx-boost="false" download="music-daemon.log">Download .log</a>
     <form method="post" action="/logs/debug" class="inline">
       <button type="submit">{{if .Logs.DebugEnabled}}Debug Logging: ON{{else}}Debug Logging: OFF{{end}}</button>
     </form>
@@ -26,7 +26,7 @@
 
 <div class="tabs">
   <a href="/logs?tab=all&level={{.Logs.Level | urlquery}}&q={{.Logs.Query | urlquery}}" {{if eq .Logs.Tab "all"}}class="active"{{end}}>All</a>
-  <a href="/logs?tab=problems" {{if eq .Logs.Tab "problems"}}class="active"{{end}}>Problems ({{len .Logs.Problems}})</a>
+  <a href="/logs?tab=problems" {{if eq .Logs.Tab "problems"}}class="active"{{end}}>Problems ({{.Logs.ProblemsTotal}})</a>
   <a href="/logs?tab=audit" {{if eq .Logs.Tab "audit"}}class="active"{{end}}>Audit</a>
 </div>
 
@@ -146,20 +146,37 @@
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
   }
-  (function connectLogStream() {
+  function syncLogsExportLink() {
+    const expLink = document.getElementById("logs-export-link");
+    const form = document.querySelector('form[action="/logs"]');
+    if (!expLink || !form) return;
+    const lvl = (form.querySelector('[name="level"]') || {}).value || "INFO+";
+    const q = (form.querySelector('[name="q"]') || {}).value || "";
+    expLink.href = "/logs/export?level=" + encodeURIComponent(lvl) + "&q=" + encodeURIComponent(q);
+  }
+  function connectLogStream() {
     if (window.__mdLogES) { try { window.__mdLogES.close(); } catch (_) {} window.__mdLogES = null; }
-    const tbody = document.getElementById("log-rows");
+    const tbodyInit = document.getElementById("log-rows");
     const statusEl = document.getElementById("logs-sse-status");
-    if (!tbody || !statusEl || typeof EventSource === "undefined") return;
+    if (!tbodyInit || !statusEl || typeof EventSource === "undefined") return;
     const form = document.querySelector('form[action="/logs"]');
     const lvl = form ? (form.querySelector('[name="level"]') || {}).value || "INFO+" : "INFO+";
     const q = form ? (form.querySelector('[name="q"]') || {}).value || "" : "";
+    syncLogsExportLink();
     const es = new EventSource("/logs/stream?level=" + encodeURIComponent(lvl) + "&q=" + encodeURIComponent(q));
     window.__mdLogES = es;
-    es.onopen = () => { if (statusEl) statusEl.textContent = "Live SSE connected"; };
-    es.onerror = () => { if (statusEl) statusEl.textContent = "Reconnecting SSE..."; };
+    es.onopen = () => {
+      const s = document.getElementById("logs-sse-status");
+      if (s) s.textContent = "Live SSE connected";
+    };
+    es.onerror = () => {
+      const s = document.getElementById("logs-sse-status");
+      if (s) s.textContent = "Reconnecting SSE...";
+    };
     es.onmessage = (ev) => {
       if (window.logsPaused) return;
+      const tbody = document.getElementById("log-rows");
+      if (!tbody) return;
       try {
         const entry = JSON.parse(ev.data);
         const tr = document.createElement("tr");
@@ -190,7 +207,30 @@
         }
       } catch (_) {}
     };
-  })();
+  }
+  connectLogStream();
+  if (!window.__mdLogStreamLifecycleWired) {
+    window.__mdLogStreamLifecycleWired = true;
+    document.body.addEventListener("htmx:beforeSwap", (ev) => {
+      const target = ev.detail && ev.detail.target;
+      if (target && target.id === "main-content" && window.__mdLogES) {
+        try { window.__mdLogES.close(); } catch (_) {}
+        window.__mdLogES = null;
+      }
+    });
+    document.body.addEventListener("htmx:afterSwap", (ev) => {
+      const target = ev.detail && ev.detail.target;
+      if (target && target.id === "logs-results") {
+        connectLogStream();
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      if (window.__mdLogES) {
+        try { window.__mdLogES.close(); } catch (_) {}
+        window.__mdLogES = null;
+      }
+    });
+  }
   if (!window.__mdLogRowCopyWired) {
     window.__mdLogRowCopyWired = true;
     document.addEventListener("click", (e) => {

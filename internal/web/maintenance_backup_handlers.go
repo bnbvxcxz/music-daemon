@@ -110,7 +110,7 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "restored", "artists": len(snap.Artists)})
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Backup restored")
+	redirectWithFlash(w, r, "/settings?tab=backup", "Backup restored")
 }
 
 func (s *Server) handleExportM3U(w http.ResponseWriter, r *http.Request) {

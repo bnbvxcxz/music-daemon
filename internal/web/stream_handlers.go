@@ -546,6 +546,50 @@ func (s *Server) setupDirsData(r *http.Request) DirectoryConfig {
 	return st.Directories
 }
 
+type setupFormState struct {
+	Scope              string
+	PrimaryTypes       map[string]bool
+	SecondaryTypes     map[string]bool
+	QualityProfile     string
+	PreferredCountries string
+	PreferredMedia     string
+	SleepEnabled       bool
+	EnableReplayGain   bool
+}
+
+func defaultSetupFormState() setupFormState {
+	return setupFormState{
+		Scope:              "selected",
+		PrimaryTypes:       map[string]bool{"Album": true, "EP": true},
+		SecondaryTypes:     map[string]bool{},
+		QualityProfile:     "lossless_preferred",
+		PreferredCountries: "US, GB, JP",
+		PreferredMedia:     "Digital Media, CD",
+		SleepEnabled:       true,
+		EnableReplayGain:   true,
+	}
+}
+
+func parseSetupFormState(r *http.Request) setupFormState {
+	st := setupFormState{
+		Scope:              domain.FirstNonEmpty(strings.TrimSpace(r.FormValue("scope")), "selected"),
+		PrimaryTypes:       make(map[string]bool),
+		SecondaryTypes:     make(map[string]bool),
+		QualityProfile:     domain.FirstNonEmpty(strings.TrimSpace(r.FormValue("quality_profile")), "lossless_preferred"),
+		PreferredCountries: strings.TrimSpace(r.FormValue("preferred_countries")),
+		PreferredMedia:     strings.TrimSpace(r.FormValue("preferred_media")),
+		SleepEnabled:       r.FormValue("sleep_enabled") == "1" || r.FormValue("sleep_enabled") == "on",
+		EnableReplayGain:   r.FormValue("enable_replaygain") == "1" || r.FormValue("enable_replaygain") == "on",
+	}
+	for _, v := range r.Form["primary_types"] {
+		st.PrimaryTypes[strings.TrimSpace(v)] = true
+	}
+	for _, v := range r.Form["secondary_types"] {
+		st.SecondaryTypes[strings.TrimSpace(v)] = true
+	}
+	return st
+}
+
 func (s *Server) handleSetupPage(w http.ResponseWriter, r *http.Request) {
 	if s.backend.IsInitialSetupDone(r.Context()) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -555,6 +599,7 @@ func (s *Server) handleSetupPage(w http.ResponseWriter, r *http.Request) {
 		"Title":       "Initial Setup",
 		"Directories": s.setupDirsData(r),
 		"PathRules":   tagger.DefaultPathRulesConfig(),
+		"SetupForm":   defaultSetupFormState(),
 	})
 }
 
@@ -568,10 +613,12 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 			"Title":       "Initial Setup",
 			"Directories": s.setupDirsData(r),
 			"PathRules":   tagger.DefaultPathRulesConfig(),
+			"SetupForm":   defaultSetupFormState(),
 			"Error":       "Invalid form submission.",
 		})
 		return
 	}
+	setupForm := parseSetupFormState(r)
 	var roRoots []string
 	for _, raw := range strings.Split(r.FormValue("read_only_roots"), ",") {
 		if t := strings.TrimSpace(raw); t != "" {
@@ -588,6 +635,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 			"Title":       "Initial Setup",
 			"Directories": dirCfg,
 			"PathRules":   tagger.DefaultPathRulesConfig(),
+			"SetupForm":   setupForm,
 			"Error":       err.Error(),
 		})
 		return
@@ -599,6 +647,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 			"Title":       "Initial Setup",
 			"Directories": dirCfg,
 			"PathRules":   tagger.DefaultPathRulesConfig(),
+			"SetupForm":   setupForm,
 			"Error":       err.Error(),
 		})
 		return
@@ -618,6 +667,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 			"Title":       "Initial Setup",
 			"Directories": dirCfg,
 			"PathRules":   rules,
+			"SetupForm":   setupForm,
 			"Error":       "Failed to save path rules: " + err.Error(),
 		})
 		return

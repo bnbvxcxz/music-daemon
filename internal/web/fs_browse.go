@@ -62,8 +62,9 @@ func detectMountQuickJumps(extraRoots []string) []fsQuickJump {
 			label = clean
 		}
 		out = append(out, fsQuickJump{
-			Label: label,
-			Path:  clean,
+			Label:    label,
+			Path:     clean,
+			Writable: isDirWritable(clean),
 		})
 	}
 
@@ -185,22 +186,26 @@ func (s *Server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 		if len(entries) >= maxBrowseEntries {
 			break
 		}
-		if de.Type()&os.ModeSymlink != 0 {
-			continue
-		}
-		if !de.IsDir() {
-			continue
-		}
 		full := filepath.Join(realClean, de.Name())
-		if realFull, rErr := filepath.EvalSymlinks(full); rErr == nil {
-			if seenReal[realFull] {
-				continue
-			}
-			seenReal[realFull] = true
+		realFull, rErr := filepath.EvalSymlinks(full)
+		if rErr != nil {
+			continue
 		}
+		if !isWithinAllowedBrowseRoots(realFull, allowedRoots) {
+			continue
+		}
+		st, sErr := os.Stat(realFull)
+		if sErr != nil || !st.IsDir() {
+			continue
+		}
+		if seenReal[realFull] {
+			continue
+		}
+		seenReal[realFull] = true
 		entries = append(entries, fsBrowseEntry{
-			Name: de.Name(),
-			Path: full,
+			Name:     de.Name(),
+			Path:     full,
+			Writable: isDirWritable(realFull),
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool {

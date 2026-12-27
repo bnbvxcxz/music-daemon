@@ -71,14 +71,15 @@ func (s *Server) logsViewFromRequest(w http.ResponseWriter, r *http.Request) Log
 		}
 	}
 	return LogsView{
-		Tab:          tab,
-		Level:        level,
-		Query:        query,
-		Total:        lb.Total(),
-		Entries:      entries,
-		Problems:     problems,
-		DebugEnabled: domain.IsDebugEnabled(),
-		Paused:       prefs.Paused,
+		Tab:           tab,
+		Level:         level,
+		Query:         query,
+		Total:         lb.Total(),
+		Entries:       entries,
+		Problems:      problems,
+		ProblemsTotal: len(problems),
+		DebugEnabled:  domain.IsDebugEnabled(),
+		Paused:        prefs.Paused,
 	}
 }
 

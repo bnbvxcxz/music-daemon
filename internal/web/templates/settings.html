@@ -52,8 +52,8 @@
     list.innerHTML = '<div class="muted" style="padding:0.5rem;">Loading...</div>';
     try {
       let res = await fetch("/api/fs/browse?path=" + encodeURIComponent(path || "/"));
-      if (!res.ok && path !== "/") {
-        res = await fetch("/api/fs/browse?path=%2F");
+      if (!res.ok && path) {
+        res = await fetch("/api/fs/browse");
       }
       if (!res.ok) {
         list.innerHTML = '<div class="badge badge-err">Failed to list directory</div>';
@@ -85,7 +85,6 @@
       for (const e of data.entries) {
         const row = document.createElement("div");
         row.className = "actions picker-row";
-    row.style.cssText = "padding:0.25rem 0.35rem;border-radius:var(--radius-sm);";
         row.style.cssText = "justify-content:space-between;padding:0.3rem 0.45rem;border-bottom:1px solid var(--border);";
         const left = document.createElement("button");
         left.type = "button";

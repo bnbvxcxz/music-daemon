@@ -17,9 +17,9 @@
     <div class="actions">
       <a class="btn" hx-boost="false" href="/settings/backup">Download Backup JSON</a>
       <form method="post" action="/settings/restore" enctype="multipart/form-data" class="inline">
-        <input type="file" name="backup_file" accept="application/json" required>
+        <input type="file" name="backup_file" accept="application/json,.json,.gz,application/gzip" required>
         <button type="submit" formaction="/settings/restore?dry_run=1">Preview Restore</button>
-        <button type="submit">Restore Backup</button>
+        <button type="submit" data-confirm="Restore this backup and overwrite current settings and data?">Restore Backup</button>
       </form>
     </div>
     {{if .Settings.RestorePreview}}

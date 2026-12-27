@@ -57,48 +57,48 @@
   <input type="hidden" name="monitoring_submitted" value="1">
   <label for="scope">Default Artist Monitoring Scope</label>
   <select id="scope" name="scope">
-    <option value="selected" selected>Selected Categories (Albums &amp; EPs)</option>
-    <option value="albums">Albums Only</option>
-    <option value="future">Future Releases Only</option>
-    <option value="all">All Releases</option>
-    <option value="none">Unmonitored / Catalog Only</option>
+    <option value="selected" {{if or (not .SetupForm.Scope) (eq .SetupForm.Scope "selected")}}selected{{end}}>Selected Categories (Albums &amp; EPs)</option>
+    <option value="albums" {{if eq .SetupForm.Scope "albums"}}selected{{end}}>Albums Only</option>
+    <option value="future" {{if eq .SetupForm.Scope "future"}}selected{{end}}>Future Releases Only</option>
+    <option value="all" {{if eq .SetupForm.Scope "all"}}selected{{end}}>All Releases</option>
+    <option value="none" {{if eq .SetupForm.Scope "none"}}selected{{end}}>Unmonitored / Catalog Only</option>
   </select>
 
   <div class="muted" style="font-size:0.82rem;margin:0.35rem 0 0.25rem;">Primary Types (for Selected Categories)</div>
   <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.5rem;">
-    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Album" checked> Album</label>
-    <label style="margin:0;"><input type="checkbox" name="primary_types" value="EP" checked> EP</label>
-    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Single"> Single</label>
-    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Other"> Other</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Album" {{if index .SetupForm.PrimaryTypes "Album"}}checked{{end}}> Album</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="EP" {{if index .SetupForm.PrimaryTypes "EP"}}checked{{end}}> EP</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Single" {{if index .SetupForm.PrimaryTypes "Single"}}checked{{end}}> Single</label>
+    <label style="margin:0;"><input type="checkbox" name="primary_types" value="Other" {{if index .SetupForm.PrimaryTypes "Other"}}checked{{end}}> Other</label>
   </div>
   <div class="muted" style="font-size:0.82rem;margin:0.25rem 0;">Secondary Types Allowed</div>
   <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.65rem;">
-    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Compilation"> Compilation</label>
-    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Live"> Live</label>
-    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Soundtrack"> Soundtrack</label>
-    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Remix"> Remix</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Compilation" {{if index .SetupForm.SecondaryTypes "Compilation"}}checked{{end}}> Compilation</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Live" {{if index .SetupForm.SecondaryTypes "Live"}}checked{{end}}> Live</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Soundtrack" {{if index .SetupForm.SecondaryTypes "Soundtrack"}}checked{{end}}> Soundtrack</label>
+    <label style="margin:0;"><input type="checkbox" name="secondary_types" value="Remix" {{if index .SetupForm.SecondaryTypes "Remix"}}checked{{end}}> Remix</label>
   </div>
 
   <label for="quality_profile">Default Quality Profile</label>
   <select id="quality_profile" name="quality_profile">
-    <option value="lossless_preferred" selected>Lossless Preferred (FLAC Cutoff)</option>
-    <option value="flac_only">FLAC Only</option>
-    <option value="320_or_better">320kbps or Better</option>
-    <option value="any_acceptable">Any Acceptable</option>
+    <option value="lossless_preferred" {{if or (not .SetupForm.QualityProfile) (eq .SetupForm.QualityProfile "lossless_preferred")}}selected{{end}}>Lossless Preferred (FLAC Cutoff)</option>
+    <option value="flac_only" {{if eq .SetupForm.QualityProfile "flac_only"}}selected{{end}}>FLAC Only</option>
+    <option value="320_or_better" {{if eq .SetupForm.QualityProfile "320_or_better"}}selected{{end}}>320kbps or Better</option>
+    <option value="any_acceptable" {{if eq .SetupForm.QualityProfile "any_acceptable"}}selected{{end}}>Any Acceptable</option>
   </select>
   <div class="muted" style="font-size:0.82rem;margin:-0.25rem 0 0.65rem;">Lossless Preferred is the recommended default. Tier order and quality ceilings can be customized in Settings and per-artist monitoring.</div>
 
   <label for="preferred_countries">Preferred Release Countries</label>
-  <input id="preferred_countries" type="text" name="preferred_countries" value="US, GB, JP">
+  <input id="preferred_countries" type="text" name="preferred_countries" value="{{.SetupForm.PreferredCountries}}">
 
   <label for="preferred_media">Preferred Media Formats</label>
-  <input id="preferred_media" type="text" name="preferred_media" value="Digital Media, CD">
+  <input id="preferred_media" type="text" name="preferred_media" value="{{.SetupForm.PreferredMedia}}">
 
   <label style="margin-top:0.75rem;">
-    <input type="checkbox" name="sleep_enabled" value="1" checked> Enable Nightly Heavy-Job Sleep Window (22:00–06:00)
+    <input type="checkbox" name="sleep_enabled" value="1" {{if .SetupForm.SleepEnabled}}checked{{end}}> Enable Nightly Heavy-Job Sleep Window (22:00–06:00)
   </label>
   <label>
-    <input type="checkbox" name="enable_replaygain" value="1" checked> Enable EBU R128 ReplayGain Tagging
+    <input type="checkbox" name="enable_replaygain" value="1" {{if .SetupForm.EnableReplayGain}}checked{{end}}> Enable EBU R128 ReplayGain Tagging
   </label>
 
   <button type="submit">Complete Setup</button>
@@ -143,8 +143,8 @@
     list.innerHTML = '<div class="muted" style="padding:0.5rem;">Loading...</div>';
     try {
       let res = await fetch("/api/fs/browse?path=" + encodeURIComponent(path || "/"));
-      if (!res.ok && path !== "/") {
-        res = await fetch("/api/fs/browse?path=%2F");
+      if (!res.ok && path) {
+        res = await fetch("/api/fs/browse");
       }
       if (!res.ok) {
         list.innerHTML = '<div class="badge badge-err">Failed to list directory</div>';
