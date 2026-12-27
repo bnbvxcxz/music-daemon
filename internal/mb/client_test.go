@@ -371,7 +371,7 @@ func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
 
 func TestClient503SmallRetryAfterSurvives3RetriesWithJitter(t *testing.T) {
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n := calls.Add(1)
 		if n <= 3 {
 			w.Header().Set("Retry-After", "1")
@@ -397,7 +397,7 @@ func TestClient503SmallRetryAfterSurvives3RetriesWithJitter(t *testing.T) {
 
 	// Verify 3 default retries (4 total attempts) succeed when server returns 3x 503.
 	var callsFast atomic.Int32
-	srvFast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srvFast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if callsFast.Add(1) <= 3 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return

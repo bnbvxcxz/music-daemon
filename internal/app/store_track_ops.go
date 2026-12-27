@@ -1018,41 +1018,8 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 	}
 	var out []ReplaceCandidate
 	dc := b.loadDownloaderConfig(ctx)
-	var slskdErr error
-	if strings.TrimSpace(dc.SlskdURL) == "" {
-		slskdErr = fmt.Errorf("slskd is not configured")
-	} else {
-		sc := slskd.NewClient(dc.SlskdURL, slskd.WithAPIKey(dc.SlskdAPIKey))
-		sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		defer cancel()
-		srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{})
-		if err != nil {
-			slskdErr = err
-		} else {
-			for _, resp := range srch.Responses {
-				for _, f := range resp.Files {
-					if f.IsLocked || !matcher.IsAudioFile(f.Filename) {
-						continue
-					}
-					ext := strings.ToLower(filepath.Ext(f.Filename))
-					out = append(out, ReplaceCandidate{
-						Source:      "slskd",
-						Peer:        resp.Username,
-						Filename:    f.Filename,
-						BitrateKbps: f.BitRate,
-						DurationMS:  f.Length * 1000,
-						Ext:         ext,
-					})
-					if len(out) >= 15 {
-						break
-					}
-				}
-				if len(out) >= 15 {
-					break
-				}
-			}
-		}
-	}
+	slskdCands, slskdErr := searchSlskdTrackCandidates(ctx, dc, q)
+	out = append(out, slskdCands...)
 	out = append(out, ReplaceCandidate{
 		Source:     "ytdlp",
 		Peer:       "yt-dlp search",
@@ -1061,6 +1028,39 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 		Ext:        ".opus",
 	})
 	return out, slskdErr
+}
+
+func searchSlskdTrackCandidates(ctx context.Context, dc DownloaderConfig, q string) ([]ReplaceCandidate, error) {
+	if strings.TrimSpace(dc.SlskdURL) == "" {
+		return nil, fmt.Errorf("slskd is not configured")
+	}
+	sc := slskd.NewClient(dc.SlskdURL, slskd.WithAPIKey(dc.SlskdAPIKey))
+	sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var out []ReplaceCandidate
+	for _, resp := range srch.Responses {
+		for _, f := range resp.Files {
+			if f.IsLocked || !matcher.IsAudioFile(f.Filename) {
+				continue
+			}
+			out = append(out, ReplaceCandidate{
+				Source:      "slskd",
+				Peer:        resp.Username,
+				Filename:    f.Filename,
+				BitrateKbps: f.BitRate,
+				DurationMS:  f.Length * 1000,
+				Ext:         strings.ToLower(filepath.Ext(f.Filename)),
+			})
+			if len(out) >= 15 {
+				return out, nil
+			}
+		}
+	}
+	return out, nil
 }
 
 func strPtr(s string) *string { return &s }

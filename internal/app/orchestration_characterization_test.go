@@ -685,7 +685,7 @@ func TestWantedRetryFailedAndBlacklistReleaseGroup(t *testing.T) {
 	var clearedStatuses []string
 
 	db := newStubDB(
-		func(q string, args []any) ([]string, [][]any) {
+		func(q string, _ []any) ([]string, [][]any) {
 			queries = append(queries, q)
 			switch {
 			case strings.Contains(q, "FROM wanted_items") && strings.Contains(q, "WHERE ($1 = '' OR status = $1)"):
@@ -756,7 +756,7 @@ func TestWantedRetryFailedAndBlacklistReleaseGroup(t *testing.T) {
 
 func TestReplaceCandidatesUnconfiguredSlskdSurfacesErrorAndYtdlp(t *testing.T) {
 	ctx := context.Background()
-	db := newStubDB(func(q string, args []any) ([]string, [][]any) {
+	db := newStubDB(func(q string, _ []any) ([]string, [][]any) {
 		if strings.Contains(q, "WHERE lt.id = $1") {
 			return trackSelectColNames, [][]any{makeTrackRowValues(1, "/music/Artist/Album/01.flac", "Album", "Artist", "", 1, 1, false)}
 		}

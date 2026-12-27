@@ -231,46 +231,10 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "upload session is not accepting chunks")
 		return
 	}
-	fileEntry, ok := findUploadSessionFile(sess, rel)
-	if !ok {
-		if sess.Status != "ready" {
-			writeJSONError(w, http.StatusBadRequest, "file is not part of this upload session")
-			return
-		}
-		if total > 0 && sess.TotalBytes+total > maxUploadSessionBytes {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload session exceeds maximum allowed size")
-			return
-		}
-		needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
-		if err := CheckFreeDiskSpace(s.backend.UploadRoot(r.Context()), needSpace); err != nil {
-			writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
-			return
-		}
-		UploadMu.Lock()
-		sess2, err2 := s.backend.LoadUploadSession(r.Context(), id)
-		if err2 == nil && sess2 != nil {
-			if _, exists := findUploadSessionFile(sess2, rel); !exists {
-				sess2.Status = "uploading"
-				sess2.Files = append(sess2.Files, UploadFileEntry{RelPath: rel, Size: total})
-				sess2.TotalBytes += total
-				_ = s.backend.SaveUploadSession(r.Context(), sess2)
-			}
-			sess = sess2
-		}
-		UploadMu.Unlock()
-		fileEntry, ok = findUploadSessionFile(sess, rel)
-		if !ok {
-			writeJSONError(w, http.StatusBadRequest, "file is not part of this upload session")
-			return
-		}
-	} else if sess.Status == "ready" {
-		UploadMu.Lock()
-		if sess2, err2 := s.backend.LoadUploadSession(r.Context(), id); err2 == nil && sess2 != nil {
-			sess2.Status = "uploading"
-			_ = s.backend.SaveUploadSession(r.Context(), sess2)
-			sess = sess2
-		}
-		UploadMu.Unlock()
+	sess, fileEntry, statusCode, msg := s.resolveOrAddUploadSessionFile(r.Context(), id, sess, rel, total)
+	if statusCode != 0 {
+		writeJSONError(w, statusCode, msg)
+		return
 	}
 	if fileEntry.Size > 0 && offset > fileEntry.Size {
 		writeJSONError(w, http.StatusBadRequest, "chunk offset exceeds file size")
@@ -373,6 +337,47 @@ func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, 
 		return 0, http.StatusInternalServerError, FormatUserError(err)
 	}
 	return sumRecv, 0, ""
+}
+
+func (s *Server) resolveOrAddUploadSessionFile(ctx context.Context, id string, sess *UploadSession, rel string, total int64) (*UploadSession, UploadFileEntry, int, string) {
+	if fileEntry, ok := findUploadSessionFile(sess, rel); ok {
+		if sess.Status == "ready" {
+			UploadMu.Lock()
+			if sess2, err2 := s.backend.LoadUploadSession(ctx, id); err2 == nil && sess2 != nil {
+				sess2.Status = "uploading"
+				_ = s.backend.SaveUploadSession(ctx, sess2)
+				sess = sess2
+			}
+			UploadMu.Unlock()
+		}
+		return sess, fileEntry, 0, ""
+	}
+	if sess.Status != "ready" {
+		return sess, UploadFileEntry{}, http.StatusBadRequest, "file is not part of this upload session"
+	}
+	if total > 0 && sess.TotalBytes+total > maxUploadSessionBytes {
+		return sess, UploadFileEntry{}, http.StatusRequestEntityTooLarge, "upload session exceeds maximum allowed size"
+	}
+	needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
+	if err := CheckFreeDiskSpace(s.backend.UploadRoot(ctx), needSpace); err != nil {
+		return sess, UploadFileEntry{}, http.StatusInsufficientStorage, FormatUserError(err)
+	}
+	UploadMu.Lock()
+	if sess2, err2 := s.backend.LoadUploadSession(ctx, id); err2 == nil && sess2 != nil {
+		if _, exists := findUploadSessionFile(sess2, rel); !exists {
+			sess2.Status = "uploading"
+			sess2.Files = append(sess2.Files, UploadFileEntry{RelPath: rel, Size: total})
+			sess2.TotalBytes += total
+			_ = s.backend.SaveUploadSession(ctx, sess2)
+		}
+		sess = sess2
+	}
+	UploadMu.Unlock()
+	fileEntry, ok := findUploadSessionFile(sess, rel)
+	if !ok {
+		return sess, UploadFileEntry{}, http.StatusBadRequest, "file is not part of this upload session"
+	}
+	return sess, fileEntry, 0, ""
 }
 
 func (s *Server) handleExtractUploadSession(w http.ResponseWriter, r *http.Request) {
