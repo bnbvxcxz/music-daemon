@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
@@ -263,5 +264,20 @@ func TestFFmpegTagRoundTripMP3FLACM4A(t *testing.T) {
 				t.Fatalf("%s Genres = %v, want [Synth-pop]", f.ext, got.Genres)
 			}
 		})
+	}
+}
+
+func TestBoundedBufferAndSubprocessTimeouts(t *testing.T) {
+	var b boundedBuffer
+	b.limit = 8
+	n, err := b.Write([]byte("0123456789abcdef"))
+	if err != nil || n != 16 || b.String() != "01234567" {
+		t.Fatalf("boundedBuffer = (%d, %v, %q), want (16, nil, \"01234567\")", n, err, b.String())
+	}
+	if ffprobeCallTimeout <= 0 || ffprobeCallTimeout > 30*time.Second {
+		t.Fatalf("unexpected ffprobeCallTimeout: %v", ffprobeCallTimeout)
+	}
+	if ffmpegCallTimeout < 2*time.Minute || ffmpegCallTimeout > 5*time.Minute {
+		t.Fatalf("unexpected ffmpegCallTimeout: %v", ffmpegCallTimeout)
 	}
 }

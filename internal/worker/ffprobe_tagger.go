@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
@@ -62,6 +63,31 @@ type ffprobeOutput struct {
 }
 
 // ReadTags implements ReadTags, using a pure-Go fast path when possible and falling back to ffprobe.
+const (
+	ffprobeCallTimeout       = 30 * time.Second
+	ffmpegCallTimeout        = 3 * time.Minute
+	maxSubprocessOutputBytes = 256 << 10
+)
+
+type boundedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b.limit > 0 && b.buf.Len() < b.limit {
+		rem := b.limit - b.buf.Len()
+		if len(p) <= rem {
+			b.buf.Write(p)
+		} else {
+			b.buf.Write(p[:rem])
+		}
+	}
+	return len(p), nil
+}
+
+func (b *boundedBuffer) String() string { return b.buf.String() }
+
 func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.AudioTags, error) {
 	if fastTags, _, complete, err := tagger.ReadTagsFast(path); err == nil && complete {
 		return fastTags, nil
@@ -70,7 +96,9 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 	if bin == "" {
 		bin = "ffprobe"
 	}
-	cmd := exec.CommandContext(ctx, bin,
+	callCtx, cancel := context.WithTimeout(ctx, ffprobeCallTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(callCtx, bin,
 		"-v", "quiet",
 		"-probesize", "32768",
 		"-analyzeduration", "100000",
@@ -169,7 +197,9 @@ func (b *FFmpegTagBackend) WriteTags(ctx context.Context, path string, patch tag
 		args = append(args, "-movflags", "use_metadata_tags")
 	}
 	args = append(args, tmpPath)
-	cmd := exec.CommandContext(ctx, bin, args...)
+	callCtx, cancel := context.WithTimeout(ctx, ffmpegCallTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(callCtx, bin, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -478,7 +508,9 @@ func (b *FFmpegTagBackend) WriteTagsAndCover(ctx context.Context, path string, p
 		args = append(args, "-movflags", "use_metadata_tags")
 	}
 	args = append(args, tmpPath)
-	cmd := exec.CommandContext(ctx, bin, args...)
+	callCtx, cancel := context.WithTimeout(ctx, ffmpegCallTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(callCtx, bin, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

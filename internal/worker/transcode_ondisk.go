@@ -88,7 +88,9 @@ func TranscodeStagedAudio(ctx context.Context, ffmpegBin, srcPath, mode string, 
 	args = append(args, tmpPath)
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+	callCtx, cancel := context.WithTimeout(ctx, ffmpegCallTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(callCtx, ffmpegBin, args...)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		_ = os.Remove(tmpPath)

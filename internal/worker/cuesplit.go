@@ -199,12 +199,19 @@ func SplitCueImage(ctx context.Context, ffmpegBin, cuePath, imagePath, outDir st
 			args = append(args, "-to", fmt.Sprintf("%.3f", tr.EndSec))
 		}
 		args = append(args, "-i", src, "-vn", "-c:a", "flac", outFile)
-		if out, err := exec.CommandContext(ctx, ffmpegBin, args...).CombinedOutput(); err != nil {
+		callCtx, cancel := context.WithTimeout(ctx, ffmpegCallTimeout)
+		cmd := exec.CommandContext(callCtx, ffmpegBin, args...)
+		outBuf := &boundedBuffer{limit: maxSubprocessOutputBytes}
+		cmd.Stdout = outBuf
+		cmd.Stderr = outBuf
+		err := cmd.Run()
+		cancel()
+		if err != nil {
 			_ = os.Remove(outFile)
 			for _, p := range outPaths {
 				_ = os.Remove(p)
 			}
-			return nil, fmt.Errorf("split cue track %d: %w (%s)", tr.Number, err, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf("split cue track %d: %w (%s)", tr.Number, err, strings.TrimSpace(outBuf.String()))
 		}
 		outPaths = append(outPaths, outFile)
 	}

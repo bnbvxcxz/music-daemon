@@ -272,7 +272,9 @@ func hasEmbeddedCover(ctx context.Context, ffprobeBin, path string) bool {
 	if ffprobeBin == "" {
 		ffprobeBin = "ffprobe"
 	}
-	out, err := exec.CommandContext(ctx, ffprobeBin,
+	callCtx, cancel := context.WithTimeout(ctx, ffprobeCallTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(callCtx, ffprobeBin,
 		"-v", "quiet",
 		"-select_streams", "v",
 		"-show_entries", "stream=codec_type",
