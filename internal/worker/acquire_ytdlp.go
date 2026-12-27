@@ -108,7 +108,9 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		ArtistAliases: p.ArtistAliases,
 	}, outDir)
 	if err != nil {
-		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		if !isYtdlpCooldownErr(err) {
+			w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		}
 		return err
 	}
 	if err := ytdlp.VerifyIdentity(outcome.Result, req); err != nil {
@@ -126,7 +128,9 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 	}
 	dstPath, _, err := w.promoteStagedTrackInternal(ctx, outcome.FilePath, rel, tr, domain.FirstNonEmpty(p.AlbumName, "Singles"), false, nil, HygieneOptions{SkipReplayGain: true}, p.ForceReplace, nil)
 	if err != nil {
-		w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		if !isYtdlpCooldownErr(err) {
+			w.markWantedFailed(ctx, p.WantedID, peerUsed, err)
+		}
 		return err
 	}
 	return w.finalizeImported(ctx, p.WantedID, dstPath, []string{dstPath})

@@ -8,6 +8,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
 // AcquireErrorAction classifies how the worker should handle a failed acquisition/sync dispatch.
@@ -50,6 +51,14 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 			}
 		}
 	}
+	if jobKind == JobKindRecordingAcquire && isYtdlpCooldownErr(err) {
+		return AcquireErrorDecision{
+			Action:             AcquireActionDefer,
+			DeferUntil:         now.Add(15 * time.Minute),
+			MarkWantedDeferred: true,
+			Reason:             "ytdlp_cooldown",
+		}
+	}
 	if errors.Is(err, ErrNoDownloaderConfigured) {
 		return AcquireErrorDecision{
 			Action:             AcquireActionDefer,
@@ -80,6 +89,12 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 		MarkExhaustedFail: maxAttempts > 0 && attempts >= maxAttempts,
 		Reason:            "failed",
 	}
+}
+
+func isYtdlpCooldownErr(err error) bool {
+	return errors.Is(err, ytdlp.ErrRateLimited) ||
+		errors.Is(err, ytdlp.ErrForbidden) ||
+		errors.Is(err, ytdlp.ErrBotCheck)
 }
 
 // AcquireEligibilityDecision describes whether an auto-queued release group is eligible for acquisition.

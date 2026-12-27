@@ -632,16 +632,23 @@ func (c *Client) tryBestUntriedCandidates(
 	}
 }
 
-func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
+func (c *Client) checkLimited() error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if time.Now().Before(c.limitedUntil) {
-		limErr := c.limitErr
-		c.mu.Unlock()
-		if limErr != nil {
-			return nil, limErr
+		if c.limitErr != nil {
+			return c.limitErr
 		}
-		return nil, ErrRateLimited
+		return ErrRateLimited
 	}
+	return nil
+}
+
+func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
+	if err := c.checkLimited(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
 	if c.sem == nil {
 		c.sem = make(chan struct{}, maxConcurrentRuns)
 	}
@@ -653,6 +660,10 @@ func (c *Client) run(ctx context.Context, args []string) ([]byte, error) {
 		defer func() { <-sem }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+
+	if err := c.checkLimited(); err != nil {
+		return nil, err
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, c.timeout)

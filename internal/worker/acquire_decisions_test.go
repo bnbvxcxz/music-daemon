@@ -13,6 +13,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
 func TestClassifyAcquireError(t *testing.T) {
@@ -70,6 +71,28 @@ func TestClassifyAcquireError(t *testing.T) {
 			wantAction:  AcquireActionDefer,
 			wantReason:  "slskd_unavailable",
 			wantDeferAt: now.Add(30 * time.Second),
+		},
+		{
+			name:               "ytdlp rate limit defers recording acquire",
+			jobKind:            JobKindRecordingAcquire,
+			err:                ytdlp.ErrRateLimited,
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "ytdlp_cooldown",
+			wantMarkedDeferred: true,
+			wantDeferAt:        now.Add(15 * time.Minute),
+		},
+		{
+			name:               "ytdlp bot check defers recording acquire",
+			jobKind:            JobKindRecordingAcquire,
+			err:                ytdlp.ErrBotCheck,
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "ytdlp_cooldown",
+			wantMarkedDeferred: true,
+			wantDeferAt:        now.Add(15 * time.Minute),
 		},
 		{
 			name:               "no downloader configured defers and pauses wanted",

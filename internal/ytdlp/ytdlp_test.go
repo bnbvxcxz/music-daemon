@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 )
@@ -222,5 +223,33 @@ esac
 	}
 	if !strings.Contains(logStr, "--no-progress") {
 		t.Fatalf("expected --no-progress set, args=%q", logStr)
+	}
+}
+
+func TestRunRechecksLimitedUntilAfterSemaphore(t *testing.T) {
+	bin := writeFakeYtdlp(t, `
+echo "should not execute" >&2
+exit 1
+`)
+	client := NewClient(WithBinary(bin))
+	client.sem = make(chan struct{}, 1)
+	client.sem <- struct{}{} // hold the sole slot
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := client.run(context.Background(), []string{"--version"})
+		errCh <- err
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	client.mu.Lock()
+	client.limitedUntil = time.Now().Add(time.Minute)
+	client.limitErr = ErrRateLimited
+	client.mu.Unlock()
+	<-client.sem // release slot after cooldown is set
+
+	err := <-errCh
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("expected ErrRateLimited without running binary, got %v", err)
 	}
 }
