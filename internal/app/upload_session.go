@@ -320,6 +320,11 @@ func (b *StoreBackend) CleanupExpiredUploadSessions(ctx context.Context) int {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())
+		if b.guard != nil {
+			if ro, rErr := b.guard.IsReadOnlyPath(dir); rErr != nil || ro {
+				continue
+			}
+		}
 		sess, err := b.LoadUploadSession(ctx, e.Name())
 		if err != nil {
 			if info, serr := e.Info(); serr == nil && info.ModTime().Before(cutoff) {

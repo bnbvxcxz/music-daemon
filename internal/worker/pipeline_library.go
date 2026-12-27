@@ -408,11 +408,11 @@ func (w *Worker) SweepAuditTrashAndUploads(ctx context.Context, now time.Time) (
 	if trimmed := strings.TrimSpace(stagingRoot); trimmed != "" {
 		cleanStage := filepath.Clean(trimmed)
 		uploadsRemoved = w.sweepUploadTempsDir(now, filepath.Join(cleanStage, ".uploads"))
-		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".cover-cache"), 14*24*time.Hour, 256<<20)
-		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".spectrogram-cache"), 14*24*time.Hour, 128<<20)
+		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".cover-cache"), 14*24*time.Hour, 256<<20, w.guard)
+		sweepCacheDirByAgeAndBytes(now, filepath.Join(cleanStage, ".spectrogram-cache"), 14*24*time.Hour, 128<<20, w.guard)
 	}
 	if qd := strings.TrimSpace(quarantineDir); qd != "" {
-		sweepCacheDirByAgeAndBytes(now, filepath.Clean(qd), 30*24*time.Hour, 2<<30)
+		sweepCacheDirByAgeAndBytes(now, filepath.Clean(qd), 30*24*time.Hour, 2<<30, w.guard)
 	}
 	if w.st.HasDB() {
 		w.pruneDBTables(ctx, now)
@@ -530,9 +530,6 @@ func (w *Worker) runDailyMaintenanceAndBackupLocked(ctx context.Context, now tim
 		return fmt.Errorf("close daily backup gzip: %w", err)
 	}
 	backupDir := filepath.Join(filepath.Clean(stagingRoot), ".backups")
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
-		return fmt.Errorf("create daily backup dir: %w", err)
-	}
 	name := fmt.Sprintf("music-daemon-%s-%09d.json.gz", now.Format("20060102-150405"), now.Nanosecond())
 	dst := filepath.Join(backupDir, name)
 	if w.guard != nil {
@@ -540,11 +537,14 @@ func (w *Worker) runDailyMaintenanceAndBackupLocked(ctx context.Context, now tim
 			return gErr
 		}
 	}
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return fmt.Errorf("create daily backup dir: %w", err)
+	}
 	if err := tagger.AtomicWriteFile(ctx, dst, gzBuf.Bytes(), 0o644, w.guard); err != nil {
 		return err
 	}
 	retain := max(cfg.RetainCount, 1)
-	pruneBackupDir(backupDir, retain)
+	pruneBackupDir(backupDir, retain, w.guard)
 	if enc, err := json.Marshal(now); err == nil {
 		_ = w.st.State().Set(ctx, "last_daily_backup_at", string(enc))
 	}
@@ -634,7 +634,12 @@ func BuildBackupSnapshotMap(ctx context.Context, st *store.Store, now time.Time)
 	return snap
 }
 
-func pruneBackupDir(dir string, retain int) {
+func pruneBackupDir(dir string, retain int, guard *tagger.PathGuard) {
+	if guard != nil {
+		if _, err := guard.AssertWritablePath(dir); err != nil {
+			return
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -677,7 +682,15 @@ func pruneBackupDir(dir string, retain int) {
 	}
 }
 
-func sweepCacheDirByAgeAndBytes(now time.Time, dir string, maxAge time.Duration, maxBytes int64) int {
+func sweepCacheDirByAgeAndBytes(now time.Time, dir string, maxAge time.Duration, maxBytes int64, guard *tagger.PathGuard) int {
+	if guard != nil {
+		if ro, err := guard.IsReadOnlyPath(dir); err != nil || ro {
+			return 0
+		}
+		if _, err := guard.AssertWritablePath(dir); err != nil {
+			return 0
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0

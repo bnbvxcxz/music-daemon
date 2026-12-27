@@ -117,7 +117,7 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		return err
 	}
 	if err := ytdlp.VerifyIdentity(outcome.Result, req); err != nil {
-		_, _ = QuarantineArtifact(outcome.FilePath, quarantineDir)
+		_, _ = QuarantineArtifactGuarded(outcome.FilePath, quarantineDir, w.guard)
 		idErr := fmt.Errorf("%w: %w", ErrIdentityConflict, err)
 		w.markWantedFailed(ctx, p.WantedID, peerUsed, idErr)
 		return idErr
@@ -217,7 +217,7 @@ func (w *Worker) verifyYtdlpAcoustID(ctx context.Context, path string, p Recordi
 		}
 		top := matches[0]
 		if top.Score >= 0.80 && (strings.TrimSpace(top.Artist) != "" || strings.TrimSpace(top.Title) != "") {
-			_, _ = QuarantineArtifact(path, quarantineDir)
+			_, _ = QuarantineArtifactGuarded(path, quarantineDir, w.guard)
 			return fmt.Errorf("%w: AcoustID identified %s - %s (score %.2f), expected %s - %s",
 				ErrIdentityConflict, domain.FirstNonEmpty(top.Artist, "Unknown"), domain.FirstNonEmpty(top.Title, "Unknown"), top.Score, p.ArtistName, p.Title)
 		}

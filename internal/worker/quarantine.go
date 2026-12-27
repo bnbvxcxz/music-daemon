@@ -683,6 +683,24 @@ func copyQuarantineFile(src, dst string) error {
 
 // QuarantineArtifact moves a rejected staged file into quarantineDir (or deletes it if empty).
 func QuarantineArtifact(path, quarantineDir string) (string, error) {
+	return QuarantineArtifactGuarded(path, quarantineDir, nil)
+}
+
+// QuarantineArtifactGuarded moves a rejected staged file into quarantineDir (or deletes
+// it if empty) after verifying PathGuard writability on source and destination.
+func QuarantineArtifactGuarded(path, quarantineDir string, guard *tagger.PathGuard) (string, error) {
+	if guard != nil {
+		if _, err := guard.AssertWritablePath(path); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(quarantineDir) != "" {
+			if ro, rErr := guard.IsReadOnlyPath(quarantineDir); rErr != nil {
+				return "", rErr
+			} else if ro {
+				return "", fmt.Errorf("%w: quarantine dir %s", tagger.ErrReadOnlyPath, quarantineDir)
+			}
+		}
+	}
 	if strings.TrimSpace(quarantineDir) == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("remove quarantined artifact %s: %w", path, err)

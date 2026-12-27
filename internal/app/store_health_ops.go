@@ -253,8 +253,18 @@ func (b *StoreBackend) TrackSpectrogramPNG(ctx context.Context, trackID int64) (
 		return nil, fmt.Errorf("read spectrogram png: %w", err)
 	}
 	if cachePath != "" && len(data) > 0 {
-		_ = tagger.AtomicWriteFile(ctx, cachePath, data, 0o644, nil)
-		pruneDiskCoverCache(cacheDir, 14*24*time.Hour, 256<<20)
+		ro := false
+		if b.guard != nil {
+			var rErr error
+			ro, rErr = b.guard.IsReadOnlyPath(cachePath)
+			if rErr != nil {
+				ro = true
+			}
+		}
+		if !ro {
+			_ = tagger.AtomicWriteFile(ctx, cachePath, data, 0o644, nil)
+			pruneDiskCoverCache(cacheDir, 14*24*time.Hour, 256<<20)
+		}
 	}
 	return data, nil
 }

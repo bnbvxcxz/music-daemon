@@ -149,14 +149,14 @@ func (w *Worker) promoteStagedTrackWithHygiene(ctx context.Context, localSrc str
 func (w *Worker) validateAndTagStaged(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, quarantineDir string) error {
 	if w.validator != nil {
 		if _, err := w.validator.ValidateWithContext(ctx, localSrc, track.DurationMS, track.Title); err != nil {
-			_, _ = QuarantineArtifact(localSrc, quarantineDir)
+			_, _ = QuarantineArtifactGuarded(localSrc, quarantineDir, w.guard)
 			return err
 		}
 	}
 	if w.tagger != nil {
 		if inTags, rErr := w.tagger.ReadTags(ctx, localSrc); rErr == nil {
 			if verdict, reason := VerifyStagedIdentity(rel, track, inTags); verdict != IdentityVerified {
-				_, _ = QuarantineArtifact(localSrc, quarantineDir)
+				_, _ = QuarantineArtifactGuarded(localSrc, quarantineDir, w.guard)
 				return fmt.Errorf("%w (%s): %s", ErrIdentityConflict, verdict, reason)
 			}
 		}
@@ -164,7 +164,7 @@ func (w *Worker) validateAndTagStaged(ctx context.Context, localSrc string, rel 
 	patch := tagger.PlanReleaseTags(rel, track, nil)
 	if _, err := w.tagger.ApplyTags(ctx, localSrc, patch, tagger.ApplyOptions{}); err != nil {
 		if quarantineDir != "" {
-			_, _ = QuarantineArtifact(localSrc, quarantineDir)
+			_, _ = QuarantineArtifactGuarded(localSrc, quarantineDir, w.guard)
 		}
 		return err
 	}

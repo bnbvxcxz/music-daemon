@@ -333,6 +333,11 @@ func (b *StoreBackend) writeDiskCachedCover(ctx context.Context, stem string, ra
 		ext = ".webp"
 	}
 	dst := filepath.Join(dir, stem+ext)
+	if b.guard != nil {
+		if ro, rErr := b.guard.IsReadOnlyPath(dst); rErr != nil || ro {
+			return
+		}
+	}
 	_ = tagger.AtomicWriteFile(ctx, dst, raw, 0o644, nil)
 	pruneDiskCoverCache(dir, 14*24*time.Hour, 256<<20)
 }

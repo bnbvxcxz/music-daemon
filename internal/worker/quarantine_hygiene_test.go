@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -237,5 +238,28 @@ func TestAssessLosslessTranscodeAndContainerHeaders(t *testing.T) {
 	}
 	if err := checkMagicHeader(badAiff); !errors.Is(err, ErrUnsupportedMedia) {
 		t.Fatalf("expected mismatched AIFF header error, got %v", err)
+	}
+}
+
+func TestPathGuardRejectsReadOnlyQuarantineAndCacheSweep(t *testing.T) {
+	rw := t.TempDir()
+	ro := t.TempDir()
+	guard := tagger.NewPathGuard([]string{rw}, []string{ro})
+
+	roFile := filepath.Join(ro, "keep.flac")
+	if err := os.WriteFile(roFile, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := QuarantineArtifactGuarded(roFile, filepath.Join(rw, "q"), guard); !errors.Is(err, tagger.ErrReadOnlyPath) {
+		t.Fatalf("expected ErrReadOnlyPath for QuarantineArtifactGuarded on ro source, got %v", err)
+	}
+	if _, err := os.Stat(roFile); err != nil {
+		t.Fatalf("expected ro file untouched: %v", err)
+	}
+	if removed := sweepCacheDirByAgeAndBytes(time.Now().Add(48*time.Hour), ro, time.Hour, 1, guard); removed != 0 {
+		t.Fatalf("expected 0 removed from read-only dir, got %d", removed)
+	}
+	if _, err := os.Stat(roFile); err != nil {
+		t.Fatalf("expected ro file untouched after cache sweep: %v", err)
 	}
 }
