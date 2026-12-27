@@ -120,16 +120,16 @@ type ArtistMonitorPayload struct {
 
 // ReleaseAcquirePayload represents ReleaseAcquirePayload data.
 type ReleaseAcquirePayload struct {
-	WantedID         int64                  `json:"wanted_id"`
-	ReleaseMBID      string                 `json:"release_mbid"`
-	ReleaseGroupMBID string                 `json:"release_group_mbid"`
-	ArtistName       string                 `json:"artist_name"`
-	Title            string                 `json:"title"`
-	SearchQuery      string                 `json:"search_query,omitempty"`
-	PreferredPeer    string                 `json:"preferred_peer,omitempty"`
-	PreferredDir     string                 `json:"preferred_dir,omitempty"`
-	ForceReplace     bool                   `json:"force_replace,omitempty"`
-	FallbackTracks   []domain.TrackManifest `json:"fallback_tracks,omitempty"`
+	WantedID          int64                  `json:"wanted_id"`
+	ReleaseMBID       string                 `json:"release_mbid"`
+	ReleaseGroupMBID  string                 `json:"release_group_mbid"`
+	ArtistName        string                 `json:"artist_name"`
+	Title             string                 `json:"title"`
+	SearchQuery       string                 `json:"search_query,omitempty"`
+	PreferredPeer     string                 `json:"preferred_peer,omitempty"`
+	PreferredDir      string                 `json:"preferred_dir,omitempty"`
+	ForceReplace      bool                   `json:"force_replace,omitempty"`
+	FallbackTracks    []domain.TrackManifest `json:"fallback_tracks,omitempty"`
 	Origin            string                 `json:"origin,omitempty"`
 	AutoQueued        bool                   `json:"auto_queued,omitempty"`
 	Manual            bool                   `json:"manual,omitempty"`

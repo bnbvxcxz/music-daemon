@@ -254,10 +254,10 @@ func (c *settingsCache) invalidate() {
 }
 
 type diagnosticsCache struct {
-	mu          sync.RWMutex
-	dup         ttlEntry[dupSnapshot]
-	dupRunning  bool
-	dupLastErr  string
+	mu                sync.RWMutex
+	dup               ttlEntry[dupSnapshot]
+	dupRunning        bool
+	dupLastErr        string
 	scanRunning       bool
 	scanStage         string
 	scanDone          int

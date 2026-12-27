@@ -342,17 +342,17 @@ type LogsView struct {
 
 // HomeView represents HomeView data.
 type HomeView struct {
-	Stats          worker.LibraryStats
-	Scan           LibraryScanStatus
-	Footer         FooterStatus
-	Health         []HealthCheckItem
-	RecentAlbums   []LibraryAlbumRow
-	ActiveQueue    []WantedRow
-	FailedWanted   int
-	FailedJobs     int
-	QuarantineCnt  int
-	ErrorLogCount  int
-	WarnLogCount   int
+	Stats              worker.LibraryStats
+	Scan               LibraryScanStatus
+	Footer             FooterStatus
+	Health             []HealthCheckItem
+	RecentAlbums       []LibraryAlbumRow
+	ActiveQueue        []WantedRow
+	FailedWanted       int
+	FailedJobs         int
+	QuarantineCnt      int
+	ErrorLogCount      int
+	WarnLogCount       int
 	RecentIssues       []LogEntry
 	UpgradeEnabled     bool
 	SubsonicConfigured bool

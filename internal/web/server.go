@@ -224,8 +224,8 @@ func templateFuncs() template.FuncMap {
 		"join":                strings.Join,
 		"hasPrefix":           strings.HasPrefix,
 		"formatReadableError": formatReadableError,
-		"sub":       func(a, b int) int { return a - b },
-		"thumbURL":  thumbURLForCover,
+		"sub":                 func(a, b int) int { return a - b },
+		"thumbURL":            thumbURLForCover,
 		"eqFold": func(a, b string) bool {
 			return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 		},
