@@ -92,13 +92,24 @@ func newCatalogCache() catalogCache {
 
 func (c *catalogCache) invalidate(mbids ...string) {
 	c.mu.Lock()
-	if c.relCache != nil {
-		if len(mbids) == 0 {
+	if len(mbids) == 0 {
+		if c.relCache != nil {
 			clear(c.relCache)
-		} else {
-			for _, id := range mbids {
-				if norm := domain.NormalizeMBID(id); norm != "" {
+		}
+		if c.labels != nil {
+			clear(c.labels)
+		}
+		if c.match != nil {
+			clear(c.match)
+		}
+	} else {
+		for _, id := range mbids {
+			if norm := domain.NormalizeMBID(id); norm != "" {
+				if c.relCache != nil {
 					delete(c.relCache, norm)
+				}
+				if c.labels != nil {
+					delete(c.labels, norm)
 				}
 			}
 		}
@@ -106,6 +117,17 @@ func (c *catalogCache) invalidate(mbids ...string) {
 	c.mu.Unlock()
 	if c.searches != nil {
 		c.searches.Clear()
+	}
+	if c.artists != nil {
+		if len(mbids) == 0 {
+			c.artists.Clear()
+		} else {
+			for _, id := range mbids {
+				if norm := domain.NormalizeMBID(id); norm != "" {
+					c.artists.Delete(norm)
+				}
+			}
+		}
 	}
 }
 

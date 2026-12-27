@@ -358,3 +358,38 @@ func TestPersistUploadScanReturnsErrorOnDBFailure(t *testing.T) {
 		t.Fatal("expected persistUploadScan to return DB error")
 	}
 }
+
+func TestCatalogCacheInvalidateCompleteness(t *testing.T) {
+	cc := newCatalogCache()
+	idA := "11111111-1111-4111-8111-111111111111"
+	idB := "22222222-2222-4222-8222-222222222222"
+	cc.artists.Set(idA, ArtistDetailView{})
+	cc.artists.Set(idB, ArtistDetailView{})
+	cc.labels[idA] = LabelView{}
+	cc.labels[idB] = LabelView{}
+	cc.match = map[string]cachedMatchSearch{"q": {}}
+
+	// Targeted invalidation clears idA from artists and labels, preserving idB and match.
+	cc.invalidate(idA)
+	if _, ok := cc.artists.Get(idA); ok {
+		t.Fatal("expected idA evicted from artists cache")
+	}
+	if _, ok := cc.artists.Get(idB); !ok {
+		t.Fatal("expected idB preserved in artists cache")
+	}
+	if _, ok := cc.labels[idA]; ok {
+		t.Fatal("expected idA evicted from labels cache")
+	}
+	if _, ok := cc.labels[idB]; !ok {
+		t.Fatal("expected idB preserved in labels cache")
+	}
+
+	// Full invalidation (no mbids) clears artists, labels, and match.
+	cc.invalidate()
+	if _, ok := cc.artists.Get(idB); ok {
+		t.Fatal("expected full invalidate to clear artists")
+	}
+	if len(cc.labels) != 0 || len(cc.match) != 0 {
+		t.Fatalf("expected full invalidate to clear labels (%d) and match (%d)", len(cc.labels), len(cc.match))
+	}
+}
