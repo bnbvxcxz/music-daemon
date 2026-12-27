@@ -120,6 +120,10 @@ func (b *StoreBackend) WriteLyricsSidecarWithAudit(ctx context.Context, lrcPath,
 }
 
 func (b *StoreBackend) deleteTrackFileWithAudit(ctx context.Context, trackID int64, path, action, detail string) error {
+	if b.scanner != nil {
+		unlockScan := b.scanner.RLockMutation()
+		defer unlockScan()
+	}
 	stagingRoot := b.stagingRootForAudit(ctx)
 	payload, deleted, err := worker.StageDelete(ctx, path, stagingRoot, b.guard)
 	if err != nil {

@@ -140,7 +140,7 @@ const (
 // Scanner walks library trees and detects duplicate copies without mutating files.
 type Scanner struct {
 	mu           sync.RWMutex
-	scanRunMu    sync.Mutex
+	scanRunMu    sync.RWMutex
 	roots        RootConfig
 	guard        *tagger.PathGuard
 	reader       TagReader
@@ -177,6 +177,16 @@ func (s *Scanner) LockScan() { s.scanRunMu.Lock() }
 
 // UnlockScan releases the scan serialization lock.
 func (s *Scanner) UnlockScan() { s.scanRunMu.Unlock() }
+
+// RLockMutation acquires a shared read lock so filesystem mutations (promote, organize,
+// upload, delete) can run concurrently with each other but never overlap with a scan.
+func (s *Scanner) RLockMutation() func() {
+	if s == nil {
+		return func() {}
+	}
+	s.scanRunMu.RLock()
+	return s.scanRunMu.RUnlock
+}
 
 // SetRoots updates the writable and read-only library roots on the scanner.
 func (s *Scanner) SetRoots(roots RootConfig) {

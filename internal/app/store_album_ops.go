@@ -970,6 +970,10 @@ func (b *StoreBackend) OrganizePaths(ctx context.Context, paths []string) (int, 
 	if len(filtered.Actions) == 0 {
 		return 0, nil
 	}
+	if b.scanner != nil {
+		unlockScan := b.scanner.RLockMutation()
+		defer unlockScan()
+	}
 	moved, err := tagger.ExecuteOrganize(ctx, filtered, b.guard)
 	if err != nil {
 		return moved, err

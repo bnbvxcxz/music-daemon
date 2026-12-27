@@ -411,6 +411,10 @@ func (b *StoreBackend) ImportSingleUploadTrackWithSession(
 	dst := b.resolveUploadDestPath(mode, dirs, rules, albArtist, albTitle, prev, trkNum, yr, multiDisc, isLoosie, src)
 	domain.Debugf("upload_import: src=%s -> dst=%s artist=%q album=%q title=%q rel_mbid=%s rec_mbid=%s loosie=%t",
 		filepath.Base(src), dst, prev.Artist, albTitle, prev.Title, effectiveReleaseMBID, effectiveRecMBID, isLoosie)
+	if b.scanner != nil {
+		unlockScan := b.scanner.RLockMutation()
+		defer unlockScan()
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		log.Printf("ERROR upload[%s] stage=move mkdir dst=%q album=%q: %v", sessID, dst, albTitle, err)
 		return scanner.ScannedTrack{}, "", fmt.Sprintf("Move failed (%s): %v", filepath.Base(src), err)

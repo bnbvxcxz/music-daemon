@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
@@ -707,5 +708,27 @@ func TestNonMBIDDuplicateKeySeparatesEditions(t *testing.T) {
 	}
 	if duplicateKey(tr1) == duplicateKey(tr2) {
 		t.Fatalf("expected non-MBID tracks in different edition folders to have distinct duplicateKeys, got %q", duplicateKey(tr1))
+	}
+}
+
+func TestScannerRLockMutationSerializesAgainstScan(t *testing.T) {
+	scn := New(RootConfig{}, nil)
+	scn.LockScan()
+	entered := make(chan struct{})
+	go func() {
+		unlock := scn.RLockMutation()
+		close(entered)
+		unlock()
+	}()
+	select {
+	case <-entered:
+		t.Fatal("RLockMutation should block while LockScan is held")
+	case <-time.After(30 * time.Millisecond):
+	}
+	scn.UnlockScan()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("RLockMutation did not proceed after UnlockScan")
 	}
 }

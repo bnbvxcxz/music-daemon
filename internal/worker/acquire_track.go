@@ -286,6 +286,10 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 	}
 	dstPath := w.computePromotedTrackPath(ctx, localSrc, musicRoot, rel, track, albumDirOverride, multiDisc, usedDst)
 
+	if w.scanner != nil {
+		unlockScan := w.scanner.RLockMutation()
+		defer unlockScan()
+	}
 	unlockAlbum := w.lockAlbumDir(filepath.Dir(dstPath))
 	defer unlockAlbum()
 	if err := ctx.Err(); err != nil {
