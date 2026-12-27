@@ -909,3 +909,52 @@ func TestSearchAndPollDeduplicatesInFlight(t *testing.T) {
 		t.Fatalf("expected 1 upstream CreateSearch call, got %d", got)
 	}
 }
+
+func TestWaitForTransfersQueuedTailTimeoutAndCancel(t *testing.T) {
+	var deleted atomic.Bool
+	var queuePos atomic.Int32
+	queuePos.Store(500)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v0/transfers/downloads":
+			pos := int(queuePos.Add(-1))
+			if pos < 1 {
+				pos = 1
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"username": "peerTail",
+					"directories": []map[string]any{
+						{
+							"files": []Transfer{
+								{ID: "tr-done", Username: "peerTail", Filename: "01.flac", State: "Completed, Succeeded", BytesTransferred: 1000, Size: 1000},
+								{ID: "tr-tail", Username: "peerTail", Filename: "02.flac", State: "Queued, Remotely", BytesTransferred: 0, Size: 1000, PlaceInQueue: pos},
+							},
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v0/transfers/downloads/peerTail/tr-tail"):
+			deleted.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(
+		srv.URL,
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithPollInterval(10*time.Millisecond),
+		WithStallTimeout(50*time.Millisecond),
+	)
+	_, err := c.WaitForTransfers(context.Background(), "peerTail", []string{"tr-done", "tr-tail"})
+	if !errors.Is(err, ErrTransferStalled) {
+		t.Fatalf("expected ErrTransferStalled, got %v", err)
+	}
+	if !deleted.Load() {
+		t.Fatal("expected pending tail transfer tr-tail to be cancelled via DeleteTransfer")
+	}
+}

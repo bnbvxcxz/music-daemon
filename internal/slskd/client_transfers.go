@@ -152,9 +152,12 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 		missingGrace = 30 * time.Second
 	}
 	maxWait := max(c.stallTimeout*6, 30*time.Minute)
+	tailTimeout := min(maxWait, 10*time.Minute)
 	if c.stallTimeout > 0 && c.stallTimeout < time.Minute {
 		maxWait = c.stallTimeout * 10
+		tailTimeout = c.stallTimeout * 4
 	}
+	var tailSince time.Time
 	if c.poller == nil {
 		c.poller = newDownloadPoller()
 	}
@@ -179,13 +182,28 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			continue
 		}
 
-		matched, succeeded, evalErr := evalTransferSnapshot(username, wanted, all, lastBytes, lastQueue, &lastProgress)
+		matched, succeeded, pendingTailIDs, activeDownloading, evalErr := evalTransferSnapshot(username, wanted, all, lastBytes, lastQueue, &lastProgress)
 		if evalErr != nil {
 			return matched, evalErr
 		}
 		if succeeded == len(transferIDs) && len(matched) == len(transferIDs) {
 			domain.Debugf("slskd: transfers complete user=%s count=%d", username, len(matched))
 			return matched, nil
+		}
+		if len(pendingTailIDs) > 0 && activeDownloading == 0 && (succeeded > 0 || len(transferIDs) > 1) {
+			if tailSince.IsZero() {
+				tailSince = time.Now()
+			} else if time.Since(tailSince) >= tailTimeout {
+				cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				for _, tid := range pendingTailIDs {
+					_ = c.DeleteTransfer(cancelCtx, username, tid, false)
+				}
+				cancel()
+				c.markPeerStalled(username)
+				return matched, fmt.Errorf("%w: queued/untouched tail timed out after %s for peer %s", ErrTransferStalled, tailTimeout, username)
+			}
+		} else {
+			tailSince = time.Time{}
 		}
 		if len(matched) < len(transferIDs) {
 			if missingSince.IsZero() {
@@ -207,9 +225,11 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 	}
 }
 
-func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfer, lastBytes map[string]int64, lastQueue map[string]int, lastProgress *time.Time) ([]Transfer, int, error) {
+func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfer, lastBytes map[string]int64, lastQueue map[string]int, lastProgress *time.Time) ([]Transfer, int, []string, int, error) {
 	matched := make([]Transfer, 0, len(wanted))
 	succeeded := 0
+	var pendingTailIDs []string
+	activeDownloading := 0
 	for _, tr := range all {
 		if !wanted[tr.ID] {
 			continue
@@ -229,16 +249,22 @@ func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfe
 			}
 		}
 		if IsPeerRejection(tr.State, tr.Exception) {
-			return matched, succeeded, fmt.Errorf("%w: %s (%s)", ErrPeerRejected, tr.Filename, tr.State)
+			return matched, succeeded, pendingTailIDs, activeDownloading, fmt.Errorf("%w: %s (%s)", ErrPeerRejected, tr.Filename, tr.State)
 		}
 		if IsTransferFailed(tr.State) {
-			return matched, succeeded, fmt.Errorf("%w: %s (%s)", ErrTransferFailed, tr.Filename, tr.State)
+			return matched, succeeded, pendingTailIDs, activeDownloading, fmt.Errorf("%w: %s (%s)", ErrTransferFailed, tr.Filename, tr.State)
 		}
 		if IsTransferSucceeded(tr.State) {
 			succeeded++
+			continue
+		}
+		if tr.BytesTransferred == 0 || strings.Contains(strings.ToLower(tr.State), "queued") {
+			pendingTailIDs = append(pendingTailIDs, tr.ID)
+		} else {
+			activeDownloading++
 		}
 	}
-	return matched, succeeded, nil
+	return matched, succeeded, pendingTailIDs, activeDownloading, nil
 }
 
 // IsTransferSucceeded performs IsTransferSucceeded.
