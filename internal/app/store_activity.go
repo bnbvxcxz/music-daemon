@@ -424,12 +424,16 @@ func (b *StoreBackend) TriggerDuplicatesRescan(ctx context.Context) error {
 	b.diag.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		defer func() {
+			b.diag.mu.Lock()
+			b.diag.dupRunning = false
+			b.diag.mu.Unlock()
+		}()
 		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
 		defer cancel()
 		b.prepareScanSnapshots(ctx, false)
 		res, err := b.scanner.Scan(ctx)
 		b.diag.mu.Lock()
-		b.diag.dupRunning = false
 		if err != nil {
 			b.diag.dupLastErr = err.Error()
 		} else {

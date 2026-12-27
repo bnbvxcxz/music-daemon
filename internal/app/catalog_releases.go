@@ -235,13 +235,10 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 	}
 	key := "rg:" + rgMBID
 	b.cat.mu.Lock()
-	if b.cat.relSyncRunning == nil {
-		b.cat.relSyncRunning = make(map[string]bool)
-	}
 	if b.cat.relSyncChecked == nil {
 		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
-	if b.cat.relSyncRunning[key] {
+	if b.cat.relSyncRunning[key] > 0 {
 		b.cat.mu.Unlock()
 		return true
 	}
@@ -249,7 +246,7 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 		b.cat.mu.Unlock()
 		return false
 	}
-	b.cat.relSyncRunning[key] = true
+	b.cat.setRelSyncRunningLocked(key, true)
 	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
@@ -258,7 +255,7 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 		synced := false
 		defer func() {
 			b.cat.mu.Lock()
-			delete(b.cat.relSyncRunning, key)
+			b.cat.setRelSyncRunningLocked(key, false)
 			if synced {
 				b.cat.relSyncChecked[key] = time.Now()
 			} else {
@@ -675,19 +672,16 @@ func (b *StoreBackend) probePathsAsync(ctx context.Context, paths []string) {
 		return
 	}
 	b.cat.mu.Lock()
-	if b.cat.relSyncRunning == nil {
-		b.cat.relSyncRunning = make(map[string]bool)
-	}
 	if b.cat.relSyncChecked == nil {
 		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
 	var todo []string
 	for _, p := range paths {
 		key := "probe:" + p
-		if b.cat.relSyncRunning[key] || time.Since(b.cat.relSyncChecked[key]) < 5*time.Minute {
+		if b.cat.relSyncRunning[key] > 0 || time.Since(b.cat.relSyncChecked[key]) < 5*time.Minute {
 			continue
 		}
-		b.cat.relSyncRunning[key] = true
+		b.cat.setRelSyncRunningLocked(key, true)
 		todo = append(todo, p)
 	}
 	b.cat.mu.Unlock()
@@ -697,14 +691,26 @@ func (b *StoreBackend) probePathsAsync(ctx context.Context, paths []string) {
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(bgCtx, 2*time.Minute)
 		defer cancel()
-		for _, p := range todo {
+		doneIdx := 0
+		defer func() {
+			b.cat.mu.Lock()
+			for i := doneIdx; i < len(todo); i++ {
+				b.cat.setRelSyncRunningLocked("probe:"+todo[i], false)
+			}
+			b.cat.mu.Unlock()
+		}()
+		for i, p := range todo {
+			if ctx.Err() != nil {
+				break
+			}
 			if tags, err := b.tagBackend.ReadTags(ctx, p); err == nil {
 				b.upsertTrackMeta(ctx, p, tags, 0)
 			}
 			b.cat.mu.Lock()
-			delete(b.cat.relSyncRunning, "probe:"+p)
+			b.cat.setRelSyncRunningLocked("probe:"+p, false)
 			b.cat.relSyncChecked["probe:"+p] = time.Now()
 			b.cat.mu.Unlock()
+			doneIdx = i + 1
 		}
 	})
 }
@@ -714,13 +720,10 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 		return false
 	}
 	b.cat.mu.Lock()
-	if b.cat.relSyncRunning == nil {
-		b.cat.relSyncRunning = make(map[string]bool)
-	}
 	if b.cat.relSyncChecked == nil {
 		b.cat.relSyncChecked = make(map[string]time.Time)
 	}
-	if b.cat.relSyncRunning[mbid] {
+	if b.cat.relSyncRunning[mbid] > 0 {
 		b.cat.mu.Unlock()
 		return true
 	}
@@ -728,7 +731,7 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 		b.cat.mu.Unlock()
 		return false
 	}
-	b.cat.relSyncRunning[mbid] = true
+	b.cat.setRelSyncRunningLocked(mbid, true)
 	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
@@ -737,7 +740,7 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 		synced := false
 		defer func() {
 			b.cat.mu.Lock()
-			delete(b.cat.relSyncRunning, mbid)
+			b.cat.setRelSyncRunningLocked(mbid, false)
 			if synced {
 				b.cat.relSyncChecked[mbid] = time.Now()
 			} else {

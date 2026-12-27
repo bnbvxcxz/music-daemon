@@ -300,6 +300,7 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 	b.cat.searches.Set(key, SearchView{Query: q, Status: "loading", UpdatedAt: prev.UpdatedAt, Result: prev.Result})
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		defer b.clearLoadingNow("search:" + key)
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
 		if _, hasKind, isBare := parseSearchMBIDQuery(q); hasKind || isBare {

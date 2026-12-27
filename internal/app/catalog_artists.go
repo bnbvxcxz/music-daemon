@@ -1247,6 +1247,7 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 	})
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		defer b.clearLoadingNow("artist:" + mbid)
 		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 		defer cancel()
 		prof, err := fetcher.GetArtistProfile(ctx, mbid)

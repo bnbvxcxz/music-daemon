@@ -76,7 +76,7 @@ type catalogCache struct {
 	labelSF        singleflight.Group
 	loadingAt      map[string]time.Time
 	match          map[string]cachedMatchSearch
-	relSyncRunning map[string]bool
+	relSyncRunning map[string]int
 	relSyncErr     map[string]string
 	relSyncChecked map[string]time.Time
 	relCache       map[string]cachedReleaseMeta
@@ -94,21 +94,29 @@ func newCatalogCache() catalogCache {
 func (c *catalogCache) isRelSyncRunning(key string) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.relSyncRunning[key]
+	return c.relSyncRunning[key] > 0
 }
 
 func (c *catalogCache) setRelSyncRunning(key string, running bool) {
 	c.mu.Lock()
+	c.setRelSyncRunningLocked(key, running)
+	c.mu.Unlock()
+}
+
+func (c *catalogCache) setRelSyncRunningLocked(key string, running bool) {
 	if running {
 		if c.relSyncRunning == nil {
-			c.relSyncRunning = make(map[string]bool)
+			c.relSyncRunning = make(map[string]int)
 		}
-		c.relSyncRunning[key] = true
+		c.relSyncRunning[key]++
 		delete(c.relSyncErr, key)
+		return
+	}
+	if c.relSyncRunning[key] > 1 {
+		c.relSyncRunning[key]--
 	} else {
 		delete(c.relSyncRunning, key)
 	}
-	c.mu.Unlock()
 }
 
 func (c *catalogCache) setRelSyncErr(key, msg string) {

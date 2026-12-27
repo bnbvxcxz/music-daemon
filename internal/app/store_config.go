@@ -404,7 +404,7 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		return fmt.Errorf("library scanner is not configured")
 	}
 	b.diag.mu.Lock()
-	if b.diag.scanRunning {
+	if b.diag.scanRunning || b.diag.dupRunning {
 		b.diag.mu.Unlock()
 		return nil
 	}
@@ -414,6 +414,11 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 
 	log.Printf("library scan started (full=%v)", full)
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		defer func() {
+			b.diag.mu.Lock()
+			b.diag.scanRunning = false
+			b.diag.mu.Unlock()
+		}()
 		b.scanner.LockScan()
 		defer b.scanner.UnlockScan()
 		b.prepareScanSnapshots(bgCtx, full)
@@ -438,7 +443,6 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 		}
 
 		b.diag.mu.Lock()
-		b.diag.scanRunning = false
 		b.diag.lastScanAt = time.Now().UTC()
 		if err != nil {
 			b.diag.lastScanErr = err.Error()

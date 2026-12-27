@@ -73,6 +73,11 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 	b.cat.mu.Unlock()
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
+		defer func() {
+			b.cat.mu.Lock()
+			b.cat.clearLoading("label:" + mbid)
+			b.cat.mu.Unlock()
+		}()
 		v, err, _ := b.cat.labelSF.Do(mbid, func() (any, error) {
 			ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
 			defer cancel()
