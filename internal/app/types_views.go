@@ -367,13 +367,14 @@ type CoverCandidate struct {
 
 // BatchTrackPatch represents BatchTrackPatch data.
 type BatchTrackPatch struct {
-	Title       string
-	Artist      string
-	Album       string
-	AlbumArtist string
-	Genre       string
-	Year        int
-	ReleaseMBID string
+	Title             string
+	Artist            string
+	Album             string
+	AlbumArtist       string
+	Genre             string
+	Year              int
+	ReleaseMBID       string
+	IncludeReadOnlyDB bool
 }
 
 // MergeAlbumSummary represents MergeAlbumSummary data.

@@ -39,9 +39,13 @@ func (s *Server) handleUpdateTrackTags(w http.ResponseWriter, r *http.Request) {
 		ISRC:             strings.TrimSpace(r.FormValue("isrc")),
 		Lyrics:           strings.TrimSpace(r.FormValue("lyrics")),
 		LyricsMode:       strings.TrimSpace(r.FormValue("lyrics_mode")),
-		ReleaseTrackMBID: domain.NormalizeMBID(r.FormValue("release_track_mbid")),
-		RecordingMBID:    domain.NormalizeMBID(r.FormValue("recording_mbid")),
-		ReleaseMBID:      domain.NormalizeMBID(r.FormValue("release_mbid")),
+		ReleaseTrackMBID:   domain.NormalizeMBID(r.FormValue("release_track_mbid")),
+		RecordingMBID:      domain.NormalizeMBID(r.FormValue("recording_mbid")),
+		ReleaseMBID:        domain.NormalizeMBID(r.FormValue("release_mbid")),
+		ClearISRC:          isFormChecked(r.FormValue("clear_isrc")),
+		ClearRecordingMBID: isFormChecked(r.FormValue("clear_recording_mbid")),
+		ClearReleaseMBID:   isFormChecked(r.FormValue("clear_release_mbid")),
+		ClearLyrics:        isFormChecked(r.FormValue("clear_lyrics")),
 	}
 	if err := s.backend.UpdateTrackTags(r.Context(), id, upd); err != nil {
 		handlePathGuardError(w, err, false)
@@ -411,13 +415,14 @@ func (s *Server) handleBatchTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	yr, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("year")))
 	patch := BatchTrackPatch{
-		Title:       strings.TrimSpace(r.FormValue("title")),
-		Artist:      strings.TrimSpace(r.FormValue("artist_credit")),
-		Album:       strings.TrimSpace(r.FormValue("album_title")),
-		AlbumArtist: strings.TrimSpace(r.FormValue("album_artist")),
-		Genre:       strings.TrimSpace(r.FormValue("genre")),
-		Year:        yr,
-		ReleaseMBID: strings.TrimSpace(r.FormValue("release_mbid")),
+		Title:             strings.TrimSpace(r.FormValue("title")),
+		Artist:            strings.TrimSpace(r.FormValue("artist_credit")),
+		Album:             strings.TrimSpace(r.FormValue("album_title")),
+		AlbumArtist:       strings.TrimSpace(r.FormValue("album_artist")),
+		Genre:             strings.TrimSpace(r.FormValue("genre")),
+		Year:              yr,
+		ReleaseMBID:       strings.TrimSpace(r.FormValue("release_mbid")),
+		IncludeReadOnlyDB: isFormChecked(r.FormValue("include_readonly_db")),
 	}
 	n, err := s.backend.BatchTrackAction(r.Context(), ids, action, patch)
 	if err != nil {

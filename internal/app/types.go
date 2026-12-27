@@ -495,6 +495,8 @@ type AlbumTagUpdate struct {
 	Barcode       string
 	ReleaseType   string
 	TotalDiscs    int
+	ClearLabel    bool
+	ClearBarcode  bool
 }
 
 // TrackTagUpdate represents TrackTagUpdate data.
@@ -510,6 +512,10 @@ type TrackTagUpdate struct {
 	ReleaseTrackMBID string
 	RecordingMBID    string
 	ReleaseMBID      string
+	ClearISRC        bool
+	ClearRecordingMBID bool
+	ClearReleaseMBID bool
+	ClearLyrics      bool
 }
 
 // FooterStatus represents FooterStatus data.

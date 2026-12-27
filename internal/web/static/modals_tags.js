@@ -343,6 +343,9 @@ function openEditTrackModal(trackId) {
   const errBox = document.getElementById("et-load-error");
   if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
   const form = document.getElementById("edit-track-form");
+  if (form) {
+    for (const cb of form.querySelectorAll('input[type="checkbox"][name^="clear_"]')) cb.checked = false;
+  }
   const subBtn = form ? form.querySelector('button[type="submit"]') : null;
   if (subBtn) subBtn.disabled = false;
   if (window.OverlayManager) window.OverlayManager.openModal(m);
@@ -501,10 +504,20 @@ function openBatchTrackModal() {
   if (!ids.length) return;
   const box = document.getElementById("batch-track-ids");
   box.innerHTML = "";
+  let writable = 0, readOnly = 0;
   for (const id of ids) {
     const inp = document.createElement("input");
     inp.type = "hidden"; inp.name = "track_ids"; inp.value = id;
     box.appendChild(inp);
+    const cb = document.querySelector('.track-select[value="' + CSS.escape(String(id)) + '"]');
+    const row = cb ? cb.closest("tr") : null;
+    if (row && row.dataset.ro === "true") readOnly++;
+    else writable++;
+  }
+  const sumEl = document.getElementById("batch-track-summary");
+  if (sumEl) {
+    sumEl.innerHTML = `<span class="badge">${ids.length} selected</span> <span class="badge badge-ok">${writable} writable</span>`
+      + (readOnly > 0 ? ` <span class="badge badge-warn">${readOnly} read-only</span>` : "");
   }
   document.getElementById("batch-track-redirect").value = window.location.pathname + window.location.search;
   const bm = document.getElementById("batch-track-modal");

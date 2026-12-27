@@ -115,4 +115,21 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 	if be.lastTagUpd.LyricsMode != "both" {
 		t.Fatalf("expected UpdateTrackTags LyricsMode=both, got %q", be.lastTagUpd.LyricsMode)
 	}
+
+	// 5. Clear toggles + helper copy in layout & batch-track-summary in modals_tags.js
+	pageRec := httptest.NewRecorder()
+	h.ServeHTTP(pageRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil))
+	pageBody := pageRec.Body.String()
+	for _, want := range []string{
+		`Blank fields keep their current value.`,
+		`id="batch-track-summary"`,
+		`name="include_readonly_db"`,
+		`name="clear_isrc"`,
+		`name="clear_label"`,
+		`name="clear_barcode"`,
+	} {
+		if !strings.Contains(pageBody, want) {
+			t.Fatalf("expected %q in rendered layout", want)
+		}
+	}
 }

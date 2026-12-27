@@ -34,6 +34,8 @@ func (s *Server) handleUpdateAlbumTags(w http.ResponseWriter, r *http.Request) {
 		Barcode:       strings.TrimSpace(r.FormValue("barcode")),
 		ReleaseType:   strings.TrimSpace(r.FormValue("release_type")),
 		TotalDiscs:    totalDiscs,
+		ClearLabel:    isFormChecked(r.FormValue("clear_label")),
+		ClearBarcode:  isFormChecked(r.FormValue("clear_barcode")),
 	}
 	if err := s.backend.UpdateAlbumTags(r.Context(), domain.NewReleaseAlbumRef(mbid), upd); err != nil {
 		if errors.Is(err, tagger.ErrReadOnlyPath) || errors.Is(err, tagger.ErrOutsideWritableRoot) {
@@ -190,6 +192,8 @@ func (s *Server) handleUpdateLocalAlbumTags(w http.ResponseWriter, r *http.Reque
 		Barcode:       strings.TrimSpace(r.FormValue("barcode")),
 		ReleaseType:   strings.TrimSpace(r.FormValue("release_type")),
 		TotalDiscs:    totalDiscs,
+		ClearLabel:    isFormChecked(r.FormValue("clear_label")),
+		ClearBarcode:  isFormChecked(r.FormValue("clear_barcode")),
 	}
 	ref := s.resolveAlbumRef(r.Context(), id)
 	if err := s.backend.UpdateAlbumTags(r.Context(), ref, upd); err != nil {

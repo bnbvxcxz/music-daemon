@@ -46,19 +46,28 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 	if upd.ArtistCredit != "" {
 		patch.Artist = &upd.ArtistCredit
 	}
-	if upd.ISRC != "" {
+	empty := ""
+	if upd.ClearISRC {
+		patch.ISRC = &empty
+	} else if upd.ISRC != "" {
 		patch.ISRC = &upd.ISRC
 	}
-	if upd.Lyrics != "" && upd.LyricsMode != "sidecar" && upd.LyricsMode != "both" {
+	if upd.ClearLyrics {
+		patch.Lyrics = &empty
+	} else if upd.Lyrics != "" && upd.LyricsMode != "sidecar" && upd.LyricsMode != "both" {
 		patch.Lyrics = &upd.Lyrics
 	}
 	if domain.IsValidMBID(upd.ReleaseTrackMBID) {
 		patch.ReleaseTrackMBID = &upd.ReleaseTrackMBID
 	}
-	if domain.IsValidMBID(upd.RecordingMBID) {
+	if upd.ClearRecordingMBID {
+		patch.RecordingMBID = &empty
+	} else if domain.IsValidMBID(upd.RecordingMBID) {
 		patch.RecordingMBID = &upd.RecordingMBID
 	}
-	if domain.IsValidMBID(upd.ReleaseMBID) {
+	if upd.ClearReleaseMBID {
+		patch.ReleaseMBID = &empty
+	} else if domain.IsValidMBID(upd.ReleaseMBID) {
 		patch.ReleaseMBID = &upd.ReleaseMBID
 	}
 
@@ -376,7 +385,7 @@ func (b *StoreBackend) batchBackfillLyrics(ctx context.Context, trackIDs []int64
 	return count, summarizeBatchFailure("lyrics", count, failed, firstErr)
 }
 
-func (b *StoreBackend) editSingleTrackForBatch(ctx context.Context, tgr *tagger.Tagger, id int64, title, artist, album, albumArtist, genre, mbid string, year int, tp tagger.TagPatch) (bool, error) {
+func (b *StoreBackend) editSingleTrackForBatch(ctx context.Context, tgr *tagger.Tagger, id int64, title, artist, album, albumArtist, genre, mbid string, year int, tp tagger.TagPatch, includeReadOnlyDB bool) (bool, error) {
 	path, err := b.st.Tracks().GetTrackPathByID(ctx, id)
 	if err != nil {
 		return false, err
@@ -386,6 +395,9 @@ func (b *StoreBackend) editSingleTrackForBatch(ctx context.Context, tgr *tagger.
 	ro, err := b.guard.IsReadOnlyPath(path)
 	if err != nil {
 		return false, err
+	}
+	if ro && !includeReadOnlyDB {
+		return false, tagger.ErrReadOnlyPath
 	}
 	if !ro && b.tagBackend != nil {
 		prev, _ = b.tagBackend.ReadTags(ctx, path)
@@ -429,7 +441,7 @@ func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64,
 	count, failed := 0, 0
 	var firstErr error
 	for _, id := range trackIDs {
-		fatalDB, err := b.editSingleTrackForBatch(ctx, tgr, id, title, artist, album, albumArtist, genre, mbid, patch.Year, tp)
+		fatalDB, err := b.editSingleTrackForBatch(ctx, tgr, id, title, artist, album, albumArtist, genre, mbid, patch.Year, tp, patch.IncludeReadOnlyDB)
 		if err != nil {
 			if fatalDB {
 				return count, err

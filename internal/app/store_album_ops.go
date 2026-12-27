@@ -87,7 +87,10 @@ func (b *StoreBackend) UpdateAlbumTagsForPaths(ctx context.Context, paths []stri
 	if upd.OriginalDate != "" {
 		patch.OriginalDate = &upd.OriginalDate
 	}
-	if upd.Label != "" {
+	if upd.ClearLabel {
+		emptySlice := []string{}
+		patch.Label = &emptySlice
+	} else if upd.Label != "" {
 		lbl := []string{upd.Label}
 		patch.Label = &lbl
 	}
@@ -95,7 +98,10 @@ func (b *StoreBackend) UpdateAlbumTagsForPaths(ctx context.Context, paths []stri
 		cat := []string{upd.CatalogNumber}
 		patch.CatalogNumber = &cat
 	}
-	if upd.Barcode != "" {
+	if upd.ClearBarcode {
+		empty := ""
+		patch.Barcode = &empty
+	} else if upd.Barcode != "" {
 		patch.Barcode = &upd.Barcode
 	}
 	if upd.ReleaseType != "" {
