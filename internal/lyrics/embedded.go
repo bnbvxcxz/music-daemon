@@ -105,14 +105,17 @@ func parseSYLTFrame(data []byte) string {
 		return ""
 	}
 	cur := 6
-	_, next := readEncodedStringUntilNull(data[cur:], enc)
+	bigEndian := enc == 2
+	_, next, bigEndian := readEncodedStringUntilNull(data[cur:], enc, bigEndian)
 	cur += next
 	if cur >= len(data) {
 		return ""
 	}
 	var lines []string
 	for cur < len(data) {
-		text, consumed := readEncodedStringUntilNull(data[cur:], enc)
+		var text string
+		var consumed int
+		text, consumed, bigEndian = readEncodedStringUntilNull(data[cur:], enc, bigEndian)
 		if consumed == 0 {
 			break
 		}
@@ -134,26 +137,35 @@ func parseSYLTFrame(data []byte) string {
 	return strings.Join(lines, "\n")
 }
 
-func readEncodedStringUntilNull(b []byte, enc byte) (string, int) {
+func readEncodedStringUntilNull(b []byte, enc byte, bigEndian bool) (string, int, bool) {
 	if enc == 1 || enc == 2 {
 		// UTF-16 (with or without BOM), double-NUL terminated
 		for i := 0; i+1 < len(b); i += 2 {
 			if b[i] == 0 && b[i+1] == 0 {
-				return decodeUTF16Bytes(b[:i], enc == 2), i + 2
+				decoded, nextBE := decodeUTF16Bytes(b[:i], bigEndian)
+				return decoded, i + 2, nextBE
 			}
 		}
-		return "", 0
+		return "", 0, bigEndian
 	}
 	idx := bytes.IndexByte(b, 0)
 	if idx < 0 {
-		return "", 0
+		return "", 0, bigEndian
 	}
-	return string(b[:idx]), idx + 1
+	if enc == 0 {
+		// ISO-8859-1 (Latin-1): each byte maps directly to its Unicode code point.
+		runes := make([]rune, idx)
+		for i, c := range b[:idx] {
+			runes[i] = rune(c)
+		}
+		return string(runes), idx + 1, bigEndian
+	}
+	return string(b[:idx]), idx + 1, bigEndian
 }
 
-func decodeUTF16Bytes(b []byte, bigEndian bool) string {
+func decodeUTF16Bytes(b []byte, bigEndian bool) (string, bool) {
 	if len(b) < 2 {
-		return ""
+		return "", bigEndian
 	}
 	if b[0] == 0xFE && b[1] == 0xFF {
 		bigEndian = true
@@ -170,5 +182,5 @@ func decodeUTF16Bytes(b []byte, bigEndian bool) string {
 			u16 = append(u16, binary.LittleEndian.Uint16(b[i:i+2]))
 		}
 	}
-	return string(utf16.Decode(u16))
+	return string(utf16.Decode(u16)), bigEndian
 }

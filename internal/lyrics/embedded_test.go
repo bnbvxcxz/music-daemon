@@ -89,3 +89,36 @@ func (w *bytesWriter) WriteSyncSafe(v int) {
 }
 
 func (w *bytesWriter) Bytes() []byte { return w.b }
+
+func TestSYLTLatin1BOMAndCRLineEndings(t *testing.T) {
+	// 1. Latin-1 (enc=0): 0xE9 ('é') must decode as 'é', not invalid UTF-8.
+	s, n, _ := readEncodedStringUntilNull([]byte{'C', 'a', 'f', 0xE9, 0x00}, 0, false)
+	if n != 5 || s != "Café" {
+		t.Fatalf("Latin-1 decode = (%q, %d), want (\"Café\", 5)", s, n)
+	}
+
+	// 2. UTF-16 BOM endianness preserved across entries:
+	// First entry has BE BOM (0xFE 0xFF) -> "A", second entry has no BOM -> still BE "B".
+	entry1 := []byte{0xFE, 0xFF, 0x00, 'A', 0x00, 0x00}
+	entry2 := []byte{0x00, 'B', 0x00, 0x00}
+	combined := append(entry1, entry2...)
+	s1, n1, be1 := readEncodedStringUntilNull(combined, 1, false)
+	if s1 != "A" || !be1 {
+		t.Fatalf("entry1 = (%q, be=%v), want (\"A\", true)", s1, be1)
+	}
+	s2, _, be2 := readEncodedStringUntilNull(combined[n1:], 1, be1)
+	if s2 != "B" || !be2 {
+		t.Fatalf("entry2 = (%q, be=%v), want (\"B\", true)", s2, be2)
+	}
+
+	// 3. Classic Mac \r line endings in ParseLRC and StripWordTimestamps.
+	crLyrics := "[00:01.00]<00:01.10>Hello\r[00:02.00]<00:02.10>World"
+	parsed, ok := ParseLRC(crLyrics)
+	if !ok || !parsed.Synced || len(parsed.Lines) != 2 {
+		t.Fatalf("ParseLRC(\\r) = (%+v, %v), want 2 synced lines", parsed, ok)
+	}
+	stripped := StripWordTimestamps("<00:01.10>Hello\r<00:02.10>World")
+	if stripped != "Hello\nWorld" {
+		t.Fatalf("StripWordTimestamps(\\r) = %q, want %q", stripped, "Hello\\nWorld")
+	}
+}

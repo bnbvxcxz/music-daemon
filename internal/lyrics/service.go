@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -106,7 +107,7 @@ func (p ParsedLyrics) PlainText() string {
 
 // StripWordTimestamps removes eLRC word-level <mm:ss.xx> tags line by line for plain display.
 func StripWordTimestamps(raw string) string {
-	norm := strings.ReplaceAll(strings.TrimPrefix(raw, "\uFEFF"), "\r\n", "\n")
+	norm := strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(raw, "\uFEFF"), "\r\n", "\n"), "\r", "\n")
 	parts := strings.Split(norm, "\n")
 	for i, line := range parts {
 		stripped := wordTimestampRe.ReplaceAllString(line, "")
@@ -146,6 +147,7 @@ type BackfillResult struct {
 	Path         string
 	SidecarPath  string
 	Status       domain.LyricStatus
+	Tier         LyricTier
 	CheckedAt    time.Time
 	WroteSidecar bool
 	Skipped      bool
@@ -205,8 +207,8 @@ func SidecarPath(audioPath string) string {
 // ParseLRC parses synced, enhanced (eLRC), or plain lyrics text while preserving
 // word-level <mm:ss.xx> timestamps intact inside LyricLine.Value.
 func ParseLRC(raw string) (ParsedLyrics, bool) {
-	cleaned := strings.TrimPrefix(raw, "\uFEFF")
-	rawLines := strings.Split(strings.ReplaceAll(cleaned, "\r\n", "\n"), "\n")
+	cleaned := strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(raw, "\uFEFF"), "\r\n", "\n"), "\r", "\n")
+	rawLines := strings.Split(cleaned, "\n")
 
 	var timed []LyricLine
 	offsetMS := 0
@@ -325,6 +327,7 @@ func (s *Service) inspectExistingLyrics(ctx context.Context, track TrackInput, s
 	raw, err := os.ReadFile(sidecar)
 	if err == nil {
 		if t := ClassifyTier(string(raw)); t > TierNone {
+			res.Tier = t
 			if t == TierSynced || t == TierEnhanced {
 				res.Status = domain.LyricStatusSynced
 			} else {
@@ -343,14 +346,7 @@ func (s *Service) inspectExistingLyrics(ctx context.Context, track TrackInput, s
 	if !handled {
 		return TierNone, false, false, nil
 	}
-	var tier LyricTier
-	switch res.Status {
-	case domain.LyricStatusSynced:
-		tier = TierSynced
-	case domain.LyricStatusPlain:
-		tier = TierPlain
-	}
-	return tier, false, !track.UpgradePass, nil
+	return res.Tier, false, !track.UpgradePass || res.Tier == TierEnhanced, nil
 }
 
 func (s *Service) checkLyricsCooldown(track TrackInput, existingTier LyricTier, hasSidecar bool, now time.Time) (string, bool) {
@@ -391,8 +387,10 @@ func (s *Service) applyLookupResult(ctx context.Context, track TrackInput, sidec
 	}
 	if parsed.Synced {
 		res.Status = domain.LyricStatusSynced
+		res.Tier = ClassifyTier(content)
 	} else {
 		res.Status = domain.LyricStatusPlain
+		res.Tier = TierPlain
 	}
 
 	if track.ReadOnly {
@@ -430,11 +428,12 @@ func (s *Service) tryEmbeddedLyrics(ctx context.Context, track TrackInput, sidec
 	if embedded == "" {
 		return false, nil
 	}
-	parsed, ok := ParseLRC(embedded)
-	if !ok {
+	tier := ClassifyTier(embedded)
+	if tier == TierNone {
 		return false, nil
 	}
-	if parsed.Synced {
+	res.Tier = tier
+	if tier == TierSynced || tier == TierEnhanced {
 		res.Status = domain.LyricStatusSynced
 	} else {
 		res.Status = domain.LyricStatusPlain
@@ -460,17 +459,28 @@ func RecordStatus(ctx context.Context, st *store.Store, res BackfillResult) erro
 		return fmt.Errorf("update lyric_status for %s: %w", res.Path, err)
 	}
 	tier := "none"
-	switch res.Status {
-	case domain.LyricStatusSynced:
+	switch res.Tier {
+	case TierEnhanced:
+		tier = "enhanced"
+	case TierSynced:
 		tier = "synced"
-	case domain.LyricStatusPlain:
+	case TierPlain:
 		tier = "plain"
+	default:
+		switch res.Status {
+		case domain.LyricStatusSynced:
+			tier = "synced"
+		case domain.LyricStatusPlain:
+			tier = "plain"
+		}
 	}
 	var attemptAt *time.Time
 	if !res.CheckedAt.IsZero() {
 		t := res.CheckedAt
 		attemptAt = &t
 	}
-	_ = st.Tracks().UpsertTrackLyricsMeta(ctx, res.Path, tier, "", attemptAt)
+	if err := st.Tracks().UpsertTrackLyricsMeta(ctx, res.Path, tier, "", attemptAt); err != nil {
+		log.Printf("WARN upsert track_lyrics_meta for %s: %v", res.Path, err)
+	}
 	return nil
 }

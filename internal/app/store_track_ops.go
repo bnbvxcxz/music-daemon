@@ -109,7 +109,8 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 	}
 	if upd.Lyrics != "" && (upd.LyricsMode == "sidecar" || upd.LyricsMode == "both") {
 		if lErr := b.SaveTrackLyrics(ctx, trackID, upd.Lyrics, upd.LyricsMode); lErr != nil {
-			return lErr
+			log.Printf("WARN UpdateTrackTags partial commit (lyrics save failed for track=%d): %v", trackID, lErr)
+			return fmt.Errorf("tags saved to file and database, but lyrics save failed: %w", lErr)
 		}
 	}
 	b.triggerSubsonicScan(ctx)
@@ -584,7 +585,7 @@ func (b *StoreBackend) InspectTrack(ctx context.Context, trackID int64) (FileIns
 		}
 	}
 	lrcPath := strings.TrimSuffix(info.Path, filepath.Ext(info.Path)) + ".lrc"
-	if rawLRC, lerr := os.ReadFile(lrcPath); lerr == nil && len(rawLRC) > 0 {
+	if rawLRC, lerr := os.ReadFile(lrcPath); lerr == nil && strings.TrimSpace(string(rawLRC)) != "" {
 		info.Lyrics = string(rawLRC)
 		if info.LyricsSource == "embedded" {
 			info.LyricsSource = "sidecar + embedded"
@@ -658,7 +659,7 @@ func populateInspectFFprobe(ctx context.Context, info *FileInspectInfo) {
 }
 
 // SaveTrackLyrics implements SaveTrackLyrics.
-func (b *StoreBackend) SaveTrackLyrics(ctx context.Context, trackID int64, lyrics, mode string) error {
+func (b *StoreBackend) SaveTrackLyrics(ctx context.Context, trackID int64, lyricsText, mode string) error {
 	path, err := b.trackPathByID(ctx, trackID)
 	if err != nil {
 		return err
@@ -681,12 +682,12 @@ func (b *StoreBackend) SaveTrackLyrics(ctx context.Context, trackID int64, lyric
 	}
 	if effMode == "sidecar" || effMode == "both" {
 		lrcPath := strings.TrimSuffix(resolved, filepath.Ext(resolved)) + ".lrc"
-		if err := b.WriteLyricsSidecarWithAudit(ctx, lrcPath, lyrics); err != nil {
+		if err := b.WriteLyricsSidecarWithAudit(ctx, lrcPath, lyricsText); err != nil {
 			return err
 		}
 	}
 	if (effMode == "embed" || effMode == "both") && b.tagBackend != nil {
-		val := lyrics
+		val := lyricsText
 		tgr := tagger.New(b.guard, b.tagBackend)
 		prev, _ := b.tagBackend.ReadTags(ctx, resolved)
 		diff, err := tgr.ApplyTags(ctx, resolved, tagger.TagPatch{Lyrics: &val}, tagger.ApplyOptions{})
@@ -695,6 +696,37 @@ func (b *StoreBackend) SaveTrackLyrics(ctx context.Context, trackID int64, lyric
 		}
 		if !diff.IsEmpty() {
 			b.recordTagAudit(ctx, b.st, "lyrics_update", resolved, "track lyrics update ("+effMode+")", prev)
+		}
+	}
+	if b.st != nil && b.st.HasDB() {
+		trimmedLyrics := strings.TrimSpace(lyricsText)
+		if trimmedLyrics == "" {
+			if uErr := b.st.Tracks().UpdateTrackLyrics(ctx, resolved, "", time.Now().UTC()); uErr != nil {
+				log.Printf("WARN clear track lyric_status for %s: %v", resolved, uErr)
+			}
+			now := time.Now().UTC()
+			if mErr := b.st.Tracks().UpsertTrackLyricsMeta(ctx, resolved, "none", "", &now); mErr != nil {
+				log.Printf("WARN clear track_lyrics_meta for %s: %v", resolved, mErr)
+			}
+		} else {
+			tier := lyrics.ClassifyTier(trimmedLyrics)
+			status := domain.LyricStatusPlain
+			if tier == lyrics.TierSynced || tier == lyrics.TierEnhanced {
+				status = domain.LyricStatusSynced
+			}
+			if rErr := lyrics.RecordStatus(ctx, b.st, lyrics.BackfillResult{
+				Path:      resolved,
+				Status:    status,
+				Tier:      tier,
+				CheckedAt: time.Now().UTC(),
+			}); rErr != nil {
+				log.Printf("WARN record track lyrics status for %s: %v", resolved, rErr)
+			}
+		}
+		if info, sErr := os.Stat(resolved); sErr == nil && !info.IsDir() {
+			if uErr := b.st.Tracks().UpdateTrackFileSnapshot(ctx, resolved, info.Size(), info.ModTime().UnixNano()); uErr != nil {
+				log.Printf("WARN update track file snapshot for %s: %v", resolved, uErr)
+			}
 		}
 	}
 	b.triggerSubsonicScan(ctx)
