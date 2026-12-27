@@ -128,9 +128,15 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 	switch {
 	case domain.IsValidMBID(p.ReleaseMBID):
 		rel, err = w.mb.GetRelease(ctx, p.ReleaseMBID)
-		if err != nil && isMBNotFoundErr(err) && !domain.IsValidMBID(p.ReleaseGroupMBID) {
-			if rgRel, rgErr := w.mb.ResolveBestRelease(ctx, p.ReleaseMBID); rgErr == nil {
+		mergedOrMissing := (err != nil && isMBNotFoundErr(err)) || (err == nil && (len(rel.Tracks) == 0 || (rel.MBID != "" && domain.NormalizeMBID(rel.MBID) != domain.NormalizeMBID(p.ReleaseMBID))))
+		if mergedOrMissing {
+			targetRG := domain.FirstNonEmpty(rel.ReleaseGroupMBID, p.ReleaseGroupMBID)
+			if !domain.IsValidMBID(targetRG) {
+				targetRG = p.ReleaseMBID
+			}
+			if rgRel, rgErr := w.mb.ResolveBestRelease(ctx, targetRG); rgErr == nil && len(rgRel.Tracks) > 0 {
 				rel, err = rgRel, nil
+				w.persistFallbackRelease(ctx, p.WantedID, rel)
 			}
 		}
 	case domain.IsValidMBID(p.ReleaseGroupMBID):

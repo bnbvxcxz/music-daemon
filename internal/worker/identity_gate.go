@@ -136,6 +136,12 @@ func verifyStagedISRC(rel domain.Release, track domain.TrackManifest, tags tagge
 		return IdentityVerified, "ISRC resolved to target recording on release", true
 	}
 	if len(track.ISRCs) > 0 {
+		for _, cand := range track.ISRCs {
+			if NormalizeISRC(cand) == normISRC {
+				// ISRC matches this track (e.g., repeated recording on the same release); fall back to disc+track check.
+				return "", "", false
+			}
+		}
 		return IdentityConflicted, fmt.Sprintf("embedded ISRC %s does not match target track ISRCs", normISRC), true
 	}
 	return "", "", false

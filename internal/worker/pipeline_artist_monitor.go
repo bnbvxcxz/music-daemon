@@ -112,7 +112,14 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 }
 
 func (w *Worker) enqueueMonitoredReleaseGroup(ctx context.Context, p ArtistMonitorPayload, rg domain.ReleaseGroup, ownedRGs, ownedTitles map[string]bool) error {
-	if ownedRGs[domain.NormalizeMBID(rg.MBID)] || ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))] {
+	normRG := domain.NormalizeMBID(rg.MBID)
+	isOwned := false
+	if normRG != "" {
+		isOwned = ownedRGs[normRG] && w.isReleaseGroupCompleteInLibrary(ctx, normRG)
+	} else {
+		isOwned = ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))]
+	}
+	if isOwned {
 		_, err := w.upsertMonitoredReleaseGroup(ctx, rg)
 		return err
 	}
@@ -305,4 +312,37 @@ func (w *Worker) loadOwnedRGAndTitles(ctx context.Context, artistName string) (m
 		ownedTitles = titles
 	}
 	return ownedRGs, ownedTitles
+}
+
+// IsSilenceTrack reports whether a MusicBrainz track title represents a silent or hidden gap track.
+func IsSilenceTrack(title string) bool {
+	low := strings.ToLower(strings.TrimSpace(title))
+	return low == "" || low == "[silence]" || low == "(silence)" || low == "silence" || low == "[hidden track]"
+}
+
+func (w *Worker) isReleaseGroupCompleteInLibrary(ctx context.Context, rgMBID string) bool {
+	if !w.st.HasDB() || !domain.IsValidMBID(rgMBID) {
+		return true
+	}
+	if w.mb == nil {
+		return true
+	}
+	rel, err := w.mb.ResolveBestRelease(ctx, rgMBID)
+	if err != nil || len(rel.Tracks) == 0 {
+		return true
+	}
+	expected := 0
+	for _, tr := range rel.Tracks {
+		if !IsSilenceTrack(tr.Title) {
+			expected++
+		}
+	}
+	if expected == 0 {
+		return true
+	}
+	paths, err := w.st.Tracks().ListPathsByReleaseGroupMBID(ctx, rgMBID)
+	if err != nil {
+		return true
+	}
+	return len(paths) >= expected
 }
