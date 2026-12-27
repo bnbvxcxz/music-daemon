@@ -153,7 +153,9 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write([]byte(": connected\n\n")); err != nil {
 		return
 	}
-	_ = rc.Flush()
+	if err := rc.Flush(); err != nil {
+		return
+	}
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
@@ -169,13 +171,15 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		pending = pending[:0]
-		_ = rc.Flush()
-		return true
+		return rc.Flush() == nil
 	}
 
+	streamDone := s.streamDone()
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-streamDone:
 			return
 		case <-heartbeat.C:
 			if !flushPending() {
@@ -184,7 +188,9 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 			if _, err := w.Write([]byte(": keepalive\n\n")); err != nil {
 				return
 			}
-			_ = rc.Flush()
+			if err := rc.Flush(); err != nil {
+				return
+			}
 		case <-flushBatch.C:
 			if !flushPending() {
 				return

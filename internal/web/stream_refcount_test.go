@@ -203,3 +203,24 @@ func TestServerShutdownWaitsForThumbWriteWG(t *testing.T) {
 		t.Fatal("expected Server.Shutdown to wait for thumbWriteWG")
 	}
 }
+
+func TestHandleLogsStreamExitsOnCancelStreams(t *testing.T) {
+	lb := NewLogBuffer(16)
+	srv := &Server{logBuf: lb}
+	req := httptest.NewRequest(http.MethodGet, "/logs/stream", nil)
+	rec := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		srv.handleLogsStream(rec, req)
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	srv.CancelStreams()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("expected handleLogsStream to exit promptly on CancelStreams")
+	}
+}

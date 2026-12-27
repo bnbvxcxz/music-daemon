@@ -228,6 +228,7 @@ type daemonRuntime struct {
 	scanRoots   []string
 	stagingRoot string
 	stopSub     func()
+	probeWG     *sync.WaitGroup
 }
 
 func run(ctx context.Context, cfg appConfig, db *sql.DB, onReady func(addr string)) error {
@@ -251,9 +252,16 @@ func applySavedRuntimeConfig(ctx context.Context, cfg appConfig, st *store.Store
 	return applySavedDownloaderConfig(ctx, cfg, st)
 }
 
+func logStateLoadErr(key string, err error) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("WARN load state %q: %v", key, err)
+	}
+}
+
 func applySavedDirConfig(ctx context.Context, cfg appConfig, st *store.Store) appConfig {
 	var savedDirs app.DirectoryConfig
-	if ok, _ := st.State().GetJSON(ctx, store.StateKeyDirectoryConfig, &savedDirs); !ok {
+	if ok, err := st.State().GetJSON(ctx, store.StateKeyDirectoryConfig, &savedDirs); !ok {
+		logStateLoadErr(store.StateKeyDirectoryConfig, err)
 		return cfg
 	}
 	oldDefaultQuarantine := ""
@@ -275,7 +283,8 @@ func applySavedDirConfig(ctx context.Context, cfg appConfig, st *store.Store) ap
 
 func applySavedDownloaderConfig(ctx context.Context, cfg appConfig, st *store.Store) appConfig {
 	var savedDL app.DownloaderConfig
-	if ok, _ := st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &savedDL); !ok {
+	if ok, err := st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &savedDL); !ok {
+		logStateLoadErr(store.StateKeyDownloaderConfig, err)
 		return cfg
 	}
 	setIfNonEmpty(&cfg.SlskdURL, savedDL.SlskdURL)
@@ -330,7 +339,9 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	var subInterface worker.SubsonicNotifier
 	dcStartup := web.DefaultDownloaderConfig()
 	if st.HasDB() {
-		_, _ = st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &dcStartup)
+		if _, err := st.State().GetJSON(ctx, store.StateKeyDownloaderConfig, &dcStartup); err != nil {
+			logStateLoadErr(store.StateKeyDownloaderConfig, err)
+		}
 	}
 	dcStartup = app.NormalizeDownloaderConfig(dcStartup)
 	subURL := domain.FirstNonEmpty(strings.TrimSpace(dcStartup.SubsonicURL), strings.TrimSpace(cfg.SubsonicURL))
@@ -357,7 +368,9 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	}
 
 	pathRules := tagger.DefaultPathRulesConfig()
-	_, _ = st.State().GetJSON(ctx, "path_rules", &pathRules)
+	if _, err := st.State().GetJSON(ctx, "path_rules", &pathRules); err != nil {
+		logStateLoadErr("path_rules", err)
+	}
 	queue := worker.NewPostgresQueue(st)
 	hygDefaults := worker.DefaultHygieneConfig()
 	hygDefaults.FetchCoverArt = cfg.FetchCoverArt
@@ -384,7 +397,9 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	healthReg := domain.NewServiceHealthRegistry()
 	wrk.SetHealthRegistry(healthReg)
 	sleepCfg := worker.DefaultSleepConfig()
-	_, _ = st.State().GetJSON(ctx, store.StateKeySleepConfig, &sleepCfg)
+	if _, err := st.State().GetJSON(ctx, store.StateKeySleepConfig, &sleepCfg); err != nil {
+		logStateLoadErr(store.StateKeySleepConfig, err)
+	}
 	sched := worker.NewUsageScheduler(sleepCfg, time.Now())
 	wrk.SetScheduler(sched)
 	queue.SetOnEnqueue(wrk.Wake)
@@ -398,7 +413,8 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
-	webBackend.SetOnDownloaderChange(makeDownloaderChangeHook(ctx, &subMu, &subNotifier, wrk, webBackend))
+	var probeWG sync.WaitGroup
+	webBackend.SetOnDownloaderChange(makeDownloaderChangeHook(ctx, &probeWG, &subMu, &subNotifier, wrk, webBackend))
 	webBackend.SetOnDirectoryChange(func(dc app.DirectoryConfig) {
 		wrk.SetDirectoryConfig(dc.MusicRoot, dc.StagingRoot, dc.ReadOnlyRoots)
 	})
@@ -420,10 +436,11 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 		scanRoots:   append([]string{cfg.MusicRoot}, readOnlyRoots...),
 		stagingRoot: cfg.StagingRoot,
 		stopSub:     stopSub,
+		probeWG:     &probeWG,
 	}, nil
 }
 
-func makeDownloaderChangeHook(ctx context.Context, subMu *sync.Mutex, subNotifier **subsonic.DebouncedScanner, wrk *worker.Worker, webBackend *app.StoreBackend) func(app.DownloaderConfig) {
+func makeDownloaderChangeHook(ctx context.Context, probeWG *sync.WaitGroup, subMu *sync.Mutex, subNotifier **subsonic.DebouncedScanner, wrk *worker.Worker, webBackend *app.StoreBackend) func(app.DownloaderConfig) {
 	return func(dc app.DownloaderConfig) {
 		dc = app.NormalizeDownloaderConfig(dc)
 		var newSlskd worker.SlskdClient
@@ -456,7 +473,15 @@ func makeDownloaderChangeHook(ctx context.Context, subMu *sync.Mutex, subNotifie
 		}
 		wrk.SetDownloaders(newSlskd, newYtdlp, newSub)
 		webBackend.SetSubsonicNotifier(newSub)
-		domain.GoSafe("probe services after downloader change", func() { wrk.ProbeServicesNow(ctx) })
+		if probeWG != nil {
+			probeWG.Add(1)
+			domain.GoSafe("probe services after downloader change", func() {
+				defer probeWG.Done()
+				wrk.ProbeServicesNow(ctx)
+			})
+		} else {
+			domain.GoSafe("probe services after downloader change", func() { wrk.ProbeServicesNow(ctx) })
+		}
 		log.Printf("updated live downloader clients (slskd=%t subsonic=%t)", newSlskd != nil, newSub != nil)
 	}
 }
@@ -553,11 +578,17 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 			errCh <- fmt.Errorf("worker loop: %w", err)
 		}
 	}()
-	domain.GoSafe("initial scan", func() { maybeEnqueueInitialScan(runCtx, st, rt.queue, rt.scanRoots) })
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		domain.RunSafe("initial scan", func() { maybeEnqueueInitialScan(runCtx, st, rt.queue, rt.scanRoots) })
+	}()
 	watcher := scanner.NewWatcher(scanner.WatcherConfig{
 		Roots: rt.scanRoots, IgnoreDirs: []string{domain.FirstNonEmpty(rt.stagingRoot, cfg.StagingRoot)},
 	}, func(wctx context.Context) {
-		_, _ = rt.queue.EnqueueIdempotent(wctx, worker.JobKindLibraryScan, map[string]any{"source": "fsnotify"}, "source", "fsnotify", time.Now().UTC())
+		if _, err := rt.queue.EnqueueIdempotent(wctx, worker.JobKindLibraryScan, map[string]any{"source": "fsnotify"}, "source", "fsnotify", time.Now().UTC()); err != nil {
+			log.Printf("WARN fsnotify enqueue library_scan: %v", err)
+		}
 	})
 	rt.wrk.SetOnHygieneWrite(func() {
 		watcher.SuppressFor(5 * time.Second)
@@ -570,7 +601,11 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		domain.RunSafe("fsnotify watcher", func() { _ = watcher.Run(runCtx) })
+		domain.RunSafe("fsnotify watcher", func() {
+			if wErr := watcher.Run(runCtx); wErr != nil && !errors.Is(wErr, context.Canceled) {
+				log.Printf("WARN fsnotify watcher exited: %v", wErr)
+			}
+		})
 	}()
 	if cfg.MonitorInterval > 0 {
 		wg.Add(1)
@@ -586,18 +621,32 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 	case <-ctx.Done():
 	case runErr = <-errCh:
 	}
-	cancelRun()
+	if rt.webSrv != nil {
+		rt.webSrv.CancelStreams()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("WARN http server shutdown: %v", err)
+	}
+	if rt.webSrv != nil {
+		if err := rt.webSrv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("WARN web server shutdown: %v", err)
+		}
+	} else if rt.webBackend != nil {
+		if err := rt.webBackend.Shutdown(shutdownCtx); err != nil {
+			log.Printf("WARN web backend shutdown: %v", err)
+		}
+	}
 	rt.stopSub()
 	if st != nil {
 		st.StopSummaryScheduler()
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(shutdownCtx)
-	if rt.webBackend != nil {
-		_ = rt.webBackend.Shutdown(shutdownCtx)
-	}
+	cancelRun()
 	wg.Wait()
+	if rt.probeWG != nil {
+		rt.probeWG.Wait()
+	}
 	return runErr
 }
 
@@ -822,7 +871,11 @@ func execute(cfg appConfig) error {
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(10)
 	db.SetConnMaxLifetime(30 * time.Minute)
-	defer db.Close()
+	defer func() {
+		if cErr := db.Close(); cErr != nil {
+			log.Printf("WARN db close: %v", cErr)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

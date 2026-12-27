@@ -58,6 +58,9 @@ type Server struct {
 	rootsSig            string
 	rootsWritableOK     bool
 	rootsWritableReason string
+	sseMu               sync.Mutex
+	sseDone             chan struct{}
+	sseClosed           bool
 	rootsReadableOK     bool
 	rootsCheckedAt      time.Time
 	slowMu              sync.Mutex

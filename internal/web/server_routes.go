@@ -11,8 +11,34 @@ func (s *Server) Handler() http.Handler {
 	return s.wrapHandler(s.routesMux())
 }
 
+func (s *Server) streamDone() <-chan struct{} {
+	s.sseMu.Lock()
+	defer s.sseMu.Unlock()
+	if s.sseDone == nil {
+		s.sseDone = make(chan struct{})
+	}
+	return s.sseDone
+}
+
+// CancelStreams closes active SSE log streams so http.Server.Shutdown can drain promptly.
+func (s *Server) CancelStreams() {
+	if s == nil {
+		return
+	}
+	s.sseMu.Lock()
+	if s.sseDone == nil {
+		s.sseDone = make(chan struct{})
+	}
+	if !s.sseClosed {
+		s.sseClosed = true
+		close(s.sseDone)
+	}
+	s.sseMu.Unlock()
+}
+
 // Shutdown gracefully stops any background tasks owned by the server's backend.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.CancelStreams()
 	done := make(chan struct{})
 	go func() {
 		thumbWriteWG.Wait()
