@@ -565,6 +565,7 @@ function openReplaceTrackModal(tid, title) {
 function openReplaceAlbumModal(mbid, tid, title, artist) {
   const modal = document.getElementById("replace-album-modal");
   if (!modal) return;
+  replaceAlbumSearchSeq++;
   activeReplaceAlbumCtx = { mbid: mbid || "", trackId: tid || "" };
   const h = document.getElementById("replace-album-heading");
   if (h) h.textContent = "Replace / Upgrade Album: " + (title || mbid || tid);

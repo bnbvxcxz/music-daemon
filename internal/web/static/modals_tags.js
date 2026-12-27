@@ -104,6 +104,7 @@ function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
         localGrid.appendChild(d);
       }
     }).catch((err) => {
+      if (seq !== coverModalSeq) return;
       if (localGrid) localGrid.innerHTML = '<span class="muted">' + escHtml(err && err.message ? err.message : "Unable to list local folder images.") + "</span>";
     });
 }
@@ -434,6 +435,7 @@ function fingerprintEditTrack() {
   if (!box) return;
   const lockSeq = typeof mdLockMatchSource === "function" ? mdLockMatchSource(box, "acoustid") : 0;
   const targetId = activeEditTrackId;
+  const seq = editTrackSeq;
   box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Computing AcoustID fingerprint...</span>';
   fetch("/tracks/" + encodeURIComponent(targetId) + "/fingerprint", {
     method: "POST",
@@ -441,6 +443,7 @@ function fingerprintEditTrack() {
   }).then(async r => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    if (seq !== editTrackSeq || targetId !== activeEditTrackId) return;
     if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) {
       return;
     }
@@ -492,6 +495,7 @@ function fingerprintEditTrack() {
       });
     }
   }).catch(err => {
+    if (seq !== editTrackSeq || targetId !== activeEditTrackId) return;
     if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
     box.innerHTML = '<span class="badge badge-err">AcoustID failed: ' + escHtml(err.message || "lookup error") + "</span>";
   });
@@ -522,12 +526,15 @@ function searchEditTrackMB() {
 
 function saveTrackLyricsOnly() {
   if (!activeEditTrackId) return;
+  const savingId = activeEditTrackId;
+  const btn = document.getElementById("et-save-lyrics-btn");
+  if (btn) btn.disabled = true;
   const modeVal = document.getElementById("et-lyrics-mode")?.value || "";
   const body = new URLSearchParams();
   body.set("lyrics", document.getElementById("et-lyrics").value || "");
   body.set("lyrics_mode", modeVal);
   body.set("redirect", window.location.pathname + window.location.search);
-  fetch("/tracks/" + encodeURIComponent(activeEditTrackId) + "/lyrics", {
+  fetch("/tracks/" + encodeURIComponent(savingId) + "/lyrics", {
     method: "POST",
     headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString()
@@ -535,14 +542,18 @@ function saveTrackLyricsOnly() {
     if (!r.ok) throw new Error(await r.text().catch(() => "") || "Failed");
     return r.json().catch(() => ({}));
   }).then(res => {
-    const em = document.getElementById("edit-track-modal");
-    if (window.OverlayManager) window.OverlayManager.closeElement(em);
-    else if (em) em.classList.remove("open");
+    if (activeEditTrackId === savingId) {
+      const em = document.getElementById("edit-track-modal");
+      if (window.OverlayManager) window.OverlayManager.closeElement(em);
+      else if (em) em.classList.remove("open");
+    }
     const m = (res && res.mode) || modeVal;
     const label = m === "both" ? "Lyrics saved (sidecar + embedded)" : m === "sidecar" ? "Lyrics saved (sidecar .lrc)" : m === "embed" ? "Lyrics saved (embedded)" : "Lyrics saved";
     if (typeof showFlashToast === "function") showFlashToast(label, false);
   }).catch(err => {
     if (typeof showFlashToast === "function") showFlashToast("Could not save lyrics: " + err.message, true);
+  }).finally(() => {
+    if (btn) btn.disabled = false;
   });
 }
 

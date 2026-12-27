@@ -141,6 +141,10 @@ function refreshUploadStatusPill() {
           updatedAt: Date.now()
         };
         try {
+          const curRaw = localStorage.getItem(UPLOAD_STORAGE_KEY);
+          if (!curRaw) return;
+          const cur = JSON.parse(curRaw);
+          if (!cur || cur.dismissed || cur.id !== st.id) return;
           localStorage.setItem(UPLOAD_STORAGE_KEY, JSON.stringify(nextState));
           if (done || err) localStorage.removeItem("md_last_upload_session");
         } catch (_) {}

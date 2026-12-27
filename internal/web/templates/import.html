@@ -326,19 +326,29 @@
     }
 
     if (!sess) {
-      const r = await fetch("/upload/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files: items.map(x => ({ relpath: x.relpath, size: x.file.size })) })
-      });
-      if (!r.ok) {
-        const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : "Failed to create session";
+      try {
+        const r = await fetch("/upload/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files: items.map(x => ({ relpath: x.relpath, size: x.file.size })) })
+        });
+        if (!r.ok) {
+          const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : "Failed to create session";
+          state.uploading = false;
+          setImportValidationError(errMsg);
+          setWizStatus(errMsg, "badge-err");
+          drainUploadQueue();
+          return;
+        }
+        sess = await r.json();
+      } catch (e) {
+        const errMsg = (e && e.message) ? e.message : "Network error creating upload session";
         state.uploading = false;
         setImportValidationError(errMsg);
         setWizStatus(errMsg, "badge-err");
+        drainUploadQueue();
         return;
       }
-      sess = await r.json();
       state.id = sess.id;
       state.pendingFiles = [];
       try { localStorage.setItem("md_last_upload_session", sess.id); } catch (_) {}
@@ -419,12 +429,22 @@
     setWizStatus("Extracting archive...", "badge-warn");
     updateProgress(totalBytes, totalBytes, "Extracting archive...", "extracting", 0, 0);
     syncActiveUploadStorage(sess.id, "extracting", totalBytes, totalBytes, "Extracting archive...");
-    const exR = await fetch("/upload/session/" + encodeURIComponent(sess.id) + "/extract", { method: "POST" });
-    if (!exR.ok) {
-      const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(exR) : ("Extract failed (HTTP " + exR.status + ")");
+    try {
+      const exR = await fetch("/upload/session/" + encodeURIComponent(sess.id) + "/extract", { method: "POST" });
+      if (!exR.ok) {
+        const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(exR) : ("Extract failed (HTTP " + exR.status + ")");
+        setImportValidationError(errMsg);
+        setWizStatus(errMsg, "badge-err");
+        syncActiveUploadStorage(sess.id, "error", totalBytes, totalBytes, errMsg);
+        drainUploadQueue();
+        return;
+      }
+    } catch (e) {
+      const errMsg = (e && e.message) ? e.message : "Network error starting extraction";
       setImportValidationError(errMsg);
       setWizStatus(errMsg, "badge-err");
       syncActiveUploadStorage(sess.id, "error", totalBytes, totalBytes, errMsg);
+      drainUploadQueue();
       return;
     }
     refreshUploadSessionsTable();
@@ -434,15 +454,17 @@
 
   async function pollSession(id) {
     if (!id) return;
+    if (!state.activePolls) state.activePolls = new Map();
+    const token = (state.activePolls.get(id) || 0) + 1;
+    state.activePolls.set(id, token);
     state.id = id;
-    const token = ++state.pollToken;
     for (;;) {
-      if (state.pollToken !== token) return;
+      if (state.activePolls.get(id) !== token) return;
       try {
         const r = await fetch("/upload/session/" + encodeURIComponent(id));
-        if (!r.ok || state.pollToken !== token) break;
+        if (!r.ok || state.activePolls.get(id) !== token) break;
         const sess = await r.json();
-        if (state.pollToken !== token) return;
+        if (state.activePolls.get(id) !== token) return;
         if (sess.status === "extracting" || sess.status === "importing") {
           const msg = sess.message || (sess.status === "extracting" ? "Extracting..." : "Importing...");
           setWizStatus(msg, "badge-warn");

@@ -1181,6 +1181,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const activePollXHRs = new Set();
   const pollTrackers = new Map();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      const now = Date.now();
+      for (const st of pollTrackers.values()) {
+        st.startedAt = now;
+      }
+    }
+  });
   const isPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every "));
   const isBoundedPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every 1s"));
   const isRecoverablePollElt = (elt) => {
@@ -1272,6 +1280,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const ae = document.activeElement;
       if (target.querySelector("details[open]") || (ae && target.contains(ae) && ae.matches("input, button, summary, select, textarea"))) {
         ev.detail.shouldSwap = false;
+        if (!document.getElementById("queue-poll-paused-note")) {
+          const note = document.createElement("div");
+          note.id = "queue-poll-paused-note";
+          note.className = "badge badge-warn";
+          note.style.marginBottom = "0.5rem";
+          note.textContent = "Live refresh paused while interacting with queue.";
+          target.prepend(note);
+        }
       }
     }
     if (target && target.id === "duplicates-container") {
@@ -1317,10 +1333,12 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     pendingArtistRefresh = false;
+    const reqPath = window.location.pathname + window.location.search;
     fetch(window.location.href, { headers: { "X-Requested-With": "md-live-refresh" }, credentials: "same-origin" })
       .then((r) => r.ok ? r.text() : "")
       .then((html) => {
         if (!html || hasOpenInteractiveOverlay()) return;
+        if ((window.location.pathname + window.location.search) !== reqPath) return;
         const doc = new DOMParser().parseFromString(html, "text/html");
         for (const id of ["artist-header-counts", "artist-mismatched-albums", "artist-discography", "artist-local-albums"]) {
           const nextEl = doc.getElementById(id);
@@ -1479,6 +1497,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.body.addEventListener("htmx:responseError", (ev) => {
     const elt = ev && ev.detail && ev.detail.elt;
+    if (elt && elt.id === "status-footer") return;
     const xhr = ev && ev.detail ? ev.detail.xhr : null;
     const status = xhr ? xhr.status : 0;
     if (isRecoverablePollElt(elt)) {

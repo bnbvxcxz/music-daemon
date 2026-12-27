@@ -241,11 +241,15 @@
       const cells = Array.from(row.querySelectorAll("td")).map(td => td.textContent.trim().replace(/\s+/g, " "));
       if (cells.length >= 3) {
         const line = cells.join(" | ");
-        const ok = typeof window.copyToClipboard === "function"
-          ? window.copyToClipboard(line)
-          : (navigator.clipboard ? (navigator.clipboard.writeText(line).catch(() => {}), true) : false);
-        if (ok && typeof window.showFlashToast === "function") {
-          window.showFlashToast("Copied log row ✓", false);
+        const notifyCopied = () => {
+          if (typeof window.showFlashToast === "function") {
+            window.showFlashToast("Copied log row ✓", false);
+          }
+        };
+        if (typeof window.copyToClipboard === "function") {
+          if (window.copyToClipboard(line)) notifyCopied();
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(line).then(notifyCopied).catch(() => {});
         }
       }
     });
