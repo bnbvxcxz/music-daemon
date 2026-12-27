@@ -51,12 +51,14 @@ func TestUIContractTemplatesJSAndRoutes(t *testing.T) {
 	cssText := string(cssBytes)
 	for _, want := range []string{
 		".menu-pop { position: fixed;",
-		"z-index: 40;",
-		"z-index: 52;",
-		"z-index: 60;",
-		"z-index: 70;",
-		"z-index: 80;",
-		"z-index: 90;",
+		"z-index: var(--z-dock);",
+		"z-index: var(--z-menu);",
+		"z-index: var(--z-modal);",
+		"z-index: var(--z-toast);",
+		"--z-dock: 40;",
+		"--z-menu: 60;",
+		"--z-modal: 80;",
+		"--z-toast: 90;",
 	} {
 		if !strings.Contains(cssText, want) {
 			t.Fatalf("app.css missing overlay/z-index contract snippet %q", want)

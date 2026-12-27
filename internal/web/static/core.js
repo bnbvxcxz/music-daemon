@@ -1494,7 +1494,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!errBanner) {
           errBanner = document.createElement("div");
           errBanner.className = "modal-htmx-error banner-warn";
-          errBanner.style.cssText = "padding:0.45rem 0.65rem;border:1px solid var(--err);border-radius:var(--radius);margin-bottom:0.65rem;font-size:0.84rem;color:var(--err);";
+          errBanner.style.cssText = "padding:0.45rem 0.65rem;border:1px solid var(--danger);border-radius:var(--radius);margin-bottom:0.65rem;font-size:0.84rem;color:var(--danger);";
           host.prepend(errBanner);
         }
         errBanner.textContent = msg;

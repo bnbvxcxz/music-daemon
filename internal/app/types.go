@@ -501,21 +501,21 @@ type AlbumTagUpdate struct {
 
 // TrackTagUpdate represents TrackTagUpdate data.
 type TrackTagUpdate struct {
-	TrackNumber      int
-	DiscNumber       int
-	Title            string
-	AlbumTitle       string
-	ArtistCredit     string
-	ISRC             string
-	Lyrics           string
-	LyricsMode       string
-	ReleaseTrackMBID string
-	RecordingMBID    string
-	ReleaseMBID      string
-	ClearISRC        bool
+	TrackNumber        int
+	DiscNumber         int
+	Title              string
+	AlbumTitle         string
+	ArtistCredit       string
+	ISRC               string
+	Lyrics             string
+	LyricsMode         string
+	ReleaseTrackMBID   string
+	RecordingMBID      string
+	ReleaseMBID        string
+	ClearISRC          bool
 	ClearRecordingMBID bool
-	ClearReleaseMBID bool
-	ClearLyrics      bool
+	ClearReleaseMBID   bool
+	ClearLyrics        bool
 }
 
 // FooterStatus represents FooterStatus data.

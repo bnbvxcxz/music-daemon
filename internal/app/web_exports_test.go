@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,7 +9,7 @@ import (
 
 func TestProxySubsonicTrackStream(t *testing.T) {
 	var evilHit bool
-	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		evilHit = true
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -38,7 +39,7 @@ func TestProxySubsonicTrackStream(t *testing.T) {
 	dc := DownloaderConfig{SubsonicURL: srv.URL, SubsonicUser: "u", SubsonicPass: "p"}
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/stream", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream", nil)
 	if !ProxySubsonicTrackStream(rec, req, dc, "Demo") {
 		t.Fatal("expected ProxySubsonicTrackStream to succeed for local subsonic server")
 	}
@@ -51,7 +52,7 @@ func TestProxySubsonicTrackStream(t *testing.T) {
 
 	redirectToEvil = true
 	rec2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodGet, "/stream", nil)
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream", nil)
 	if ProxySubsonicTrackStream(rec2, req2, dc, "Demo") {
 		t.Fatal("expected cross-host redirect to be blocked")
 	}

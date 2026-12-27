@@ -182,37 +182,37 @@ type Config struct {
 
 // Worker represents Worker data.
 type Worker struct {
-	mu                    sync.RWMutex
-	cfg                   Config
-	st                    *store.Store
-	queue                 JobQueue
-	mb                    MusicBrainzClient
-	slskd                 SlskdClient
-	ytdlp                 YtdlpClient
-	tagger                *tagger.Tagger
-	guard                 *tagger.PathGuard
-	scanner               *scanner.Scanner
-	lyrics                *lyrics.Service
-	subsonic              SubsonicNotifier
-	validator             *QuarantineValidator
-	scheduler             *UsageScheduler
-	health                *domain.ServiceHealthRegistry
-	releaseChecker        *slskd.ReleaseChecker
-	acoustid              *AcoustIDClient
-	secretKey             []byte
-	coverHTTP             *http.Client
-	coverFetcher          CoverArtFetcher
-	diskSpaceFn  func(path string, minBytes uint64) error
-	probe        probeState
-	onHygieneWrite        func()
-	upgradePassFn         func(context.Context) error
-	albumLockMu           sync.Mutex
-	albumLocks            map[string]*albumLockEntry
-	deferMu               sync.Mutex
-	deferCounts           map[int64]deferTracker
-	active                *ActiveDownloadRegistry
-	wakeCh                chan struct{}
-	lastBreakerWarnUnix   atomic.Int64
+	mu                  sync.RWMutex
+	cfg                 Config
+	st                  *store.Store
+	queue               JobQueue
+	mb                  MusicBrainzClient
+	slskd               SlskdClient
+	ytdlp               YtdlpClient
+	tagger              *tagger.Tagger
+	guard               *tagger.PathGuard
+	scanner             *scanner.Scanner
+	lyrics              *lyrics.Service
+	subsonic            SubsonicNotifier
+	validator           *QuarantineValidator
+	scheduler           *UsageScheduler
+	health              *domain.ServiceHealthRegistry
+	releaseChecker      *slskd.ReleaseChecker
+	acoustid            *AcoustIDClient
+	secretKey           []byte
+	coverHTTP           *http.Client
+	coverFetcher        CoverArtFetcher
+	diskSpaceFn         func(path string, minBytes uint64) error
+	probe               probeState
+	onHygieneWrite      func()
+	upgradePassFn       func(context.Context) error
+	albumLockMu         sync.Mutex
+	albumLocks          map[string]*albumLockEntry
+	deferMu             sync.Mutex
+	deferCounts         map[int64]deferTracker
+	active              *ActiveDownloadRegistry
+	wakeCh              chan struct{}
+	lastBreakerWarnUnix atomic.Int64
 }
 
 type probeState struct {

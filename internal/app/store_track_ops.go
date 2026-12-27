@@ -27,12 +27,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
-// UpdateTrackTags implements UpdateTrackTags.
-func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd TrackTagUpdate) error {
-	path, err := b.trackPathByID(ctx, trackID)
-	if err != nil {
-		return err
-	}
+func buildTrackTagPatch(upd TrackTagUpdate) tagger.TagPatch {
 	patch := tagger.TagPatch{}
 	if upd.TrackNumber > 0 {
 		patch.TrackNumber = &upd.TrackNumber
@@ -70,6 +65,16 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 	} else if domain.IsValidMBID(upd.ReleaseMBID) {
 		patch.ReleaseMBID = &upd.ReleaseMBID
 	}
+	return patch
+}
+
+// UpdateTrackTags implements UpdateTrackTags.
+func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd TrackTagUpdate) error {
+	path, err := b.trackPathByID(ctx, trackID)
+	if err != nil {
+		return err
+	}
+	patch := buildTrackTagPatch(upd)
 
 	if b.tagBackend == nil {
 		return fmt.Errorf("tagger backend is nil")

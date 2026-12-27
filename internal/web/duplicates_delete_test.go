@@ -72,7 +72,7 @@ func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 
 	// 1. Partial bulk delete reports "Deleted 1 of 2 before error" via err=.
 	form := url.Values{"paths": {p1, p2}}
-	req := httptest.NewRequest(http.MethodPost, "/duplicates/bulk-delete", strings.NewReader(form.Encode()))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/duplicates/bulk-delete", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -83,7 +83,7 @@ func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 
 	// 2. Duplicates page renders spec line, merged Protected (Read-Only) badge, and Audit Log copy.
 	dupRec := httptest.NewRecorder()
-	h.ServeHTTP(dupRec, httptest.NewRequest(http.MethodGet, "/duplicates", nil))
+	h.ServeHTTP(dupRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
 	dupBody := dupRec.Body.String()
 	for _, want := range []string{"24bit/96000Hz", "Protected (Read-Only)", "Staged for undo in the Audit Log"} {
 		if !strings.Contains(dupBody, want) {
@@ -106,14 +106,14 @@ func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	relRec := httptest.NewRecorder()
-	srv2.Handler().ServeHTTP(relRec, httptest.NewRequest(http.MethodGet, "/albums/local/77", nil))
+	srv2.Handler().ServeHTTP(relRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/albums/local/77", nil))
 	if !strings.Contains(relRec.Body.String(), "Delete Files") {
 		t.Fatal("expected Delete Files option for writable local album")
 	}
 
 	// 4. Quarantine /quarantine forwards err=, read-only notice renders on /review?tab=quarantine, and core.js pauses dup refresh.
 	qRedir := httptest.NewRecorder()
-	h.ServeHTTP(qRedir, httptest.NewRequest(http.MethodGet, "/quarantine?err=oops", nil))
+	h.ServeHTTP(qRedir, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/quarantine?err=oops", nil))
 	if loc := qRedir.Header().Get("Location"); !strings.Contains(loc, "err=oops") {
 		t.Fatalf("expected /quarantine to forward err=, got %q", loc)
 	}
@@ -122,7 +122,7 @@ func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	qRev := httptest.NewRecorder()
-	roSrv.Handler().ServeHTTP(qRev, httptest.NewRequest(http.MethodGet, "/review?tab=quarantine", nil))
+	roSrv.Handler().ServeHTTP(qRev, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=quarantine", nil))
 	if !strings.Contains(qRev.Body.String(), "Search-Only / Read-Only Mode:") {
 		t.Fatal("expected read-only notice on Quarantine when RootsReadOnlyMode is active")
 	}

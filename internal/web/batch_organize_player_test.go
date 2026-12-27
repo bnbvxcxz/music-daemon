@@ -205,7 +205,7 @@ func TestOrganizePreviewSortingCapAndConfirmGuards(t *testing.T) {
 	idxCol := strings.Index(out, "<td><span class=\"badge\">collision</span></td>")
 	idxMove := strings.Index(out, "<td><span class=\"badge\">move</span></td>")
 	idxUnch := strings.Index(out, "<td><span class=\"badge\">unchanged</span></td>")
-	if idxCol < 0 || idxMove < 0 || idxUnch < 0 || !(idxCol < idxMove && idxMove < idxUnch) {
+	if idxCol < 0 || idxMove < 0 || idxUnch < 0 || idxCol >= idxMove || idxMove >= idxUnch {
 		t.Fatalf("expected actionable rows sorted before unchanged (col=%d move=%d unch=%d)", idxCol, idxMove, idxUnch)
 	}
 	if !strings.Contains(out, "Hide unchanged") {
@@ -218,7 +218,7 @@ func TestOrganizePreviewSortingCapAndConfirmGuards(t *testing.T) {
 	}
 	h := srv.Handler()
 	libRec := httptest.NewRecorder()
-	h.ServeHTTP(libRec, httptest.NewRequest(http.MethodGet, "/library", nil))
+	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil))
 	if !strings.Contains(libRec.Body.String(), `data-batch-action="organize" data-confirm-batch="1"`) {
 		t.Fatal("expected Auto-Organize bulk buttons to require confirmation")
 	}

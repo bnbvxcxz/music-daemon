@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +17,7 @@ func TestSplitAndMergeModalCopyAndPreviewAssets(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/library", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -33,7 +34,7 @@ func TestSplitAndMergeModalCopyAndPreviewAssets(t *testing.T) {
 		}
 	}
 
-	jsReq := httptest.NewRequest(http.MethodGet, "/static/modals_match.js", nil)
+	jsReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_match.js", nil)
 	jsRec := httptest.NewRecorder()
 	h.ServeHTTP(jsRec, jsReq)
 	if jsRec.Code != http.StatusOK {
@@ -59,7 +60,7 @@ func TestMergeAndArtistMatchErrorsUseErrQueryParam(t *testing.T) {
 	h := srv.Handler()
 
 	// Empty album merge -> err= query param (not msg=).
-	req := httptest.NewRequest(http.MethodPost, "/library/merge", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/merge", strings.NewReader(""))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -69,7 +70,7 @@ func TestMergeAndArtistMatchErrorsUseErrQueryParam(t *testing.T) {
 	}
 
 	// Invalid artist MBID -> err= query param (not msg=).
-	req2 := httptest.NewRequest(http.MethodPost, "/artists/local/match", strings.NewReader("current_name=Demo&artist_mbid=bad"))
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/local/match", strings.NewReader("current_name=Demo&artist_mbid=bad"))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
@@ -79,7 +80,7 @@ func TestMergeAndArtistMatchErrorsUseErrQueryParam(t *testing.T) {
 	}
 
 	// release_detail renders .Error as flash-toast-err.
-	relReq := httptest.NewRequest(http.MethodGet, "/releases/mbz/11111111-1111-1111-1111-111111111111?err=Boom", nil)
+	relReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/11111111-1111-1111-1111-111111111111?err=Boom", nil)
 	relRec := httptest.NewRecorder()
 	h.ServeHTTP(relRec, relReq)
 	if !strings.Contains(relRec.Body.String(), "flash-toast-err") || !strings.Contains(relRec.Body.String(), "Boom") {
@@ -94,7 +95,7 @@ func TestLibraryGenreClearAndArtistTogglePreserveFilters(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/library?tab=albums&genre=Jazz&folder=/music/jazz&view=list", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=albums&genre=Jazz&folder=/music/jazz&view=list", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -105,7 +106,7 @@ func TestLibraryGenreClearAndArtistTogglePreserveFilters(t *testing.T) {
 		t.Fatalf("expected genre clear link to preserve folder and view params")
 	}
 
-	ctxReq := httptest.NewRequest(http.MethodGet, "/static/modals_context.js", nil)
+	ctxReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_context.js", nil)
 	ctxRec := httptest.NewRecorder()
 	h.ServeHTTP(ctxRec, ctxReq)
 	if !strings.Contains(ctxRec.Body.String(), `addCtxBtn(sub, "Edit Tags", () => openEditAlbumModal`) {
@@ -121,7 +122,7 @@ func TestMatchModalPolishAndScrollPreservation(t *testing.T) {
 	h := srv.Handler()
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/library", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library", nil))
 	body := rec.Body.String()
 	if !strings.Contains(body, `id="match-artist-remove-btn"`) {
 		t.Fatal("expected #match-artist-remove-btn in layout")
@@ -138,7 +139,7 @@ func TestMatchModalPolishAndScrollPreservation(t *testing.T) {
 	}
 
 	coreRec := httptest.NewRecorder()
-	h.ServeHTTP(coreRec, httptest.NewRequest(http.MethodGet, "/static/core.js", nil))
+	h.ServeHTTP(coreRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/core.js", nil))
 	coreJS := coreRec.Body.String()
 	for _, want := range []string{"mdExtractMBID", "mdClearPendingMBSearch", "cancelReplaceAlbumSearch"} {
 		if !strings.Contains(coreJS, want) {

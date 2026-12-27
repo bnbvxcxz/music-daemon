@@ -19,11 +19,12 @@ func (s *Server) handleGetAlbumMeta(w http.ResponseWriter, r *http.Request) {
 	tid, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("track_id")), 10, 64)
 	var detail ReleaseDetailView
 	var err error
-	if domain.IsValidMBID(mbid) {
+	switch {
+	case domain.IsValidMBID(mbid):
 		detail, err = s.backend.GetReleaseDetail(r.Context(), mbid)
-	} else if tid > 0 {
+	case tid > 0:
 		detail, err = s.backend.GetLocalAlbumDetail(r.Context(), s.resolveAlbumRef(r.Context(), tid))
-	} else {
+	default:
 		writeJSONError(w, http.StatusBadRequest, "mbid or track_id required")
 		return
 	}

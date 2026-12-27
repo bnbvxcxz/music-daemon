@@ -159,7 +159,7 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	dupPageRec := httptest.NewRecorder()
 	h.ServeHTTP(dupPageRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
 	dupPageBody := dupPageRec.Body.String()
-	if dupPageRec.Code != http.StatusOK || strings.Contains(dupPageBody, `class="btn active" href="/duplicates?tab=cross"`) || !strings.Contains(dupPageBody, `data-confirm="Delete selected duplicate files from disk?"`) {
+	if dupPageRec.Code != http.StatusOK || strings.Contains(dupPageBody, `class="btn active" href="/duplicates?tab=cross"`) || !strings.Contains(dupPageBody, `data-confirm="Delete selected duplicate files? (Staged for undo in the Audit Log)"`) {
 		t.Fatalf("GET /duplicates missing active toggle fix or bulk delete confirm: code=%d", dupPageRec.Code)
 	}
 	if !strings.Contains(js, `const wiredAttr = "data-bulk-wired-" + itemCls`) || !strings.Contains(js, `!lastChecked.isConnected`) {

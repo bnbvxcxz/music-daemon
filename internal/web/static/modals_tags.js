@@ -377,7 +377,6 @@ function openEditTrackModal(trackId) {
   if (srcBadge) { srcBadge.style.display = "none"; srcBadge.textContent = ""; }
   const errBox = document.getElementById("et-load-error");
   if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
-  const form = document.getElementById("edit-track-form");
   if (form) {
     for (const cb of form.querySelectorAll('input[type="checkbox"][name^="clear_"]')) cb.checked = false;
   }

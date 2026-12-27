@@ -50,7 +50,7 @@ func TestReleaseDetailEditionSwitcherUsesPreviewModal(t *testing.T) {
 		t.Fatalf("NewServer err: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/releases/mbz/"+curMBID, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+curMBID, nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -96,7 +96,7 @@ func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer err: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/releases/mbz/"+curMBID, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+curMBID, nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

@@ -32,13 +32,13 @@ func (s *Server) handleUpdateTrackTags(w http.ResponseWriter, r *http.Request) {
 	trk, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("track_number")))
 	dsc, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("disc_number")))
 	upd := TrackTagUpdate{
-		TrackNumber:      trk,
-		DiscNumber:       dsc,
-		Title:            strings.TrimSpace(r.FormValue("title")),
-		ArtistCredit:     strings.TrimSpace(r.FormValue("artist_credit")),
-		ISRC:             strings.TrimSpace(r.FormValue("isrc")),
-		Lyrics:           strings.TrimSpace(r.FormValue("lyrics")),
-		LyricsMode:       strings.TrimSpace(r.FormValue("lyrics_mode")),
+		TrackNumber:        trk,
+		DiscNumber:         dsc,
+		Title:              strings.TrimSpace(r.FormValue("title")),
+		ArtistCredit:       strings.TrimSpace(r.FormValue("artist_credit")),
+		ISRC:               strings.TrimSpace(r.FormValue("isrc")),
+		Lyrics:             strings.TrimSpace(r.FormValue("lyrics")),
+		LyricsMode:         strings.TrimSpace(r.FormValue("lyrics_mode")),
 		ReleaseTrackMBID:   domain.NormalizeMBID(r.FormValue("release_track_mbid")),
 		RecordingMBID:      domain.NormalizeMBID(r.FormValue("recording_mbid")),
 		ReleaseMBID:        domain.NormalizeMBID(r.FormValue("release_mbid")),
