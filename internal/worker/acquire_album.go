@@ -622,6 +622,25 @@ func buildCandidateEnqueuePlan(rel domain.Release, cand scoredReleaseCandidate) 
 	return enqueueFiles, paired, false, "", ""
 }
 
+func filterReusedEnqueuePlan(enqueueFiles []slskd.EnqueueFile, paired []pairedReleaseTrack, reusedByRec map[string]string) ([]slskd.EnqueueFile, []pairedReleaseTrack, []string) {
+	if len(reusedByRec) == 0 || len(enqueueFiles) != len(paired) {
+		return enqueueFiles, paired, nil
+	}
+	var keptFiles []slskd.EnqueueFile
+	var keptPaired []pairedReleaseTrack
+	var reused []string
+	for i, pt := range paired {
+		rec := domain.NormalizeMBID(pt.manifestTrack.RecordingMBID)
+		if rp := reusedByRec[rec]; rp != "" {
+			reused = append(reused, rp)
+			continue
+		}
+		keptFiles = append(keptFiles, enqueueFiles[i])
+		keptPaired = append(keptPaired, pt)
+	}
+	return keptFiles, keptPaired, reused
+}
+
 func (w *Worker) attemptCandidateDownload(
 	ctx context.Context,
 	p ReleaseAcquirePayload,
@@ -637,20 +656,8 @@ func (w *Worker) attemptCandidateDownload(
 	}
 	enqueueFiles, paired, isCue, cueRemotePath, imgRemotePath := buildCandidateEnqueuePlan(targetRel, cand)
 	var partialReusedPaths []string
-	if !isCue && len(p.ReusedTracksByRec) > 0 && targetRel.MBID == rel.MBID && len(enqueueFiles) == len(paired) {
-		var keptFiles []slskd.EnqueueFile
-		var keptPaired []pairedReleaseTrack
-		for i, pt := range paired {
-			rec := domain.NormalizeMBID(pt.manifestTrack.RecordingMBID)
-			if rp := p.ReusedTracksByRec[rec]; rp != "" {
-				partialReusedPaths = append(partialReusedPaths, rp)
-				continue
-			}
-			keptFiles = append(keptFiles, enqueueFiles[i])
-			keptPaired = append(keptPaired, pt)
-		}
-		enqueueFiles = keptFiles
-		paired = keptPaired
+	if !isCue && targetRel.MBID == rel.MBID {
+		enqueueFiles, paired, partialReusedPaths = filterReusedEnqueuePlan(enqueueFiles, paired, p.ReusedTracksByRec)
 	}
 	if len(enqueueFiles) == 0 {
 		if len(partialReusedPaths) == len(targetRel.Tracks) && len(partialReusedPaths) > 0 {

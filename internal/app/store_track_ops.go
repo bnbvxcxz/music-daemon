@@ -698,39 +698,44 @@ func (b *StoreBackend) SaveTrackLyrics(ctx context.Context, trackID int64, lyric
 			b.recordTagAudit(ctx, b.st, "lyrics_update", resolved, "track lyrics update ("+effMode+")", prev)
 		}
 	}
-	if b.st != nil && b.st.HasDB() {
-		trimmedLyrics := strings.TrimSpace(lyricsText)
-		if trimmedLyrics == "" {
-			if uErr := b.st.Tracks().UpdateTrackLyrics(ctx, resolved, "", time.Now().UTC()); uErr != nil {
-				log.Printf("WARN clear track lyric_status for %s: %v", resolved, uErr)
-			}
-			now := time.Now().UTC()
-			if mErr := b.st.Tracks().UpsertTrackLyricsMeta(ctx, resolved, "none", "", &now); mErr != nil {
-				log.Printf("WARN clear track_lyrics_meta for %s: %v", resolved, mErr)
-			}
-		} else {
-			tier := lyrics.ClassifyTier(trimmedLyrics)
-			status := domain.LyricStatusPlain
-			if tier == lyrics.TierSynced || tier == lyrics.TierEnhanced {
-				status = domain.LyricStatusSynced
-			}
-			if rErr := lyrics.RecordStatus(ctx, b.st, lyrics.BackfillResult{
-				Path:      resolved,
-				Status:    status,
-				Tier:      tier,
-				CheckedAt: time.Now().UTC(),
-			}); rErr != nil {
-				log.Printf("WARN record track lyrics status for %s: %v", resolved, rErr)
-			}
-		}
-		if info, sErr := os.Stat(resolved); sErr == nil && !info.IsDir() {
-			if uErr := b.st.Tracks().UpdateTrackFileSnapshot(ctx, resolved, info.Size(), info.ModTime().UnixNano()); uErr != nil {
-				log.Printf("WARN update track file snapshot for %s: %v", resolved, uErr)
-			}
-		}
-	}
+	b.syncSavedTrackLyricsDB(ctx, resolved, lyricsText)
 	b.triggerSubsonicScan(ctx)
 	return nil
+}
+
+func (b *StoreBackend) syncSavedTrackLyricsDB(ctx context.Context, resolved, lyricsText string) {
+	if b.st == nil || !b.st.HasDB() {
+		return
+	}
+	trimmedLyrics := strings.TrimSpace(lyricsText)
+	if trimmedLyrics == "" {
+		now := time.Now().UTC()
+		if uErr := b.st.Tracks().UpdateTrackLyrics(ctx, resolved, "", now); uErr != nil {
+			log.Printf("WARN clear track lyric_status for %s: %v", resolved, uErr)
+		}
+		if mErr := b.st.Tracks().UpsertTrackLyricsMeta(ctx, resolved, "none", "", &now); mErr != nil {
+			log.Printf("WARN clear track_lyrics_meta for %s: %v", resolved, mErr)
+		}
+	} else {
+		tier := lyrics.ClassifyTier(trimmedLyrics)
+		status := domain.LyricStatusPlain
+		if tier == lyrics.TierSynced || tier == lyrics.TierEnhanced {
+			status = domain.LyricStatusSynced
+		}
+		if rErr := lyrics.RecordStatus(ctx, b.st, lyrics.BackfillResult{
+			Path:      resolved,
+			Status:    status,
+			Tier:      tier,
+			CheckedAt: time.Now().UTC(),
+		}); rErr != nil {
+			log.Printf("WARN record track lyrics status for %s: %v", resolved, rErr)
+		}
+	}
+	if info, sErr := os.Stat(resolved); sErr == nil && !info.IsDir() {
+		if uErr := b.st.Tracks().UpdateTrackFileSnapshot(ctx, resolved, info.Size(), info.ModTime().UnixNano()); uErr != nil {
+			log.Printf("WARN update track file snapshot for %s: %v", resolved, uErr)
+		}
+	}
 }
 
 // SplitTracksToAlbum implements SplitTracksToAlbum.

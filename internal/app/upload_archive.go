@@ -49,32 +49,7 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 	b.UpdateUploadSessionProgress(ctx, id, "extracting", "Extracting archive...", 0, 0)
 	// Extract any archives found in rawDir.
 	if extractErr := extractUploadArchives(rawDir, extDir); extractErr != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			log.Printf("ERROR upload[%s] stage=extract: timed out: %v", id, extractErr)
-			saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			unlock := LockUploadSession(id)
-			if sess, err := b.LoadUploadSession(saveCtx, id); err == nil {
-				sess.Status = "error"
-				sess.Message = "Extract timed out"
-				sess.Error = "Extract timed out: please split large archives and retry"
-				_ = b.SaveUploadSession(saveCtx, sess)
-			}
-			unlock()
-			saveCancel()
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		log.Printf("ERROR upload[%s] stage=extract: %v", id, extractErr)
-		unlock := LockUploadSession(id)
-		if sess, err := b.LoadUploadSession(ctx, id); err == nil {
-			sess.Status = "error"
-			sess.Message = "Extract failed"
-			sess.Error = fmt.Sprintf("Extract failed: %v", extractErr)
-			_ = b.SaveUploadSession(ctx, sess)
-		}
-		unlock()
+		b.handleUploadExtractErr(ctx, id, extractErr)
 		return
 	}
 
@@ -87,21 +62,17 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 	var candidates []audioCandidate
 	for _, root := range []string{rawDir, extDir} {
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil
-			}
-			if d.IsDir() {
-				if d.Name() == "__MACOSX" {
-					return filepath.SkipDir
+			if walkErr == nil && d != nil {
+				if d.IsDir() {
+					if d.Name() == "__MACOSX" {
+						return filepath.SkipDir
+					}
+					return nil
 				}
-				return nil
-			}
-			if strings.HasPrefix(d.Name(), ".") {
-				return nil
-			}
-			if matcher.IsAudioFile(p) {
-				rel, _ := filepath.Rel(root, p)
-				candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
+				if !strings.HasPrefix(d.Name(), ".") && matcher.IsAudioFile(p) {
+					rel, _ := filepath.Rel(root, p)
+					candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
+				}
 			}
 			return nil
 		})
@@ -412,44 +383,77 @@ func logRemoveErr(op, path string, err error) {
 	}
 }
 
+func (b *StoreBackend) handleUploadExtractErr(ctx context.Context, id string, extractErr error) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		log.Printf("ERROR upload[%s] stage=extract: timed out: %v", id, extractErr)
+		saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer saveCancel()
+		unlock := LockUploadSession(id)
+		if sess, err := b.LoadUploadSession(saveCtx, id); err == nil {
+			sess.Status = "error"
+			sess.Message = "Extract timed out"
+			sess.Error = "Extract timed out: please split large archives and retry"
+			_ = b.SaveUploadSession(saveCtx, sess)
+		}
+		unlock()
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	log.Printf("ERROR upload[%s] stage=extract: %v", id, extractErr)
+	unlock := LockUploadSession(id)
+	if sess, err := b.LoadUploadSession(ctx, id); err == nil {
+		sess.Status = "error"
+		sess.Message = "Extract failed"
+		sess.Error = fmt.Sprintf("Extract failed: %v", extractErr)
+		_ = b.SaveUploadSession(ctx, sess)
+	}
+	unlock()
+}
+
 func extractUploadArchives(rawDir, extDir string) error {
 	budget := newDefaultArchiveBudget()
 	var errs []error
 	_ = filepath.WalkDir(rawDir, func(p string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if d.Name() == "__MACOSX" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasPrefix(d.Name(), ".") {
-			return nil
-		}
-		if !d.IsDir() {
-			low := strings.ToLower(p)
-			switch {
-			case strings.HasSuffix(low, ".zip"):
-				if e := extractZipSafeWithBudget(p, extDir, budget); e != nil {
-					errs = append(errs, e)
-				}
-			case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
-				if e := ExtractTarSafeWithBudget(p, extDir, true, budget); e != nil {
-					errs = append(errs, e)
-				}
-			case strings.HasSuffix(low, ".tar"):
-				if e := ExtractTarSafeWithBudget(p, extDir, false, budget); e != nil {
-					errs = append(errs, e)
-				}
-			case strings.HasSuffix(low, ".rar") || strings.HasSuffix(low, ".7z"):
-				errs = append(errs, fmt.Errorf("unsupported archive %s: .rar and .7z are not supported directly; please extract locally or re-pack as .zip, .tar, or .tar.gz", filepath.Base(p)))
-			}
+		if walkErr == nil && d != nil {
+			return visitUploadArchiveEntry(p, d, extDir, budget, &errs)
 		}
 		return nil
 	})
 	return errors.Join(errs...)
+}
+
+func visitUploadArchiveEntry(p string, d os.DirEntry, extDir string, budget *archiveBudget, errs *[]error) error {
+	if d.IsDir() {
+		if d.Name() == "__MACOSX" {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if strings.HasPrefix(d.Name(), ".") {
+		return nil
+	}
+	if e := extractSingleUploadArchive(p, extDir, budget); e != nil {
+		*errs = append(*errs, e)
+	}
+	return nil
+}
+
+func extractSingleUploadArchive(p, extDir string, budget *archiveBudget) error {
+	low := strings.ToLower(p)
+	switch {
+	case strings.HasSuffix(low, ".zip"):
+		return extractZipSafeWithBudget(p, extDir, budget)
+	case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
+		return ExtractTarSafeWithBudget(p, extDir, true, budget)
+	case strings.HasSuffix(low, ".tar"):
+		return ExtractTarSafeWithBudget(p, extDir, false, budget)
+	case strings.HasSuffix(low, ".rar") || strings.HasSuffix(low, ".7z"):
+		return fmt.Errorf("unsupported archive %s: .rar and .7z are not supported directly; please extract locally or re-pack as .zip, .tar, or .tar.gz", filepath.Base(p))
+	default:
+		return nil
+	}
 }
 
 var (
