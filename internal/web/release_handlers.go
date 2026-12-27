@@ -294,7 +294,7 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "select at least one album to merge")
 			return
 		}
-		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Select at least one album to merge")
+		redirectWithError(w, r, redirectTarget(r, "/library?tab=albums"), "Select at least one album to merge")
 		return
 	}
 	targetTitle := strings.TrimSpace(r.FormValue("target_title"))
@@ -304,7 +304,7 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "target album title or Release MBID is required")
 			return
 		}
-		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: target album title or Release MBID is required")
+		redirectWithError(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: target album title or Release MBID is required")
 		return
 	}
 	if targetMBID != "" && !domain.IsValidMBID(targetMBID) {
@@ -312,7 +312,7 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "invalid target Release MBID")
 			return
 		}
-		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: invalid target Release MBID")
+		redirectWithError(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: invalid target Release MBID")
 		return
 	}
 	refs := s.resolveAlbumRefs(r.Context(), ids)
@@ -322,7 +322,7 @@ func (s *Server) handleMergeAlbums(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, FormatUserError(err))
 			return
 		}
-		redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: "+FormatUserError(err))
+		redirectWithError(w, r, redirectTarget(r, "/library?tab=albums"), "Merge failed: "+FormatUserError(err))
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/library?tab=albums"), fmt.Sprintf("Merged %d track(s)", n))

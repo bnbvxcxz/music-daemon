@@ -1,4 +1,6 @@
 {{define "content"}}
+{{if .Error}}<div class="flash-toast flash-toast-err" role="alert"><span>{{.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+{{if .Message}}<div class="flash-toast" role="status"><span>{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 <div class="page-header page-header-card">
   <div class="page-header-text">
     <h2>{{if .Detail.Artist.Name}}{{.Detail.Artist.Name}}{{else}}{{.Detail.Profile.Name}}{{end}}</h2>

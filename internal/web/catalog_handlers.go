@@ -662,6 +662,8 @@ func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) 
 		"View":              viewMode,
 		"Detail":            detail,
 		"Filter":            filter,
+		"Message":           r.URL.Query().Get("msg"),
+		"Error":             r.URL.Query().Get("err"),
 		"MonitoringPresets": presets,
 		"PrimaryTypes":      domain.PrimaryReleaseTypes,
 		"SecondaryTypes":    domain.SecondaryReleaseTypes,
@@ -702,6 +704,8 @@ func (s *Server) renderLocalArtistByName(w http.ResponseWriter, r *http.Request,
 		"View":              viewMode,
 		"Detail":            detail,
 		"Filter":            "all",
+		"Message":           r.URL.Query().Get("msg"),
+		"Error":             r.URL.Query().Get("err"),
 		"MonitoringPresets": presets,
 		"PrimaryTypes":      domain.PrimaryReleaseTypes,
 		"SecondaryTypes":    domain.SecondaryReleaseTypes,
@@ -924,6 +928,7 @@ func (s *Server) handleReleaseGroupDetailPage(w http.ResponseWriter, r *http.Req
 		"Nav":     "library",
 		"Detail":  detail,
 		"Message": r.URL.Query().Get("msg"),
+		"Error":   r.URL.Query().Get("err"),
 	})
 }
 
@@ -946,6 +951,7 @@ func (s *Server) handleReleaseDetailPage(w http.ResponseWriter, r *http.Request)
 		"Nav":     "library",
 		"Detail":  detail,
 		"Message": r.URL.Query().Get("msg"),
+		"Error":   r.URL.Query().Get("err"),
 	})
 }
 
@@ -1002,7 +1008,7 @@ func (s *Server) handleMatchLocalArtist(w http.ResponseWriter, r *http.Request) 
 			UnmatchLocalArtist(context.Context, string) error
 		}); ok {
 			if err := u.UnmatchLocalArtist(r.Context(), currentName); err != nil {
-				redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
+				redirectWithError(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
 				return
 			}
 		}
@@ -1012,14 +1018,14 @@ func (s *Server) handleMatchLocalArtist(w http.ResponseWriter, r *http.Request) 
 	mbid := domain.NormalizeMBID(r.FormValue("artist_mbid"))
 	canonicalName := strings.TrimSpace(r.FormValue("canonical_name"))
 	if !domain.IsValidMBID(mbid) {
-		redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), "Valid MusicBrainz Artist MBID required")
+		redirectWithError(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), "Valid MusicBrainz Artist MBID required")
 		return
 	}
 	if m, ok := s.backend.(interface {
 		MatchLocalArtist(context.Context, string, string, string) error
 	}); ok {
 		if err := m.MatchLocalArtist(r.Context(), currentName, mbid, canonicalName); err != nil {
-			redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
+			redirectWithError(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
 			return
 		}
 	}
@@ -1045,7 +1051,7 @@ func (s *Server) handleMergeArtists(w http.ResponseWriter, r *http.Request) {
 	}); ok {
 		updated, skippedRO, err := m.MergeArtists(r.Context(), sources, targetName, targetMBID)
 		if err != nil {
-			redirectWithFlash(w, r, redirectTarget(r, fallback), FormatUserError(err))
+			redirectWithError(w, r, redirectTarget(r, fallback), FormatUserError(err))
 			return
 		}
 		msg := fmt.Sprintf("Merged %d track(s) under %s", updated, targetName)
@@ -1093,6 +1099,7 @@ func (s *Server) handleLocalAlbumDetailPage(w http.ResponseWriter, r *http.Reque
 		"Nav":     "library",
 		"Detail":  detail,
 		"Message": r.URL.Query().Get("msg"),
+		"Error":   r.URL.Query().Get("err"),
 	})
 }
 

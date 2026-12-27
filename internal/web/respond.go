@@ -125,13 +125,22 @@ func setHXToast(w http.ResponseWriter, msg string, isErr bool) {
 
 // redirectWithFlash appends msg as a query parameter to target and redirects (or sets HX-Redirect for HTMX).
 func redirectWithFlash(w http.ResponseWriter, r *http.Request, target, msg string) {
+	redirectWithQueryParam(w, r, target, "msg", msg)
+}
+
+// redirectWithError appends errMsg as an err query parameter to target and redirects (or sets HX-Redirect for HTMX).
+func redirectWithError(w http.ResponseWriter, r *http.Request, target, errMsg string) {
+	redirectWithQueryParam(w, r, target, "err", errMsg)
+}
+
+func redirectWithQueryParam(w http.ResponseWriter, r *http.Request, target, key, val string) {
 	dest := target
-	if msg != "" {
+	if val != "" {
 		sep := "?"
 		if strings.Contains(dest, "?") {
 			sep = "&"
 		}
-		dest += sep + "msg=" + url.QueryEscape(msg)
+		dest += sep + key + "=" + url.QueryEscape(val)
 	}
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
 		w.Header().Set("HX-Redirect", dest)

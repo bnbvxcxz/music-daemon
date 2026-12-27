@@ -50,3 +50,39 @@ func TestSplitAndMergeModalCopyAndPreviewAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeAndArtistMatchErrorsUseErrQueryParam(t *testing.T) {
+	srv, err := NewServer(&fakeWebBackend{}, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	h := srv.Handler()
+
+	// Empty album merge -> err= query param (not msg=).
+	req := httptest.NewRequest(http.MethodPost, "/library/merge", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	loc := rec.Header().Get("Location")
+	if !strings.Contains(loc, "err=") || strings.Contains(loc, "msg=") {
+		t.Fatalf("expected merge error redirect to use err=, got %q", loc)
+	}
+
+	// Invalid artist MBID -> err= query param (not msg=).
+	req2 := httptest.NewRequest(http.MethodPost, "/artists/local/match", strings.NewReader("current_name=Demo&artist_mbid=bad"))
+	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	loc2 := rec2.Header().Get("Location")
+	if !strings.Contains(loc2, "err=") || strings.Contains(loc2, "msg=") {
+		t.Fatalf("expected artist match error redirect to use err=, got %q", loc2)
+	}
+
+	// release_detail renders .Error as flash-toast-err.
+	relReq := httptest.NewRequest(http.MethodGet, "/releases/mbz/11111111-1111-1111-1111-111111111111?err=Boom", nil)
+	relRec := httptest.NewRecorder()
+	h.ServeHTTP(relRec, relReq)
+	if !strings.Contains(relRec.Body.String(), "flash-toast-err") || !strings.Contains(relRec.Body.String(), "Boom") {
+		t.Fatalf("expected release_detail to render flash-toast-err for err= query param")
+	}
+}
