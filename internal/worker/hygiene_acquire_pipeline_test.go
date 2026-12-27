@@ -1025,3 +1025,48 @@ func TestCleanupSlskdTransfersScopedToQueuedIDs(t *testing.T) {
 		t.Fatalf("unexpected deleted transfers: %+v", cli.deleted)
 	}
 }
+
+type denyBudget struct{}
+
+func (denyBudget) Wait(context.Context, string) error {
+	return nil
+}
+
+func (denyBudget) ReserveSlot(context.Context, string, time.Duration) (bool, time.Time, error) {
+	return false, time.Now().Add(time.Minute), nil
+}
+
+func (denyBudget) RecordResponse(context.Context, string, int, string, time.Duration) {}
+
+func TestAcoustIDClientReuseAndBudget(t *testing.T) {
+	w := &Worker{
+		cfg: Config{AcoustIDAPIKey: "test-key"},
+		st:  openWorkerStubStore(t, &workerStubState{}),
+	}
+	c1 := w.acoustIDClient(context.Background())
+	c2 := w.acoustIDClient(context.Background())
+	if c1 == nil || c1 != c2 {
+		t.Fatalf("expected reused AcoustIDClient instance, got c1=%p c2=%p", c1, c2)
+	}
+	if c1.Budget == nil {
+		t.Fatal("expected ProviderBudget attached to AcoustIDClient")
+	}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c1.BaseURL = srv.URL
+	c1.HTTPClient = srv.Client()
+	c1.Budget = denyBudget{}
+	c1.Spacing = time.Millisecond
+	if _, err := c1.LookupFingerprint(context.Background(), 120, "AQADtest"); err == nil {
+		t.Fatal("expected budget denial error from LookupFingerprint")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 HTTP hits when budget denied, got %d", hits.Load())
+	}
+}

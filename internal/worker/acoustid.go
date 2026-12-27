@@ -20,7 +20,10 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
 
-const defaultAcoustIDBaseURL = "https://api.acoustid.org/v2"
+const (
+	defaultAcoustIDBaseURL = "https://api.acoustid.org/v2"
+	defaultAcoustIDSpacing = 350 * time.Millisecond
+)
 
 // AcoustIDReleaseHit represents a MusicBrainz release linked from AcoustID metadata.
 type AcoustIDReleaseHit struct {
@@ -52,6 +55,8 @@ type AcoustIDClient struct {
 	FpcalcBin  string
 	BaseURL    string
 	HTTPClient *http.Client
+	Budget     httpclient.ProviderBudget
+	Spacing    time.Duration
 
 	fpcalcOnce sync.Once
 	fpcalcErr  error
@@ -114,6 +119,10 @@ func (c *AcoustIDClient) LookupFingerprint(ctx context.Context, durationSec int,
 	if hc == nil {
 		hc = httpclient.NewClient(10 * time.Second)
 	}
+	spacing := c.Spacing
+	if spacing <= 0 {
+		spacing = defaultAcoustIDSpacing
+	}
 	var payload acoustidPayload
 	started := time.Now()
 	err := httpclient.DoJSON(ctx, hc, httpclient.JSONRequest{
@@ -125,6 +134,9 @@ func (c *AcoustIDClient) LookupFingerprint(ctx context.Context, durationSec int,
 			"User-Agent":   httpclient.DefaultUserAgent,
 		},
 		MaxBytes: 2 << 20,
+		Budget:   c.Budget,
+		Provider: "acoustid",
+		Spacing:  spacing,
 	}, &payload)
 	if err != nil {
 		domain.Debugf("acoustid: lookup dur_sec=%d dur=%s err=%v", durationSec, time.Since(started).Round(time.Millisecond), err)

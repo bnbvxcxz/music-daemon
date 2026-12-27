@@ -146,16 +146,27 @@ func (w *Worker) acoustIDClient(ctx context.Context) *AcoustIDClient {
 	fpcalc := strings.TrimSpace(w.cfg.FpcalcBin)
 	secretKey := w.secretKey
 	w.mu.RUnlock()
-	if custom != nil {
-		return custom
-	}
 	if savedKey := w.loadSavedAcoustIDKey(ctx, secretKey); savedKey != "" {
 		key = savedKey
+	}
+	if custom != nil && (key == "" || custom.APIKey == key) {
+		return custom
 	}
 	if key == "" {
 		return nil
 	}
-	return NewAcoustIDClient(key, fpcalc)
+	cli := NewAcoustIDClient(key, fpcalc)
+	if w.st != nil && w.st.HasDB() {
+		cli.Budget = w.st.ProviderBudget()
+	}
+	w.mu.Lock()
+	if w.acoustid == nil || (w.acoustid.APIKey != key && key != "") {
+		w.acoustid = cli
+	} else {
+		cli = w.acoustid
+	}
+	w.mu.Unlock()
+	return cli
 }
 
 func (w *Worker) loadSavedAcoustIDKey(ctx context.Context, secretKey []byte) string {
