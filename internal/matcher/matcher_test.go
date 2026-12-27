@@ -548,3 +548,25 @@ func TestMatcherRound2EdgeCases(t *testing.T) {
 		t.Fatalf("expected 300ms rounding diff on single candidate to be selectable, got %q", near.Decision)
 	}
 }
+
+func TestVerifyDownloadedRecordingSameReleaseGroupEditionMismatch(t *testing.T) {
+	rgMBID := "11111111-1111-4111-8111-111111111111"
+	req := TrackRequest{
+		Title:            "Song",
+		Artists:          []string{"Artist"},
+		DurationMS:       200000,
+		ReleaseGroupMBID: rgMBID,
+		RecordingMBID:    "aaaa1111-1111-4111-8111-111111111111",
+	}
+	obs := Candidate{
+		Title:            "Song",
+		Artists:          []string{"Artist"},
+		DurationMS:       200000,
+		ReleaseGroupMBID: rgMBID,
+		RecordingMBID:    "bbbb2222-2222-4222-8222-222222222222",
+	}
+	res := VerifyDownloadedRecording(req, obs, DefaultPolicy)
+	if res.Decision != VerifyAmbiguous {
+		t.Fatalf("expected VerifyAmbiguous for same-release-group edition mismatch, got %q (contras=%v)", res.Decision, res.Match.Contradictions)
+	}
+}

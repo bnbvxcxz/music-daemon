@@ -47,6 +47,7 @@ type TrackRequest struct {
 	SecondaryTypes       []string
 	DurationMS           int
 	PressingDurationsMS  []int
+	ReleaseGroupMBID     string
 	ReleaseTrackMBID     string
 	RecordingMBID        string
 	RecordingMBIDAliases []string
@@ -74,6 +75,7 @@ func RequestFromManifest(rel domain.Release, track domain.TrackManifest) TrackRe
 		AlbumName:        rel.Title,
 		Artists:          artists,
 		DurationMS:       track.DurationMS,
+		ReleaseGroupMBID: rel.ReleaseGroupMBID,
 		ReleaseTrackMBID: track.ReleaseTrackMBID,
 		RecordingMBID:    track.RecordingMBID,
 		TrackNumber:      track.Position,
@@ -92,6 +94,7 @@ type Candidate struct {
 	Artists           []string
 	Path              string
 	DirectoryPath     string
+	ReleaseGroupMBID  string
 	ReleaseTrackMBID  string
 	RecordingMBID     string
 	ISRCRecordingMBID string
@@ -515,10 +518,15 @@ func VerifyDownloadedRecording(req TrackRequest, observed Candidate, policy Poli
 		res.Contradictions = appendUnique(res.Contradictions, "title")
 	}
 
+	sameReleaseGroup := domain.IsValidMBID(req.ReleaseGroupMBID) && domain.NormalizeMBID(req.ReleaseGroupMBID) == domain.NormalizeMBID(observed.ReleaseGroupMBID)
 	decision := VerifyAmbiguous
 	switch {
 	case len(res.Contradictions) > 0:
-		decision = VerifyNoMatch
+		if sameReleaseGroup && onlyEditionMBIDContradictions(res.Contradictions) {
+			decision = VerifyAmbiguous
+		} else {
+			decision = VerifyNoMatch
+		}
 	case hasMBID || sameISRC:
 		decision = VerifyMatched
 	case !containsString(res.Evidence, "title") || !containsString(res.Evidence, "artist"):
@@ -540,6 +548,18 @@ func VerifyDownloadedRecording(req TrackRequest, observed Candidate, policy Poli
 		Match:         res,
 		PolicyVersion: policy.Version,
 	}
+}
+
+func onlyEditionMBIDContradictions(contras []string) bool {
+	if len(contras) == 0 {
+		return false
+	}
+	for _, c := range contras {
+		if c != "recording-mbid" && c != "isrc-recording-mbid" {
+			return false
+		}
+	}
+	return true
 }
 
 // ComparePosition compares a manifest track's {disc, position} against a file's

@@ -31,6 +31,7 @@ var (
 	ErrUnsupportedMedia   = errors.New("disguised or unsupported media container")
 	ErrCorruptAudio       = errors.New("corrupt or truncated audio stream")
 	ErrDurationMismatch   = errors.New("duration mismatch exceeds tolerance")
+	ErrDurationReview     = errors.New("duration mismatch within review band")
 	ErrImplausibleBitrate = errors.New("implausible audio bitrate")
 	ErrFakeLossless       = errors.New("suspected lossy-to-lossless transcode")
 )

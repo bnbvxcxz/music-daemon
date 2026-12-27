@@ -157,7 +157,21 @@ func (w *Worker) promoteStagedTrackWithHygiene(ctx context.Context, localSrc str
 
 func (w *Worker) validateAndTagStaged(ctx context.Context, localSrc string, rel domain.Release, track domain.TrackManifest, quarantineDir string) error {
 	if w.validator != nil {
-		if _, err := w.validator.ValidateWithContext(ctx, localSrc, track.DurationMS, track.Title); err != nil {
+		if probe, err := w.validator.ValidateWithContext(ctx, localSrc, track.DurationMS, track.Title); err != nil {
+			if errors.Is(err, ErrDurationMismatch) && track.DurationMS > 0 && probe.DurationMS > 0 && w.tagger != nil {
+				diff := probe.DurationMS - track.DurationMS
+				if diff < 0 {
+					diff = -diff
+				}
+				reviewCeiling := max(90000, track.DurationMS)
+				if diff <= reviewCeiling {
+					if inTags, rErr := w.tagger.ReadTags(ctx, localSrc); rErr == nil {
+						if verdict, _ := VerifyStagedIdentity(rel, track, inTags); verdict == IdentityVerified {
+							return fmt.Errorf("%w: %v", ErrDurationReview, err)
+						}
+					}
+				}
+			}
 			_, _ = QuarantineArtifactGuarded(localSrc, quarantineDir, w.guard)
 			return err
 		}
@@ -165,7 +179,9 @@ func (w *Worker) validateAndTagStaged(ctx context.Context, localSrc string, rel 
 	if w.tagger != nil {
 		if inTags, rErr := w.tagger.ReadTags(ctx, localSrc); rErr == nil {
 			if verdict, reason := VerifyStagedIdentity(rel, track, inTags); verdict != IdentityVerified {
-				_, _ = QuarantineArtifactGuarded(localSrc, quarantineDir, w.guard)
+				if verdict == IdentityConflicted {
+					_, _ = QuarantineArtifactGuarded(localSrc, quarantineDir, w.guard)
+				}
 				return fmt.Errorf("%w (%s): %s", ErrIdentityConflict, verdict, reason)
 			}
 		}
