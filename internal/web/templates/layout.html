@@ -522,7 +522,7 @@
 {{end}}
 
 {{define "status_footer"}}
-{{if .NavSections}}
+{{if and .SidebarOOB .NavSections}}
     <aside class="sidebar" id="sidebar-nav" hx-swap-oob="outerHTML">
       {{range .NavSections}}
       <div>

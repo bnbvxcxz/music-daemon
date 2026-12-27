@@ -799,6 +799,7 @@ func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"Footer":            ft,
 		"NavSections":       BuildNavSections(ft),
+		"SidebarOOB":        true,
 		"RootsReadOnlyMode": !okRoots,
 		"ScanDisabled":      !okRoots && !s.hasReadableRoots(r.Context()),
 	}
