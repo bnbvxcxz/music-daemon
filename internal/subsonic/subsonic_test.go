@@ -227,3 +227,60 @@ func containsAll(s string, subs ...string) bool {
 	}
 	return true
 }
+
+func TestDebouncedScannerRetriesOnceAndWaitsOnStop(t *testing.T) {
+	// 1. Single bounded retry on transient error.
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok","scanStatus":{"scanning":true}}}`))
+	}))
+	defer srv.Close()
+
+	cli := NewClient(srv.URL, "u", "p")
+	ds := NewDebouncedScanner(context.Background(), cli, 15*time.Millisecond, nil)
+	ds.TriggerScan()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if calls.Load() >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ds.Stop()
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 1 retry (2 total calls), got %d", got)
+	}
+
+	// 2. Stop cancels in-flight StartScan and waits for callback completion.
+	started := make(chan struct{})
+	srvBlock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer func() {
+		srvBlock.CloseClientConnections()
+		srvBlock.Close()
+	}()
+
+	errCh := make(chan error, 1)
+	ds2 := NewDebouncedScanner(context.Background(), NewClient(srvBlock.URL, "u", "p"), 10*time.Millisecond, func(err error) {
+		errCh <- err
+	})
+	ds2.TriggerScan()
+	<-started
+	ds2.Stop()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from StartScan on Stop, got %v", err)
+		}
+	default:
+		t.Fatal("expected Stop to wait for in-flight StartScan callback to finish")
+	}
+}

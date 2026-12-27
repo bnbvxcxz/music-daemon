@@ -408,6 +408,7 @@ func randomSalt(n int) string {
 // DebouncedScanner coalesces bursts of TriggerScan calls behind a trailing timer.
 type DebouncedScanner struct {
 	ctx    context.Context
+	cancel context.CancelFunc
 	client *Client
 	delay  time.Duration
 	onErr  func(error)
@@ -415,6 +416,7 @@ type DebouncedScanner struct {
 	mu     sync.Mutex
 	timer  *time.Timer
 	closed bool
+	wg     sync.WaitGroup
 }
 
 // NewDebouncedScanner performs NewDebouncedScanner.
@@ -422,8 +424,13 @@ func NewDebouncedScanner(ctx context.Context, client *Client, delay time.Duratio
 	if delay <= 0 {
 		delay = defaultDebounceDelay
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	scanCtx, cancel := context.WithCancel(ctx)
 	return &DebouncedScanner{
-		ctx:    ctx,
+		ctx:    scanCtx,
+		cancel: cancel,
 		client: client,
 		delay:  delay,
 		onErr:  onErr,
@@ -437,6 +444,10 @@ func (d *DebouncedScanner) TriggerScan() {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.scheduleLocked(d.delay, false)
+}
+
+func (d *DebouncedScanner) scheduleLocked(delay time.Duration, retrying bool) {
 	if d.closed {
 		return
 	}
@@ -444,14 +455,16 @@ func (d *DebouncedScanner) TriggerScan() {
 		d.timer.Stop()
 	}
 	var t *time.Timer
-	t = time.AfterFunc(d.delay, func() {
+	t = time.AfterFunc(delay, func() {
 		d.mu.Lock()
 		if d.closed || d.timer != t {
 			d.mu.Unlock()
 			return
 		}
 		d.timer = nil
+		d.wg.Add(1)
 		d.mu.Unlock()
+		defer d.wg.Done()
 
 		ctx, cancel := context.WithTimeout(d.ctx, 15*time.Second)
 		defer cancel()
@@ -462,6 +475,11 @@ func (d *DebouncedScanner) TriggerScan() {
 			}
 			if d.onErr != nil {
 				d.onErr(err)
+			}
+			if !retrying && !errors.Is(err, context.Canceled) && d.ctx.Err() == nil {
+				d.mu.Lock()
+				d.scheduleLocked(d.delay, true)
+				d.mu.Unlock()
 			}
 		}
 	})
@@ -474,10 +492,15 @@ func (d *DebouncedScanner) Stop() {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.closed = true
 	if d.timer != nil {
 		d.timer.Stop()
 		d.timer = nil
 	}
+	cancel := d.cancel
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	d.wg.Wait()
 }
