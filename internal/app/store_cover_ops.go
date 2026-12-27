@@ -72,11 +72,11 @@ func (b *StoreBackend) UpdateAlbumCoverForPaths(ctx context.Context, paths []str
 			}
 		}
 	}
-	b.coverMu.Lock()
+	b.cover.mu.Lock()
 	for d := range dirsSeen {
-		delete(b.coverCache, d)
+		delete(b.cover.cache, d)
 	}
-	b.coverMu.Unlock()
+	b.cover.mu.Unlock()
 	b.triggerSubsonicScan(ctx)
 	return nil
 }
@@ -179,15 +179,15 @@ func findSidecarCover(dir string) (string, string) {
 
 func (b *StoreBackend) extractEmbeddedCoverCached(ctx context.Context, audioPath string) ([]byte, string) {
 	dir := filepath.Dir(audioPath)
-	b.coverMu.Lock()
-	if b.coverCache == nil {
-		b.coverCache = make(map[string]cachedCover)
+	b.cover.mu.Lock()
+	if b.cover.cache == nil {
+		b.cover.cache = make(map[string]cachedCover)
 	}
-	if c, ok := b.coverCache[dir]; ok && time.Since(c.checkedAt) < 24*time.Hour {
-		b.coverMu.Unlock()
+	if c, ok := b.cover.cache[dir]; ok && time.Since(c.checkedAt) < 24*time.Hour {
+		b.cover.mu.Unlock()
 		return c.data, c.ext
 	}
-	b.coverMu.Unlock()
+	b.cover.mu.Unlock()
 
 	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
@@ -202,47 +202,47 @@ func (b *StoreBackend) extractEmbeddedCoverCached(ctx context.Context, audioPath
 			ext = ".png"
 		}
 	}
-	b.coverMu.Lock()
+	b.cover.mu.Lock()
 	b.putCoverCacheLocked(dir, newCachedCover(data, ext))
-	b.coverMu.Unlock()
+	b.cover.mu.Unlock()
 	return data, ext
 }
 
 const maxCoverCacheEntries = 2048
 
 func (b *StoreBackend) putCoverCacheLocked(key string, entry cachedCover) {
-	if b.coverCache == nil {
-		b.coverCache = make(map[string]cachedCover)
+	if b.cover.cache == nil {
+		b.cover.cache = make(map[string]cachedCover)
 	}
-	if len(b.coverCache) >= maxCoverCacheEntries {
+	if len(b.cover.cache) >= maxCoverCacheEntries {
 		b.evictCoverCacheEntriesLocked(key)
 	}
-	b.coverCache[key] = entry
+	b.cover.cache[key] = entry
 }
 
 func (b *StoreBackend) evictCoverCacheEntriesLocked(keepKey string) {
 	now := time.Now()
 	deleted := 0
-	for k, v := range b.coverCache {
+	for k, v := range b.cover.cache {
 		ttl := 24 * time.Hour
 		if len(v.data) == 0 {
 			ttl = 2 * time.Hour
 		}
 		if now.Sub(v.checkedAt) >= ttl {
-			delete(b.coverCache, k)
+			delete(b.cover.cache, k)
 			deleted++
 		}
 	}
-	if len(b.coverCache) < maxCoverCacheEntries {
+	if len(b.cover.cache) < maxCoverCacheEntries {
 		return
 	}
-	for k := range b.coverCache {
+	for k := range b.cover.cache {
 		if k == keepKey {
 			continue
 		}
-		delete(b.coverCache, k)
+		delete(b.cover.cache, k)
 		deleted++
-		if deleted >= 128 || len(b.coverCache) < maxCoverCacheEntries {
+		if deleted >= 128 || len(b.cover.cache) < maxCoverCacheEntries {
 			break
 		}
 	}
@@ -261,25 +261,25 @@ type remoteCoverResult struct {
 }
 
 func (b *StoreBackend) ensureCoverHTTP() (*http.Client, chan struct{}, string) {
-	b.coverMu.Lock()
-	defer b.coverMu.Unlock()
-	if b.coverClient == nil {
-		b.coverClient = httpclient.NewClient(remoteCoverTimeout)
+	b.cover.mu.Lock()
+	defer b.cover.mu.Unlock()
+	if b.cover.client == nil {
+		b.cover.client = httpclient.NewClient(remoteCoverTimeout)
 	}
-	if b.coverSem == nil {
-		b.coverSem = make(chan struct{}, remoteCoverConcurrency)
+	if b.cover.sem == nil {
+		b.cover.sem = make(chan struct{}, remoteCoverConcurrency)
 	}
-	base := strings.TrimRight(strings.TrimSpace(b.coverBaseURL), "/")
+	base := strings.TrimRight(strings.TrimSpace(b.cover.baseURL), "/")
 	if base == "" {
 		base = defaultCAABaseURL
 	}
-	return b.coverClient, b.coverSem, base
+	return b.cover.client, b.cover.sem, base
 }
 
 func (b *StoreBackend) getCachedRemoteCover(key string) ([]byte, string, bool) {
-	b.coverMu.Lock()
-	defer b.coverMu.Unlock()
-	c, ok := b.coverCache[key]
+	b.cover.mu.Lock()
+	defer b.cover.mu.Unlock()
+	c, ok := b.cover.cache[key]
 	if !ok {
 		return nil, "", false
 	}
@@ -426,15 +426,15 @@ func fetchCAACoverURL(ctx context.Context, cli *http.Client, budget httpclient.P
 }
 
 func (b *StoreBackend) isCAACooldownActive() bool {
-	b.coverMu.Lock()
-	defer b.coverMu.Unlock()
-	return time.Now().Before(b.caaCooldownUntil)
+	b.cover.mu.Lock()
+	defer b.cover.mu.Unlock()
+	return time.Now().Before(b.cover.caaCooldownUntil)
 }
 
 func (b *StoreBackend) setCAACooldown(d time.Duration) {
-	b.coverMu.Lock()
-	b.caaCooldownUntil = time.Now().Add(d)
-	b.coverMu.Unlock()
+	b.cover.mu.Lock()
+	b.cover.caaCooldownUntil = time.Now().Add(d)
+	b.cover.mu.Unlock()
 }
 
 func (b *StoreBackend) fetchRemoteCoverFromCAA(ctx context.Context, norm string) remoteCoverResult {
@@ -484,9 +484,9 @@ func (b *StoreBackend) lookupRemoteCoverCache(ctx context.Context, norm string) 
 	if lp, _ := b.readDiskCachedCover(ctx, "cover-"+norm); lp != "" {
 		if raw, err := os.ReadFile(lp); err == nil && len(raw) > 0 {
 			entry := newCachedCover(raw, "")
-			b.coverMu.Lock()
+			b.cover.mu.Lock()
 			b.putCoverCacheLocked(key, entry)
-			b.coverMu.Unlock()
+			b.cover.mu.Unlock()
 			return raw, entry.ct, true
 		}
 	}
@@ -542,7 +542,7 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 	}
 	key := "caa:" + norm
 
-	ch := b.coverSF.DoChan(key, func() (any, error) {
+	ch := b.cover.sf.DoChan(key, func() (any, error) {
 		return b.fetchRemoteCoverFromCAA(ctx, norm), nil
 	})
 	var res remoteCoverResult
@@ -556,9 +556,9 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 		return nil, ""
 	}
 
-	b.coverMu.Lock()
+	b.cover.mu.Lock()
 	b.putCoverCacheLocked(key, newCachedCover(res.data, res.ct))
-	b.coverMu.Unlock()
+	b.cover.mu.Unlock()
 	if res.notFound {
 		if b.st != nil && b.st.HasDB() {
 			_ = b.st.State().SetJSON(ctx, "caa_missing:"+norm, true)
@@ -621,13 +621,13 @@ func (b *StoreBackend) ResolveTrackCover(ctx context.Context, trackID int64) (st
 }
 
 func (b *StoreBackend) ensureCoverRegistry() *coverart.Registry {
-	b.coverMu.Lock()
-	defer b.coverMu.Unlock()
-	if b.coverRegistry == nil {
-		b.coverRegistry = coverart.NewDefaultRegistry(httpclient.NewClient(8 * time.Second))
+	b.cover.mu.Lock()
+	defer b.cover.mu.Unlock()
+	if b.cover.registry == nil {
+		b.cover.registry = coverart.NewDefaultRegistry(httpclient.NewClient(8 * time.Second))
 	}
-	b.coverRegistry.SetProviderBudget(b.budget)
-	return b.coverRegistry
+	b.cover.registry.SetProviderBudget(b.budget)
+	return b.cover.registry
 }
 
 func (b *StoreBackend) preferredCoverMBIDs(ctx context.Context, rgMBID string) []string {
@@ -945,7 +945,7 @@ func (b *StoreBackend) fetchRemoteArtistCoverCached(ctx context.Context, cacheSt
 		}
 	}
 	coverCfg := b.GetCoverArtConfig(ctx)
-	sfVal, _, _ := b.coverSF.Do("fetch:"+cacheStem, func() (any, error) {
+	sfVal, _, _ := b.cover.sf.Do("fetch:"+cacheStem, func() (any, error) {
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
 		defer cancel()
 		raw, ext := coverart.FetchArtistPhoto(fetchCtx, cli, b.budget, normMBID, name, coverCfg, imgURLs)
@@ -957,9 +957,9 @@ func (b *StoreBackend) fetchRemoteArtistCoverCached(ctx context.Context, cacheSt
 		return res.data, res.ct
 	}
 	if negKey != "" {
-		b.coverMu.Lock()
+		b.cover.mu.Lock()
 		b.putCoverCacheLocked(negKey, cachedCover{checkedAt: time.Now()})
-		b.coverMu.Unlock()
+		b.cover.mu.Unlock()
 	}
 	return nil, ""
 }

@@ -33,6 +33,17 @@ const (
 	duplicateCacheTTL   = 2 * time.Minute
 )
 
+type coverService struct {
+	mu               sync.Mutex
+	caaCooldownUntil time.Time
+	cache            map[string]cachedCover
+	sf               singleflight.Group
+	registry         *coverart.Registry
+	client           *http.Client
+	sem              chan struct{}
+	baseURL          string
+}
+
 // StoreBackend implements Backend against PostgreSQL, worker.JobQueue, scanner.Scanner,
 // tagger.PathGuard, and bounded TTL caches for non-blocking UI renders.
 type StoreBackend struct {
@@ -65,14 +76,7 @@ type StoreBackend struct {
 	uploadCancelsMu sync.Mutex
 	uploadCancels   map[string]context.CancelFunc
 
-	coverMu          sync.Mutex
-	caaCooldownUntil time.Time
-	coverCache       map[string]cachedCover
-	coverSF          singleflight.Group
-	coverRegistry    *coverart.Registry
-	coverClient      *http.Client
-	coverSem         chan struct{}
-	coverBaseURL     string
+	cover coverService
 
 	downloaderCfg      DownloaderConfig
 	directoryCfg       DirectoryConfig
@@ -268,11 +272,11 @@ func (b *StoreBackend) SetProviderBudget(pb *store.ProviderBudget) {
 	b.mu.Lock()
 	b.budget = pb
 	b.mu.Unlock()
-	b.coverMu.Lock()
-	if b.coverRegistry != nil {
-		b.coverRegistry.SetProviderBudget(pb)
+	b.cover.mu.Lock()
+	if b.cover.registry != nil {
+		b.cover.registry.SetProviderBudget(pb)
 	}
-	b.coverMu.Unlock()
+	b.cover.mu.Unlock()
 }
 
 // SetSubsonicNotifier implements SetSubsonicNotifier.
@@ -1094,7 +1098,7 @@ func (b *StoreBackend) SetAcoustIDBaseURL(u string) {
 
 // SetCoverBaseURL overrides the remote cover art base URL (used in tests).
 func (b *StoreBackend) SetCoverBaseURL(u string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.coverBaseURL = u
+	b.cover.mu.Lock()
+	defer b.cover.mu.Unlock()
+	b.cover.baseURL = u
 }
