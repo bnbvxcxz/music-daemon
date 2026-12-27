@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"golang.org/x/time/rate"
 )
 
@@ -50,6 +51,9 @@ func (s *Server) wrapHandler(next http.Handler) http.Handler {
 		}
 		s.backend.RecordUIActivity(time.Now())
 		reqCtx := withRequestLocation(r.Context(), resolveRequestLocation(r))
+		if actor := domain.FirstNonEmpty(domain.ActorFromContext(reqCtx), s.clientIP(r)); actor != "" {
+			reqCtx = domain.WithActor(reqCtx, actor)
+		}
 		r = r.WithContext(reqCtx)
 		if shouldCapRequestBody(r, p) {
 			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,21 +29,37 @@ func (b *StoreBackend) stagingRootForAudit(ctx context.Context) string {
 	return ""
 }
 
+func (b *StoreBackend) recordAudit(ctx context.Context, action, target, detail string) {
+	if b.audit == nil {
+		return
+	}
+	if _, err := b.audit.Record(ctx, action, target, detail, "", nil); err != nil {
+		log.Printf("WARN audit record failed action=%s target=%s: %v", action, target, err)
+	}
+}
+
 func (b *StoreBackend) recordTagAudit(ctx context.Context, st *store.Store, action, path, detail string, prev tagger.AudioTags) {
 	if b.audit == nil {
 		return
 	}
-	hash, _ := worker.FileSHA256(path)
+	hash, hErr := worker.FileSHA256(path)
+	if hErr != nil {
+		log.Printf("WARN tag audit sha256 failed path=%s: %v", path, hErr)
+	}
 	payload := worker.TagRollbackPayload{
 		Path:           path,
 		Prev:           prev,
 		ExpectedSHA256: hash,
 	}
 	if st != nil && st.HasDB() {
-		_, _ = b.audit.RecordWithStore(ctx, st, action, path, detail, worker.UndoKindTagRollback, payload)
+		if _, err := b.audit.RecordWithStore(ctx, st, action, path, detail, worker.UndoKindTagRollback, payload); err != nil {
+			log.Printf("WARN audit record failed action=%s target=%s: %v", action, path, err)
+		}
 		return
 	}
-	_, _ = b.audit.Record(ctx, action, path, detail, worker.UndoKindTagRollback, payload)
+	if _, err := b.audit.Record(ctx, action, path, detail, worker.UndoKindTagRollback, payload); err != nil {
+		log.Printf("WARN audit record failed action=%s target=%s: %v", action, path, err)
+	}
 }
 
 // WriteCoverWithAudit writes cover art bytes to disk and records an audit entry.
@@ -67,6 +84,7 @@ func (b *StoreBackend) stageFileBackup(ctx context.Context, path string) (string
 	}
 	bak, existed, err := worker.StageBackupBeforeOverwrite(ctx, path, b.stagingRootForAudit(ctx), b.guard)
 	if err != nil {
+		log.Printf("WARN stage backup failed path=%s: %v", path, err)
 		return "", false
 	}
 	return bak, existed && bak != ""
@@ -76,13 +94,18 @@ func (b *StoreBackend) recordFileOverwriteAudit(ctx context.Context, action, dst
 	if b.audit == nil {
 		return
 	}
-	hash, _ := worker.FileSHA256(dst)
-	_, _ = b.audit.Record(ctx, action, dst, detail, worker.UndoKindFileRestore, worker.FileRestorePayload{
+	hash, hErr := worker.FileSHA256(dst)
+	if hErr != nil {
+		log.Printf("WARN overwrite audit sha256 failed path=%s: %v", dst, hErr)
+	}
+	if _, err := b.audit.Record(ctx, action, dst, detail, worker.UndoKindFileRestore, worker.FileRestorePayload{
 		TargetPath:     dst,
 		BackupPath:     backupPath,
 		ExistedBefore:  existed && backupPath != "",
 		ExpectedSHA256: hash,
-	})
+	}); err != nil {
+		log.Printf("WARN audit record failed action=%s target=%s: %v", action, dst, err)
+	}
 }
 
 // WriteLyricsSidecarWithAudit writes a lyrics sidecar file and records an audit entry.

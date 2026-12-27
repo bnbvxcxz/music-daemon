@@ -32,7 +32,12 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 	if err := stateSet(ctx, b, store.StateKeyPathRules, rules); err != nil {
 		return err
 	}
-	return stateSet(ctx, b, store.StateKeyDefaultRule, defaultRule)
+	if err := stateSet(ctx, b, store.StateKeyDefaultRule, defaultRule); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "settings_update", "path_rules", "updated path rules and default monitoring rule")
+	log.Printf("settings updated: path_rules (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 func (b *StoreBackend) countLegacyMonitoringRules(ctx context.Context) (customCount, scopeAllCount, albumEPCount int) {
@@ -273,7 +278,12 @@ func (b *StoreBackend) SaveUpgradePolicy(ctx context.Context, policy UpgradePoli
 		policy.CooldownHours = 72
 	}
 	b.invalidateSettingsCache()
-	return stateSet(ctx, b, store.StateKeyUpgradePolicy, policy)
+	if err := stateSet(ctx, b, store.StateKeyUpgradePolicy, policy); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "settings_update", "upgrade_policy", fmt.Sprintf("enabled=%t max_per_run=%d", policy.Enabled, policy.MaxPerRun))
+	log.Printf("settings updated: upgrade_policy enabled=%t max_per_run=%d (actor=%s)", policy.Enabled, policy.MaxPerRun, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 const upgradeTrackCooldown = 7 * 24 * time.Hour

@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,7 +24,12 @@ func (b *StoreBackend) SaveDailyBackupConfig(ctx context.Context, cfg worker.Dai
 		cfg.RetainCount = 7
 	}
 	b.invalidateSettingsCache()
-	return stateSet(ctx, b, "daily_backup_config", cfg)
+	if err := stateSet(ctx, b, "daily_backup_config", cfg); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "settings_update", "daily_backup", fmt.Sprintf("enabled=%t retain=%d", cfg.Enabled, cfg.RetainCount))
+	log.Printf("settings updated: daily_backup enabled=%t retain=%d (actor=%s)", cfg.Enabled, cfg.RetainCount, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 // ExportBackup implements ExportBackup.
@@ -168,6 +174,9 @@ func (b *StoreBackend) ImportBackup(ctx context.Context, snap BackupSnapshot) er
 	}
 	b.invalidateSettingsCache()
 	b.InvalidateCatalogCaches()
+	detail := fmt.Sprintf("artists=%d wanted=%d", len(snap.Artists), len(snap.Wanted))
+	b.recordAudit(ctx, "backup_import", "system", detail)
+	log.Printf("backup imported: %s (actor=%s)", detail, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	return nil
 }
 
@@ -200,8 +209,10 @@ func (b *StoreBackend) importBackupSettingsInMemory(ctx context.Context, snap Ba
 		if dirs.ReadOnlyRoots == nil {
 			dirs.ReadOnlyRoots = []string{}
 		}
-		if ValidateDirectoryConfig(dirs) == nil {
+		if err := ValidateDirectoryConfig(dirs); err == nil {
 			b.SetDirectoryConfig(dirs)
+		} else {
+			log.Printf("WARN backup import skipped invalid directories: %v", err)
 		}
 	}
 	_ = ctx

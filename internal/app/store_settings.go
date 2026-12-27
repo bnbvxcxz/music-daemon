@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -302,14 +303,20 @@ func (b *StoreBackend) SaveCoverArtConfig(ctx context.Context, cfg coverart.Conf
 	b.invalidateSettingsCache()
 	toSave := cfg
 	if key := b.secretKeyBytes(); len(key) == 32 {
-		if enc, err := store.EncryptSecret(key, toSave.FanartTVAPIKey); err == nil {
-			toSave.FanartTVAPIKey = enc
+		var err error
+		if toSave.FanartTVAPIKey, err = store.EncryptSecret(key, toSave.FanartTVAPIKey); err != nil {
+			return fmt.Errorf("encrypt fanart api key: %w", err)
 		}
-		if enc, err := store.EncryptSecret(key, toSave.DeezerARL); err == nil {
-			toSave.DeezerARL = enc
+		if toSave.DeezerARL, err = store.EncryptSecret(key, toSave.DeezerARL); err != nil {
+			return fmt.Errorf("encrypt deezer arl: %w", err)
 		}
 	}
-	return stateSet(ctx, b, store.StateKeyCoverArtConfig, toSave)
+	if err := stateSet(ctx, b, store.StateKeyCoverArtConfig, toSave); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "settings_update", "cover_art", "updated cover art providers")
+	log.Printf("settings updated: cover_art (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 // GetLyricsConfig implements GetLyricsConfig.
@@ -329,7 +336,12 @@ func (b *StoreBackend) getLyricsConfigWithStates(ctx context.Context, preloaded 
 func (b *StoreBackend) SaveLyricsConfig(ctx context.Context, cfg lyrics.Config) error {
 	cfg = lyrics.NormalizeConfig(cfg)
 	b.invalidateSettingsCache()
-	return stateSet(ctx, b, store.StateKeyLyricsConfig, cfg)
+	if err := stateSet(ctx, b, store.StateKeyLyricsConfig, cfg); err != nil {
+		return err
+	}
+	b.recordAudit(ctx, "settings_update", "lyrics", "updated lyrics providers")
+	log.Printf("settings updated: lyrics (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return nil
 }
 
 // TestConnections implements TestConnections.

@@ -179,6 +179,8 @@ func (b *StoreBackend) SaveDownloaderConfig(ctx context.Context, cfg DownloaderC
 	if cb != nil {
 		cb(cfg)
 	}
+	b.recordAudit(ctx, "settings_update", "downloaders", "updated downloader configuration")
+	log.Printf("settings updated: downloaders (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	return nil
 }
 
@@ -287,36 +289,42 @@ func (b *StoreBackend) SaveDirectoryConfig(ctx context.Context, cfg DirectoryCon
 	}
 	cb := b.onDirectoryChange
 	b.mu.Unlock()
-	b.pruneTracksForRemovedRoots(ctx, prevCfg, cfg)
+	pruned := b.pruneTracksForRemovedRoots(ctx, prevCfg, cfg)
 	if cb != nil {
 		cb(cfg)
 	}
+	detail := fmt.Sprintf("music=%s staging=%s pruned=%d", cfg.MusicRoot, cfg.StagingRoot, pruned)
+	b.recordAudit(ctx, "settings_update", "directories", detail)
+	log.Printf("settings updated: directories old_music=%q new_music=%q old_staging=%q new_staging=%q pruned=%d (actor=%s)",
+		prevCfg.MusicRoot, cfg.MusicRoot, prevCfg.StagingRoot, cfg.StagingRoot, pruned, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	return nil
 }
 
-func (b *StoreBackend) pruneTracksForRemovedRoots(ctx context.Context, prevCfg, newCfg DirectoryConfig) {
+func (b *StoreBackend) pruneTracksForRemovedRoots(ctx context.Context, prevCfg, newCfg DirectoryConfig) int64 {
 	if b.st == nil || !b.st.HasDB() {
-		return
+		return 0
 	}
 	newRoots := collectLibraryRoots(newCfg)
 	if len(newRoots) == 0 {
-		return
+		return 0
 	}
 	prevRoots := collectLibraryRoots(prevCfg)
 	if !hasRemovedRoot(prevRoots, newRoots) {
-		return
+		return 0
 	}
 	n, err := b.st.Tracks().PruneTracksOutsideRoots(ctx, newRoots)
 	if err != nil {
 		log.Printf("WARN prune removed-root tracks: %v", err)
-		return
+		return 0
 	}
 	if n > 0 {
+		log.Printf("WARN pruned %d track(s) outside updated library roots", n)
 		if rErr := b.st.Tracks().RefreshLibrarySummaries(ctx); rErr != nil {
 			log.Printf("WARN refresh summaries after root prune: %v", rErr)
 		}
 		b.InvalidateLibraryCache()
 	}
+	return n
 }
 
 func collectLibraryRoots(cfg DirectoryConfig) []string {
