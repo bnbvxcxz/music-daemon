@@ -576,7 +576,7 @@ func (s *Server) serveAlbumReplaceCandidates(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var sb strings.Builder
-	sb.WriteString(`<div class="table-wrap" style="max-height:240px;overflow:auto;margin-top:0.5rem;"><table><thead><tr><th>Peer / Folder</th><th>Files</th><th>Bitrate / Format</th><th class="col-actions">Action</th></tr></thead><tbody>`)
+	sb.WriteString(`<div class="table-wrap" style="max-height:240px;overflow:auto;margin-top:0.5rem;"><table><thead><tr><th>Peer / Folder</th><th>Files</th><th>Bitrate / Format</th><th>Slot / Speed</th><th class="col-actions">Action</th></tr></thead><tbody>`)
 	for _, c := range cands {
 		bps := "-"
 		if c.AvgBitrateKbps > 0 {
@@ -588,13 +588,21 @@ func (s *Server) serveAlbumReplaceCandidates(w http.ResponseWriter, r *http.Requ
 		if len(c.SampleFiles) > 0 {
 			samples = `<div class="muted" style="font-size:0.74rem;">` + html.EscapeString(strings.Join(c.SampleFiles, " · ")) + `</div>`
 		}
+		slotInfo := fmt.Sprintf("Q:%d", c.QueueLength)
+		if c.HasFreeUploadSlot {
+			slotInfo = "Free · " + slotInfo
+		}
+		if c.UploadSpeed > 0 {
+			slotInfo += fmt.Sprintf(" · %.1f KB/s", float64(c.UploadSpeed)/1024)
+		}
 		_, _ = fmt.Fprintf(&sb,
-			`<tr><td><strong>%s</strong><div class="track-path">%s</div>%s</td><td>%d</td><td>%s</td><td class="col-actions"><form method="post" action="%s" class="inline"><input type="hidden" name="mode" value="manual"><input type="hidden" name="peer" value="%s"><input type="hidden" name="dir" value="%s"><input type="hidden" name="query" value="%s"><input type="hidden" name="redirect" value="%s"><button type="submit">Use Folder</button></form></td></tr>`,
+			`<tr><td><strong>%s</strong><div class="track-path">%s</div>%s</td><td>%d</td><td>%s</td><td class="muted" style="white-space:nowrap;">%s</td><td class="col-actions"><form method="post" action="%s" class="inline"><input type="hidden" name="mode" value="manual"><input type="hidden" name="peer" value="%s"><input type="hidden" name="dir" value="%s"><input type="hidden" name="query" value="%s"><input type="hidden" name="redirect" value="%s"><button type="submit">Use Folder</button></form></td></tr>`,
 			html.EscapeString(c.Peer),
 			html.EscapeString(c.Dir),
 			samples,
 			c.FileCount,
 			html.EscapeString(bps),
+			html.EscapeString(slotInfo),
 			html.EscapeString(postAction),
 			html.EscapeString(c.Peer),
 			html.EscapeString(c.Dir),

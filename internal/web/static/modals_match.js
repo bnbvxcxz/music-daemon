@@ -469,12 +469,38 @@ function openReplaceAlbumModal(mbid, tid, title, artist) {
   const qInp = document.getElementById("replace-album-query");
   const cleanArtist = /^unknown artist$/i.test((artist || "").trim()) ? "" : artist;
   const cleanTitle = /^unknown album$/i.test((title || "").trim()) ? "" : title;
-  if (qInp) qInp.value = [cleanArtist || "", cleanTitle || ""].filter(Boolean).join(" ").trim();
+  const initialQ = [cleanArtist || "", cleanTitle || ""].filter(Boolean).join(" ").trim();
+  if (qInp) qInp.value = initialQ;
+  const autoQ = document.getElementById("replace-album-auto-query");
+  if (autoQ) autoQ.value = initialQ;
+  if (qInp && !qInp.dataset.mdQueryWired) {
+    qInp.dataset.mdQueryWired = "1";
+    qInp.addEventListener("input", () => {
+      const aq = document.getElementById("replace-album-auto-query");
+      if (aq) aq.value = qInp.value;
+    });
+    qInp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        runReplaceAlbumSearch();
+      }
+    });
+  }
   const list = document.getElementById("replace-album-candidates-list");
   if (list) list.innerHTML = "";
   const base = mbid ? ("/releases/mbz/" + encodeURIComponent(mbid)) : ("/albums/local/" + encodeURIComponent(tid));
   const form = document.getElementById("replace-album-auto-form");
-  if (form) form.action = base + "/replace";
+  if (form) {
+    form.action = base + "/replace";
+    if (!form.dataset.mdQueryWired) {
+      form.dataset.mdQueryWired = "1";
+      form.addEventListener("submit", () => {
+        const aq = document.getElementById("replace-album-auto-query");
+        const qi = document.getElementById("replace-album-query");
+        if (aq && qi) aq.value = qi.value;
+      });
+    }
+  }
   const red = document.getElementById("replace-album-redirect");
   if (red) red.value = window.location.pathname + window.location.search;
   if (window.OverlayManager) window.OverlayManager.openModal(modal);

@@ -56,7 +56,7 @@ func (b *StoreBackend) SearchAlbumReplaceCandidates(ctx context.Context, ref dom
 	}
 	dc := b.loadDownloaderConfig(ctx)
 	if strings.TrimSpace(dc.SlskdURL) == "" {
-		return nil, nil
+		return nil, fmt.Errorf("slskd is not configured")
 	}
 	sc := slskd.NewClient(dc.SlskdURL, slskd.WithAPIKey(dc.SlskdAPIKey))
 	sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -120,13 +120,16 @@ func summarizeAlbumReplaceGroup(g slskd.FolderCandidate) (AlbumReplaceCandidate,
 		avg = bpsSum / bpsCnt
 	}
 	return AlbumReplaceCandidate{
-		Source:         "slskd",
-		Peer:           g.Username,
-		Dir:            g.DirectoryPath,
-		FileCount:      count,
-		AvgBitrateKbps: avg,
-		Ext:            ext,
-		SampleFiles:    samples,
+		Source:            "slskd",
+		Peer:              g.Username,
+		Dir:               g.DirectoryPath,
+		FileCount:         count,
+		AvgBitrateKbps:    avg,
+		Ext:               ext,
+		SampleFiles:       samples,
+		UploadSpeed:       g.UploadSpeed,
+		QueueLength:       g.QueueLength,
+		HasFreeUploadSlot: g.HasFreeUploadSlot,
 	}, true
 }
 

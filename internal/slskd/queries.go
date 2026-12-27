@@ -45,11 +45,14 @@ type SearchTier struct {
 
 // FolderCandidate represents FolderCandidate data.
 type FolderCandidate struct {
-	Key           string
-	Username      string
-	DirectoryPath string
-	Files         []SearchFile
-	Listing       judge.Listing
+	Key               string
+	Username          string
+	DirectoryPath     string
+	Files             []SearchFile
+	Listing           judge.Listing
+	HasFreeUploadSlot bool
+	UploadSpeed       int64
+	QueueLength       int
 }
 
 // SoulseekQueryText replaces non-letter/non-digit characters with spaces because
@@ -237,9 +240,12 @@ func GroupSearchResults(responses []SearchResponse, failedPeers []string) []Fold
 				}
 				entry = &groupEntry{
 					candidate: &FolderCandidate{
-						Key:           user + "\x00" + dir,
-						Username:      user,
-						DirectoryPath: dir,
+						Key:               user + "\x00" + dir,
+						Username:          user,
+						DirectoryPath:     dir,
+						HasFreeUploadSlot: resp.HasFreeUploadSlot,
+						UploadSpeed:       int64(resp.UploadSpeed),
+						QueueLength:       resp.QueueLength,
 						Listing: judge.Listing{
 							ArtistLabel: parentDir,
 							AlbumLabel:  path.Base(dir),

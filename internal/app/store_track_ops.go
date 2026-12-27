@@ -18,6 +18,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
+	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
@@ -1017,14 +1018,20 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 	}
 	var out []ReplaceCandidate
 	dc := b.loadDownloaderConfig(ctx)
-	if strings.TrimSpace(dc.SlskdURL) != "" {
+	var slskdErr error
+	if strings.TrimSpace(dc.SlskdURL) == "" {
+		slskdErr = fmt.Errorf("slskd is not configured")
+	} else {
 		sc := slskd.NewClient(dc.SlskdURL, slskd.WithAPIKey(dc.SlskdAPIKey))
 		sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
-		if srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{}); err == nil {
+		srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{})
+		if err != nil {
+			slskdErr = err
+		} else {
 			for _, resp := range srch.Responses {
 				for _, f := range resp.Files {
-					if f.IsLocked {
+					if f.IsLocked || !matcher.IsAudioFile(f.Filename) {
 						continue
 					}
 					ext := strings.ToLower(filepath.Ext(f.Filename))
@@ -1037,8 +1044,11 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 						Ext:         ext,
 					})
 					if len(out) >= 15 {
-						return out, nil
+						break
 					}
+				}
+				if len(out) >= 15 {
+					break
 				}
 			}
 		}
@@ -1050,7 +1060,7 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 		DurationMS: durMS,
 		Ext:        ".opus",
 	})
-	return out, nil
+	return out, slskdErr
 }
 
 func strPtr(s string) *string { return &s }

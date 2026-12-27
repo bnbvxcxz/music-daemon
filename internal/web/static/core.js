@@ -585,6 +585,7 @@ function wireBulk(allId, itemCls, countId) {
       if (!e.target.classList || !e.target.classList.contains(itemCls)) return;
       const curSelectAll = document.getElementById(allId);
       const checks = getChecks();
+      if (lastChecked && !lastChecked.isConnected) lastChecked = null;
       if (e.shiftKey && lastChecked && lastChecked !== e.target) {
         const a = checks.indexOf(lastChecked), b = checks.indexOf(e.target);
         if (a !== -1 && b !== -1) {
@@ -597,8 +598,9 @@ function wireBulk(allId, itemCls, countId) {
       updateCount();
     });
   }
-  if (selectAll && !selectAll.dataset.bulkWired) {
-    selectAll.dataset.bulkWired = "1";
+  const wiredKey = "bulkWired_" + itemCls;
+  if (selectAll && !selectAll.dataset[wiredKey]) {
+    selectAll.dataset[wiredKey] = "1";
     selectAll.addEventListener("change", () => {
       for (const c of getChecks()) c.checked = selectAll.checked;
       updateCount();

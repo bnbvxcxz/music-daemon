@@ -543,13 +543,16 @@ type AlbumReplaceInput struct {
 
 // AlbumReplaceCandidate describes a Soulseek folder candidate returned by manual album replace search.
 type AlbumReplaceCandidate struct {
-	Source         string
-	Peer           string
-	Dir            string
-	FileCount      int
-	AvgBitrateKbps int
-	Ext            string
-	SampleFiles    []string
+	Source            string
+	Peer              string
+	Dir               string
+	FileCount         int
+	AvgBitrateKbps    int
+	Ext               string
+	SampleFiles       []string
+	UploadSpeed       int64
+	QueueLength       int
+	HasFreeUploadSlot bool
 }
 
 // ReplaceCandidate represents ReplaceCandidate data.

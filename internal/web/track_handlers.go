@@ -666,7 +666,7 @@ func (s *Server) handleReplaceTrackCandidates(w http.ResponseWriter, r *http.Req
 	}
 	cands, err := s.backend.SearchReplaceCandidates(r.Context(), tid)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err != nil {
+	if err != nil && len(cands) == 0 {
 		_, _ = fmt.Fprintf(w, `<div class="badge badge-err">Search failed: %s</div>`, html.EscapeString(err.Error()))
 		return
 	}
@@ -675,6 +675,9 @@ func (s *Server) handleReplaceTrackCandidates(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var sb strings.Builder
+	if err != nil {
+		_, _ = fmt.Fprintf(&sb, `<div class="badge badge-warn" style="margin-bottom:0.4rem;">slskd unavailable: %s</div>`, html.EscapeString(FormatUserError(err)))
+	}
 	sb.WriteString(`<div class="table-wrap" style="max-height:220px;overflow:auto;margin-top:0.5rem;"><table><thead><tr><th>Source</th><th>Peer / File</th><th>Bitrate</th><th class="col-actions">Action</th></tr></thead><tbody>`)
 	for _, c := range cands {
 		preferYt := ""

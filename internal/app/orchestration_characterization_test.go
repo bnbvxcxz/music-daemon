@@ -753,3 +753,25 @@ func TestWantedRetryFailedAndBlacklistReleaseGroup(t *testing.T) {
 		t.Fatalf("NormalizeSortQuery(merge_candidates).Tab = %q, want merge_candidates", norm.Tab)
 	}
 }
+
+func TestReplaceCandidatesUnconfiguredSlskdSurfacesErrorAndYtdlp(t *testing.T) {
+	ctx := context.Background()
+	db := newStubDB(func(q string, args []any) ([]string, [][]any) {
+		if strings.Contains(q, "WHERE lt.id = $1") {
+			return trackSelectColNames, [][]any{makeTrackRowValues(1, "/music/Artist/Album/01.flac", "Album", "Artist", "", 1, 1, false)}
+		}
+		return nil, nil
+	}, nil)
+	defer db.Close()
+	b := NewStoreBackend(ctx, store.New(db), nil, nil, nil)
+	cands, err := b.SearchReplaceCandidates(ctx, 1)
+	if err == nil {
+		t.Fatal("expected error when slskd is not configured")
+	}
+	if len(cands) != 1 || cands[0].Source != "ytdlp" {
+		t.Fatalf("expected ytdlp fallback candidate even when slskd unconfigured, got %+v", cands)
+	}
+	if _, aErr := b.SearchAlbumReplaceCandidates(ctx, domain.NewTrackAlbumRef(1), "Artist Album"); aErr == nil {
+		t.Fatal("expected SearchAlbumReplaceCandidates error when slskd is not configured")
+	}
+}
