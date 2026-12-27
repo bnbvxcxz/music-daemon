@@ -88,9 +88,9 @@
       </div>
       <div class="player-transport">
         <div class="player-transport-btns">
-          <button type="button" data-ui-action="player-prev" title="Previous" style="min-height:0;padding:0.15rem 0.45rem;">⏮</button>
-          <button type="button" id="player-play-btn" data-ui-action="player-play" title="Play/Pause" style="min-height:0;padding:0.2rem 0.55rem;">▶</button>
-          <button type="button" data-ui-action="player-next" title="Next" style="min-height:0;padding:0.15rem 0.45rem;">⏭</button>
+          <button type="button" data-ui-action="player-prev" aria-keyshortcuts="P" title="Previous (P)" style="min-height:0;padding:0.15rem 0.45rem;">⏮</button>
+          <button type="button" id="player-play-btn" data-ui-action="player-play" aria-keyshortcuts="Space" title="Play/Pause (Space)" style="min-height:0;padding:0.2rem 0.55rem;">▶</button>
+          <button type="button" data-ui-action="player-next" aria-keyshortcuts="N" title="Next (N)" style="min-height:0;padding:0.15rem 0.45rem;">⏭</button>
         </div>
         <div class="player-transport-bar">
           <span id="player-cur-time" class="player-time">0:00</span>
@@ -102,7 +102,7 @@
       <audio id="audio-preview-b" preload="auto" style="display:none;"></audio>
       <div class="player-controls">
         <div class="player-vol-wrap">
-          <button type="button" id="player-mute-btn" data-ui-action="player-mute" title="Mute/Unmute" style="min-height:0;padding:0.15rem 0.4rem;">🔊</button>
+          <button type="button" id="player-mute-btn" data-ui-action="player-mute" aria-keyshortcuts="M" title="Mute/Unmute (M)" style="min-height:0;padding:0.15rem 0.4rem;">🔊</button>
           <input id="player-volume" class="player-volume" type="range" min="0" max="100" value="85" oninput="setPlayerVolume(this.value)" title="Volume">
         </div>
         <button type="button" id="player-shuffle-btn" data-ui-action="player-shuffle" title="Shuffle" style="min-height:0;padding:0.15rem 0.45rem;">🔀</button>

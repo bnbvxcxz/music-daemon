@@ -706,8 +706,19 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   const urlIn = document.getElementById("cover-url-input");
   if (urlIn) {
+    let urlPreviewTimer = null;
     urlIn.addEventListener("input", () => {
-      if (urlIn.value.trim()) resetCoverSources("url");
+      const val = urlIn.value.trim();
+      if (val) resetCoverSources("url");
+      clearTimeout(urlPreviewTimer);
+      urlPreviewTimer = setTimeout(() => {
+        const curImg = document.getElementById("cover-modal-current");
+        if (!curImg) return;
+        if (/^https?:\/\/\S+$/i.test(val)) {
+          curImg.onerror = () => { curImg.onerror = null; curImg.src = FALLBACK_COVER; };
+          curImg.src = val;
+        }
+      }, 350);
     });
   }
   if (dz && fi) {

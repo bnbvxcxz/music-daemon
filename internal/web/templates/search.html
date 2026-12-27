@@ -151,7 +151,6 @@
       {{end}}{{end}}
     </tbody>
   </table></div>
-  {{template "pagination" (dict "Pagination" .ArtistPagination "BaseURL" (printf "/search?scope=%s&q=%s&apage=%d&tpage=%d" .Scope (urlquery .Query) .AlbumPagination.Page .TrackPagination.Page) "PageParam" "artpage" "HideLimit" true "Label" "artists")}}
   {{end}}
   {{template "pagination" (dict "Pagination" .AlbumPagination "BaseURL" (printf "/search?scope=%s&q=%s&artpage=%d&tpage=%d" .Scope (urlquery .Query) .ArtistPagination.Page .TrackPagination.Page) "PageParam" "apage" "HideLimit" true "Label" "albums")}}
   {{end}}
@@ -171,12 +170,11 @@
   {{end}}
 
   {{if and (not .UnifiedArtists) (not .UnifiedAlbums) (not .UnifiedTracks) (ne .Status "loading")}}
-  <div class="card">
-    <p class="muted">{{if .Error}}{{.Error}}{{else if .Query}}No matches found for "{{.Query}}". Try another term or Refresh.{{else}}Enter an artist, album, or track query above.{{end}}</p>
-    {{if and .Query (eq .Scope "local")}}
-    <div class="actions"><a class="btn" href="/search?scope=unified&q={{urlquery .Query}}">No local matches — Search MusicBrainz for '{{.Query}}' →</a></div>
-    {{end}}
-  </div>
+  {{$msg := "Enter an artist, album, or track query above."}}
+  {{if .Error}}{{$msg = .Error}}{{else if .Query}}{{$msg = printf "No matches found for %q. Try another term or Refresh." .Query}}{{end}}
+  {{$actLabel := ""}}{{$actHref := ""}}
+  {{if and .Query (eq .Scope "local")}}{{$actLabel = printf "No local matches — Search MusicBrainz for '%s' →" .Query}}{{$actHref = printf "/search?scope=unified&q=%s" (urlquery .Query)}}{{end}}
+  {{template "empty_state" (dict "Message" $msg "ActionLabel" $actLabel "ActionHref" $actHref)}}
   {{end}}
 </div>
 {{end}}

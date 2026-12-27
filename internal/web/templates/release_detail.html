@@ -66,41 +66,19 @@
           </summary>
           <div class="menu-pop" style="left:0;right:auto;min-width:19rem;max-height:320px;overflow-y:auto;">
             {{range .Detail.Editions}}
+            {{$rowDict := dict "Edition" . "PrimaryMBID" $.Detail.PrimaryEditionMBID "InLibrary" $.Detail.InLibraryEditions "CurrentMBID" $.Detail.Release.MBID}}
             {{if $.Detail.IsReleaseGroupView}}
             <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
-              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
-                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
-                <span>
-                  {{if eq .MBID $.Detail.PrimaryEditionMBID}}<span class="badge">Primary</span>{{end}}
-                  {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
-                  {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
-                </span>
-              </div>
-              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
+              {{template "edition_row_body" $rowDict}}
             </a>
-            {{else}}
-            {{if eq .MBID $.Detail.Release.MBID}}
+            {{else if eq .MBID $.Detail.Release.MBID}}
             <div style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:rgba(99,102,241,0.16);border-bottom:1px solid var(--border);">
-              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
-                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
-                <span>
-                  {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
-                  ✓
-                </span>
-              </div>
-              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
+              {{template "edition_row_body" $rowDict}}
             </div>
             {{else}}
             <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
-              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
-                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
-                <span>
-                  {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
-                </span>
-              </div>
-              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
+              {{template "edition_row_body" $rowDict}}
             </button>
-            {{end}}
             {{end}}
             {{end}}
           </div>

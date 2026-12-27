@@ -64,7 +64,7 @@
     {{end}}
   </div>
   {{else}}
-  <p class="muted" style="margin:0.4rem 0 0;">No albums indexed yet. Run a library scan or search MusicBrainz to get started.</p>
+  {{template "empty_state" (dict "Message" "No albums indexed yet. Run a library scan or search MusicBrainz to get started." "ActionLabel" "Search MusicBrainz →" "ActionHref" "/search?scope=remote")}}
   {{end}}
 </div>
 

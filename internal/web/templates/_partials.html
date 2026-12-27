@@ -287,3 +287,25 @@
   </div>
 </div>
 {{end}}
+
+{{define "empty_state"}}
+<div class="card empty-state" style="flex-direction:column;align-items:flex-start;gap:0.4rem;">
+  {{if .Title}}<strong>{{.Title}}</strong>{{end}}
+  <p class="muted" style="margin:0;">{{.Message}}</p>
+  {{if and .ActionLabel .ActionHref}}
+  <div class="actions"><a class="btn" href="{{.ActionHref}}">{{.ActionLabel}}</a></div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "edition_row_body"}}
+<div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
+  <strong>{{if eq .Edition.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Edition.Disambiguation}}{{.Edition.Disambiguation}}{{else if .Edition.Format}}{{.Edition.Format}}{{else}}Standard{{end}}</strong>
+  <span>
+    {{if eq .Edition.MBID .PrimaryMBID}}<span class="badge">Primary</span>{{end}}
+    {{if index .InLibrary .Edition.MBID}}<span class="badge badge-ok">In Library</span>{{end}}
+    {{if eq .Edition.MBID .CurrentMBID}}✓{{end}}
+  </span>
+</div>
+<span class="muted" style="font-size:0.74rem;">{{if .Edition.ReleaseDate}}{{.Edition.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Edition.Country}} · {{.Edition.Country}}{{end}}{{if .Edition.Format}} · {{.Edition.Format}}{{end}}{{if gt .Edition.TrackCount 0}} · {{.Edition.TrackCount}} tracks{{else if gt (len .Edition.Tracks) 0}} · {{len .Edition.Tracks}} tracks{{end}}{{if .Edition.CatalogNumber}} · {{.Edition.CatalogNumber}}{{else if .Edition.Label}} · {{.Edition.Label}}{{end}}{{if gt (len .Edition.MBID) 8}} · {{slice .Edition.MBID 0 8}}{{end}}</span>
+{{end}}

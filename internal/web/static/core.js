@@ -508,7 +508,7 @@ function capFlashToastStack(stack, maxCount) {
   }
 }
 
-function showFlashToast(msg, isErr) {
+function showFlashToast(msg, isErr, action) {
   if (!msg) return;
   const stack = ensureFlashToastStack();
   const existing = findMatchingToast(stack, msg);
@@ -523,12 +523,21 @@ function showFlashToast(msg, isErr) {
   el.setAttribute("role", isErr ? "alert" : "status");
   const txt = document.createElement("span");
   txt.textContent = msg;
+  el.append(txt);
+  if (action && action.label && action.href) {
+    const a = document.createElement("a");
+    a.href = action.href;
+    a.className = "btn";
+    a.style.cssText = "min-height:0;padding:0.1rem 0.45rem;font-size:0.76rem;";
+    a.textContent = action.label;
+    el.append(a);
+  }
   const close = document.createElement("button");
   close.type = "button";
   close.className = "flash-toast-close";
   close.setAttribute("aria-label", "Dismiss");
   close.textContent = "×";
-  el.append(txt, close);
+  el.append(close);
   stack.appendChild(el);
   wireFlashToasts(stack);
 }

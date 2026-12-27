@@ -748,7 +748,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("keydown", (e) => {
     if (!document.body.classList.contains("has-audio-preview")) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (document.querySelector(".modal-backdrop.open")) return;
+    if (document.querySelector(".modal-backdrop.open, [role='menu'].open, details.menu[open]")) return;
     const ae = document.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return;
     if (e.code === "Space") {
@@ -770,6 +770,9 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (e.key === "p" || e.key === "P") {
       e.preventDefault();
       prevAudioTrack();
+    } else if (e.key === "m" || e.key === "M") {
+      e.preventDefault();
+      togglePlayerMute();
     }
   });
 
