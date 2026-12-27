@@ -1910,6 +1910,35 @@ func TestPostgresIntegrationAuditAndSection6Contracts(t *testing.T) {
 	if err != nil || len(allWanted) <= 200 {
 		t.Fatalf("ListAllWanted len = %d (err=%v), want > 200", len(allWanted), err)
 	}
+	queueActivity, err := st1.Wanted().ListWantedActivity(ctx, false, "", 200)
+	if err != nil {
+		t.Fatalf("ListWantedActivity(queue): %v", err)
+	}
+	foundStagedInActivity := false
+	for _, r := range queueActivity {
+		if r.ID == stagedID {
+			foundStagedInActivity = true
+		}
+		if domain.WantedStatus(r.Status).IsTerminal() {
+			t.Fatalf("ListWantedActivity(queue) returned terminal row %d (status=%s)", r.ID, r.Status)
+		}
+	}
+	if !foundStagedInActivity {
+		t.Fatalf("ListWantedActivity(queue) missed older active item %d behind >200 newer terminal rows", stagedID)
+	}
+	filteredQueueActivity, err := st1.Wanted().ListWantedActivity(ctx, false, "staged artist", 200)
+	if err != nil || len(filteredQueueActivity) != 1 || filteredQueueActivity[0].ID != stagedID {
+		t.Fatalf("ListWantedActivity(queue, filter) = %+v (err=%v), want only %d", filteredQueueActivity, err, stagedID)
+	}
+	historyActivity, err := st1.Wanted().ListWantedActivity(ctx, true, "", 200)
+	if err != nil || len(historyActivity) == 0 {
+		t.Fatalf("ListWantedActivity(history) = len %d (err=%v), want > 0", len(historyActivity), err)
+	}
+	for _, r := range historyActivity {
+		if !domain.WantedStatus(r.Status).IsTerminal() {
+			t.Fatalf("ListWantedActivity(history) returned non-terminal row %d (status=%s)", r.ID, r.Status)
+		}
+	}
 
 	// 7. PruneMissingTracks refreshes summaries and InTx defers RefreshLibrarySummaries outside tx.
 	if err := st1.Tracks().PersistScannedTracks(ctx, []ScannedTrackInput{

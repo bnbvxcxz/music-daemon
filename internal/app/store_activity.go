@@ -29,22 +29,14 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 	filter = strings.TrimSpace(filter)
 	fl := strings.ToLower(filter)
 
-	allWanted, err := b.ListWanted(ctx, "")
-	if err != nil {
-		return ActivityView{}, err
-	}
 	paused, err := b.IsQueuePaused(ctx)
 	if err != nil {
 		return ActivityView{}, err
 	}
 
-	queueItems, historyItems := splitActivityWantedItems(allWanted, fl)
-	queueCount, historyCount := len(queueItems), len(historyItems)
-	if b.st != nil && b.st.HasDB() {
-		if qCnt, hCnt, cErr := b.st.Wanted().CountWantedActivity(ctx, fl); cErr == nil {
-			queueCount = qCnt
-			historyCount = hCnt
-		}
+	queueItems, historyItems, queueCount, historyCount, err := b.loadActivityWantedTab(ctx, tab, fl)
+	if err != nil {
+		return ActivityView{}, err
 	}
 	missing := b.loadActivityMissingItems(ctx, fl)
 	missingCount := len(missing)
@@ -90,6 +82,34 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		view.Items = queueItems
 	}
 	return view, nil
+}
+
+func (b *StoreBackend) loadActivityWantedTab(ctx context.Context, tab, fl string) (queueItems, historyItems []WantedRow, queueCount, historyCount int, err error) {
+	if b.st == nil || !b.st.HasDB() {
+		allWanted, lErr := b.ListWanted(ctx, "")
+		if lErr != nil {
+			return nil, nil, 0, 0, lErr
+		}
+		queueItems, historyItems = splitActivityWantedItems(allWanted, fl)
+		return queueItems, historyItems, len(queueItems), len(historyItems), nil
+	}
+	if qCnt, hCnt, cErr := b.st.Wanted().CountWantedActivity(ctx, fl); cErr == nil {
+		queueCount = qCnt
+		historyCount = hCnt
+	}
+	if tab != "queue" && tab != "history" {
+		return nil, nil, queueCount, historyCount, nil
+	}
+	rows, lErr := b.st.Wanted().ListWantedActivity(ctx, tab == "history", fl, 200)
+	if lErr != nil {
+		return nil, nil, 0, 0, lErr
+	}
+	out := wantedRowsFromStore(rows)
+	if tab == "history" {
+		return nil, out, queueCount, historyCount, nil
+	}
+	b.AttachSlskdProgress(ctx, out)
+	return out, nil, queueCount, historyCount, nil
 }
 
 func splitActivityWantedItems(allWanted []WantedRow, fl string) (queueItems, historyItems []WantedRow) {

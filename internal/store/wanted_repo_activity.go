@@ -79,6 +79,32 @@ func (r *pgWantedRepo) CountWantedActivity(ctx context.Context, filter string) (
 	return queueCount, historyCount, nil
 }
 
+func (r *pgWantedRepo) ListWantedActivity(ctx context.Context, history bool, filter string, limit int) ([]WantedRow, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	term := pq.Array(domain.WantedStatusStrings(domain.WantedTerminalStatuses))
+	statusCond := `NOT (status = ANY($1))`
+	if history {
+		statusCond = `status = ANY($1)`
+	}
+	fl := strings.ToLower(strings.TrimSpace(filter))
+	if fl == "" {
+		return r.queryWanted(ctx, "ListWantedActivity", `WHERE `+statusCond+` ORDER BY id DESC LIMIT $2`, term, limit)
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	pat := "%" + esc.Replace(fl) + "%"
+	return r.queryWanted(ctx, "ListWantedActivity", `
+		WHERE `+statusCond+`
+		  AND (
+			LOWER(COALESCE(artist_name, '')) LIKE $2 ESCAPE '\'
+			OR LOWER(COALESCE(title, '')) LIKE $2 ESCAPE '\'
+			OR LOWER(COALESCE(last_error, '')) LIKE $2 ESCAPE '\'
+			OR LOWER(COALESCE(status, '')) LIKE $2 ESCAPE '\'
+		  )
+		ORDER BY id DESC LIMIT $3`, term, pat, limit)
+}
+
 func (r *pgWantedRepo) CountWantedHealth(ctx context.Context) (active, failed, staged int, err error) {
 	if r.db == nil {
 		return 0, 0, 0, nil

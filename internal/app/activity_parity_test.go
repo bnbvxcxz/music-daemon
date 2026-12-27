@@ -83,6 +83,39 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 	}
 }
 
+func TestGetActivityQueueUsesStatusScopedQuery(t *testing.T) {
+	now := time.Now().UTC()
+	var seenQueries []string
+	st := openAppStubStore(t, &appStubState{
+		onQuery: func(q string) ([]string, [][]driver.Value) {
+			seenQueries = append(seenQueries, q)
+			switch {
+			case strings.Contains(q, "FROM daemon_state"):
+				return []string{"key", "value_json"}, nil
+			case strings.Contains(q, "COUNT(*) FILTER"):
+				return []string{"q", "h"}, [][]driver.Value{{int64(1), int64(250)}}
+			case strings.Contains(q, "FROM wanted_items") && strings.Contains(q, "NOT (status = ANY"):
+				return []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_search_id", "slskd_username", "staged_path", "failed_peers", "last_error", "requested_by", "created_at", "updated_at"}, [][]driver.Value{
+					{int64(7), "recording", "", "", "", "Active Artist", "Active Track", "pending", "", "", "", "{}", "", "", now, now},
+				}
+			default:
+				return nil, nil
+			}
+		},
+	})
+	b := NewStoreBackend(context.Background(), st, nil, nil, nil)
+	view, err := b.GetActivity(context.Background(), "queue", "")
+	if err != nil {
+		t.Fatalf("GetActivity(queue): %v", err)
+	}
+	if view.QueueCount != 1 || view.HistoryCount != 250 {
+		t.Fatalf("counts = (%d, %d), want (1, 250)", view.QueueCount, view.HistoryCount)
+	}
+	if len(view.Items) != 1 || view.Items[0].ID != 7 || view.Items[0].ArtistName != "Active Artist" {
+		t.Fatalf("queue view.Items = %+v, want 1 active item id=7", view.Items)
+	}
+}
+
 func TestHealthCountParityInvariant(t *testing.T) {
 	st := openAppStubStore(t, &appStubState{
 		onQuery: func(q string) ([]string, [][]driver.Value) {
