@@ -572,9 +572,11 @@ func (w *Worker) attemptCandidateDownload(
 		return nil, cand.folder.Username, true, err
 	}
 	if len(enq.Failed) > 0 || len(enq.Transfers) != len(enqueueFiles) {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		for _, tr := range enq.Transfers {
-			_ = slskdCli.DeleteTransfer(ctx, cand.folder.Username, tr.ID, true)
+			_ = slskdCli.DeleteTransfer(cleanCtx, cand.folder.Username, tr.ID, true)
 		}
+		cancel()
 		pErr := fmt.Errorf("partial slskd enqueue for %s (%d/%d transfers, %d failed)", cand.folder.Username, len(enq.Transfers), len(enqueueFiles), len(enq.Failed))
 		w.recordCandidateFailure(ctx, p.WantedID, cand.folder.Username, targetRel.MBID, pErr, false)
 		*failedPeers = append(*failedPeers, cand.folder.Username)
@@ -593,9 +595,9 @@ func (w *Worker) attemptCandidateDownload(
 		w.active.TrackTransfers(ctx, p.WantedID, slskdCli, cand.folder.Username, ids)
 	}
 	if _, err := slskdCli.WaitForTransfers(ctx, cand.folder.Username, ids); err != nil {
-		for _, id := range ids {
-			_ = slskdCli.DeleteTransfer(ctx, cand.folder.Username, id, true)
-		}
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		cleanupSlskdTransfers(cleanCtx, slskdCli, cand.folder.Username, ids)
+		cancel()
 		w.recordAlbumTransferHistory(ctx, slskdCli, p.WantedID, cand.folder.Username, ids, enqueueFiles, nil, "failed", err.Error(), nil)
 		if isTransientSlskdErr(err) || errors.Is(err, context.Canceled) {
 			return nil, cand.folder.Username, true, err

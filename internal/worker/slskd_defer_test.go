@@ -92,3 +92,52 @@ func TestReleaseAcquireDefersWhenSlskdConnectingWithoutCallingMB(t *testing.T) {
 		t.Fatalf("expected recovered slskd snapshot, got %+v", snap)
 	}
 }
+
+type recordingCleanupSlskd struct {
+	fakeSlskdClient
+	waitErr        error
+	deleteCalled   int
+	deleteCtxAlive bool
+}
+
+func (s *recordingCleanupSlskd) EnqueueBatch(context.Context, string, []slskd.EnqueueFile) (slskd.EnqueueResult, error) {
+	return slskd.EnqueueResult{Transfers: []slskd.Transfer{{ID: "tr-1"}}}, nil
+}
+
+func (s *recordingCleanupSlskd) WaitForTransfers(context.Context, string, []string) ([]slskd.Transfer, error) {
+	return nil, s.waitErr
+}
+
+func (s *recordingCleanupSlskd) DeleteTransfer(ctx context.Context, _ string, _ string, _ bool) error {
+	s.deleteCalled++
+	s.deleteCtxAlive = ctx.Err() == nil
+	return nil
+}
+
+func TestDownloadSlskdRecordingCandidateTransientAndCancelCleanup(t *testing.T) {
+	w := &Worker{}
+
+	// 1. Canceled context must still run DeleteTransfer with a live context and not blacklist peer.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cli1 := &recordingCleanupSlskd{waitErr: context.Canceled}
+	var failed1 []string
+	_, _, ok := w.downloadSlskdRecordingCandidate(ctx, 1, cli1, "peer-a", slskd.SearchFile{Filename: "a.flac", Size: 100}, &failed1)
+	if ok {
+		t.Fatal("expected ok=false on canceled transfer")
+	}
+	if cli1.deleteCalled != 1 || !cli1.deleteCtxAlive {
+		t.Fatalf("expected DeleteTransfer once with live ctx, got called=%d alive=%v", cli1.deleteCalled, cli1.deleteCtxAlive)
+	}
+	if len(failed1) != 0 {
+		t.Fatalf("expected no failedPeers on cancel, got %v", failed1)
+	}
+
+	// 2. Transient slskd error must not blacklist peer.
+	cli2 := &recordingCleanupSlskd{waitErr: slskd.ErrTransientOutage}
+	var failed2 []string
+	_, _, ok = w.downloadSlskdRecordingCandidate(context.Background(), 2, cli2, "peer-b", slskd.SearchFile{Filename: "b.flac", Size: 100}, &failed2)
+	if ok || cli2.deleteCalled != 1 || len(failed2) != 0 {
+		t.Fatalf("transient error: ok=%v deleteCalled=%d failedPeers=%v", ok, cli2.deleteCalled, failed2)
+	}
+}

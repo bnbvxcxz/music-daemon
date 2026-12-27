@@ -534,8 +534,10 @@ func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID i
 	defer releasePeer()
 	enq, err := slskdCli.EnqueueBatch(ctx, user, []slskd.EnqueueFile{{Filename: file.Filename, Size: file.Size}})
 	if err != nil || len(enq.Transfers) == 0 {
-		*failedPeers = append(*failedPeers, user)
-		w.blacklistPeer(ctx, wantedID, user, err)
+		if !isTransientSlskdErr(err) && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			*failedPeers = append(*failedPeers, user)
+			w.blacklistPeer(ctx, wantedID, user, err)
+		}
 		return "", "", false
 	}
 	transferID := enq.Transfers[0].ID
@@ -543,9 +545,9 @@ func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID i
 		w.active.TrackTransfers(ctx, wantedID, slskdCli, user, []string{transferID})
 	}
 	if _, err := slskdCli.WaitForTransfers(ctx, user, []string{transferID}); err != nil {
-		*failedPeers = append(*failedPeers, user)
-		w.blacklistPeer(ctx, wantedID, user, err)
-		_ = slskdCli.DeleteTransfer(ctx, user, transferID, true)
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		_ = slskdCli.DeleteTransfer(cleanCtx, user, transferID, true)
+		cancel()
 		w.recordSlskdTransferHistory(ctx, store.SlskdTransferHistoryRow{
 			WantedID:       wantedID,
 			Username:       user,
@@ -554,6 +556,10 @@ func (w *Worker) downloadSlskdRecordingCandidate(ctx context.Context, wantedID i
 			Status:         "failed",
 			Reason:         err.Error(),
 		})
+		if !isTransientSlskdErr(err) && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			*failedPeers = append(*failedPeers, user)
+			w.blacklistPeer(ctx, wantedID, user, err)
+		}
 		return "", "", false
 	}
 	if ctx.Err() != nil || (w.active != nil && w.active.IsCanceled(wantedID, 0)) {
