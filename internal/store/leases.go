@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -144,6 +145,7 @@ func RunWithRefreshLease(
 		defer wg.Done()
 		t := time.NewTicker(renewInterval)
 		defer t.Stop()
+		lastRenewOK := st.leaseNow()
 		for {
 			select {
 			case <-stopRenew:
@@ -152,7 +154,17 @@ func RunWithRefreshLease(
 				return
 			case <-t.C:
 				ok, rErr := st.RenewRefreshLease(leaseCtx, leaseKey, ownerID, ttl)
+				if rErr == nil && ok {
+					lastRenewOK = st.leaseNow()
+					continue
+				}
 				if rErr == nil && !ok {
+					log.Printf("WARN refresh lease %q lost; canceling lease context", leaseKey)
+					cancelLease()
+					return
+				}
+				if st.leaseNow().Sub(lastRenewOK) >= ttl {
+					log.Printf("WARN refresh lease %q renewal failed for %s (%v); canceling lease context", leaseKey, ttl, rErr)
 					cancelLease()
 					return
 				}

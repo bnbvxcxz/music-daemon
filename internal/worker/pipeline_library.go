@@ -468,6 +468,19 @@ func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time
 	if !w.st.HasDB() {
 		return nil
 	}
+	acquired, err := store.RunWithRefreshLease(ctx, w.st, "daily-maintenance-backup", store.NewLeaseOwnerID("worker"), 10*time.Minute, 2*time.Minute, func(leaseCtx context.Context) error {
+		return w.runDailyMaintenanceAndBackupLocked(leaseCtx, now)
+	})
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		domain.Debugf("worker: daily maintenance/backup skipped (lease held)")
+	}
+	return nil
+}
+
+func (w *Worker) runDailyMaintenanceAndBackupLocked(ctx context.Context, now time.Time) error {
 	var lastMaint time.Time
 	if raw, _, ok, err := w.st.State().Get(ctx, "last_daily_maint_at"); err == nil && ok && raw != "" {
 		_ = json.Unmarshal([]byte(raw), &lastMaint)

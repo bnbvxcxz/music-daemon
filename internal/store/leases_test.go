@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,5 +154,40 @@ func TestRunWithRefreshLeaseHeartbeatAndRelease(t *testing.T) {
 	tmu.Unlock()
 	if stillPresent {
 		t.Fatal("expected lease to be released after RunWithRefreshLease returned")
+	}
+}
+
+func TestRunWithRefreshLeaseCancelsOnSustainedRenewFailure(t *testing.T) {
+	drv := &fnDriver{
+		execFn: func(q string, _ []driver.NamedValue) (driver.Result, error) {
+			if strings.Contains(q, "UPDATE metadata_refresh_leases") {
+				return nil, errors.New("db unreachable")
+			}
+			return driver.RowsAffected(1), nil
+		},
+	}
+	db := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = db.Close() })
+	st := New(db)
+
+	var canceled bool
+	acquired, err := RunWithRefreshLease(
+		context.Background(),
+		st,
+		"daily-maintenance-backup",
+		"worker-a",
+		60*time.Millisecond,
+		15*time.Millisecond,
+		func(leaseCtx context.Context) error {
+			select {
+			case <-leaseCtx.Done():
+				canceled = true
+			case <-time.After(time.Second):
+			}
+			return leaseCtx.Err()
+		},
+	)
+	if !acquired || !canceled || err == nil {
+		t.Fatalf("expected leaseCtx cancellation on sustained renew failure: acquired=%v canceled=%v err=%v", acquired, canceled, err)
 	}
 }

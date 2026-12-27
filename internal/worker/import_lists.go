@@ -45,6 +45,19 @@ func (w *Worker) SyncAllImportLists(ctx context.Context) error {
 	if !w.st.HasDB() || w.queue == nil {
 		return nil
 	}
+	acquired, err := store.RunWithRefreshLease(ctx, w.st, "sync-import-lists", store.NewLeaseOwnerID("worker"), 5*time.Minute, time.Minute, func(leaseCtx context.Context) error {
+		return w.syncAllImportListsLocked(leaseCtx)
+	})
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		domain.Debugf("worker: import list sync skipped (lease held)")
+	}
+	return nil
+}
+
+func (w *Worker) syncAllImportListsLocked(ctx context.Context) error {
 	rows, err := w.st.Wanted().ListImportLists(ctx, true)
 	if err != nil {
 		return err
