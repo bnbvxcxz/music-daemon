@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -190,7 +191,7 @@ func CleanupJunkSidecars(dir string, junkExts []string, guard *PathGuard) ([]str
 			return removed, err
 		}
 		if err := os.Remove(resolved); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return removed, fmt.Errorf("remove empty dir %s: %w", resolved, err)
+			return removed, fmt.Errorf("remove junk sidecar %s: %w", resolved, err)
 		}
 		removed = append(removed, resolved)
 	}
@@ -436,7 +437,9 @@ func moveMatchingLoosieCoverSidecar(ctx context.Context, srcAudio, dstAudio stri
 	if _, err := os.Stat(dstCover); err == nil {
 		return
 	}
-	_ = MoveFile(ctx, cand, dstCover, guard)
+	if err := MoveFile(ctx, cand, dstCover, guard); err != nil {
+		log.Printf("WARN organize move loosie cover %s -> %s: %v", cand, dstCover, err)
+	}
 }
 
 func moveMatchingLRCSidecar(ctx context.Context, srcAudio, dstAudio string, guard *PathGuard) {
@@ -448,7 +451,9 @@ func moveMatchingLRCSidecar(ctx context.Context, srcAudio, dstAudio string, guar
 	if _, err := os.Stat(dstLRC); err == nil {
 		return
 	}
-	_ = MoveFile(ctx, srcLRC, dstLRC, guard)
+	if err := MoveFile(ctx, srcLRC, dstLRC, guard); err != nil {
+		log.Printf("WARN organize move lrc sidecar %s -> %s: %v", srcLRC, dstLRC, err)
+	}
 }
 
 func moveOrphanCoverArt(ctx context.Context, srcDir, dstDir string, guard *PathGuard) {
@@ -482,7 +487,9 @@ func moveOrphanCoverArt(ctx context.Context, srcDir, dstDir string, guard *PathG
 		if _, err := os.Stat(dstCover); err == nil {
 			continue
 		}
-		_ = MoveFile(ctx, filepath.Join(srcDir, name), dstCover, guard)
+		if err := MoveFile(ctx, filepath.Join(srcDir, name), dstCover, guard); err != nil {
+			log.Printf("WARN organize move cover %s -> %s: %v", filepath.Join(srcDir, name), dstCover, err)
+		}
 	}
 }
 

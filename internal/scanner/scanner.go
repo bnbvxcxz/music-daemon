@@ -1310,36 +1310,50 @@ func UpdateScannedAlbumCoverPresence(ctx context.Context, st *store.Store, track
 	if st == nil || !st.HasDB() || len(tracks) == 0 {
 		return nil
 	}
-	seenDirs := make(map[string]bool)
-	var coveredDirs []string
-	sidecarSet := map[string]bool{
-		"cover.jpg": true, "cover.png": true,
-		"folder.jpg": true, "folder.png": true,
-		"front.jpg": true, "front.png": true,
-		"album.jpg": true, "album.png": true,
-	}
+	dirHasChanges := make(map[string]bool)
 	for _, tr := range tracks {
 		dir := filepath.Dir(tr.Path)
-		if dir == "" || dir == "." || seenDirs[dir] {
+		if dir == "" || dir == "." {
 			continue
 		}
-		seenDirs[dir] = true
+		if !tr.FromSnapshot {
+			dirHasChanges[dir] = true
+		} else if _, seen := dirHasChanges[dir]; !seen {
+			dirHasChanges[dir] = false
+		}
+	}
+	var coveredDirs, uncoveredDirs []string
+	sidecarSet := map[string]bool{
+		"cover.jpg": true, "cover.jpeg": true, "cover.png": true, "cover.webp": true,
+		"folder.jpg": true, "folder.jpeg": true, "folder.png": true, "folder.webp": true,
+		"front.jpg": true, "front.jpeg": true, "front.png": true, "front.webp": true,
+		"album.jpg": true, "album.jpeg": true, "album.png": true, "album.webp": true,
+	}
+	for dir, changed := range dirHasChanges {
+		if !changed {
+			continue
+		}
 		des, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
+		found := false
 		for _, de := range des {
 			if de.IsDir() || !sidecarSet[strings.ToLower(de.Name())] {
 				continue
 			}
 			if info, sErr := de.Info(); sErr == nil && info.Size() > 0 {
 				coveredDirs = append(coveredDirs, dir)
+				found = true
 				break
 			}
 		}
+		if !found {
+			uncoveredDirs = append(uncoveredDirs, dir)
+		}
 	}
-	if len(coveredDirs) == 0 {
-		return nil
+	if err := st.Tracks().SetAlbumCoverPresenceByDirs(ctx, coveredDirs); err != nil {
+		return err
 	}
-	return st.Tracks().SetAlbumCoverPresenceByDirs(ctx, coveredDirs)
+	return st.Tracks().ClearAlbumCoverPresenceByDirs(ctx, uncoveredDirs)
 }

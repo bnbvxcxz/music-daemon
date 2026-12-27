@@ -767,3 +767,37 @@ func TestErroredSubdirPrefixesSkipsWalkErrorSubtree(t *testing.T) {
 		t.Fatalf("expected SQL prune query to exclude errored subdir prefix, got %v", state.queries)
 	}
 }
+
+func TestUpdateScannedAlbumCoverPresenceWebpAndClear(t *testing.T) {
+	root := t.TempDir()
+	webpDir := filepath.Join(root, "Artist", "WebpAlbum")
+	emptyDir := filepath.Join(root, "Artist", "NoCoverAlbum")
+	cachedDir := filepath.Join(root, "Artist", "CachedAlbum")
+	_ = os.MkdirAll(webpDir, 0o755)
+	_ = os.MkdirAll(emptyDir, 0o755)
+	_ = os.MkdirAll(cachedDir, 0o755)
+	_ = os.WriteFile(filepath.Join(webpDir, "cover.webp"), []byte("webp"), 0o644)
+
+	state := &scannerStubDBState{}
+	st := store.New(openScannerStubDB(t, state))
+	err := UpdateScannedAlbumCoverPresence(context.Background(), st, []ScannedTrack{
+		{Path: filepath.Join(webpDir, "01.flac"), FromSnapshot: false},
+		{Path: filepath.Join(emptyDir, "01.flac"), FromSnapshot: false},
+		{Path: filepath.Join(cachedDir, "01.flac"), FromSnapshot: true},
+	})
+	if err != nil {
+		t.Fatalf("UpdateScannedAlbumCoverPresence: %v", err)
+	}
+	var setTrue, setFalse bool
+	for _, q := range state.queries {
+		if strings.Contains(q, "SET has_cover = TRUE") {
+			setTrue = true
+		}
+		if strings.Contains(q, "SET has_cover = FALSE") {
+			setFalse = true
+		}
+	}
+	if !setTrue || !setFalse {
+		t.Fatalf("expected both SET has_cover = TRUE and FALSE queries, got %v", state.queries)
+	}
+}

@@ -344,8 +344,15 @@ func (w *Worker) maybeEmbedTrackLyrics(ctx context.Context, mode string, tr lyri
 		return false
 	}
 	lyrText := string(raw)
+	unlockAlbum := w.lockAlbumDir(filepath.Dir(tr.Path))
+	defer unlockAlbum()
 	if _, tagErr := w.tagger.ApplyTags(ctx, tr.Path, tagger.TagPatch{Lyrics: &lyrText}, tagger.ApplyOptions{}); tagErr != nil {
 		return false
+	}
+	if w.st != nil && w.st.HasDB() {
+		if info, sErr := os.Stat(tr.Path); sErr == nil {
+			_ = w.st.Tracks().UpdateTrackFileSnapshot(ctx, tr.Path, info.Size(), info.ModTime().UnixNano())
+		}
 	}
 	if mode == "embed" && res.WroteSidecar && w.guard != nil {
 		if resolvedSidecar, gErr := w.guard.AssertWritablePath(res.SidecarPath); gErr == nil {

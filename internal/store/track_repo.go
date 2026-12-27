@@ -370,6 +370,8 @@ type TrackHealthRepo interface {
 	CountAlbumsMissingCover(ctx context.Context) (int, error)
 	ListAlbumsMissingCoverPage(ctx context.Context, limit, offset int) ([]AlbumPageRow, error)
 	SetAlbumCoverPresenceByDirs(ctx context.Context, dirsWithCover []string) error
+	ClearAlbumCoverPresenceByDirs(ctx context.Context, dirsWithoutCover []string) error
+	UpdateTrackFileSnapshot(ctx context.Context, path string, sizeBytes, mtimeNs int64) error
 	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
 	ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
 }

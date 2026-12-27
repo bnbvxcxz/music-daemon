@@ -84,19 +84,69 @@ func StageBackupBeforeOverwrite(ctx context.Context, targetPath, stagingRoot str
 			return "", false, err
 		}
 	}
-	data, err := os.ReadFile(resolved)
-	if err != nil {
+	if _, err := os.Stat(resolved); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("read backup source %s: %w", resolved, err)
+		return "", false, fmt.Errorf("stat backup source %s: %w", resolved, err)
 	}
 	trashDir := AuditTrashDir(stagingRoot, guard)
 	backupPath := nextAuditSnapshotPath(trashDir, resolved, ".bak")
-	if err := tagger.AtomicWriteFile(ctx, backupPath, data, 0o600, guard); err != nil {
+	if err := copyFileAtomic(ctx, resolved, backupPath, 0o600, guard); err != nil {
 		return "", false, fmt.Errorf("stage backup snapshot %s: %w", backupPath, err)
 	}
 	return backupPath, true, nil
+}
+
+func copyFileAtomic(_ context.Context, src, dst string, mode os.FileMode, guard *tagger.PathGuard) error {
+	if guard != nil {
+		var err error
+		dst, err = guard.AssertWritablePath(dst)
+		if err != nil {
+			return err
+		}
+	}
+	dstDir := filepath.Dir(dst)
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", dstDir, err)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	tmp, err := tagger.CreateTempFile(dstDir, ".md-bak-")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	_ = tagger.SyncDir(dstDir)
+	return nil
 }
 
 // StageDelete stages an existing file crash-safely into the audit trash directory before
@@ -239,11 +289,7 @@ func executeFileRestore(ctx context.Context, p FileRestorePayload, guard *tagger
 		return fmt.Errorf("conflict: cannot restore %s because a newer file already exists there", target)
 	}
 
-	backupBytes, err := os.ReadFile(p.BackupPath)
-	if err != nil {
-		return fmt.Errorf("read backup snapshot %s: %w", p.BackupPath, err)
-	}
-	if err := tagger.AtomicWriteFile(ctx, target, backupBytes, 0o644, guard); err != nil {
+	if err := copyFileAtomic(ctx, p.BackupPath, target, 0o644, guard); err != nil {
 		return fmt.Errorf("restore %s from backup: %w", target, err)
 	}
 	return nil

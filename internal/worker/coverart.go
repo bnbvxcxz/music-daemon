@@ -159,7 +159,11 @@ func (w *Worker) applyLoosieCoverArt(ctx context.Context, rel domain.Release, tr
 		return
 	}
 	if resolved, gErr := w.guard.AssertWritablePath(trackPath); gErr == nil {
-		_ = cw.WriteCoverArt(ctx, resolved, coverData, ext)
+		if eErr := cw.WriteCoverArt(ctx, resolved, coverData, ext); eErr == nil && w.st != nil && w.st.HasDB() {
+			if info, sErr := os.Stat(resolved); sErr == nil {
+				_ = w.st.Tracks().UpdateTrackFileSnapshot(ctx, resolved, info.Size(), info.ModTime().UnixNano())
+			}
+		}
 	}
 }
 
@@ -203,6 +207,10 @@ func (w *Worker) applyReleaseCoverArt(ctx context.Context, rel domain.Release, i
 		}
 		if eErr := cw.WriteCoverArt(ctx, resolved, coverData, ext); eErr != nil {
 			log.Printf("WARN embed cover art into %s: %v", resolved, eErr)
+		} else if w.st != nil && w.st.HasDB() {
+			if info, sErr := os.Stat(resolved); sErr == nil {
+				_ = w.st.Tracks().UpdateTrackFileSnapshot(ctx, resolved, info.Size(), info.ModTime().UnixNano())
+			}
 		}
 	}
 }

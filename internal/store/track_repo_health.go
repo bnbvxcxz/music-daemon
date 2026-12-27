@@ -245,6 +245,46 @@ func (r *pgTrackRepo) SetAlbumCoverPresenceByDirs(ctx context.Context, dirsWithC
 	return nil
 }
 
+func (r *pgTrackRepo) ClearAlbumCoverPresenceByDirs(ctx context.Context, dirsWithoutCover []string) error {
+	if r.db == nil || len(dirsWithoutCover) == 0 {
+		return nil
+	}
+	clean := make([]string, 0, len(dirsWithoutCover))
+	for _, d := range dirsWithoutCover {
+		trimmed := strings.TrimRight(strings.TrimSpace(d), "/")
+		if trimmed != "" {
+			clean = append(clean, trimmed)
+		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE library_album_summaries
+		SET has_cover = FALSE
+		WHERE has_cover = TRUE
+		  AND CASE WHEN strpos(first_track_path, '/') > 0 THEN left(first_track_path, length(first_track_path) - strpos(reverse(first_track_path), '/')) ELSE '' END = ANY($1)`,
+		pq.Array(clean))
+	if err != nil {
+		return fmt.Errorf("ClearAlbumCoverPresenceByDirs: %w", err)
+	}
+	return nil
+}
+
+func (r *pgTrackRepo) UpdateTrackFileSnapshot(ctx context.Context, path string, sizeBytes, mtimeNs int64) error {
+	if r.db == nil || strings.TrimSpace(path) == "" {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE library_track_meta
+		SET size_bytes = $2, mtime_ns = $3, updated_at = NOW()
+		WHERE path = $1`, path, sizeBytes, mtimeNs)
+	if err != nil {
+		return fmt.Errorf("UpdateTrackFileSnapshot: %w", err)
+	}
+	return nil
+}
+
 func (r *pgTrackRepo) ListAlbumDirReps(ctx context.Context) ([]LibraryTrackRow, []int, error) {
 	if r.db == nil {
 		return nil, nil, nil
