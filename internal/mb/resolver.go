@@ -2,9 +2,7 @@ package mb
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -205,10 +203,6 @@ func (c *Client) FindTrackReleaseGroup(ctx context.Context, artistMBID, trackNam
 		"limit": {"10"},
 	}
 	if err := c.getJSON(ctx, "/recording", params, &raw); err != nil {
-		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-			c.trackRGNegCache.Set(cacheKey, struct{}{})
-		}
 		return "", err
 	}
 

@@ -73,7 +73,19 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 	var candidates []audioCandidate
 	for _, root := range []string{rawDir, extDir} {
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
-			if walkErr == nil && !d.IsDir() && matcher.IsAudioFile(p) {
+			if walkErr != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if d.Name() == "__MACOSX" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") {
+				return nil
+			}
+			if matcher.IsAudioFile(p) {
 				rel, _ := filepath.Rel(root, p)
 				candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
 			}
@@ -390,7 +402,19 @@ func extractUploadArchives(rawDir, extDir string) error {
 	budget := newDefaultArchiveBudget()
 	var errs []error
 	_ = filepath.WalkDir(rawDir, func(p string, d os.DirEntry, walkErr error) error {
-		if walkErr == nil && !d.IsDir() {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == "__MACOSX" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		if !d.IsDir() {
 			low := strings.ToLower(p)
 			switch {
 			case strings.HasSuffix(low, ".zip"):

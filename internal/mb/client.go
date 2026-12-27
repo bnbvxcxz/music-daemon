@@ -213,55 +213,61 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 	}
 
 	maxRetries := maxBusyRetriesFromContext(ctx, 3)
-	sfKey := fmt.Sprintf("%s?%s#r=%d", path, params.Encode(), maxRetries)
-	wg := c.acquireSFWaiter(sfKey)
-	ch := c.sf.DoChan(sfKey, func() (any, error) {
-		sfTimeout := defaultTimeout * 3
-		if c.httpClient != nil && c.httpClient.Timeout > 0 {
-			sfTimeout = c.httpClient.Timeout * 3
-		}
-		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sfTimeout)
-		c.setSFCancel(wg, cancel)
-		defer func() {
-			cancel()
-			c.clearSFWaiter(sfKey, wg)
-		}()
+	sfKey := fmt.Sprintf("%s?%s", path, params.Encode())
+	for sfAttempt := 0; sfAttempt < 2; sfAttempt++ {
+		wg := c.acquireSFWaiter(sfKey)
+		ch := c.sf.DoChan(sfKey, func() (any, error) {
+			sfTimeout := defaultTimeout * 3
+			if c.httpClient != nil && c.httpClient.Timeout > 0 {
+				sfTimeout = c.httpClient.Timeout * 3
+			}
+			sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sfTimeout)
+			c.setSFCancel(wg, cancel)
+			defer func() {
+				cancel()
+				c.clearSFWaiter(sfKey, wg)
+			}()
 
-		body, reqErr := c.doBytes(sfCtx, path, params)
-		for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
-			backoff := c.computeBusyBackoff(sfCtx, attempt, reqErr, sfTimeout)
-			if backoff < 0 {
+			body, reqErr := c.doBytes(sfCtx, path, params)
+			for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
+				backoff := c.computeBusyBackoff(sfCtx, attempt, reqErr, sfTimeout)
+				if backoff < 0 {
+					c.recordFailure(reqErr)
+					return nil, reqErr
+				}
+				if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
+					c.recordFailure(sleepErr)
+					return nil, sleepErr
+				}
+				body, reqErr = c.doBytes(sfCtx, path, params)
+			}
+			if reqErr != nil {
 				c.recordFailure(reqErr)
 				return nil, reqErr
 			}
-			if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
-				c.recordFailure(sleepErr)
-				return nil, sleepErr
+			c.recordSuccess()
+			return body, nil
+		})
+		select {
+		case <-ctx.Done():
+			c.releaseSFWaiter(wg)
+			return ctx.Err()
+		case res := <-ch:
+			c.releaseSFWaiter(wg)
+			if res.Err != nil {
+				if errors.Is(res.Err, context.Canceled) && ctx.Err() == nil && sfAttempt == 0 {
+					continue
+				}
+				return fmt.Errorf("musicbrainz request: %w", res.Err)
 			}
-			body, reqErr = c.doBytes(sfCtx, path, params)
+			body, _ := res.Val.([]byte)
+			if err := json.Unmarshal(body, dst); err != nil {
+				return fmt.Errorf("decode musicbrainz response %s: %w", path, err)
+			}
+			return nil
 		}
-		if reqErr != nil {
-			c.recordFailure(reqErr)
-			return nil, reqErr
-		}
-		c.recordSuccess()
-		return body, nil
-	})
-	select {
-	case <-ctx.Done():
-		c.releaseSFWaiter(wg)
-		return ctx.Err()
-	case res := <-ch:
-		c.releaseSFWaiter(wg)
-		if res.Err != nil {
-			return fmt.Errorf("musicbrainz request: %w", res.Err)
-		}
-		body, _ := res.Val.([]byte)
-		if err := json.Unmarshal(body, dst); err != nil {
-			return fmt.Errorf("decode musicbrainz response %s: %w", path, err)
-		}
-		return nil
 	}
+	return fmt.Errorf("musicbrainz request: canceled")
 }
 
 type sfWaiterGroup struct {
