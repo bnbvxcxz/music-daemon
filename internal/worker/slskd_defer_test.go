@@ -2,13 +2,17 @@ package worker
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -139,5 +143,58 @@ func TestDownloadSlskdRecordingCandidateTransientAndCancelCleanup(t *testing.T) 
 	_, _, ok = w.downloadSlskdRecordingCandidate(context.Background(), 2, cli2, "peer-b", slskd.SearchFile{Filename: "b.flac", Size: 100}, &failed2)
 	if ok || cli2.deleteCalled != 1 || len(failed2) != 0 {
 		t.Fatalf("transient error: ok=%v deleteCalled=%d failedPeers=%v", ok, cli2.deleteCalled, failed2)
+	}
+}
+
+type mbPausedRecordingClient struct {
+	errMBClient
+}
+
+func (mbPausedRecordingClient) GetRecording(context.Context, string) (domain.TrackManifest, error) {
+	return domain.TrackManifest{}, mb.ErrUpstreamPaused
+}
+
+func TestHandleRecordingAcquireMBBreakerDoesNotMarkWantedFailed(t *testing.T) {
+	tmp := t.TempDir()
+	musicDir := filepath.Join(tmp, "music")
+	stagingDir := filepath.Join(tmp, "staging")
+	if err := os.MkdirAll(musicDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var markedFailed bool
+	state := &workerStubState{
+		onExec: func(query string, args []driver.NamedValue) (sql.Result, error) {
+			if strings.Contains(query, "UPDATE wanted") && len(args) > 0 && args[0].Value == string(domain.WantedStatusFailed) {
+				markedFailed = true
+			}
+			return driver.RowsAffected(1), nil
+		},
+	}
+	guard := tagger.NewPathGuard([]string{musicDir, stagingDir}, nil)
+	w := NewWorker(
+		Config{MusicRoot: musicDir, StagingRoot: stagingDir, MinFreeDiskBytes: -1},
+		openWorkerStubStore(t, state),
+		nil,
+		mbPausedRecordingClient{},
+		&fakeSlskdClient{},
+		nil,
+		tagger.New(guard, nil),
+		guard,
+		nil,
+		nil,
+		nil,
+	)
+	err := w.handleRecordingAcquire(context.Background(), RecordingAcquirePayload{
+		WantedID:      42,
+		RecordingMBID: "11111111-1111-4111-8111-111111111111",
+	})
+	if !errors.Is(err, mb.ErrUpstreamPaused) {
+		t.Fatalf("expected ErrUpstreamPaused, got %v", err)
+	}
+	if markedFailed {
+		t.Fatal("handleRecordingAcquire must not mark wanted item failed on MB breaker error")
 	}
 }

@@ -40,6 +40,9 @@ func (w *Worker) handleRecordingAcquire(ctx context.Context, p RecordingAcquireP
 		return err
 	}
 	if err := w.enrichRecordingPayloadFromMB(ctx, &p); err != nil {
+		if _, deferMB := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); deferMB || isTransientSlskdErr(err) {
+			return err
+		}
 		w.markWantedFailed(ctx, p.WantedID, "", err)
 		return err
 	}
