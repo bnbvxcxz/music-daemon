@@ -83,7 +83,7 @@
       const card = document.createElement("div");
       card.className = "wiz-album-card";
       card.dataset.groupKey = grp.key || ("grp-" + idx);
-      card.style.cssText = "border:1px solid var(--border);border-radius:var(--radius);padding:0.8rem;background:#13161d;";
+      card.style.cssText = "border:1px solid var(--border);border-radius:var(--radius);padding:0.8rem;background:var(--surface-2);";
       const gTracks = grp.tracks || [];
       const pickReal = (a, b, fallback, placeholders) => {
         if (a && !placeholders.includes(a)) return a;
