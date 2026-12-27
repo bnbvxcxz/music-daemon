@@ -249,12 +249,16 @@
         <strong>Split Selected Tracks to New Album</strong>
         <button type="button" data-modal-close="split-modal">✕</button>
       </div>
+      <div id="split-modal-tracks-preview" style="margin-bottom:0.75rem;"></div>
+      <div class="banner-warn" style="padding:0.45rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.75rem;font-size:0.82rem;">
+        Splitting detaches selected tracks into a new local album and clears their <code>release_mbid</code>.
+      </div>
       <form id="split-modal-form" method="post" action="/library/tracks/split" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">
         <input type="hidden" id="split-modal-redirect" name="redirect" value="">
         <div id="split-modal-ids"></div>
         <div class="form-grid" style="margin-bottom:0.85rem;">
           <div><label class="muted">New Album Title</label><input type="text" name="new_title" required></div>
-          <div><label class="muted">New Album Artist (optional)</label><input type="text" name="new_artist" placeholder="Keep existing"></div>
+          <div><label class="muted">New Album Artist (optional)</label><input type="text" name="new_artist" placeholder="Blank keeps each track's existing album artist"></div>
         </div>
         <div class="actions" style="justify-content:flex-end;">
           <button type="button" data-modal-close="split-modal">Cancel</button>

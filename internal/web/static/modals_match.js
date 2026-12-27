@@ -17,11 +17,56 @@ async function mdExtractFetchError(r) {
 }
 
 let mergePreviewSeq = 0;
+let lastMergePreviewData = null;
+
+function renderMergePreview() {
+  const prevBox = document.getElementById("merge-preview-box");
+  const p = lastMergePreviewData;
+  if (!prevBox || !p) return;
+  const form = document.getElementById("merge-modal-form");
+  const autoDiscs = !!(form && form.querySelector('input[name="auto_discs"]')?.checked);
+  let html = '<div class="table-wrap" style="margin-bottom:0.55rem;"><table><thead><tr><th>Album</th><th>Folder</th><th>Format</th><th>Artist</th><th>Year</th><th>Tracks</th><th>Discs</th>'
+    + (autoDiscs ? '<th>Result Disc</th>' : '')
+    + '<th>RO</th><th style="width:2.5rem;"></th></tr></thead><tbody>';
+  const albums = p.albums || [];
+  for (let idx = 0; idx < albums.length; idx++) {
+    const a = albums[idx];
+    html += "<tr><td><strong>" + escHtml(a.title) + "</strong>" + (a.release_mbid ? '<div class="muted"><code>' + escHtml(a.release_mbid) + "</code></div>" : "") + "</td>"
+      + '<td class="muted"><code>' + escHtml(a.folder_path || "-") + "</code></td>"
+      + "<td>" + (a.format ? '<span class="badge">' + escHtml(a.format) + "</span>" : "-") + "</td>"
+      + '<td class="muted">' + escHtml(a.album_artist) + "</td>"
+      + "<td>" + (a.year || "-") + "</td>"
+      + "<td>" + a.track_count + "</td>"
+      + "<td>" + escHtml(a.disc_range || "-") + "</td>"
+      + (autoDiscs ? '<td><span class="badge badge-ok">Disc ' + (idx + 1) + "</span></td>" : "")
+      + "<td>" + (a.read_only_cnt > 0 ? '<span class="badge badge-warn">' + a.read_only_cnt + "</span>" : "0") + "</td>"
+      + '<td><button type="button" data-merge-remove="' + Number(a.first_track_id) + '" title="Remove from merge" style="min-height:0;padding:0.1rem 0.4rem;">✕</button></td></tr>';
+  }
+  html += "</tbody></table></div>";
+  html += '<div class="actions" style="margin-bottom:0.45rem;">'
+    + '<span class="badge">Total: ' + p.total_tracks + " tracks</span>"
+    + (p.read_only_tracks > 0 ? '<span class="badge badge-warn">' + p.read_only_tracks + " read-only (DB-only merge)</span>" : "")
+    + (p.remote_note ? '<span class="badge">' + escHtml(p.remote_note) + "</span>" : "")
+    + "</div>";
+  if (autoDiscs && p.read_only_tracks > 0) {
+    html += '<div class="banner-warn" style="padding:0.5rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">'
+      + '<strong style="color:var(--warn);">Read-only tracks skipped with Auto-renumber discs:</strong> '
+      + p.read_only_tracks + ' read-only track(s) will not be merged or renumbered when Auto-renumber discs is checked. Uncheck Auto-renumber discs for a DB-only merge of read-only tracks.</div>';
+  }
+  if (p.collisions && p.collisions.length) {
+    html += '<div class="banner-warn" style="padding:0.5rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">'
+      + '<strong style="color:var(--warn);">Disc/Track Collisions (' + p.collisions.length + "):</strong> ";
+    html += p.collisions.map(c => "D" + c.disc + "-T" + c.track + " (" + escHtml((c.titles || []).join(" / ")) + ")").join("; ");
+    html += " — consider enabling <em>Auto-renumber discs</em>.</div>";
+  }
+  prevBox.innerHTML = html;
+}
 
 function loadMergePreview(ids, compareMbid) {
   const prevBox = document.getElementById("merge-preview-box");
   if (!prevBox) return;
   const seq = ++mergePreviewSeq;
+  lastMergePreviewData = null;
   prevBox.innerHTML = '<span class="muted">Loading merge preview...</span>';
   fetch("/library/merge/preview?album_ids=" + encodeURIComponent(ids.join(",")) + "&compare_mbid=" + encodeURIComponent(compareMbid || ""))
     .then(async r => {
@@ -30,31 +75,8 @@ function loadMergePreview(ids, compareMbid) {
     })
     .then(p => {
       if (seq !== mergePreviewSeq) return;
-      let html = '<div class="table-wrap" style="margin-bottom:0.55rem;"><table><thead><tr><th>Album</th><th>Folder</th><th>Format</th><th>Artist</th><th>Year</th><th>Tracks</th><th>Discs</th><th>RO</th><th style="width:2.5rem;"></th></tr></thead><tbody>';
-      for (const a of (p.albums || [])) {
-        html += "<tr><td><strong>" + escHtml(a.title) + "</strong>" + (a.release_mbid ? '<div class="muted"><code>' + escHtml(a.release_mbid) + "</code></div>" : "") + "</td>"
-          + '<td class="muted"><code>' + escHtml(a.folder_path || "-") + "</code></td>"
-          + "<td>" + (a.format ? '<span class="badge">' + escHtml(a.format) + "</span>" : "-") + "</td>"
-          + '<td class="muted">' + escHtml(a.album_artist) + "</td>"
-          + "<td>" + (a.year || "-") + "</td>"
-          + "<td>" + a.track_count + "</td>"
-          + "<td>" + escHtml(a.disc_range || "-") + "</td>"
-          + "<td>" + (a.read_only_cnt > 0 ? '<span class="badge badge-warn">' + a.read_only_cnt + "</span>" : "0") + "</td>"
-          + '<td><button type="button" data-merge-remove="' + Number(a.first_track_id) + '" title="Remove from merge" style="min-height:0;padding:0.1rem 0.4rem;">✕</button></td></tr>';
-      }
-      html += "</tbody></table></div>";
-      html += '<div class="actions" style="margin-bottom:0.45rem;">'
-        + '<span class="badge">Total: ' + p.total_tracks + " tracks</span>"
-        + (p.read_only_tracks > 0 ? '<span class="badge badge-warn">' + p.read_only_tracks + " read-only (DB-only merge)</span>" : "")
-        + (p.remote_note ? '<span class="badge">' + escHtml(p.remote_note) + "</span>" : "")
-        + "</div>";
-      if (p.collisions && p.collisions.length) {
-        html += '<div class="banner-warn" style="padding:0.5rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">'
-          + '<strong style="color:var(--warn);">Disc/Track Collisions (' + p.collisions.length + "):</strong> ";
-        html += p.collisions.map(c => "D" + c.disc + "-T" + c.track + " (" + escHtml((c.titles || []).join(" / ")) + ")").join("; ");
-        html += " — consider enabling <em>Auto-renumber discs</em>.</div>";
-      }
-      prevBox.innerHTML = html;
+      lastMergePreviewData = p;
+      renderMergePreview();
       if (!compareMbid) {
         if (p.suggested_title) document.getElementById("merge-target-title").value = p.suggested_title;
         if (p.suggested_artist) document.getElementById("merge-target-artist").value = p.suggested_artist;
@@ -133,7 +155,13 @@ function openMergeModalForIDs(ids, title, artist, mbid, autoDiscs) {
   if (mbidEl) mbidEl.value = mbid || "";
   const form = document.getElementById("merge-modal-form");
   const autoCb = form ? form.querySelector('input[name="auto_discs"]') : null;
-  if (autoCb) autoCb.checked = !!autoDiscs;
+  if (autoCb) {
+    autoCb.checked = !!autoDiscs;
+    if (!autoCb.dataset.previewBound) {
+      autoCb.dataset.previewBound = "1";
+      autoCb.addEventListener("change", renderMergePreview);
+    }
+  }
   const redirEl = document.getElementById("merge-modal-redirect");
   if (redirEl) redirEl.value = window.location.pathname + window.location.search;
   const modal = document.getElementById("merge-modal");
@@ -153,6 +181,18 @@ function openSplitModal() {
     const inp = document.createElement("input");
     inp.type = "hidden"; inp.name = "track_ids"; inp.value = id;
     box.appendChild(inp);
+  }
+  const preview = document.getElementById("split-modal-tracks-preview");
+  if (preview) {
+    const items = ids.map(id => {
+      const cb = document.querySelector('.track-select[value="' + CSS.escape(String(id)) + '"]');
+      const row = cb ? cb.closest("tr") : null;
+      const title = row?.dataset.ctxTitle || row?.querySelector("td:nth-child(3)")?.textContent?.trim() || ("Track #" + id);
+      const artist = row?.dataset.ctxArtist || "";
+      return `<li><strong>${escHtml(title)}</strong>${artist ? ` <span class="muted">· ${escHtml(artist)}</span>` : ""}</li>`;
+    });
+    preview.innerHTML = `<div style="margin-bottom:0.35rem;"><span class="badge">${ids.length} track${ids.length === 1 ? "" : "s"} selected</span></div>`
+      + `<ul style="margin:0;padding-left:1.1rem;max-height:130px;overflow-y:auto;font-size:0.84rem;">${items.join("")}</ul>`;
   }
   const sm = document.getElementById("split-modal");
   const red = document.getElementById("split-modal-redirect");
