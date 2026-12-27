@@ -772,7 +772,10 @@ func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 	} else if err != nil {
 		log.Printf("WARN release sync %s: %v", mbid, err)
 	}
-	if rel.MBID != "" && worker.NeedsCanonicalTracklist(rel) {
+	if rel.MBID == "" {
+		return false
+	}
+	if worker.NeedsCanonicalTracklist(rel) {
 		if officialRel, err := b.catalog.ResolveBestRelease(ctx, rel.ReleaseGroupMBID); err == nil && len(officialRel.Tracks) > 0 {
 			rel = worker.MergeCanonicalTracklist(rel, officialRel)
 		}
@@ -793,14 +796,14 @@ func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 	b.cat.mu.Unlock()
 	_ = stateSet(ctx, b, "mb_release_cache:"+mbid, meta)
 	_ = store.PutEntityCacheJSON(ctx, b.st, "release", mbid, meta)
-	if rel.MBID != "" && b.st != nil && b.st.HasDB() && domain.IsValidMBID(rel.ReleaseGroupMBID) {
+	if b.st != nil && b.st.HasDB() && domain.IsValidMBID(rel.ReleaseGroupMBID) {
 		_ = b.st.Artists().UpsertRelease(ctx, rel, rel.ReleaseGroupMBID)
 	}
 	if domain.IsValidMBID(rel.ReleaseGroupMBID) && len(eds) > 0 {
 		_ = stateSet(ctx, b, "mb_rg_editions:"+rel.ReleaseGroupMBID, eds)
 		_ = store.PutEntityCacheJSON(ctx, b.st, "release_group", rel.ReleaseGroupMBID, eds)
 	}
-	return rel.MBID != ""
+	return true
 }
 
 // RefreshReleaseDetail implements RefreshReleaseDetail.
