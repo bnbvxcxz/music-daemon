@@ -326,15 +326,15 @@ type ProblemGroup struct {
 
 // LogsView represents LogsView data.
 type LogsView struct {
-	Tab          string // all | problems
-	Level        string
-	Query        string
+	Tab           string // all | problems
+	Level         string
+	Query         string
 	Total         int
 	Entries       []LogEntry
 	Problems      []ProblemGroup
 	ProblemsTotal int
 	DebugEnabled  bool
-	Paused       bool
+	Paused        bool
 }
 
 // HomeView represents HomeView data.
