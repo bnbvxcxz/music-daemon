@@ -222,7 +222,7 @@ func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker
 		b.scheduler.UpdateConfig(sleepCfg)
 	}
 	b.invalidateSettingsCache()
-	_, _ = b.audit.Record(ctx, "settings_update", "extended", "updated sleep/hygiene/release preferences", "", nil)
+	b.recordAudit(ctx, "settings_update", "extended", "updated sleep/hygiene/release preferences")
 	return nil
 }
 
@@ -252,7 +252,7 @@ func (b *StoreBackend) ToggleSleepMode(ctx context.Context, manualSleep bool) er
 		b.scheduler.SetManualSleep(manualSleep)
 	}
 	b.invalidateSettingsCache()
-	_, _ = b.audit.Record(ctx, "sleep_toggle", "scheduler", fmt.Sprintf("manual_sleep=%t", manualSleep), "", nil)
+	b.recordAudit(ctx, "sleep_toggle", "scheduler", fmt.Sprintf("manual_sleep=%t", manualSleep))
 	return nil
 }
 

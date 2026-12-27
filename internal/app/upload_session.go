@@ -604,12 +604,12 @@ func (b *StoreBackend) finishUploadSession(ctx context.Context, id string, impor
 			sess.Status = "ready"
 			sess.Error = lastImportErr
 			sess.Message = fmt.Sprintf("Imported %d of %d track(s); %d album(s) remaining", imported, total, len(sess.AlbumGroups))
-			domain.Debugf("upload[%s] stage=partial_done: %s", id, sess.Message)
+			log.Printf("upload[%s] stage=partial_done: %s", id, sess.Message)
 		default:
 			sess.Status = "done"
 			sess.Error = lastImportErr
 			sess.Message = fmt.Sprintf("Imported %d of %d track(s)", imported, total)
-			domain.Debugf("upload[%s] stage=done: %s", id, sess.Message)
+			log.Printf("upload[%s] stage=done: %s", id, sess.Message)
 		}
 		_ = b.SaveUploadSession(ctx, sess)
 	}

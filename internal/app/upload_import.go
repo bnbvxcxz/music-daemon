@@ -44,7 +44,7 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	rawDir := filepath.Join(sessDir, "raw")
 	extDir := filepath.Join(sessDir, "extracted")
 
-	domain.Debugf("upload[%s] stage=import_start mode=%q albums=%d", id, req.Mode, len(req.Albums))
+	log.Printf("upload[%s] stage=import_start mode=%q albums=%d", id, req.Mode, len(req.Albums))
 	audioPaths, coverSrc, cleanupSplit := collectUploadMedia(ctx, sessDir, rawDir, extDir)
 	defer cleanupSplit()
 	if len(audioPaths) == 0 {
@@ -456,11 +456,13 @@ func (b *StoreBackend) ImportSingleUploadTrackWithSession(
 	}
 	if b.audit != nil {
 		hash, _ := worker.FileSHA256(dst)
-		_, _ = b.audit.Record(ctx, "upload_import", dst, "imported uploaded track", worker.UndoKindFileRestore, worker.FileRestorePayload{
+		if _, err := b.audit.Record(ctx, "upload_import", dst, "imported uploaded track", worker.UndoKindFileRestore, worker.FileRestorePayload{
 			TargetPath:     dst,
 			ExistedBefore:  false,
 			ExpectedSHA256: hash,
-		})
+		}); err != nil {
+			log.Printf("WARN audit record failed action=upload_import target=%s: %v", dst, err)
+		}
 	}
 
 	gList := tgtGenres

@@ -825,9 +825,7 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	delete(b.artistAssignments, mbid)
 	b.mu.Unlock()
 	b.cat.artists.Delete(mbid)
-	if b.audit != nil {
-		_, _ = b.audit.Record(ctx, "artist_delete", mbid, "removed artist from monitoring", "", nil)
-	}
+	b.recordAudit(ctx, "artist_delete", mbid, "removed artist from monitoring")
 	return nil
 }
 

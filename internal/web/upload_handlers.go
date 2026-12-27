@@ -139,7 +139,7 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
 		return
 	}
-	domain.Debugf("upload[%s] stage=created files=%d bytes=%d", sess.ID, len(sess.Files), sess.TotalBytes)
+	log.Printf("upload[%s] stage=created files=%d bytes=%d", sess.ID, len(sess.Files), sess.TotalBytes)
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -562,7 +562,7 @@ func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Reques
 		if req.Actor == "" {
 			req.Actor = domain.ActorFromContext(r.Context())
 		}
-		domain.Debugf("upload[%s] stage=import_queued mode=%q albums=%d", id, req.Mode, len(req.Albums))
+		log.Printf("upload[%s] stage=import_queued mode=%q albums=%d", id, req.Mode, len(req.Albums))
 		s.backend.StartUploadImport(id, req)
 	}
 
@@ -661,7 +661,7 @@ func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths
 		if err := os.RemoveAll(sessDir); err != nil && !os.IsNotExist(err) {
 			domain.Debugf("upload[%s] remove discarded session dir %s: %v", id, sessDir, err)
 		}
-		domain.Debugf("upload[%s] stage=discarded: 0 albums remaining", id)
+		log.Printf("upload[%s] stage=discarded: 0 albums remaining", id)
 		return true, 0, nil
 	}
 	sess.Status = "ready"
@@ -670,6 +670,6 @@ func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths
 	if err := s.backend.SaveUploadSession(ctx, sess); err != nil {
 		return false, len(sess.AlbumGroups), err
 	}
-	domain.Debugf("upload[%s] stage=album_removed remaining_albums=%d", id, len(sess.AlbumGroups))
+	log.Printf("upload[%s] stage=album_removed remaining_albums=%d", id, len(sess.AlbumGroups))
 	return false, len(sess.AlbumGroups), nil
 }

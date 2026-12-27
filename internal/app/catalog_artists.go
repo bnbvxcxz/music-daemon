@@ -436,7 +436,7 @@ func (b *StoreBackend) UnmatchLocalArtist(ctx context.Context, currentName strin
 	}); err != nil {
 		return err
 	}
-	_, _ = b.audit.Record(ctx, "unmatch_local_artist", currentName, "cleared local artist MBID match", "", nil)
+	b.recordAudit(ctx, "unmatch_local_artist", currentName, "cleared local artist MBID match")
 	b.InvalidateCatalogCaches()
 	return nil
 }
@@ -504,7 +504,7 @@ func (b *StoreBackend) MatchLocalArtist(ctx context.Context, currentName, artist
 	}); err != nil {
 		return err
 	}
-	_, _ = b.audit.Record(ctx, "match_local_artist", canonicalName, fmt.Sprintf("matched %q to %s (%d tracks)", currentName, mbid, len(matched)), "", nil)
+	b.recordAudit(ctx, "match_local_artist", canonicalName, fmt.Sprintf("matched %q to %s (%d tracks)", currentName, mbid, len(matched)))
 	b.InvalidateCatalogCaches()
 	return nil
 }
@@ -557,7 +557,7 @@ func (b *StoreBackend) MergeArtists(ctx context.Context, sourceArtists []string,
 	}); err != nil {
 		return 0, skippedRO, err
 	}
-	_, _ = b.audit.Record(ctx, "merge_artists", targetName, fmt.Sprintf("merged %d track(s) from %v (%d read-only DB-only)", len(matched), sources, skippedRO), "", nil)
+	b.recordAudit(ctx, "merge_artists", targetName, fmt.Sprintf("merged %d track(s) from %v (%d read-only DB-only)", len(matched), sources, skippedRO))
 	b.InvalidateCatalogCaches()
 	return len(matched), skippedRO, nil
 }

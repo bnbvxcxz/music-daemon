@@ -137,7 +137,7 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 			sess.AlbumGroups = GroupUploadTracksByAlbum(tracks)
 			sess.Status = "ready"
 			sess.Message = fmt.Sprintf("Uploaded — ready for review (%d track(s) across %d album(s))", len(tracks), len(sess.AlbumGroups))
-			domain.Debugf("upload[%s] stage=ready: %s", id, sess.Message)
+			log.Printf("upload[%s] stage=ready: %s", id, sess.Message)
 		}
 		_ = b.SaveUploadSession(ctx, sess)
 	}

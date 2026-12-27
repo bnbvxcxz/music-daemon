@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -532,7 +533,9 @@ func (b *StoreBackend) PurgeQuarantine(ctx context.Context, path string) error {
 		return sErr
 	}
 	if deleted && b.audit != nil {
-		_, _ = b.audit.Record(ctx, "quarantine_purge", resolved, "purged quarantined artifact", worker.UndoKindFileRestore, payload)
+		if _, err := b.audit.Record(ctx, "quarantine_purge", resolved, "purged quarantined artifact", worker.UndoKindFileRestore, payload); err != nil {
+			log.Printf("WARN audit record failed action=quarantine_purge target=%s: %v", resolved, err)
+		}
 	}
 	return nil
 }
@@ -590,11 +593,13 @@ func (b *StoreBackend) recoverQuarantineFile(ctx context.Context, resolved, rele
 	}
 	if b.audit != nil {
 		hash, _ := worker.FileSHA256(dst)
-		_, _ = b.audit.Record(ctx, action, dst, detail, worker.UndoKindMoveBack, worker.MoveBackPayload{
+		if _, err := b.audit.Record(ctx, action, dst, detail, worker.UndoKindMoveBack, worker.MoveBackPayload{
 			CurrentPath:    dst,
 			OriginalPath:   resolved,
 			ExpectedSHA256: hash,
-		})
+		}); err != nil {
+			log.Printf("WARN audit record failed action=%s target=%s: %v", action, dst, err)
+		}
 	}
 	if b.queue != nil {
 		_, _ = b.queue.Enqueue(ctx, worker.JobKindLibraryScan, worker.LibraryScanPayload{Reason: action + ":" + filepath.Base(dst)}, time.Now().UTC())

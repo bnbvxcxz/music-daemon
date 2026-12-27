@@ -465,7 +465,7 @@ func (b *StoreBackend) batchEditTrackTags(ctx context.Context, trackIDs []int64,
 			return count, err
 		}
 	}
-	_, _ = b.audit.Record(ctx, "batch_edit_tracks", fmt.Sprintf("%d tracks", count), "batch updated track tags", "", nil)
+	b.recordAudit(ctx, "batch_edit_tracks", fmt.Sprintf("%d tracks", count), "batch updated track tags")
 	if count > 0 {
 		b.triggerSubsonicScan(ctx)
 	}

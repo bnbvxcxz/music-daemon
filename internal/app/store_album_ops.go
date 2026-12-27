@@ -240,7 +240,7 @@ func (b *StoreBackend) validateAlbumMatchTarget(paths []string, newReleaseMBID s
 }
 
 func (b *StoreBackend) runMatchAlbumAsync(ctx context.Context, paths []string, normTarget, label string) error {
-	domain.Debugf("%s: queued background match target=%s tracks=%d", label, normTarget, len(paths))
+	log.Printf("%s: queued background match target=%s tracks=%d", label, normTarget, len(paths))
 	b.cat.setRelSyncRunning(normTarget, true)
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		defer b.cat.setRelSyncRunning(normTarget, false)
@@ -249,7 +249,7 @@ func (b *StoreBackend) runMatchAlbumAsync(ctx context.Context, paths []string, n
 			log.Printf("WARN background %s -> %s: %v", label, normTarget, mErr)
 			return
 		}
-		domain.Debugf("%s: completed target=%s tracks=%d", label, normTarget, len(paths))
+		log.Printf("%s: completed target=%s tracks=%d", label, normTarget, len(paths))
 	})
 	return nil
 }
@@ -695,7 +695,7 @@ func (b *StoreBackend) MergeAlbums(ctx context.Context, albums []domain.AlbumRef
 	if len(merged) > 0 {
 		b.triggerSubsonicScan(ctx)
 	}
-	_, _ = b.audit.Record(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks into %s", len(merged), targetTitle), "", nil)
+	b.recordAudit(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks into %s", len(merged), targetTitle))
 	return len(merged), nil
 }
 
@@ -999,7 +999,7 @@ func (b *StoreBackend) mergeAlbumsAutoDiscs(ctx context.Context, albums []domain
 	if len(merged) > 0 {
 		b.triggerSubsonicScan(ctx)
 	}
-	_, _ = b.audit.Record(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks (auto-discs) into %s", len(merged), targetTitle), "", nil)
+	b.recordAudit(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks (auto-discs) into %s", len(merged), targetTitle))
 	return len(merged), nil
 }
 
@@ -1047,7 +1047,7 @@ func (b *StoreBackend) UnmatchAlbum(ctx context.Context, releaseMBID string) (in
 			return updated, rErr
 		}
 	}
-	_, _ = b.audit.Record(ctx, "unmatch_album", norm, fmt.Sprintf("cleared release_mbid on %d tracks", updated), "", nil)
+	b.recordAudit(ctx, "unmatch_album", norm, fmt.Sprintf("cleared release_mbid on %d tracks", updated))
 	if updated > 0 {
 		b.triggerSubsonicScan(ctx)
 	}
@@ -1109,11 +1109,13 @@ func (b *StoreBackend) recordOrganizeDBUpdates(ctx context.Context, actions []ta
 		}
 		if b.audit != nil {
 			hash, _ := worker.FileSHA256(act.Dst)
-			_, _ = b.audit.Record(ctx, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
+			if _, aErr := b.audit.Record(ctx, "organize_move", act.Dst, "moved from "+act.Src, worker.UndoKindMoveBack, worker.MoveBackPayload{
 				CurrentPath:    act.Dst,
 				OriginalPath:   act.Src,
 				ExpectedSHA256: hash,
-			})
+			}); aErr != nil {
+				log.Printf("WARN audit record failed action=organize_move target=%s: %v", act.Dst, aErr)
+			}
 		}
 	}
 	if updated > 0 {
