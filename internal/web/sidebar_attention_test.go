@@ -45,3 +45,24 @@ func TestSidebarBadgesAndNeedsAttention(t *testing.T) {
 		t.Fatalf("expected Needs Attention card and badges in home page")
 	}
 }
+
+func TestBuildNavSectionsQueueBadgeUsesPendingJobs(t *testing.T) {
+	t.Parallel()
+	sections := BuildNavSections(FooterStatus{
+		PendingJobs:   191,
+		FailedWanted:  5393,
+		QuarantineCnt: 2,
+		ReviewCnt:     5395,
+	})
+	for _, sec := range sections {
+		for _, item := range sec.Items {
+			if item.Key == "queue" {
+				if item.Badge != 191 || item.BadgeKind != "" {
+					t.Fatalf("queue nav badge = (%d, %q), want (191, \"\")", item.Badge, item.BadgeKind)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("missing queue nav item")
+}

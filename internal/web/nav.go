@@ -30,10 +30,6 @@ type PageAction struct {
 func BuildNavSections(footer FooterStatus) []NavSection {
 	actBadge := footer.PendingJobs
 	actKind := ""
-	if footer.FailedWanted > 0 {
-		actBadge = footer.FailedWanted
-		actKind = "err"
-	}
 
 	return []NavSection{
 		{
