@@ -191,7 +191,10 @@ func (b *StoreBackend) matchAndSyncOneAlbumPath(ctx context.Context, tgr *tagger
 		trRow, hasRow, _ = b.st.Tracks().GetTrackByPath(ctx, path)
 	}
 	matchedTrack, hasTrackMatch := matchLocalTrackToReleaseManifest(trRow, rel.Tracks, usedTracks)
-	ro, _ := b.guard.IsReadOnlyPath(path)
+	ro, err := b.guard.IsReadOnlyPath(path)
+	if err != nil {
+		return err
+	}
 	var prev tagger.AudioTags
 	hasTagDiff := false
 	if !ro && b.tagBackend != nil {
@@ -569,7 +572,10 @@ func (b *StoreBackend) MergeAlbums(ctx context.Context, albums []domain.AlbumRef
 	tgr := tagger.New(b.guard, b.tagBackend)
 	merged := make([]mergedTrackUpdate, 0, len(pathSet))
 	for p := range pathSet {
-		ro, _ := b.guard.IsReadOnlyPath(p)
+		ro, err := b.guard.IsReadOnlyPath(p)
+		if err != nil {
+			return len(merged), err
+		}
 		var prev tagger.AudioTags
 		hasDiff := false
 		if !ro && b.tagBackend != nil {

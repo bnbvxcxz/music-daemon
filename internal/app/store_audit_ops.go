@@ -139,7 +139,13 @@ func (b *StoreBackend) deleteTrackFileWithAudit(ctx context.Context, trackID int
 	}
 
 	if b.st != nil && b.st.HasDB() {
-		return b.st.InTx(ctx, action+" tx", deleteInStore)
+		if txErr := b.st.InTx(ctx, action+" tx", deleteInStore); txErr != nil {
+			if deleted && payload.BackupPath != "" && payload.TargetPath != "" {
+				_ = tagger.MoveFileOverwrite(context.WithoutCancel(ctx), payload.BackupPath, payload.TargetPath, b.guard)
+			}
+			return txErr
+		}
+		return nil
 	}
 	return deleteInStore(nil)
 }

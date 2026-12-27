@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 type appStubState struct {
 	mu      sync.Mutex
 	execs   []string
+	onExec  func(query string) error
 	onQuery func(query string) ([]string, [][]driver.Value)
 }
 
@@ -35,6 +37,11 @@ func (c *appStubConn) ExecContext(_ context.Context, q string, _ []driver.NamedV
 	c.st.mu.Lock()
 	c.st.execs = append(c.st.execs, q)
 	c.st.mu.Unlock()
+	if c.st.onExec != nil {
+		if err := c.st.onExec(q); err != nil {
+			return nil, err
+		}
+	}
 	return driver.RowsAffected(1), nil
 }
 
@@ -233,5 +240,36 @@ func TestRecordOrganizeDBUpdatesOnPartialMove(t *testing.T) {
 	}
 	if updatedTrack != 1 {
 		t.Fatalf("expected 1 UpdateTrackPathByOldPath call for moved file, got %d (execs=%v)", updatedTrack, execs)
+	}
+}
+
+func TestDeleteTrackFileWithAuditRestoresOnTxError(t *testing.T) {
+	root := t.TempDir()
+	music := filepath.Join(root, "music")
+	staging := filepath.Join(root, "staging")
+	_ = os.MkdirAll(music, 0o755)
+	_ = os.MkdirAll(staging, 0o755)
+
+	track := filepath.Join(music, "01.flac")
+	if err := os.WriteFile(track, []byte("audio-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	guard := tagger.NewPathGuard([]string{music, staging}, nil)
+	st := &appStubState{
+		onExec: func(q string) error {
+			if strings.Contains(q, "DELETE FROM library_tracks") {
+				return errors.New("db tx failed")
+			}
+			return nil
+		},
+	}
+	b := NewStoreBackend(context.Background(), openAppStubStore(t, st), nil, nil, guard)
+	err := b.deleteTrackFileWithAudit(context.Background(), 1, track, "delete", "test")
+	if err == nil {
+		t.Fatal("expected error from deleteTrackFileWithAudit when DB tx fails")
+	}
+	raw, rErr := os.ReadFile(track)
+	if rErr != nil || string(raw) != "audio-data" {
+		t.Fatalf("expected staged delete to be restored on tx failure: raw=%q err=%v", string(raw), rErr)
 	}
 }

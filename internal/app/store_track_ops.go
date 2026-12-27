@@ -103,7 +103,10 @@ func (b *StoreBackend) MatchTrack(ctx context.Context, trackID int64, recordingM
 	if err != nil {
 		return err
 	}
-	ro, _ := b.guard.IsReadOnlyPath(path)
+	ro, err := b.guard.IsReadOnlyPath(path)
+	if err != nil {
+		return err
+	}
 	if !ro && b.tagBackend != nil {
 		patch := tagger.TagPatch{RecordingMBID: &recordingMBID}
 		if domain.IsValidMBID(releaseMBID) {
@@ -375,7 +378,11 @@ func (b *StoreBackend) editSingleTrackForBatch(ctx context.Context, tgr *tagger.
 	}
 	var prev tagger.AudioTags
 	hasTagDiff := false
-	if ro, _ := b.guard.IsReadOnlyPath(path); !ro && b.tagBackend != nil {
+	ro, err := b.guard.IsReadOnlyPath(path)
+	if err != nil {
+		return false, err
+	}
+	if !ro && b.tagBackend != nil {
 		prev, _ = b.tagBackend.ReadTags(ctx, path)
 		diff, tErr := tgr.ApplyTags(ctx, path, tp, tagger.ApplyOptions{})
 		if tErr != nil {

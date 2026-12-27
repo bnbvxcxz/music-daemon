@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,7 +330,12 @@ func (a *AuditStore) undoMoveBack(ctx context.Context, entry AuditEntry, guard *
 		if dbErr := a.st.Tracks().UpdateTrackPathByOldPath(ctx, p.CurrentPath, p.OriginalPath); dbErr != nil {
 			return fmt.Errorf("sync library_tracks path on move_back: %w", dbErr)
 		}
-		_ = a.st.Tracks().UpdateTrackMetaPath(ctx, p.CurrentPath, p.OriginalPath)
+		if mErr := a.st.Tracks().UpdateTrackMetaPath(ctx, p.CurrentPath, p.OriginalPath); mErr != nil {
+			return fmt.Errorf("sync library_track_meta path on move_back: %w", mErr)
+		}
+		if refErr := a.st.Tracks().RefreshLibrarySummaries(ctx); refErr != nil {
+			log.Printf("WARN audit move_back refresh summaries: %v", refErr)
+		}
 	}
 	stopAt := cleanupStopRoot(p.CurrentPath, guard)
 	_ = tagger.CleanupEmptyDirs(filepath.Dir(p.CurrentPath), stopAt, guard)
