@@ -198,6 +198,7 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	_ = b.st.Wanted().ClearAutoRejectedSources(ctx)
 	n := 0
 	for _, r := range rows {
 		if b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID) != nil {
@@ -421,6 +422,7 @@ func (b *StoreBackend) RetryWanted(ctx context.Context, wantedID int64) error {
 	if err := b.st.Wanted().UpdateWantedStatus(ctx, wantedID, domain.WantedStatusPending, ""); err != nil {
 		return err
 	}
+	_ = b.st.Wanted().ClearAutoRejectedSources(ctx)
 	switch w.Kind {
 	case string(domain.WantedKindRelease):
 		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, w.ReleaseMBID, w.ArtistName, w.Title, false)

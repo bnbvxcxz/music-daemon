@@ -9,7 +9,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
-// RecordRejectedSource implements RecordRejectedSource.
+// RecordRejectedSource records an automatic transient rejection cooldown for a source.
 func (w *Worker) RecordRejectedSource(ctx context.Context, sourceKey, kind, reason string, cooldown time.Duration) {
 	if w.st == nil || strings.TrimSpace(sourceKey) == "" {
 		return
@@ -17,7 +17,16 @@ func (w *Worker) RecordRejectedSource(ctx context.Context, sourceKey, kind, reas
 	if cooldown <= 0 {
 		cooldown = 6 * time.Hour
 	}
-	_ = w.st.Wanted().RecordRejectedSource(ctx, sourceKey, kind, reason, time.Now().UTC().Add(cooldown))
+	_ = w.st.Wanted().RecordRejectedSource(ctx, sourceKey, kind, reason, time.Now().UTC().Add(cooldown), false)
+}
+
+// RecordExplicitRejectedSource records an explicit user denial that is never downgraded by
+// automatic failures or cleared by automatic retry/prune sweeps.
+func (w *Worker) RecordExplicitRejectedSource(ctx context.Context, sourceKey, kind, reason string) {
+	if w.st == nil || strings.TrimSpace(sourceKey) == "" {
+		return
+	}
+	_ = w.st.Wanted().RecordRejectedSource(ctx, sourceKey, kind, reason, time.Now().UTC().Add(3650*24*time.Hour), true)
 }
 
 // IsSourceInCooldown implements IsSourceInCooldown.

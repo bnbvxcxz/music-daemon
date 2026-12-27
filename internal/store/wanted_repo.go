@@ -155,8 +155,9 @@ type WantedRepo interface {
 	ListActiveStagedPaths(ctx context.Context) ([]string, error)
 
 	IsSourceRejected(ctx context.Context, sourceKey string, now time.Time) (bool, error)
-	RecordRejectedSource(ctx context.Context, sourceKey, kind, reason string, until time.Time) error
+	RecordRejectedSource(ctx context.Context, sourceKey, kind, reason string, until time.Time, explicit bool) error
 	PruneExpiredRejectedSources(ctx context.Context, now time.Time) (int64, error)
+	ClearAutoRejectedSources(ctx context.Context) error
 	RecordPeerSuccess(ctx context.Context, username string) error
 	RecordPeerFailureStep(ctx context.Context, username string, quarantined bool, lastErr string) (cooldownStep int, err error)
 	SetPeerCooldown(ctx context.Context, username string, until time.Time) error

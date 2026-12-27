@@ -203,29 +203,31 @@ func (r *pgWantedRepo) IsSourceRejected(ctx context.Context, sourceKey string, n
 		return false, nil
 	}
 	var until time.Time
-	err := r.db.QueryRowContext(ctx, `SELECT cooldown_until FROM rejected_sources WHERE source_key = $1`, sourceKey).Scan(&until)
+	var explicit bool
+	err := r.db.QueryRowContext(ctx, `SELECT cooldown_until, explicit FROM rejected_sources WHERE source_key = $1`, sourceKey).Scan(&until, &explicit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("IsSourceRejected: %w", err)
 	}
-	return now.Before(until), nil
+	return explicit || now.Before(until), nil
 }
 
-func (r *pgWantedRepo) RecordRejectedSource(ctx context.Context, sourceKey, kind, reason string, until time.Time) error {
+func (r *pgWantedRepo) RecordRejectedSource(ctx context.Context, sourceKey, kind, reason string, until time.Time, explicit bool) error {
 	if r.db == nil || strings.TrimSpace(sourceKey) == "" {
 		return nil
 	}
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO rejected_sources (source_key, kind, reason, cooldown_until, updated_at)
-		VALUES ($1, $2, $3, $4, NOW())
+		INSERT INTO rejected_sources (source_key, kind, reason, cooldown_until, explicit, updated_at)
+		VALUES ($1, $2, $3, $4, $5, NOW())
 		ON CONFLICT (source_key) DO UPDATE SET
 			kind = EXCLUDED.kind,
-			reason = EXCLUDED.reason,
-			cooldown_until = EXCLUDED.cooldown_until,
+			reason = CASE WHEN rejected_sources.explicit AND NOT EXCLUDED.explicit THEN rejected_sources.reason ELSE EXCLUDED.reason END,
+			cooldown_until = CASE WHEN rejected_sources.explicit AND NOT EXCLUDED.explicit THEN GREATEST(rejected_sources.cooldown_until, EXCLUDED.cooldown_until) ELSE EXCLUDED.cooldown_until END,
+			explicit = rejected_sources.explicit OR EXCLUDED.explicit,
 			updated_at = NOW()`,
-		sourceKey, kind, reason, until)
+		sourceKey, kind, reason, until, explicit)
 	if err != nil {
 		return fmt.Errorf("RecordRejectedSource: %w", err)
 	}
@@ -239,12 +241,23 @@ func (r *pgWantedRepo) PruneExpiredRejectedSources(ctx context.Context, now time
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	res, err := r.db.ExecContext(ctx, `DELETE FROM rejected_sources WHERE cooldown_until <= $1`, now)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM rejected_sources WHERE cooldown_until <= $1 AND NOT explicit`, now)
 	if err != nil {
 		return 0, fmt.Errorf("prune expired rejected_sources: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+func (r *pgWantedRepo) ClearAutoRejectedSources(ctx context.Context) error {
+	if r.db == nil {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `DELETE FROM rejected_sources WHERE NOT explicit`)
+	if err != nil {
+		return fmt.Errorf("ClearAutoRejectedSources: %w", err)
+	}
+	return nil
 }
 
 func (r *pgWantedRepo) RecordPeerSuccess(ctx context.Context, username string) error {
