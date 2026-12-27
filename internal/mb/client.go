@@ -66,6 +66,8 @@ type Client struct {
 	budget          ProviderBudget
 
 	sf                  singleflight.Group
+	sfMu                sync.Mutex
+	sfWaiters           map[string]*sfWaiterGroup
 	priorityGate        httpclient.PriorityGate
 	lastInteractiveUnix atomic.Int64
 	outageMu            sync.Mutex
@@ -211,14 +213,19 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 	}
 
 	maxRetries := maxBusyRetriesFromContext(ctx, 3)
-	sfKey := fmt.Sprintf("%s?%s#r=%d#i=%t", path, params.Encode(), maxRetries, httpclient.IsInteractivePriority(ctx))
+	sfKey := fmt.Sprintf("%s?%s#r=%d", path, params.Encode(), maxRetries)
+	wg := c.acquireSFWaiter(sfKey)
 	ch := c.sf.DoChan(sfKey, func() (any, error) {
 		sfTimeout := defaultTimeout * 3
 		if c.httpClient != nil && c.httpClient.Timeout > 0 {
 			sfTimeout = c.httpClient.Timeout * 3
 		}
 		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sfTimeout)
-		defer cancel()
+		c.setSFCancel(sfKey, wg, cancel)
+		defer func() {
+			cancel()
+			c.clearSFWaiter(sfKey, wg)
+		}()
 
 		body, reqErr := c.doBytes(sfCtx, path, params)
 		for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
@@ -242,8 +249,10 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 	})
 	select {
 	case <-ctx.Done():
+		c.releaseSFWaiter(wg)
 		return ctx.Err()
 	case res := <-ch:
+		c.releaseSFWaiter(wg)
 		if res.Err != nil {
 			return fmt.Errorf("musicbrainz request: %w", res.Err)
 		}
@@ -253,6 +262,57 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 		}
 		return nil
 	}
+}
+
+type sfWaiterGroup struct {
+	waiters int
+	cancel  context.CancelFunc
+}
+
+func (c *Client) acquireSFWaiter(key string) *sfWaiterGroup {
+	c.sfMu.Lock()
+	defer c.sfMu.Unlock()
+	if c.sfWaiters == nil {
+		c.sfWaiters = make(map[string]*sfWaiterGroup)
+	}
+	wg, ok := c.sfWaiters[key]
+	if !ok {
+		wg = &sfWaiterGroup{}
+		c.sfWaiters[key] = wg
+	}
+	wg.waiters++
+	return wg
+}
+
+func (c *Client) setSFCancel(key string, wg *sfWaiterGroup, cancel context.CancelFunc) {
+	c.sfMu.Lock()
+	wg.cancel = cancel
+	noWaiters := wg.waiters <= 0
+	c.sfMu.Unlock()
+	if noWaiters {
+		cancel()
+	}
+}
+
+func (c *Client) releaseSFWaiter(wg *sfWaiterGroup) {
+	c.sfMu.Lock()
+	wg.waiters--
+	var cancel context.CancelFunc
+	if wg.waiters <= 0 {
+		cancel = wg.cancel
+	}
+	c.sfMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *Client) clearSFWaiter(key string, wg *sfWaiterGroup) {
+	c.sfMu.Lock()
+	if c.sfWaiters[key] == wg {
+		delete(c.sfWaiters, key)
+	}
+	c.sfMu.Unlock()
 }
 
 func isRetryableStatus(err error) bool {
