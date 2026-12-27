@@ -1252,6 +1252,7 @@ func (nopExtendedServices) RunUploadExtract(string)                            {
 func (nopExtendedServices) ResolveUploadTrackPath(string, string) string       { return "" }
 func (nopExtendedServices) StartUploadImport(string, UploadImportRequest)      {}
 func (nopExtendedServices) RunUploadImport(string, UploadImportRequest)        {}
+func (nopExtendedServices) CancelUploadSession(string)                         {}
 func (nopExtendedServices) LookupAcoustIDFile(context.Context, string) ([]worker.AcoustIDMatch, error) {
 	return nil, nil
 }

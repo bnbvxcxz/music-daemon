@@ -565,6 +565,7 @@ func (s *Server) handleDeleteUploadSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	sessDir := filepath.Join(s.backend.UploadRoot(r.Context()), id)
+	s.backend.CancelUploadSession(id)
 	unlock := LockUploadSession(id)
 	err := os.RemoveAll(sessDir)
 	unlock()

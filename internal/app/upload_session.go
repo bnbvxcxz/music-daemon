@@ -304,6 +304,46 @@ func (b *StoreBackend) LoadUploadSession(ctx context.Context, id string) (*Uploa
 	return &sess, nil
 }
 
+func (b *StoreBackend) registerUploadCancel(id string, cancel context.CancelFunc) func() {
+	if b == nil || id == "" || cancel == nil {
+		return func() {}
+	}
+	b.uploadCancelsMu.Lock()
+	if b.uploadCancels == nil {
+		b.uploadCancels = make(map[string]context.CancelFunc)
+	}
+	b.uploadCancels[id] = cancel
+	b.uploadCancelsMu.Unlock()
+	return func() {
+		b.uploadCancelsMu.Lock()
+		delete(b.uploadCancels, id)
+		b.uploadCancelsMu.Unlock()
+	}
+}
+
+// CancelUploadSession cancels any in-flight extract or import job for session id.
+func (b *StoreBackend) CancelUploadSession(id string) {
+	if b == nil || id == "" {
+		return
+	}
+	b.uploadCancelsMu.Lock()
+	cancel := b.uploadCancels[id]
+	b.uploadCancelsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (b *StoreBackend) hasActiveUploadJob(id string) bool {
+	if b == nil || id == "" {
+		return false
+	}
+	b.uploadCancelsMu.Lock()
+	_, ok := b.uploadCancels[id]
+	b.uploadCancelsMu.Unlock()
+	return ok
+}
+
 // CleanupExpiredUploadSessions removes abandoned incomplete upload sessions older than UploadSessionTTL.
 func (b *StoreBackend) CleanupExpiredUploadSessions(ctx context.Context) int {
 	root := b.UploadRoot(ctx)
@@ -325,23 +365,37 @@ func (b *StoreBackend) CleanupExpiredUploadSessions(ctx context.Context) int {
 				continue
 			}
 		}
+		if b.hasActiveUploadJob(e.Name()) {
+			continue
+		}
+		unlock := LockUploadSession(e.Name())
+		if b.hasActiveUploadJob(e.Name()) {
+			unlock()
+			continue
+		}
 		sess, err := b.LoadUploadSession(ctx, e.Name())
 		if err != nil {
 			if info, serr := e.Info(); serr == nil && info.ModTime().Before(cutoff) {
+				b.CancelUploadSession(e.Name())
 				if os.RemoveAll(dir) == nil {
 					removed++
 				}
 			}
+			unlock()
 			continue
 		}
 		ts := sess.UpdatedAt
 		if ts.IsZero() {
 			ts = sess.CreatedAt
 		}
-		if sess.Status == "importing" {
-			if !ts.IsZero() && ts.Before(doneCutoff) && os.RemoveAll(dir) == nil {
-				removed++
+		if sess.Status == "importing" || sess.Status == "extracting" {
+			if !ts.IsZero() && ts.Before(doneCutoff) {
+				b.CancelUploadSession(e.Name())
+				if os.RemoveAll(dir) == nil {
+					removed++
+				}
 			}
+			unlock()
 			continue
 		}
 		expCutoff := cutoff
@@ -349,10 +403,12 @@ func (b *StoreBackend) CleanupExpiredUploadSessions(ctx context.Context) int {
 			expCutoff = doneCutoff
 		}
 		if !ts.IsZero() && ts.Before(expCutoff) {
+			b.CancelUploadSession(e.Name())
 			if os.RemoveAll(dir) == nil {
 				removed++
 			}
 		}
+		unlock()
 	}
 	return removed
 }

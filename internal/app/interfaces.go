@@ -201,6 +201,7 @@ type UploadService interface {
 	ResolveUploadTrackPath(sessDir, relPath string) string
 	StartUploadImport(id string, req UploadImportRequest)
 	RunUploadImport(id string, req UploadImportRequest)
+	CancelUploadSession(id string)
 	LookupAcoustIDFile(ctx context.Context, path string) ([]worker.AcoustIDMatch, error)
 }
 

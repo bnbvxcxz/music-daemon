@@ -62,6 +62,9 @@ type StoreBackend struct {
 
 	organizeMu sync.Mutex
 
+	uploadCancelsMu sync.Mutex
+	uploadCancels   map[string]context.CancelFunc
+
 	coverMu          sync.Mutex
 	caaCooldownUntil time.Time
 	coverCache       map[string]cachedCover

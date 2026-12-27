@@ -33,6 +33,8 @@ func (b *StoreBackend) RunUploadImport(id string, req UploadImportRequest) {
 
 func (b *StoreBackend) runUploadImport(parent context.Context, id string, req UploadImportRequest) {
 	ctx, cancel := context.WithTimeout(b.bgCtxOr(parent), 15*time.Minute)
+	unreg := b.registerUploadCancel(id, cancel)
+	defer unreg()
 	defer cancel()
 	if actor := strings.TrimSpace(req.Actor); actor != "" {
 		ctx = domain.WithActor(ctx, actor)

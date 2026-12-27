@@ -37,6 +37,8 @@ func (b *StoreBackend) RunUploadExtract(id string) {
 
 func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 	ctx, cancel := context.WithTimeout(b.bgCtxOr(parent), 10*time.Minute)
+	unreg := b.registerUploadCancel(id, cancel)
+	defer unreg()
 	defer cancel()
 
 	sessDir := filepath.Join(b.UploadRoot(ctx), id)
@@ -47,6 +49,9 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 	b.UpdateUploadSessionProgress(ctx, id, "extracting", "Extracting archive...", 0, 0)
 	// Extract any archives found in rawDir.
 	if extractErr := extractUploadArchives(rawDir, extDir); extractErr != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		log.Printf("ERROR upload[%s] stage=extract: %v", id, extractErr)
 		unlock := LockUploadSession(id)
 		if sess, err := b.LoadUploadSession(ctx, id); err == nil {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
@@ -293,5 +294,49 @@ func TestPersistUploadScanRefreshesLibrarySummaries(t *testing.T) {
 	}
 	if !refreshed {
 		t.Fatalf("expected RefreshLibrarySummaries to run after persistUploadScan, execs=%v", execs)
+	}
+}
+
+func TestUploadSessionCancelAndCleanupSkipsActiveJobs(t *testing.T) {
+	staging := t.TempDir()
+	guard := tagger.NewPathGuard([]string{staging}, nil)
+	b := NewStoreBackend(context.Background(), nil, nil, nil, guard)
+	b.SetDirectoryConfig(DirectoryConfig{StagingRoot: staging})
+
+	// 1. CancelUploadSession cancels registered job context.
+	ctx, cancel := context.WithCancel(context.Background())
+	unreg := b.registerUploadCancel("sess-active", cancel)
+	defer unreg()
+	if !b.hasActiveUploadJob("sess-active") {
+		t.Fatal("expected hasActiveUploadJob=true")
+	}
+	b.CancelUploadSession("sess-active")
+	if ctx.Err() == nil {
+		t.Fatal("expected CancelUploadSession to cancel active context")
+	}
+
+	// 2. CleanupExpiredUploadSessions skips active job and recent extracting session.
+	root := b.UploadRoot(context.Background())
+	activeDir := filepath.Join(root, "sess-active")
+	extractDir := filepath.Join(root, "sess-extracting")
+	_ = os.MkdirAll(activeDir, 0o755)
+	_ = os.MkdirAll(extractDir, 0o755)
+	oldTS := time.Now().UTC().Add(-time.Hour)
+	_ = b.SaveUploadSession(context.Background(), &UploadSession{
+		ID: "sess-active", Status: "pending", CreatedAt: oldTS, UpdatedAt: oldTS,
+	})
+	_ = b.SaveUploadSession(context.Background(), &UploadSession{
+		ID: "sess-extracting", Status: "extracting", CreatedAt: oldTS, UpdatedAt: oldTS,
+	})
+
+	removed := b.CleanupExpiredUploadSessions(context.Background())
+	if removed != 0 {
+		t.Fatalf("expected 0 removed for active/extracting sessions, got %d", removed)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("expected active session dir preserved: %v", err)
+	}
+	if _, err := os.Stat(extractDir); err != nil {
+		t.Fatalf("expected extracting session dir preserved: %v", err)
 	}
 }
