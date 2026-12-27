@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -203,7 +204,11 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 		log.Printf("ERROR acquire: index imported tracks failed (wanted=%d): %v", wantedID, err)
 		stateErrs = append(stateErrs, err)
 	}
+	wasImported := false
 	if w.st.HasDB() && wantedID > 0 && len(stateErrs) == 0 {
+		if prev, ok, gErr := w.st.Wanted().GetWanted(ctx, wantedID); gErr == nil && ok && prev.Status == string(domain.WantedStatusImported) {
+			wasImported = true
+		}
 		if err := w.st.Wanted().UpdateWantedStaged(ctx, wantedID, stagedPath); err != nil {
 			log.Printf("ERROR acquire: update wanted staged failed (wanted=%d path=%q): %v", wantedID, stagedPath, err)
 			stateErrs = append(stateErrs, fmt.Errorf("update wanted staged: %w", err))
@@ -213,21 +218,27 @@ func (w *Worker) finalizeImported(ctx context.Context, wantedID int64, stagedPat
 			stateErrs = append(stateErrs, fmt.Errorf("update wanted status imported: %w", err))
 		}
 	}
-	_, _, sub := w.liveClients()
-	if sub != nil {
-		sub.TriggerScan()
-	}
-	w.mu.RLock()
-	sched := w.scheduler
-	w.mu.RUnlock()
-	if sched != nil {
-		if err := sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths}); err != nil {
-			log.Printf("WARN acquire: fire imported webhook failed (wanted=%d): %v", wantedID, err)
+	if len(stateErrs) == 0 {
+		_, _, sub := w.liveClients()
+		if sub != nil {
+			sub.TriggerScan()
 		}
-	}
-	if len(importedPaths) > 0 && w.queue != nil {
-		if _, err := w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC()); err != nil {
-			log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
+		w.mu.RLock()
+		sched := w.scheduler
+		w.mu.RUnlock()
+		if sched != nil && !wasImported {
+			if err := sched.FireWebhook(ctx, "imported", map[string]any{"wanted_id": wantedID, "paths": importedPaths}); err != nil {
+				log.Printf("WARN acquire: fire imported webhook failed (wanted=%d): %v", wantedID, err)
+			}
+		}
+		if len(importedPaths) > 0 && w.queue != nil {
+			if wantedID > 0 {
+				if _, err := w.queue.EnqueueIdempotent(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, "wanted_id", strconv.FormatInt(wantedID, 10), time.Now().UTC()); err != nil {
+					log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
+				}
+			} else if _, err := w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC()); err != nil {
+				log.Printf("WARN acquire: enqueue lyrics backfill failed (wanted=%d): %v", wantedID, err)
+			}
 		}
 	}
 	return errors.Join(stateErrs...)

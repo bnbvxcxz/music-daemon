@@ -95,7 +95,7 @@ func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cade
 
 func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepConfig, st *cadenceTracker) {
 	if cfg.MissingHours > 0 && now.Sub(st.lastMissingAt) >= time.Duration(cfg.MissingHours)*time.Hour {
-		if _, err := w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Limit: 100}, now); err != nil {
+		if _, err := w.queue.EnqueueIdempotent(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Limit: 100}, "source", "cadence", now); err != nil {
 			log.Printf("WARN cadence: enqueue lyrics backfill: %v", err)
 		} else {
 			st.lastMissingAt = now
@@ -118,7 +118,7 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 	if w.isUpgradePolicyEnabled(ctx) {
 		interval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
 		if now.Sub(st.lastUpgradeAt) >= interval {
-			if _, err := w.queue.Enqueue(ctx, JobKindUpgradePass, map[string]any{"source": "cadence"}, now); err != nil {
+			if _, err := w.queue.EnqueueIdempotent(ctx, JobKindUpgradePass, map[string]any{"source": "cadence"}, "source", "cadence", now); err != nil {
 				log.Printf("WARN cadence: enqueue upgrade pass: %v", err)
 			} else {
 				st.lastUpgradeAt = now

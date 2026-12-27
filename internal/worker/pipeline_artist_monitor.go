@@ -99,28 +99,43 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 			continue
 		}
 		if w.st.HasDB() {
-			inserted, err := w.upsertMonitoredReleaseGroup(ctx, rg)
-			if err != nil {
+			if ownedRGs[domain.NormalizeMBID(rg.MBID)] || ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))] {
+				if _, err := w.upsertMonitoredReleaseGroup(ctx, rg); err != nil {
+					return err
+				}
+				continue
+			}
+			var wantedID int64
+			var needEnqueue bool
+			if err := w.st.InTx(ctx, "artist monitor queue rg", func(tx *store.Store) error {
+				inserted, err := tx.Artists().UpsertNewMonitoredReleaseGroup(ctx, rg)
+				if err != nil {
+					return err
+				}
+				if !inserted {
+					return nil
+				}
+				id, err := tx.Wanted().InsertWanted(ctx, store.WantedInsert{
+					Kind:             "release",
+					ReleaseGroupMBID: rg.MBID,
+					ArtistName:       p.ArtistName,
+					Title:            rg.Title,
+					Status:           string(domain.WantedStatusPending),
+					RequestedBy:      "artist_monitor",
+				})
+				if err != nil {
+					return fmt.Errorf("insert wanted_item for rg %s: %w", rg.MBID, err)
+				}
+				wantedID = id
+				needEnqueue = true
+				return nil
+			}); err != nil {
 				return err
 			}
-			if !inserted {
+			if !needEnqueue {
 				continue
 			}
-			if ownedRGs[domain.NormalizeMBID(rg.MBID)] || ownedTitles[strings.ToLower(strings.TrimSpace(rg.Title))] {
-				continue
-			}
-			wantedID, err := w.st.Wanted().InsertWanted(ctx, store.WantedInsert{
-				Kind:             "release",
-				ReleaseGroupMBID: rg.MBID,
-				ArtistName:       p.ArtistName,
-				Title:            rg.Title,
-				Status:           string(domain.WantedStatusPending),
-				RequestedBy:      "artist_monitor",
-			})
-			if err != nil {
-				return fmt.Errorf("insert wanted_item for rg %s: %w", rg.MBID, err)
-			}
-			_, err = w.queue.EnqueueIdempotent(ctx, JobKindReleaseAcquire, ReleaseAcquirePayload{
+			_, err := w.queue.EnqueueIdempotent(ctx, JobKindReleaseAcquire, ReleaseAcquirePayload{
 				WantedID:         wantedID,
 				ReleaseGroupMBID: rg.MBID,
 				ArtistName:       p.ArtistName,

@@ -23,8 +23,12 @@ func (q *failingEnqueueQueue) Enqueue(_ context.Context, _ string, _ any, _ time
 	return 0, q.err
 }
 
+func (q *failingEnqueueQueue) EnqueueIdempotent(_ context.Context, _ string, _ any, _, _ string, _ time.Time) (int64, error) {
+	return 0, q.err
+}
+
 func TestFinalizeImportedSurfacesDBStateErrorsAndLogsBestEffortSideEffects(t *testing.T) {
-	t.Run("state write failures are logged and returned while side effects still run", func(t *testing.T) {
+	t.Run("state write failures are logged and returned without firing side effects", func(t *testing.T) {
 		var buf bytes.Buffer
 		origOut := log.Writer()
 		log.SetOutput(&buf)
@@ -53,11 +57,11 @@ func TestFinalizeImportedSurfacesDBStateErrorsAndLogsBestEffortSideEffects(t *te
 		if !strings.Contains(err.Error(), "update wanted staged") || !strings.Contains(err.Error(), "update wanted status imported") {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if sub.calls != 1 {
-			t.Fatalf("expected Subsonic TriggerScan to still run once, got %d", sub.calls)
+		if sub.calls != 0 {
+			t.Fatalf("expected 0 Subsonic TriggerScan calls when state writes fail, got %d", sub.calls)
 		}
-		if len(q.enqueued) != 1 || q.enqueued[0] != JobKindLyricsBackfill {
-			t.Fatalf("expected lyrics backfill enqueue to still run, got %v", q.enqueued)
+		if len(q.enqueued) != 0 {
+			t.Fatalf("expected 0 lyrics backfill enqueues when state writes fail, got %v", q.enqueued)
 		}
 		logs := buf.String()
 		if !strings.Contains(logs, "ERROR acquire: update wanted staged failed") || !strings.Contains(logs, "ERROR acquire: update wanted status imported failed") {
@@ -98,6 +102,43 @@ func TestFinalizeImportedSurfacesDBStateErrorsAndLogsBestEffortSideEffects(t *te
 		}
 		if !strings.Contains(logs, "WARN acquire: enqueue lyrics backfill failed") {
 			t.Fatalf("expected WARN log for lyrics backfill enqueue failure, got %q", logs)
+		}
+	})
+
+	t.Run("skips imported webhook when status already imported", func(t *testing.T) {
+		var webhookCalls int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			webhookCalls++
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		state := &workerStubState{
+			onQuery: func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+				if strings.Contains(query, "FROM wanted_items") {
+					return []string{
+						"id", "kind", "artist_name", "title", "release_mbid", "release_group_mbid",
+						"recording_mbid", "status", "requested_by", "staged_path", "last_error",
+						"created_at", "updated_at",
+					}, [][]driver.Value{{
+						int64(7), "release", "Artist", "Album", "", "", "", "imported", "user", "", "", time.Now().UTC(), time.Now().UTC(),
+					}}, nil
+				}
+				return []string{"id"}, nil, nil
+			},
+		}
+		sched := NewUsageScheduler(SleepConfig{WebhookURL: srv.URL}, time.Time{})
+		q := &stubCadenceQueue{}
+		w := &Worker{
+			st:        openWorkerStubStore(t, state),
+			scheduler: sched,
+			queue:     q,
+		}
+		if err := w.finalizeImported(context.Background(), 7, "/staging/b.flac", []string{"/music/b.flac"}); err != nil {
+			t.Fatalf("finalizeImported: %v", err)
+		}
+		if webhookCalls != 0 {
+			t.Fatalf("expected 0 webhook calls when already imported, got %d", webhookCalls)
 		}
 	})
 }
