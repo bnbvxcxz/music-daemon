@@ -538,14 +538,14 @@ func TestSearchSpacingBanDetectionAndWildcardLastResort(t *testing.T) {
 }
 
 func TestConnecting409DoesNotTriggerBanCooldownAndWildcardPreservesWords(t *testing.T) {
-	// 1. BypassBannedArtistTerm prefixes >=3 char words with '*' without stripping first char.
+	// 1. BypassBannedArtistTerm replaces first rune of >=3 char words with '*' so banned words aren't intact substrings.
 	cases := []struct {
 		in   string
 		want string
 	}{
-		{"LCD Soundsystem", "*LCD *Soundsystem"},
-		{"DJ Mukem", "DJ *Mukem"},
-		{"evilgiane xaviersobased nettspend", "*evilgiane *xaviersobased *nettspend"},
+		{"LCD Soundsystem", "*CD *oundsystem"},
+		{"DJ Mukem", "DJ *ukem"},
+		{"evilgiane xaviersobased nettspend", "*vilgiane *aviersobased *ettspend"},
 		{"A", "A"},
 	}
 	for _, tc := range cases {
@@ -713,8 +713,8 @@ func TestTestConnectionUploadThrottleOptions(t *testing.T) {
 
 func TestSearchQueryHygieneFeatMultiArtistAndWildcardLatin(t *testing.T) {
 	// 1. Strip feat. tokens and never wildcard-prefix them.
-	if got := BypassBannedArtistTerm("doriko feat 初音ミク"); got != "*doriko *初音ミク" {
-		t.Fatalf("BypassBannedArtistTerm(feat) = %q, want %q", got, "*doriko *初音ミク")
+	if got := BypassBannedArtistTerm("doriko feat 初音ミク"); got != "*oriko *音ミク" {
+		t.Fatalf("BypassBannedArtistTerm(feat) = %q, want %q", got, "*oriko *音ミク")
 	}
 	albumTiers := BuildAlbumSearchTiers(TrackSearchContext{
 		ArtistName: "doriko feat. 初音ミク",

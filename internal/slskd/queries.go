@@ -74,7 +74,8 @@ func SoulseekQueryText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// BypassBannedArtistTerm prefixes words >= 3 chars with '*' to evade Soulseek banned-word filters,
+// BypassBannedArtistTerm replaces the first rune of words >= 3 chars with '*' to evade Soulseek
+// banned-word filters without leaving the full banned word intact as a substring,
 // skipping featuring connector tokens like "feat" or "ft".
 func BypassBannedArtistTerm(name string) string {
 	trimmed := strings.TrimSpace(name)
@@ -89,7 +90,7 @@ func BypassBannedArtistTerm(name string) string {
 		}
 		runes := []rune(w)
 		if len(runes) >= 3 && runes[0] != '*' {
-			w = "*" + w
+			w = "*" + string(runes[1:])
 		}
 		out = append(out, w)
 	}
@@ -115,8 +116,9 @@ func wildcardArtistTerm(name string) string {
 		if isFeatConnector(w) {
 			continue
 		}
-		if len([]rune(w)) >= 3 && !strings.HasPrefix(w, "*") {
-			words[i] = "*" + w
+		runes := []rune(w)
+		if len(runes) >= 3 && runes[0] != '*' {
+			words[i] = "*" + string(runes[1:])
 			break
 		}
 	}
