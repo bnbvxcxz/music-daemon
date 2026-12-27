@@ -79,8 +79,8 @@
     <tbody>
       {{range .Home.ActiveQueue}}
       <tr>
-        <td><a href="/artists/local?name={{urlquery .ArtistName}}">{{.ArtistName}}</a></td>
-        <td>{{if and (eq .Kind "release") .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if and (eq .Kind "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
+        <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}}</td>
+        <td>{{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}} <span class="muted">({{.LastError}})</span>{{end}}</td>
         <td><span class="badge {{.HomeStatusBadgeClass}}">{{.Status}}</span></td>
       </tr>
       {{end}}

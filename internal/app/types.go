@@ -24,14 +24,37 @@ type WantedRow struct {
 	ReleaseGroupMBID string
 	RecordingMBID    string
 	ArtistName       string
+	ArtistMBID       string
 	Title            string
 	Status           domain.WantedStatus
 	SlskdUsername    string
 	StagedPath       string
 	FailedPeers      []string
 	LastError        string
+	UpdatedAt        string
 	ProgressPct      int
 	ProgressLabel    string
+}
+
+// ActiveMBIDKind returns the MusicBrainz entity kind matching ActiveMBID ("release", "release_group", or "recording").
+func (w WantedRow) ActiveMBIDKind() string {
+	switch w.Kind {
+	case domain.WantedKindRelease:
+		if w.ReleaseMBID != "" {
+			return "release"
+		}
+	case domain.WantedKindReleaseGroup:
+		if w.ReleaseGroupMBID != "" {
+			return "release_group"
+		}
+		if w.ReleaseMBID != "" {
+			return "release"
+		}
+	}
+	if w.RecordingMBID != "" {
+		return "recording"
+	}
+	return string(w.Kind)
 }
 
 // ActiveMBID implements ActiveMBID.

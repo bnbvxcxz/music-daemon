@@ -35,6 +35,7 @@ type QueueService interface {
 	RetryFailedWanted(ctx context.Context) (int, error)
 	OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) error
 	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) error
+	RetryWanted(ctx context.Context, wantedID int64) error
 	PruneDisallowedWanted(ctx context.Context) (int, error)
 	GrabViaYtdlp(ctx context.Context, wantedID int64) error
 	IsQueuePaused(ctx context.Context) (bool, error)

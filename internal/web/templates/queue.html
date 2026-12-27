@@ -16,7 +16,7 @@
 </div>
 
 {{template "no_downloader_banner" .}}
-<div class="tabs">
+<div id="activity-tabs" class="tabs">
   <a href="/activity?tab=queue&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "queue"}}class="active"{{end}}>Queue ({{.Activity.QueueCount}})</a>
   <a href="/activity?tab=history&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "history"}}class="active"{{end}}>History ({{.Activity.HistoryCount}})</a>
   <a href="/activity?tab=missing&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "missing"}}class="active"{{end}}>Missing ({{.Activity.MissingCount}})</a>
@@ -27,7 +27,7 @@
 <div class="card">
   <form method="get" action="/activity" class="inline">
     <input type="hidden" name="tab" value="{{.Activity.Tab}}">
-    <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24" hx-get="/activity" hx-trigger="input changed delay:250ms, search" hx-target="#activity-results" hx-select="#activity-results" hx-swap="outerHTML" hx-include="closest form" hx-sync="this:replace">
+    <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24" hx-get="/activity" hx-trigger="input changed delay:250ms, search" hx-target="#activity-results" hx-select="#activity-results" hx-select-oob="#activity-tabs" hx-swap="outerHTML" hx-push-url="true" hx-include="closest form" hx-sync="this:replace">
     <button type="submit">Filter</button>
   </form>
   {{if or (eq .Activity.Tab "queue") (eq .Activity.Tab "history")}}
@@ -78,7 +78,7 @@
       <th class="col-actions">Actions</th>
     </tr>
   </thead>
-  <tbody id="queue-rows" {{if eq .Activity.Tab "queue"}}hx-get="/queue/rows?filter={{.Activity.Filter | urlquery}}" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+  <tbody id="queue-rows" {{if eq .Activity.Tab "queue"}}hx-get="/queue/rows?filter={{.Activity.Filter | urlquery}}&page={{.Pagination.Page}}&limit={{.Pagination.Limit}}" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
     {{template "queue_rows" .Items}}
   </tbody>
 </table></div>

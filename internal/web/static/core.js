@@ -1087,7 +1087,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const isBoundedPollElt = (elt) => !!(elt && elt.getAttribute && (elt.getAttribute("hx-trigger") || "").includes("every 1s"));
   const isRecoverablePollElt = (elt) => {
     const trig = (elt && elt.getAttribute && elt.getAttribute("hx-trigger")) || "";
-    return trig.includes("every 1s") || trig.includes("every 2s");
+    return trig.includes("every 1s") || trig.includes("every 2s") || trig.includes("every 3s") || (elt && elt.dataset && elt.dataset.pollRecoverable === "1");
   };
   const pollKeyFor = (elt) => (elt && (elt.id || (elt.getAttribute && elt.getAttribute("hx-get")))) || "";
   const stopPollingWithNotice = (elt, reason) => {
@@ -1128,7 +1128,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const elt = ev.detail && ev.detail.elt;
     const xhr = ev.detail && ev.detail.xhr;
     const target = ev.detail && ev.detail.target;
-    if (target && target.id === "main-content" && !isPollElt(elt)) {
+    if (target && (target.id === "main-content" || target.id === "activity-results") && !isPollElt(elt)) {
       for (const pXhr of activePollXHRs) {
         try { pXhr.abort(); } catch (_) {}
       }
@@ -1151,7 +1151,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     if (isPollElt(elt) && xhr) {
-      xhr._mdPollPath = window.location.pathname;
+      xhr._mdPollPath = window.location.pathname + window.location.search;
       activePollXHRs.add(xhr);
     }
     const verb = ((ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.verb) || "get").toLowerCase();
@@ -1165,8 +1165,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.body.addEventListener("htmx:beforeSwap", (ev) => {
     const xhr = ev.detail && ev.detail.xhr;
-    if (xhr && xhr._mdPollPath && xhr._mdPollPath !== window.location.pathname) {
+    const target = ev.detail && ev.detail.target;
+    if (xhr && xhr._mdPollPath && xhr._mdPollPath !== (window.location.pathname + window.location.search)) {
       ev.detail.shouldSwap = false;
+      return;
+    }
+    if (target && target.id === "queue-rows") {
+      const ae = document.activeElement;
+      if (target.querySelector("details[open]") || (ae && target.contains(ae) && ae.matches("input, button, summary, select, textarea"))) {
+        ev.detail.shouldSwap = false;
+      }
     }
   });
 

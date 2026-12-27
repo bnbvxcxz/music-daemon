@@ -2,22 +2,24 @@
 {{range .}}
 <tr id="wanted-{{.ID}}">
   <td>
-    <a href="/artists/local?name={{urlquery .ArtistName}}"><strong>{{.ArtistName}}</strong></a> —
-    {{if and (eq .Kind "release") .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if and (eq .Kind "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+    {{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}} —
+    {{$ak := .ActiveMBIDKind}}
+    {{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
     {{if .StagedPath}}<div class="muted"><code>{{.StagedPath}}</code></div>{{end}}
   </td>
   <td>
     <span class="badge">{{.Kind}}</span>
     <span class="badge {{.StatusBadgeClass}}">{{.Status}}</span>
+    {{if .UpdatedAt}}<div class="muted" style="font-size:0.75rem;">{{.UpdatedAt}}</div>{{end}}
   </td>
   <td>
     {{if .ActiveMBID}}
       <div><code>{{.ActiveMBID}}</code> <button type="button" data-ui-action="copy-mbid" data-mbid="{{.ActiveMBID}}">Copy MBID</button></div>
       <div class="muted">
-        {{if eq .Kind "release"}}
+        {{if eq .ActiveMBIDKind "release"}}
           <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener noreferrer">MusicBrainz</a><span class="caa-cover-link"> ·
           <a href="https://coverartarchive.org/release/{{.ActiveMBID}}/front-250" target="_blank" rel="noopener noreferrer">CAA Cover</a></span>
-        {{else if eq .Kind "release_group"}}
+        {{else if eq .ActiveMBIDKind "release_group"}}
           <a href="https://musicbrainz.org/release-group/{{.ActiveMBID}}" target="_blank" rel="noopener noreferrer">MusicBrainz</a>
         {{else}}
           <a href="https://musicbrainz.org/recording/{{.ActiveMBID}}" target="_blank" rel="noopener noreferrer">MusicBrainz</a>
@@ -41,19 +43,24 @@
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
       {{if .ShowRetryButton}}
-      <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">{{.RetryButtonLabel}}</button>
+      <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">{{.RetryButtonLabel}}</button>
       {{end}}
-      {{if and (not .IsTerminal) (eq .Kind "recording")}}
-      <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
-      {{end}}
-      {{if eq .Kind "release"}}
+      {{if or .SlskdUsername (and (not .IsTerminal) (eq .Kind "recording")) (eq .Kind "release")}}
       <details class="menu">
         <summary title="More actions">⋯</summary>
         <div class="menu-pop">
+          {{if .SlskdUsername}}
+          <button type="button" hx-post="/wanted/{{.ID}}/retry" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Retry (Keep Peer)</button>
+          {{end}}
+          {{if and (not .IsTerminal) (eq .Kind "recording")}}
+          <button type="button" hx-post="/wanted/{{.ID}}/ytdlp" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Grab via yt-dlp</button>
+          {{end}}
+          {{if eq .Kind "release"}}
           <div style="display:flex;flex-direction:column;gap:0.25rem;">
             <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
-            <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest div">Set MBID</button>
+            <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest div" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
           </div>
+          {{end}}
         </div>
       </details>
       {{end}}

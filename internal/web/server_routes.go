@@ -73,6 +73,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /wanted/tracks", s.requireWritable(s.handleAddWantedTracks))
 	mux.HandleFunc("POST /wanted/{id}/release-mbid", s.requireWritable(s.handleOverrideReleaseMBID))
 	mux.HandleFunc("POST /wanted/{id}/blacklist-retry", s.requireWritable(s.handleBlacklistRetry))
+	mux.HandleFunc("POST /wanted/{id}/retry", s.requireWritable(s.handleRetryWanted))
 	mux.HandleFunc("POST /wanted/{id}/ytdlp", s.requireWritable(s.handleGrabYtdlp))
 
 	// Search

@@ -82,7 +82,7 @@ func (s *Server) handlePauseQueue(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Queue paused")
 }
 
 func (s *Server) handleResumeQueue(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +90,7 @@ func (s *Server) handleResumeQueue(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Queue resumed")
 }
 
 func (s *Server) handleDeleteWanted(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +231,7 @@ func (s *Server) handleOverrideReleaseMBID(w http.ResponseWriter, r *http.Reques
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Release MBID updated")
 }
 
 func (s *Server) handleBlacklistRetry(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +243,19 @@ func (s *Server) handleBlacklistRetry(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Blacklisted peer and queued retry")
+}
+
+func (s *Server) handleRetryWanted(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.backend.RetryWanted(r.Context(), id); err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Queued retry")
 }
 
 func (s *Server) handleGrabYtdlp(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +267,7 @@ func (s *Server) handleGrabYtdlp(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/activity", http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Queued yt-dlp download")
 }
 
 func (s *Server) handleArtistsCalendarPage(w http.ResponseWriter, r *http.Request) {

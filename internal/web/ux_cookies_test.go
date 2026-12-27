@@ -106,6 +106,33 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	if !strings.Contains(cssBody, "--dock-h") || !strings.Contains(cssBody, "max-height: 38vh") || !strings.Contains(cssBody, "var(--topbar-h, 6.5rem)") {
 		t.Fatalf("app.css missing --dock-h / --topbar-h / max-height: 38vh rules")
 	}
+	if !strings.Contains(js, `every 3s`) || !strings.Contains(js, `target.id === "queue-rows"`) {
+		t.Fatalf("core.js missing 3s queue-rows poll recovery or swap guard")
+	}
+
+	actRec := httptest.NewRecorder()
+	h.ServeHTTP(actRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/activity?tab=queue&page=1", nil))
+	if actRec.Code != http.StatusOK || !strings.Contains(actRec.Body.String(), "/queue/rows?") || !strings.Contains(actRec.Body.String(), "page=") || !strings.Contains(actRec.Body.String(), `hx-push-url="true"`) {
+		t.Fatalf("GET /activity missing paginated /queue/rows or hx-push-url: code=%d", actRec.Code)
+	}
+
+	revRec := httptest.NewRecorder()
+	h.ServeHTTP(revRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=failed", nil))
+	if revRec.Code != http.StatusOK || !strings.Contains(revRec.Body.String(), "Retry Failed") {
+		t.Fatalf("GET /review?tab=failed missing Retry Failed control: code=%d", revRec.Code)
+	}
+
+	fakeSrv, err := NewServer(&fakeWebBackend{}, tagger.NewPathGuard([]string{t.TempDir()}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/wanted/1/retry", strings.NewReader("redirect=/review?tab=failed"))
+	retryReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	retryRec := httptest.NewRecorder()
+	fakeSrv.Handler().ServeHTTP(retryRec, retryReq)
+	if retryRec.Code != http.StatusSeeOther || !strings.HasPrefix(retryRec.Header().Get("Location"), "/review?tab=failed") {
+		t.Fatalf("POST /wanted/1/retry redirect = (%d, %q, %q), want 303 to /review?tab=failed", retryRec.Code, retryRec.Header().Get("Location"), retryRec.Body.String())
+	}
 
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()

@@ -345,6 +345,7 @@ func (f *fakeWebBackend) AddReleaseWanted(context.Context, string, string, strin
 }
 func (f *fakeWebBackend) OverrideReleaseMBID(context.Context, int64, string) error { return nil }
 func (f *fakeWebBackend) BlacklistPeerAndRetry(context.Context, int64) error       { return nil }
+func (f *fakeWebBackend) RetryWanted(context.Context, int64) error                 { return nil }
 func (f *fakeWebBackend) PruneDisallowedWanted(context.Context) (int, error)       { return 0, nil }
 func (f *fakeWebBackend) GrabViaYtdlp(context.Context, int64) error                { return nil }
 func (f *fakeWebBackend) IsQueuePaused(context.Context) (bool, error)              { return f.paused, nil }

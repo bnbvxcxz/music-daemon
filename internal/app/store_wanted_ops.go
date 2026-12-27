@@ -406,6 +406,34 @@ func (b *StoreBackend) BlacklistPeerAndRetry(ctx context.Context, wantedID int64
 	return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, res.RecordingMBID, res.Artist, res.Title, false)
 }
 
+// RetryWanted resets a wanted item to pending and re-enqueues it without blacklisting its peer.
+func (b *StoreBackend) RetryWanted(ctx context.Context, wantedID int64) error {
+	if !b.st.HasDB() {
+		return fmt.Errorf("store is nil")
+	}
+	w, ok, err := b.st.Wanted().GetWanted(ctx, wantedID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("wanted item %d not found", wantedID)
+	}
+	if err := b.st.Wanted().UpdateWantedStatus(ctx, wantedID, domain.WantedStatusPending, ""); err != nil {
+		return err
+	}
+	switch w.Kind {
+	case string(domain.WantedKindRelease):
+		return b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, wantedID, w.ReleaseMBID, w.ArtistName, w.Title, false)
+	case string(domain.WantedKindReleaseGroup):
+		if domain.IsValidMBID(w.ReleaseGroupMBID) {
+			return b.enqueueReleaseJob(ctx, wantedID, w.ReleaseGroupMBID, false, w.ArtistName, w.Title)
+		}
+		return b.enqueueReleaseJob(ctx, wantedID, w.ReleaseMBID, true, w.ArtistName, w.Title)
+	default:
+		return b.enqueueWantedJob(ctx, worker.JobKindRecordingAcquire, wantedID, w.RecordingMBID, w.ArtistName, w.Title, false)
+	}
+}
+
 // GrabViaYtdlp implements GrabViaYtdlp.
 func (b *StoreBackend) GrabViaYtdlp(ctx context.Context, wantedID int64) error {
 	if !b.st.HasDB() {
@@ -652,6 +680,7 @@ func wantedRowsFromStore(rows []store.WantedRow) []WantedRow {
 			StagedPath:       wr.StagedPath,
 			FailedPeers:      wr.FailedPeers,
 			LastError:        wr.LastError,
+			UpdatedAt:        wr.UpdatedAt.UTC().Format("2006-01-02 15:04"),
 		})
 	}
 	return out

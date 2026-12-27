@@ -823,7 +823,7 @@ func (s *Server) handleFingerprintQuarantine(w http.ResponseWriter, r *http.Requ
 	}
 	matches, err := s.backend.FingerprintQuarantine(r.Context(), p)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "matches": []any{}})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": FormatUserError(err), "matches": []any{}})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})

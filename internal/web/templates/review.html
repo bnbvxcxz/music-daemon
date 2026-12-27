@@ -14,40 +14,53 @@
 </div>
 
 {{if ne .Tab "quarantine"}}
+<div class="card">
+  <div class="muted">Failed acquisitions awaiting retry, MBID override, or removal.</div>
+  <div class="actions">
+    <form method="post" action="/queue/retry-failed" class="inline">
+      <input type="hidden" name="redirect" value="/review?tab=failed">
+      <button type="submit" {{if eq .ItemsTotal 0}}disabled{{end}}>Retry Failed</button>
+    </form>
+  </div>
+</div>
 <div class="table-wrap"><table>
   <thead>
     <tr>
       <th>Item</th>
       <th>Reason / Error</th>
       <th>Blocked Peers</th>
-      <th>Actions</th>
+      <th class="col-actions">Actions</th>
     </tr>
   </thead>
   <tbody>
     {{range .Items}}
     <tr>
-      <td><a href="/artists/local?name={{urlquery .ArtistName}}"><strong>{{.ArtistName}}</strong></a> — {{if and (eq .Kind "release") .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else if and (eq .Kind "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if .ReleaseMBID}}<a href="/releases/mbz/{{.ReleaseMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="badge">{{.Kind}}</span></td>
-      <td class="badge-err">{{.LastError}}</td>
+      <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}} — {{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="badge">{{.Kind}}</span></td>
+      <td>{{if .LastError}}<span class="badge badge-err">{{.LastError}}</span>{{else}}—{{end}}</td>
       <td class="muted">{{.FailedPeersJoined}}</td>
-      <td>
+      <td class="col-actions">
         <div class="actions">
-          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry">{{.RetryButtonLabel}}</button>
-          {{if or (eq .Kind "release") (eq .Kind "recording")}}
+          <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry" hx-vals='{"redirect":"/review?tab=failed"}' hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">{{.RetryButtonLabel}}</button>
+          {{if or .SlskdUsername (eq .Kind "release") (eq .Kind "recording")}}
           <details class="menu">
             <summary title="More options">⋯</summary>
             <div class="menu-pop">
+              {{if .SlskdUsername}}
+              <button type="button" hx-post="/wanted/{{.ID}}/retry" hx-vals='{"redirect":"/review?tab=failed"}' hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Retry (Keep Peer)</button>
+              {{end}}
               {{if eq .Kind "recording"}}
-              <button type="button" hx-post="/wanted/{{.ID}}/ytdlp">Grab via yt-dlp</button>
+              <button type="button" hx-post="/wanted/{{.ID}}/ytdlp" hx-vals='{"redirect":"/review?tab=failed"}' hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Grab via yt-dlp</button>
               {{end}}
               {{if eq .Kind "release"}}
               <div style="display:flex;flex-direction:column;gap:0.25rem;">
                 <input type="text" name="release_mbid" placeholder="Override Release MBID">
-                <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest div">Set MBID</button>
+                <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-vals='{"redirect":"/review?tab=failed"}' hx-include="closest div" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
               </div>
               {{end}}
             </div>
           </details>
           {{end}}
+          <button type="button" class="btn-danger" hx-post="/queue/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this item from the queue?">Delete</button>
         </div>
       </td>
     </tr>
@@ -108,12 +121,13 @@ if (!window.__mdReviewIdentifyWired) {
   });
 }
 async function identifyQuarantine(btn, path) {
-  const cell = btn.closest("td");
+  const row = btn.closest("tr");
+  const cell = (row && row.querySelector("td")) || btn.closest("td");
   let out = cell.querySelector(".acoustid-result");
   if (!out) {
     out = document.createElement("div");
     out.className = "acoustid-result muted";
-    out.style.marginTop = "0.35rem";
+    out.style.cssText = "margin-top:0.35rem;white-space:normal;";
     cell.appendChild(out);
   }
   out.textContent = "Fingerprinting...";
