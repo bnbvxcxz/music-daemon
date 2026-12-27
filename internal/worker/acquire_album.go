@@ -461,16 +461,30 @@ func (w *Worker) searchScoredReleaseCandidates(
 	if len(candidates) == 0 {
 		return nil, hadResponses, false, nil
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].qRank != candidates[j].qRank {
-			return candidates[i].qRank < candidates[j].qRank
-		}
-		if candidates[i].verdict.Fit != candidates[j].verdict.Fit {
-			return candidates[i].verdict.Fit > candidates[j].verdict.Fit
-		}
-		return repScores[candidates[i].folder.Username] > repScores[candidates[j].folder.Username]
-	})
+	sortScoredReleaseCandidates(candidates, repScores)
 	return candidates, hadResponses, true, nil
+}
+
+func sortScoredReleaseCandidates(candidates []scoredReleaseCandidate, repScores map[string]int) {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if a.qRank != b.qRank {
+			return a.qRank < b.qRank
+		}
+		if a.verdict.Fit != b.verdict.Fit {
+			return a.verdict.Fit > b.verdict.Fit
+		}
+		if repScores[a.folder.Username] != repScores[b.folder.Username] {
+			return repScores[a.folder.Username] > repScores[b.folder.Username]
+		}
+		if a.folder.HasFreeUploadSlot != b.folder.HasFreeUploadSlot {
+			return a.folder.HasFreeUploadSlot
+		}
+		if a.folder.QueueLength != b.folder.QueueLength {
+			return a.folder.QueueLength < b.folder.QueueLength
+		}
+		return a.folder.UploadSpeed > b.folder.UploadSpeed
+	})
 }
 
 func (w *Worker) loadAlternatePressingsForJudge(ctx context.Context, rel domain.Release) ([]domain.Release, []judge.ReleaseManifest) {

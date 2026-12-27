@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -298,5 +300,33 @@ func TestRecordCandidateFailureSinglePeerPenalty(t *testing.T) {
 	}
 	if quarIncArg != 1 {
 		t.Fatalf("quarInc = %d, want 1", quarIncArg)
+	}
+}
+
+func TestSortScoredReleaseCandidatesUsesPeerSignals(t *testing.T) {
+	cands := []scoredReleaseCandidate{
+		{
+			qRank:   1,
+			verdict: judge.ReleaseVerdict{Fit: 1.0},
+			folder:  slskd.FolderCandidate{Username: "slow-queued", HasFreeUploadSlot: false, QueueLength: 10, UploadSpeed: 500},
+		},
+		{
+			qRank:   1,
+			verdict: judge.ReleaseVerdict{Fit: 1.0},
+			folder:  slskd.FolderCandidate{Username: "free-slow", HasFreeUploadSlot: true, QueueLength: 0, UploadSpeed: 100},
+		},
+		{
+			qRank:   1,
+			verdict: judge.ReleaseVerdict{Fit: 1.0},
+			folder:  slskd.FolderCandidate{Username: "free-fast", HasFreeUploadSlot: true, QueueLength: 0, UploadSpeed: 2000},
+		},
+	}
+	sortScoredReleaseCandidates(cands, map[string]int{
+		"slow-queued": 1,
+		"free-slow":   1,
+		"free-fast":   1,
+	})
+	if cands[0].folder.Username != "free-fast" || cands[1].folder.Username != "free-slow" || cands[2].folder.Username != "slow-queued" {
+		t.Fatalf("unexpected candidate order: %s, %s, %s", cands[0].folder.Username, cands[1].folder.Username, cands[2].folder.Username)
 	}
 }
