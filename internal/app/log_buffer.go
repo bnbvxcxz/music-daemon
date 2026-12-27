@@ -57,7 +57,7 @@ func (lb *LogBuffer) Write(p []byte) (int, error) {
 		return 0, nil
 	}
 	lines := strings.Split(strings.TrimRight(string(p), "\r\n"), "\n")
-	lb.mu.Lock()
+	parsed := make([]LogEntry, 0, len(lines))
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" {
@@ -67,6 +67,13 @@ func (lb *LogBuffer) Write(p []byte) (int, error) {
 		if !domain.AllowsLevel(entry.Level) {
 			continue
 		}
+		parsed = append(parsed, entry)
+	}
+	if len(parsed) == 0 {
+		return len(p), nil
+	}
+	lb.mu.Lock()
+	for _, entry := range parsed {
 		lb.appendLocked(entry)
 	}
 	lb.mu.Unlock()
@@ -193,7 +200,9 @@ func (w *RotatingFileWriter) rotateLocked() error {
 		} else {
 			src = filepath.Join(w.dir, fmt.Sprintf("%s.%d", w.baseName, i-1))
 		}
-		_ = os.Rename(src, dst)
+		if rErr := os.Rename(src, dst); rErr != nil && !os.IsNotExist(rErr) {
+			fmt.Fprintf(os.Stderr, "WARN log rotate rename %s -> %s: %v\n", src, dst, rErr)
+		}
 	}
 	return w.openCurrent()
 }

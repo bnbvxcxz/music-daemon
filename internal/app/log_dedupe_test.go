@@ -47,3 +47,18 @@ func TestDeduplicatingWriter(t *testing.T) {
 		t.Fatalf("expected 2 WARN occurrences after window elapsed, got:\n%s", got)
 	}
 }
+
+func TestDeduplicatingWriterNormalizesPerItemIDs(t *testing.T) {
+	var buf bytes.Buffer
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	dw := NewDeduplicatingWriter(&buf, 30*time.Second)
+	dw.nowFn = func() time.Time { return now }
+
+	_, _ = dw.Write([]byte("2026/12/23 12:00:00 WARN wanted #101 failed: peer timeout\n"))
+	_, _ = dw.Write([]byte("2026/12/23 12:00:01 WARN wanted #202 failed: peer timeout\n"))
+	_, _ = dw.Write([]byte("2026/12/23 12:00:02 WARN wanted #303 failed: peer timeout\n"))
+
+	if got := strings.Count(buf.String(), "failed: peer timeout"); got != 1 {
+		t.Fatalf("expected normalized per-item warnings to dedupe to 1, got %d:\n%s", got, buf.String())
+	}
+}

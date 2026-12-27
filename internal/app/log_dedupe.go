@@ -56,33 +56,52 @@ func (w *DeduplicatingWriter) Write(p []byte) (int, error) {
 		return n, nil
 	}
 	lines := strings.SplitAfter(string(p), "\n")
-	var out strings.Builder
-	now := w.nowFn()
-
-	w.mu.Lock()
+	type parsedLine struct {
+		raw        string
+		entry      LogEntry
+		passDirect bool
+		key        string
+	}
+	parsed := make([]parsedLine, 0, len(lines))
 	for _, raw := range lines {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			continue
 		}
 		entry := parseLogLine(trimmed)
-		if (entry.Level != "WARN" && entry.Level != "ERROR") || isBoundaryLogLine(entry.Message) {
-			w.writeLineLocked(&out, raw)
+		passDirect := (entry.Level != "WARN" && entry.Level != "ERROR") || isBoundaryLogLine(entry.Message)
+		key := ""
+		if !passDirect {
+			key = problemGroupKey(entry.Level, entry.Message)
+		}
+		parsed = append(parsed, parsedLine{
+			raw:        raw,
+			entry:      entry,
+			passDirect: passDirect,
+			key:        key,
+		})
+	}
+	var out strings.Builder
+	now := w.nowFn()
+
+	w.mu.Lock()
+	for _, item := range parsed {
+		if item.passDirect {
+			w.writeLineLocked(&out, item.raw)
 			continue
 		}
-		key := entry.Level + ":" + entry.Message
-		rec, ok := w.entries[key]
+		rec, ok := w.entries[item.key]
 		if !ok {
 			if len(w.entries) >= maxLogDedupeEntries {
 				w.evictOldestLocked()
 			}
-			w.entries[key] = &dedupeRecord{
-				level:     entry.Level,
-				message:   entry.Message,
+			w.entries[item.key] = &dedupeRecord{
+				level:     item.entry.Level,
+				message:   item.entry.Message,
 				firstSeen: now,
 				lastEmit:  now,
 			}
-			w.writeLineLocked(&out, raw)
+			w.writeLineLocked(&out, item.raw)
 			continue
 		}
 		if now.Sub(rec.lastEmit) < w.window {
@@ -94,7 +113,7 @@ func (w *DeduplicatingWriter) Write(p []byte) (int, error) {
 			rec.suppressed = 0
 		}
 		rec.lastEmit = now
-		w.writeLineLocked(&out, raw)
+		w.writeLineLocked(&out, item.raw)
 	}
 	w.mu.Unlock()
 
