@@ -50,8 +50,8 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	if len(audioPaths) == 0 {
 		log.Printf("ERROR upload[%s] stage=collect: no audio files found to import", id)
 		if IsValidUploadSessionID(id) {
-			_ = os.RemoveAll(rawDir)
-			_ = os.RemoveAll(extDir)
+			logRemoveErr("upload collect remove raw", rawDir, os.RemoveAll(rawDir))
+			logRemoveErr("upload collect remove extracted", extDir, os.RemoveAll(extDir))
 		}
 		b.failUploadSession(ctx, id, "Collect failed: no audio files found to import.")
 		return

@@ -13,6 +13,15 @@ func (s *Server) Handler() http.Handler {
 
 // Shutdown gracefully stops any background tasks owned by the server's backend.
 func (s *Server) Shutdown(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		thumbWriteWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 	if s == nil || s.backend == nil {
 		return nil
 	}

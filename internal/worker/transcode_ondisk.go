@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -93,25 +94,35 @@ func TranscodeStagedAudio(ctx context.Context, ffmpegBin, srcPath, mode string, 
 	cmd := exec.CommandContext(callCtx, ffmpegBin, args...)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		_ = os.Remove(tmpPath)
+		if rmErr := os.Remove(tmpPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			domain.Debugf("transcode remove temp %s: %v", tmpPath, rmErr)
+		}
 		return "", fmt.Errorf("ffmpeg transcode (%s): %w (%s)", mode, err, strings.TrimSpace(stderr.String()))
 	}
 	info, sErr := os.Stat(tmpPath)
 	if sErr != nil || info.Size() == 0 {
-		_ = os.Remove(tmpPath)
+		if rmErr := os.Remove(tmpPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			domain.Debugf("transcode remove empty temp %s: %v", tmpPath, rmErr)
+		}
 		return "", fmt.Errorf("ffmpeg transcode (%s) produced empty output", mode)
 	}
 
 	outPath := strings.TrimSuffix(srcPath, filepath.Ext(srcPath)) + targetExt
 	if err := tagger.MoveFileOverwrite(ctx, tmpPath, outPath, guard); err != nil {
-		_ = os.Remove(tmpPath)
+		if rmErr := os.Remove(tmpPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			domain.Debugf("transcode remove temp %s: %v", tmpPath, rmErr)
+		}
 		return "", fmt.Errorf("move transcoded staged file: %w", err)
 	}
 	if outPath != srcPath {
 		if guard == nil {
-			_ = os.Remove(srcPath)
+			if rmErr := os.Remove(srcPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				domain.Debugf("transcode remove source %s: %v", srcPath, rmErr)
+			}
 		} else if _, err := guard.AssertWritablePath(srcPath); err == nil {
-			_ = os.Remove(srcPath)
+			if rmErr := os.Remove(srcPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				domain.Debugf("transcode remove source %s: %v", srcPath, rmErr)
+			}
 		}
 	}
 	return outPath, nil

@@ -277,15 +277,15 @@ func extractZipSafeWithBudget(zipPath, dstDir string, budget *archiveBudget) err
 		closeErr := out.Close()
 		_ = rc.Close()
 		if err != nil {
-			_ = os.Remove(target)
+			logRemoveErr("upload zip remove", target, os.Remove(target))
 			return fmt.Errorf("extract zip entry: %w", err)
 		}
 		if closeErr != nil {
-			_ = os.Remove(target)
+			logRemoveErr("upload zip remove", target, os.Remove(target))
 			return fmt.Errorf("close zip entry: %w", closeErr)
 		}
 		if n > budget.remainingBytes {
-			_ = os.Remove(target)
+			logRemoveErr("upload zip remove", target, os.Remove(target))
 			return fmt.Errorf("archive exceeds max extracted size")
 		}
 		budget.remainingBytes -= n
@@ -366,18 +366,24 @@ func extractTarRegEntry(tr *tar.Reader, target string, remaining int64) (int64, 
 	n, err := io.Copy(out, io.LimitReader(tr, remaining+1))
 	closeErr := out.Close()
 	if err != nil {
-		_ = os.Remove(target)
+		logRemoveErr("upload tar remove", target, os.Remove(target))
 		return 0, fmt.Errorf("extract tar entry: %w", err)
 	}
 	if closeErr != nil {
-		_ = os.Remove(target)
+		logRemoveErr("upload tar remove", target, os.Remove(target))
 		return 0, fmt.Errorf("close tar entry: %w", closeErr)
 	}
 	if n > remaining {
-		_ = os.Remove(target)
+		logRemoveErr("upload tar remove", target, os.Remove(target))
 		return 0, fmt.Errorf("archive exceeds max extracted size")
 	}
 	return n, nil
+}
+
+func logRemoveErr(op, path string, err error) {
+	if err != nil && !os.IsNotExist(err) {
+		domain.Debugf("%s %s: %v", op, path, err)
+	}
 }
 
 func extractUploadArchives(rawDir, extDir string) error {

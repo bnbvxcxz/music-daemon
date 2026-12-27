@@ -632,7 +632,9 @@ func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths
 	sessDir := filepath.Join(s.backend.UploadRoot(ctx), id)
 	for rp := range removeSet {
 		if full := s.backend.ResolveUploadTrackPath(sessDir, rp); full != "" {
-			_ = os.Remove(full)
+			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+				domain.Debugf("upload[%s] remove album track %s: %v", id, full, err)
+			}
 		}
 	}
 	var kept []UploadTrackPreview
@@ -645,7 +647,9 @@ func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths
 	sess.TotalTracks = len(kept)
 	sess.AlbumGroups = GroupUploadTracksByAlbum(kept)
 	if len(sess.AlbumGroups) == 0 {
-		_ = os.RemoveAll(sessDir)
+		if err := os.RemoveAll(sessDir); err != nil && !os.IsNotExist(err) {
+			domain.Debugf("upload[%s] remove discarded session dir %s: %v", id, sessDir, err)
+		}
 		domain.Debugf("upload[%s] stage=discarded: 0 albums remaining", id)
 		return true, 0, nil
 	}

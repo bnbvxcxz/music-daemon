@@ -184,3 +184,22 @@ func TestServeAudioFileTranscodeSaturationReturns503(t *testing.T) {
 		t.Fatalf("expected 503 when transcodeSem saturated, got %d", w.Code)
 	}
 }
+
+func TestServerShutdownWaitsForThumbWriteWG(t *testing.T) {
+	thumbWriteWG.Add(1)
+	done := make(chan struct{})
+	go func() {
+		defer thumbWriteWG.Done()
+		time.Sleep(40 * time.Millisecond)
+		close(done)
+	}()
+	srv := &Server{}
+	if err := srv.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("expected Server.Shutdown to wait for thumbWriteWG")
+	}
+}

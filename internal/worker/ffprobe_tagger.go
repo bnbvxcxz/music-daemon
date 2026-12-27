@@ -175,7 +175,9 @@ func (b *FFmpegTagBackend) WriteTags(ctx context.Context, path string, patch tag
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.Remove(tmpPath)
+			if rmErr := os.Remove(tmpPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				domain.Debugf("ffprobe_tagger remove temp %s: %v", tmpPath, rmErr)
+			}
 		}
 	}()
 
@@ -472,7 +474,11 @@ func (b *FFmpegTagBackend) WriteTagsAndCover(ctx context.Context, path string, p
 	covPath := covFile.Name()
 	_, wErr := covFile.Write(coverData)
 	_ = covFile.Close()
-	defer os.Remove(covPath)
+	defer func() {
+		if rmErr := os.Remove(covPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			domain.Debugf("ffprobe_tagger remove cover temp %s: %v", covPath, rmErr)
+		}
+	}()
 	if wErr != nil {
 		return fmt.Errorf("write temp cover file: %w", wErr)
 	}
@@ -486,7 +492,9 @@ func (b *FFmpegTagBackend) WriteTagsAndCover(ctx context.Context, path string, p
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.Remove(tmpPath)
+			if rmErr := os.Remove(tmpPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				domain.Debugf("ffprobe_tagger remove temp %s: %v", tmpPath, rmErr)
+			}
 		}
 	}()
 

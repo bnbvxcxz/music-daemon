@@ -302,13 +302,18 @@ func serveDiskThumbOrBuild(w http.ResponseWriter, r *http.Request, thumbsDir str
 	w.Header().Set("Content-Type", "image/jpeg")
 	_, _ = w.Write(thumb)
 	bgCtx := context.WithoutCancel(r.Context())
+	thumbWriteWG.Add(1)
 	go func(ctx context.Context, dir, path string, data []byte, g *tagger.PathGuard) {
+		defer thumbWriteWG.Done()
 		tryWriteThumbToDisk(ctx, dir, path, data, g)
 	}(bgCtx, thumbsDir, thumbPath, thumb, guard)
 	return true
 }
 
-var lastThumbPruneUnix atomic.Int64
+var (
+	lastThumbPruneUnix atomic.Int64
+	thumbWriteWG       sync.WaitGroup
+)
 
 func pruneThumbDir(dir string, maxBytes int64, maxAge time.Duration) {
 	now := time.Now().Unix()
