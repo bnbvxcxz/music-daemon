@@ -356,7 +356,13 @@ function renderPlayerTrack(autoplay, startTime, usePreloaded) {
   playerSeekOffsetSec = 0;
   const el = activeAudioEl();
   const st = standbyAudioEl();
-  if (st) { st.pause(); }
+  if (st) {
+    st.pause();
+    if (!usePreloaded) {
+      st.removeAttribute("src");
+      st.load();
+    }
+  }
   if (!el) return;
 
   syncPlayerMetaUI(item);
@@ -637,11 +643,6 @@ document.addEventListener("DOMContentLoaded", () => {
       const b = document.getElementById("player-play-btn");
       if (b && !el.paused) b.textContent = "⏳";
     });
-    el.addEventListener("waiting", () => {
-      if (activeDeck !== deckIdx) return;
-      const b = document.getElementById("player-play-btn");
-      if (b) b.textContent = "⏳";
-    });
     el.addEventListener("playing", () => {
       if (activeDeck !== deckIdx) return;
       const b = document.getElementById("player-play-btn");
@@ -660,8 +661,12 @@ document.addEventListener("DOMContentLoaded", () => {
     el.addEventListener("error", () => {
       if (activeDeck !== deckIdx) return;
       const b = document.getElementById("player-play-btn");
-      if (b) b.textContent = "⚠";
+      if (b) {
+        b.textContent = "⚠";
+        b.title = "Audio playback failed (unsupported format or missing file)";
+      }
       updatePlayerTitlePrefix(false, null);
+      if (typeof showFlashToast === "function") showFlashToast("Audio preview failed to load.", true);
     });
     el.addEventListener("timeupdate", () => {
       if (activeDeck !== deckIdx) return;

@@ -166,6 +166,14 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	if !strings.Contains(libTrackRec.Body.String(), "Select Visible") || !strings.Contains(libTrackRec.Body.String(), `id="replace-album-auto-query"`) || !strings.Contains(libTrackRec.Body.String(), `hx-disabled-elt="this"`) {
 		t.Fatalf("layout missing Select Visible, replace-album-auto-query, or hx-disabled-elt")
 	}
+	if strings.Count(pJS, `addEventListener("waiting"`) != 1 || !strings.Contains(pJS, "Audio preview failed to load.") {
+		t.Fatalf("player.js waiting listener or error recovery check failed")
+	}
+	mtRec := httptest.NewRecorder()
+	h.ServeHTTP(mtRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_tags.js", nil))
+	if !strings.Contains(mtRec.Body.String(), "revokeCoverPreviewObjURL") || !strings.Contains(mtRec.Body.String(), "editTrackSeq") {
+		t.Fatalf("modals_tags.js missing revokeCoverPreviewObjURL or editTrackSeq")
+	}
 
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()

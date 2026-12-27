@@ -2,6 +2,18 @@ let activeCoverCtx = { currentSrc: "", mbid: "", trackId: "" };
 let coverPreviewObjURL = null;
 let activeEditTrackId = null;
 let activeEditTrackMeta = { album: "", durationMs: 0 };
+let coverModalSeq = 0;
+let remoteCoverSeq = 0;
+let inspectModalSeq = 0;
+let editTrackSeq = 0;
+let transcodeModalSeq = 0;
+
+function revokeCoverPreviewObjURL() {
+  if (coverPreviewObjURL) {
+    URL.revokeObjectURL(coverPreviewObjURL);
+    coverPreviewObjURL = null;
+  }
+}
 
 function openCoverModalFromBtn(btn) {
   if (!btn) return;
@@ -16,6 +28,8 @@ function openTranscodeModalFromBtn(btn) {
 function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
   const m = document.getElementById("cover-picker-modal");
   if (!m) return;
+  revokeCoverPreviewObjURL();
+  const seq = ++coverModalSeq;
   activeCoverCtx = { currentSrc: currentSrc || "", mbid: mbid || "", trackId: trackId || "" };
   document.getElementById("cover-modal-form").action = actionUrl;
   const covRed = document.getElementById("cover-modal-redirect");
@@ -45,7 +59,7 @@ function openCoverModal(actionUrl, currentSrc, mbid, trackId, title) {
       return r.json();
     })
     .then(res => {
-      if (!localGrid) return;
+      if (seq !== coverModalSeq || !localGrid) return;
       localGrid.innerHTML = "";
       const files = Array.isArray(res && res.files) ? res.files : [];
       if (!files.length) {
@@ -79,6 +93,7 @@ function loadRemoteCoverProposals() {
   const pstat = document.getElementById("cover-picard-status");
   const localInp = document.getElementById("cover-local-file-input");
   if (!grid) return;
+  const seq = ++remoteCoverSeq;
   const { currentSrc, mbid, trackId } = activeCoverCtx;
   grid.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching remote cover providers...</span>';
   fetch("/covers/candidates?mbid=" + encodeURIComponent(mbid || "") + "&track_id=" + encodeURIComponent(trackId || ""))
@@ -90,6 +105,7 @@ function loadRemoteCoverProposals() {
       return r.json();
     })
     .then(list => {
+      if (seq !== remoteCoverSeq) return;
       grid.innerHTML = "";
       const hasCAA = Array.isArray(list) && list.some(c => (c.source || "").toLowerCase().includes("cover art archive") || (c.url || "").includes("coverartarchive.org"));
       if (pstat && mbid) {
@@ -116,6 +132,7 @@ function loadRemoteCoverProposals() {
         d.addEventListener("click", () => {
           for (const el of (m ? m.querySelectorAll(".cover-option") : grid.querySelectorAll(".cover-option"))) el.classList.remove("selected");
           d.classList.add("selected");
+          revokeCoverPreviewObjURL();
           if (localInp) localInp.value = "";
           const rawFull = String(c.url || "");
           const safeFull = (/^(https?:\/\/|\/)/i.test(rawFull)) ? rawFull : "";
@@ -124,10 +141,14 @@ function loadRemoteCoverProposals() {
         });
         grid.appendChild(d);
       }
-    }).catch((err) => { grid.innerHTML = '<span class="muted">' + escHtml(err && err.message ? err.message : "Unable to load remote proposals.") + "</span>"; });
+    }).catch((err) => {
+      if (seq !== remoteCoverSeq) return;
+      grid.innerHTML = '<span class="muted">' + escHtml(err && err.message ? err.message : "Unable to load remote proposals.") + "</span>";
+    });
 }
 
 function closeCoverModal() {
+  revokeCoverPreviewObjURL();
   const m = document.getElementById("cover-picker-modal");
   if (!m) return;
   if (window.OverlayManager) window.OverlayManager.closeElement(m);
@@ -176,6 +197,7 @@ function openInspectModal(trackId) {
   const body = document.getElementById("inspect-modal-body");
   const titleEl = document.getElementById("inspect-modal-title");
   if (!m || !body || !titleEl) return;
+  const seq = ++inspectModalSeq;
   titleEl.textContent = "Inspect File #" + trackId;
   body.innerHTML = '<span class="muted">Loading file details...</span>';
   if (window.OverlayManager) window.OverlayManager.openModal(m);
@@ -189,6 +211,7 @@ function openInspectModal(trackId) {
       return r.json();
     })
     .then(info => {
+      if (seq !== inspectModalSeq) return;
       const mb = info.file_size_bytes ? (info.file_size_bytes / (1024 * 1024)).toFixed(2) + " MB" : "-";
       const dur = typeof mdFormatDurationMs === "function" ? mdFormatDurationMs(info.duration_ms) : "-";
       const html = '<div class="table-wrap"><table><tbody>'
@@ -287,6 +310,7 @@ function openInspectInline(btn) {
 }
 
 function openEditTrackModal(trackId) {
+  const seq = ++editTrackSeq;
   activeEditTrackId = trackId;
   activeEditTrackMeta = { album: "", durationMs: 0 };
   const m = document.getElementById("edit-track-modal");
@@ -299,11 +323,15 @@ function openEditTrackModal(trackId) {
   document.getElementById("edit-track-modal-title").textContent = "Edit Track #" + trackId;
   document.getElementById("et-disc").value = "";
   document.getElementById("et-track").value = "";
+  document.getElementById("et-title").value = "";
+  document.getElementById("et-artist").value = "";
   document.getElementById("et-isrc").value = "";
   document.getElementById("et-rec-mbid").value = "";
   const relInp = document.getElementById("et-rel-mbid");
   if (relInp) relInp.value = "";
   document.getElementById("et-lyrics").value = "";
+  const lyrMode = document.getElementById("et-lyrics-mode");
+  if (lyrMode) lyrMode.selectedIndex = 0;
   const mbRes = document.getElementById("et-mb-results");
   if (mbRes) {
     if (typeof mdClearPendingMBSearch === "function") mdClearPendingMBSearch(mbRes);
@@ -323,6 +351,7 @@ function openEditTrackModal(trackId) {
       return r.json();
     })
     .then(info => {
+      if (seq !== editTrackSeq) return;
       document.getElementById("edit-track-modal-title").textContent = "Edit Track — " + (info.title || ("#" + trackId));
       document.getElementById("et-disc").value = info.disc_number > 0 ? info.disc_number : "";
       document.getElementById("et-track").value = info.track_number > 0 ? info.track_number : "";
@@ -476,6 +505,7 @@ function openTranscodeModal(trackId, title) {
   const body = document.getElementById("transcode-modal-body");
   const titleEl = document.getElementById("transcode-modal-title");
   if (!m || !body || !titleEl) return;
+  const seq = ++transcodeModalSeq;
   titleEl.textContent = "Transcode Check — " + (title || "Track");
   body.innerHTML = "<span class='muted'>Analyzing spectrogram...</span>";
   if (window.OverlayManager) window.OverlayManager.openModal(m);
@@ -488,8 +518,8 @@ function openTranscodeModal(trackId, title) {
       }
       return r.text();
     })
-    .then(html => { body.innerHTML = html; })
-    .catch((err) => { body.innerHTML = "<span class='badge badge-err'>" + escHtml(err && err.message ? err.message : "Failed to run transcode check.") + "</span>"; });
+    .then(html => { if (seq === transcodeModalSeq) body.innerHTML = html; })
+    .catch((err) => { if (seq === transcodeModalSeq) body.innerHTML = "<span class='badge badge-err'>" + escHtml(err && err.message ? err.message : "Failed to run transcode check.") + "</span>"; });
 }
 
 function closeTopModal() {

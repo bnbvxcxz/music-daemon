@@ -16,8 +16,12 @@ async function mdExtractFetchError(r) {
   }
 }
 
+let mergePreviewSeq = 0;
+
 function loadMergePreview(ids, compareMbid) {
   const prevBox = document.getElementById("merge-preview-box");
+  if (!prevBox) return;
+  const seq = ++mergePreviewSeq;
   prevBox.innerHTML = '<span class="muted">Loading merge preview...</span>';
   fetch("/library/merge/preview?album_ids=" + encodeURIComponent(ids.join(",")) + "&compare_mbid=" + encodeURIComponent(compareMbid || ""))
     .then(async r => {
@@ -25,6 +29,7 @@ function loadMergePreview(ids, compareMbid) {
       return r.json();
     })
     .then(p => {
+      if (seq !== mergePreviewSeq) return;
       let html = '<div class="table-wrap" style="margin-bottom:0.55rem;"><table><thead><tr><th>Album</th><th>Folder</th><th>Format</th><th>Artist</th><th>Year</th><th>Tracks</th><th>Discs</th><th>RO</th><th style="width:2.5rem;"></th></tr></thead><tbody>';
       for (const a of (p.albums || [])) {
         html += "<tr><td><strong>" + escHtml(a.title) + "</strong>" + (a.release_mbid ? '<div class="muted"><code>' + escHtml(a.release_mbid) + "</code></div>" : "") + "</td>"
@@ -57,6 +62,7 @@ function loadMergePreview(ids, compareMbid) {
       }
     })
     .catch((err) => {
+      if (seq !== mergePreviewSeq) return;
       const msg = (err && err.message) ? err.message : "Could not load merge preview.";
       prevBox.innerHTML = '<span class="badge badge-err">' + escHtml(msg) + '</span>';
     });
