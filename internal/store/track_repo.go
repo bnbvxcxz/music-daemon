@@ -293,6 +293,7 @@ type TrackWriter interface {
 	PersistScannedTrackMeta(ctx context.Context, tracks []ScannedTrackInput) error
 	PruneMissingTracks(ctx context.Context, paths []string) (int64, error)
 	PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error)
+	PruneMissingTracksForRootExcluding(ctx context.Context, root string, rootPaths []string, excludePrefixes []string) (int64, error)
 	PruneTracksOutsideRoots(ctx context.Context, roots []string) (int64, error)
 	UpdateTrackPath(ctx context.Context, id int64, newPath string) error
 	UpdateTrackPathByOldPath(ctx context.Context, oldPath, newPath string) error

@@ -188,10 +188,11 @@ func (w *Worker) persistWorkerScanResult(ctx context.Context, res scanner.ScanRe
 	rc := w.scanner.Roots()
 	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
 	healthyRoots := scanner.FilterHealthyRoots(allRoots, res.Errors)
+	skipPrefixes := scanner.ErroredSubdirPrefixes(res.Errors)
 	var pruned int64
 	if len(healthyRoots) > 0 {
 		var pErr error
-		pruned, pErr = scanner.PruneMissingTracksForRoots(ctx, w.st, healthyRoots, res.Tracks)
+		pruned, pErr = scanner.PruneMissingTracksForRootsExcluding(ctx, w.st, healthyRoots, res.Tracks, skipPrefixes)
 		if pErr != nil {
 			log.Printf("WARN prune missing tracks: %v", pErr)
 		}

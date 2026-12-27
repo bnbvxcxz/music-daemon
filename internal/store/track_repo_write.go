@@ -1149,45 +1149,71 @@ func (r *pgTrackRepo) PruneMissingTracks(ctx context.Context, paths []string) (i
 }
 
 func (r *pgTrackRepo) PruneMissingTracksForRoot(ctx context.Context, root string, rootPaths []string) (int64, error) {
+	return r.PruneMissingTracksForRootExcluding(ctx, root, rootPaths, nil)
+}
+
+func (r *pgTrackRepo) PruneMissingTracksForRootExcluding(ctx context.Context, root string, rootPaths []string, excludePrefixes []string) (int64, error) {
 	if r.db == nil || len(rootPaths) == 0 {
 		return 0, nil
 	}
+	escaper := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	prefix := root + "/"
-	escapedPrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
+	escapedPrefix := escaper.Replace(prefix) + "%"
+
+	var exExact, exPats []string
+	for _, raw := range excludePrefixes {
+		clean := strings.TrimRight(strings.TrimSpace(raw), "/")
+		if clean == "" {
+			continue
+		}
+		exExact = append(exExact, clean)
+		exPats = append(exPats, escaper.Replace(clean+"/")+"%")
+	}
+
 	var n int64
 	if err := r.runTx(ctx, "prune missing tracks for root tx", func(tx dbConn) error {
 		if err := populateTempKeepPaths(ctx, tx, rootPaths); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `
-			DELETE FROM library_tracks lt
-			WHERE (lt.path = $1 OR lt.path LIKE $2 ESCAPE '\')
-			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lt.path)`,
-			root, escapedPrefix)
-		if err != nil {
-			return fmt.Errorf("prune missing library_tracks for %s: %w", root, err)
+		excludeClause := ""
+		args := []any{root, escapedPrefix}
+		if len(exExact) > 0 {
+			excludeClause = `
+			  AND NOT EXISTS (
+				SELECT 1 FROM unnest($3::text[], $4::text[]) AS sp(exact, pat)
+				WHERE %s = sp.exact OR %s LIKE sp.pat ESCAPE '\'
+			  )`
+			args = append(args, pq.Array(exExact), pq.Array(exPats))
 		}
-		n, _ = res.RowsAffected()
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM library_track_meta m
-			WHERE (m.path = $1 OR m.path LIKE $2 ESCAPE '\')
-			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = m.path)`,
-			root, escapedPrefix); err != nil {
-			return fmt.Errorf("prune missing library_track_meta for %s: %w", root, err)
+		execPrune := func(table, alias string) (int64, error) {
+			extra := ""
+			if excludeClause != "" {
+				extra = fmt.Sprintf(excludeClause, alias+".path", alias+".path")
+			}
+			q := fmt.Sprintf(`
+				DELETE FROM %s %s
+				WHERE (%s.path = $1 OR %s.path LIKE $2 ESCAPE '\')
+				  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = %s.path)%s`,
+				table, alias, alias, alias, alias, extra)
+			res, err := tx.ExecContext(ctx, q, args...)
+			if err != nil {
+				return 0, fmt.Errorf("prune missing %s for %s: %w", table, root, err)
+			}
+			affected, _ := res.RowsAffected()
+			return affected, nil
 		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM loudness_cache lc
-			WHERE (lc.path = $1 OR lc.path LIKE $2 ESCAPE '\')
-			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = lc.path)`,
-			root, escapedPrefix); err != nil {
-			return fmt.Errorf("prune missing loudness_cache for %s: %w", root, err)
+		var err error
+		if n, err = execPrune("library_tracks", "lt"); err != nil {
+			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM track_lyrics_meta tlm
-			WHERE (tlm.path = $1 OR tlm.path LIKE $2 ESCAPE '\')
-			  AND NOT EXISTS (SELECT 1 FROM _keep_paths kp WHERE kp.path = tlm.path)`,
-			root, escapedPrefix); err != nil {
-			return fmt.Errorf("prune missing track_lyrics_meta for %s: %w", root, err)
+		for _, t := range [][2]string{
+			{"library_track_meta", "m"},
+			{"loudness_cache", "lc"},
+			{"track_lyrics_meta", "tlm"},
+		} {
+			if _, err := execPrune(t[0], t[1]); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {

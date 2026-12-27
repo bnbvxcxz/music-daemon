@@ -732,3 +732,38 @@ func TestScannerRLockMutationSerializesAgainstScan(t *testing.T) {
 		t.Fatal("RLockMutation did not proceed after UnlockScan")
 	}
 }
+
+func TestErroredSubdirPrefixesSkipsWalkErrorSubtree(t *testing.T) {
+	errs := []ScanError{
+		{Path: "/music/Artist/BrokenAlbum", Err: errors.New("EIO"), IsWalk: true},
+		{Path: "/music/Artist/GoodAlbum/01.flac", Err: errors.New("bad tag"), IsWalk: false},
+	}
+	prefixes := ErroredSubdirPrefixes(errs)
+	if len(prefixes) != 1 || prefixes[0] != "/music/Artist/BrokenAlbum" {
+		t.Fatalf("ErroredSubdirPrefixes = %v, want [/music/Artist/BrokenAlbum]", prefixes)
+	}
+
+	state := &scannerStubDBState{}
+	st := store.New(openScannerStubDB(t, state))
+
+	_, err := PruneMissingTracksForRootsExcluding(
+		context.Background(),
+		st,
+		[]string{"/music"},
+		[]ScannedTrack{{Path: "/music/Artist/GoodAlbum/01.flac"}},
+		prefixes,
+	)
+	if err != nil {
+		t.Fatalf("PruneMissingTracksForRootsExcluding: %v", err)
+	}
+	var seenExclude bool
+	for _, q := range state.queries {
+		if strings.Contains(q, "unnest($3::text[], $4::text[])") {
+			seenExclude = true
+			break
+		}
+	}
+	if !seenExclude {
+		t.Fatalf("expected SQL prune query to exclude errored subdir prefix, got %v", state.queries)
+	}
+}

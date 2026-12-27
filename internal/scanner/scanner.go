@@ -116,8 +116,9 @@ type DuplicateGroup struct {
 
 // ScanError records a non-fatal per-file error encountered during a library walk.
 type ScanError struct {
-	Path string
-	Err  error
+	Path   string
+	Err    error
+	IsWalk bool
 }
 
 // ScanResult holds the complete output of a library scan.
@@ -450,7 +451,7 @@ func (s *Scanner) visitScanEntry(
 	}
 	switch {
 	case walkErr != nil:
-		res.Errors = append(res.Errors, ScanError{Path: entryPath, Err: walkErr})
+		res.Errors = append(res.Errors, ScanError{Path: entryPath, Err: walkErr, IsWalk: true})
 	case d.IsDir():
 		return visitScanDir(root, entryPath, d, defaultReadOnly, guard, seenPaths, ws, candidates, res)
 	case isRegularAudioTarget(entryPath, d):
@@ -876,6 +877,12 @@ func PersistTracks(ctx context.Context, st *store.Store, tracks []ScannedTrack) 
 // PruneMissingTracksForRoots scopes pruning per-root and skips any root that yielded
 // 0 tracks during the scan, preventing an unmounted secondary root from wiping its DB rows.
 func PruneMissingTracksForRoots(ctx context.Context, st *store.Store, roots []string, scanned []ScannedTrack) (int64, error) {
+	return PruneMissingTracksForRootsExcluding(ctx, st, roots, scanned, nil)
+}
+
+// PruneMissingTracksForRootsExcluding scopes pruning per-root while skipping any
+// subdirectory prefixes that experienced transient walk errors during the scan.
+func PruneMissingTracksForRootsExcluding(ctx context.Context, st *store.Store, roots []string, scanned []ScannedTrack, skipPrefixes []string) (int64, error) {
 	if !st.HasDB() {
 		return 0, fmt.Errorf("store is nil")
 	}
@@ -916,7 +923,14 @@ func PruneMissingTracksForRoots(ctx context.Context, st *store.Store, roots []st
 		if len(rootPaths) == 0 {
 			continue
 		}
-		n, err := st.Tracks().PruneMissingTracksForRoot(ctx, root, rootPaths)
+		var rootSkips []string
+		for _, sp := range skipPrefixes {
+			cleanSP := filepath.Clean(strings.TrimSpace(sp))
+			if cleanSP == root || strings.HasPrefix(cleanSP, prefix) {
+				rootSkips = append(rootSkips, cleanSP)
+			}
+		}
+		n, err := st.Tracks().PruneMissingTracksForRootExcluding(ctx, root, rootPaths, rootSkips)
 		if err != nil {
 			return total, err
 		}
@@ -1223,6 +1237,36 @@ func parseTagYear(year int, date string) int {
 		}
 	}
 	return 0
+}
+
+// ErroredSubdirPrefixes returns cleaned directory prefixes from walk errors
+// so pruning skips subtrees that could not be walked cleanly.
+func ErroredSubdirPrefixes(errs []ScanError) []string {
+	if len(errs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(errs))
+	var out []string
+	add := func(p string) {
+		c := filepath.Clean(strings.TrimSpace(p))
+		if c == "" || c == "." {
+			return
+		}
+		if _, ok := seen[c]; !ok {
+			seen[c] = struct{}{}
+			out = append(out, c)
+		}
+	}
+	for _, se := range errs {
+		if !se.IsWalk {
+			continue
+		}
+		add(se.Path)
+		if resolved, err := filepath.EvalSymlinks(se.Path); err == nil {
+			add(resolved)
+		}
+	}
+	return out
 }
 
 // FilterHealthyRoots returns roots whose directory walk did not itself fail, so

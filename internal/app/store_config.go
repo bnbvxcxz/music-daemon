@@ -485,10 +485,11 @@ func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.Sc
 	rc := b.scanner.Roots()
 	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
 	healthyRoots := scanner.FilterHealthyRoots(allRoots, res.Errors)
+	skipPrefixes := scanner.ErroredSubdirPrefixes(res.Errors)
 	var prunedCount int64
 	if len(healthyRoots) > 0 {
 		var err error
-		prunedCount, err = scanner.PruneMissingTracksForRoots(finCtx, b.st, healthyRoots, res.Tracks)
+		prunedCount, err = scanner.PruneMissingTracksForRootsExcluding(finCtx, b.st, healthyRoots, res.Tracks, skipPrefixes)
 		if err != nil {
 			return err
 		}
