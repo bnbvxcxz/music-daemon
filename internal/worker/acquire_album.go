@@ -288,10 +288,10 @@ func (w *Worker) tryAcquireRelease(
 	var lastErr error
 	var lastPeer string
 	matchedAny := false
-	sawResponses := false
+	sawPlainResponses := false
 
 	for _, tier := range tiers {
-		if tier.BroadFallback && sawResponses {
+		if tier.BroadFallback && sawPlainResponses {
 			continue
 		}
 		for _, q := range tier.Queries {
@@ -303,8 +303,8 @@ func (w *Worker) tryAcquireRelease(
 				return nil, matchedAny, lastPeer, lastErr
 			}
 			importedPaths, peer, planned, hadResp, sErr := w.tryReleaseQuery(ctx, p, q, manifest, rel, slskdCli, profile, failedPeers, searchCache, repScores, hyg)
-			if hadResp {
-				sawResponses = true
+			if !tier.BroadFallback && hadResp {
+				sawPlainResponses = true
 			}
 			if planned {
 				matchedAny = true
@@ -346,6 +346,7 @@ func (w *Worker) tryReleaseQuery(
 		return nil, "", false, hadResp, sErr
 	}
 	prioritizePreferredReleaseCandidate(candidates, p.PreferredPeer, p.PreferredDir)
+	candidates = slskd.DiversifyByPeer(candidates, func(c scoredReleaseCandidate) string { return c.folder.Username })
 	importedPaths, peer, planned, err := w.tryAcquireScoredCandidates(ctx, p, rel, candidates, slskdCli, failedPeers, hyg)
 	return importedPaths, peer, planned, hadResp, err
 }

@@ -386,16 +386,17 @@ func (w *Worker) trySlskdRecordingAndPromote(ctx context.Context, p RecordingAcq
 		AlbumName:     p.AlbumName,
 		TrackName:     p.Title,
 		ArtistAliases: p.ArtistAliases,
+		TitleAliases:  tr.Aliases,
 		Compilation:   matcher.IsVariousArtists(p.ArtistName),
 	})
 
 	const maxRecordingQueries = 4
 	queriesRun := 0
-	sawResponses := false
+	sawPlainResponses := false
 	searched := make(map[string]bool)
 	var peer string
 	for _, tier := range tiers {
-		if tier.BroadFallback && sawResponses {
+		if tier.BroadFallback && sawPlainResponses {
 			continue
 		}
 		for _, q := range tier.Queries {
@@ -416,8 +417,8 @@ func (w *Worker) trySlskdRecordingAndPromote(ctx context.Context, p RecordingAcq
 				}
 				continue
 			}
-			if len(search.Responses) > 0 {
-				sawResponses = true
+			if !tier.BroadFallback && len(search.Responses) > 0 {
+				sawPlainResponses = true
 			}
 			dstPath, chosenUser := w.tryRecordingSearchCandidates(ctx, p, slskdCli, req, rel, tr, profile, search.Responses, &failedPeers, &peer)
 			if dstPath != "" {

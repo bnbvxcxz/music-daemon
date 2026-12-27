@@ -958,3 +958,43 @@ func TestWaitForTransfersQueuedTailTimeoutAndCancel(t *testing.T) {
 		t.Fatal("expected pending tail transfer tr-tail to be cancelled via DeleteTransfer")
 	}
 }
+
+func TestAlbumAndTitleAliasesAndDiversifyByPeer(t *testing.T) {
+	tiers := BuildTrackSearchTiers(TrackSearchContext{
+		ArtistName:   "RADWIMPS",
+		AlbumName:    "Your Name.",
+		TrackName:    "Yumetourou",
+		AlbumAliases: []string{"Kimi no Na wa."},
+		TitleAliases: []string{"夢灯籠"},
+	})
+	var foundAlbumAlias, foundTitleAlias bool
+	for _, tier := range tiers {
+		if tier.BroadFallback {
+			continue
+		}
+		for _, q := range tier.Queries {
+			if strings.Contains(q, "Kimi no Na wa") {
+				foundAlbumAlias = true
+			}
+			if strings.Contains(q, "夢灯籠") {
+				foundTitleAlias = true
+			}
+		}
+	}
+	if !foundAlbumAlias || !foundTitleAlias {
+		t.Fatalf("expected non-broad album and title alias tiers, got %+v", tiers)
+	}
+
+	type cand struct {
+		user string
+		id   int
+	}
+	in := []cand{{"alice", 1}, {"alice", 2}, {"bob", 3}, {"ALICE", 4}, {"carol", 5}, {"bob", 6}}
+	got := DiversifyByPeer(in, func(c cand) string { return c.user })
+	wantIDs := []int{1, 3, 5, 2, 4, 6}
+	for i, w := range wantIDs {
+		if got[i].id != w {
+			t.Fatalf("DiversifyByPeer[%d].id = %d, want %d (full=%+v)", i, got[i].id, w, got)
+		}
+	}
+}

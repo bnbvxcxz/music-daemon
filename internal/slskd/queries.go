@@ -31,6 +31,8 @@ type TrackSearchContext struct {
 	AlbumName     string
 	TrackName     string
 	ArtistAliases []string
+	AlbumAliases  []string
+	TitleAliases  []string
 	Compilation   bool
 	ReleaseYear   string
 }
@@ -180,6 +182,17 @@ func BuildTrackSearchTiers(ctx TrackSearchContext) []SearchTier {
 		{Name: "base_album", Queries: []string{artistAlbumQuery(r, r.artistName, true)}},
 		{Name: "primary_track", Queries: primary},
 	}
+	if len(r.titleAliases) > 0 && r.trackArtist != "" {
+		var aliasTracks []string
+		for _, ta := range r.titleAliases {
+			if q := joinParts(r.trackArtist, ta); q != "" {
+				aliasTracks = append(aliasTracks, q)
+			}
+		}
+		if len(aliasTracks) > 0 {
+			tiers = append(tiers, SearchTier{Name: "title_alias_track", Queries: aliasTracks})
+		}
+	}
 	tiers = append(tiers, releaseFallbackTiers(r)...)
 	if r.alias != "" && track != "" {
 		tiers = append(tiers, SearchTier{Name: "alias_track", Queries: []string{joinParts(r.alias, track)}})
@@ -317,6 +330,8 @@ type resolvedSearchCtx struct {
 	selfTitled    bool
 	shortAlbum    bool
 	trackVariants []string
+	albumAliases  []string
+	titleAliases  []string
 }
 
 func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
@@ -375,6 +390,21 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 		}
 	}
 
+	var albumAliases []string
+	for _, aa := range ctx.AlbumAliases {
+		q := SoulseekQueryText(stripReleaseTypeSuffix(aa))
+		if q != "" && !strings.EqualFold(q, albumName) {
+			albumAliases = append(albumAliases, q)
+		}
+	}
+	var titleAliases []string
+	for _, ta := range ctx.TitleAliases {
+		cleaned := strings.TrimSpace(multiSpaceRe.ReplaceAllString(featTokenRe.ReplaceAllString(ta, " "), " "))
+		if q := SoulseekQueryText(cleaned); q != "" {
+			titleAliases = append(titleAliases, q)
+		}
+	}
+
 	return resolvedSearchCtx{
 		artistName:    artistName,
 		trackArtist:   trackArtist,
@@ -386,6 +416,8 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 		selfTitled:    artistName != "" && strings.EqualFold(artistName, albumName),
 		shortAlbum:    len([]rune(albumName)) > 0 && len([]rune(albumName)) < 4,
 		trackVariants: uniqueNonEmpty(trackVars, 12),
+		albumAliases:  uniqueNonEmpty(albumAliases, 4),
+		titleAliases:  uniqueNonEmpty(titleAliases, 4),
 	}
 }
 
@@ -409,10 +441,17 @@ func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
 	if r.albumVariant != "" {
 		volQueries = []string{joinParts(r.artistName, r.albumVariant)}
 	}
+	var albumAliasQueries []string
+	for _, aa := range r.albumAliases {
+		if q := joinParts(r.artistName, aa); q != "" {
+			albumAliasQueries = append(albumAliasQueries, q)
+		}
+	}
 	return []SearchTier{
 		{Name: "album_without_year", Queries: []string{artistAlbumQuery(r, r.artistName, false)}},
 		{Name: "core_album", Queries: coreQueries},
 		{Name: "volume_variant", Queries: volQueries},
+		{Name: "album_alias", Queries: albumAliasQueries},
 		{Name: "alias_album", Queries: []string{artistAlbumQuery(r, r.alias, true)}},
 		{Name: "wildcard_album", BroadFallback: true, Queries: wildcardQueries},
 	}
@@ -634,4 +673,27 @@ func coreAlbumTitle(s string) string {
 		return strings.TrimSpace(s)
 	}
 	return stripped
+}
+
+// DiversifyByPeer partitions ranked candidates into first-per-username followed by
+// remaining duplicates, preserving relative order within each partition.
+func DiversifyByPeer[T any](items []T, username func(T) string) []T {
+	if len(items) <= 1 {
+		return items
+	}
+	seen := make(map[string]bool, len(items))
+	first := make([]T, 0, len(items))
+	var rest []T
+	for _, item := range items {
+		u := strings.ToLower(strings.TrimSpace(username(item)))
+		if u == "" || !seen[u] {
+			if u != "" {
+				seen[u] = true
+			}
+			first = append(first, item)
+		} else {
+			rest = append(rest, item)
+		}
+	}
+	return append(first, rest...)
 }
