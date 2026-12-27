@@ -95,7 +95,8 @@
               <button type="button" hx-post="/quarantine/force-import" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Bypass strict validation and force-import this file?" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Force Import</button>
               <div style="display:flex;flex-direction:column;gap:0.25rem;">
                 <input type="hidden" name="path" value="{{.Path}}">
-                <input type="text" name="release_mbid" placeholder="Release MBID">
+                <input type="hidden" name="require_mbid" value="1">
+                <input type="text" name="release_mbid" class="quarantine-attach-mbid" placeholder="Release MBID">
                 <button type="button" hx-post="/quarantine/force-import" hx-include="closest div" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
               </div>
               <button type="button" class="btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file?">Purge</button>
@@ -145,6 +146,28 @@ async function identifyQuarantine(btn, path) {
     b.className = "badge badge-ok";
     b.textContent = (m.artist || "Unknown") + " — " + (m.title || "Unknown") + (m.album ? " (" + m.album + ")" : "") + " [" + Math.round((m.score || 0) * 100) + "%]";
     out.appendChild(b);
+    if (m.release_mbid) {
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.style.cssText = "margin-left:0.4rem;min-height:0;padding:0.15rem 0.45rem;font-size:0.78rem;";
+      useBtn.textContent = "Use Release MBID";
+      useBtn.addEventListener("click", () => {
+        const mbidInp = row ? row.querySelector(".quarantine-attach-mbid") : null;
+        if (mbidInp) {
+          mbidInp.value = m.release_mbid;
+          mbidInp.focus();
+        }
+        if (typeof showFlashToast === "function") showFlashToast("Filled Release MBID " + m.release_mbid, false);
+      });
+      out.appendChild(useBtn);
+    } else {
+      const searchA = document.createElement("a");
+      searchA.className = "btn";
+      searchA.style.cssText = "margin-left:0.4rem;min-height:0;padding:0.15rem 0.45rem;font-size:0.78rem;";
+      searchA.href = "/search?scope=remote&q=" + encodeURIComponent([m.artist, m.album || m.title].filter(Boolean).join(" "));
+      searchA.textContent = "Search MB ↗";
+      out.appendChild(searchA);
+    }
   } catch (_) {
     out.textContent = "AcoustID lookup failed.";
   }

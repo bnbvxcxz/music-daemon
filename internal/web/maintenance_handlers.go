@@ -847,6 +847,15 @@ func (s *Server) handleForceImportQuarantine(w http.ResponseWriter, r *http.Requ
 	}
 	path := strings.TrimSpace(r.FormValue("path"))
 	mbid := strings.TrimSpace(r.FormValue("release_mbid"))
+	requireMBID := r.FormValue("require_mbid") == "1"
+	if requireMBID || mbid != "" {
+		norm := domain.NormalizeMBID(mbid)
+		if !domain.IsValidMBID(norm) {
+			writeUserError(w, http.StatusBadRequest, fmt.Errorf("a valid MusicBrainz Release MBID is required to attach to an album"))
+			return
+		}
+		mbid = norm
+	}
 	if err := s.backend.ForceImportQuarantine(r.Context(), path, mbid); err != nil {
 		handlePathGuardError(w, err, false)
 		return

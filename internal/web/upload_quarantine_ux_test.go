@@ -87,4 +87,18 @@ func TestDeleteUploadSessionAndForceImportQuarantine(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || be.forceMBID != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("POST /quarantine/force-import failed: code=%d mbid=%q", rec.Code, be.forceMBID)
 	}
+
+	// Attach to Album (require_mbid=1) rejects empty or invalid MBID with 400.
+	badAttach := url.Values{
+		"path":         {filepath.Join(staging, "quarantine", "bad.flac")},
+		"require_mbid": {"1"},
+		"release_mbid": {""},
+	}
+	reqBad := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/quarantine/force-import", strings.NewReader(badAttach.Encode()))
+	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recBad := httptest.NewRecorder()
+	srv2.Handler().ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty release_mbid with require_mbid=1, got %d", recBad.Code)
+	}
 }

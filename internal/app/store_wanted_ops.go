@@ -550,6 +550,10 @@ func (b *StoreBackend) RetryQuarantine(ctx context.Context, path string) error {
 
 // ForceImportQuarantine implements ForceImportQuarantine.
 func (b *StoreBackend) ForceImportQuarantine(ctx context.Context, path, releaseMBID string) error {
+	rawMBID := strings.TrimSpace(releaseMBID)
+	if rawMBID != "" && !domain.IsValidMBID(domain.NormalizeMBID(rawMBID)) {
+		return fmt.Errorf("invalid release MBID %q", rawMBID)
+	}
 	resolved, err := b.AssertInQuarantineDir(ctx, path)
 	if err != nil {
 		return err
@@ -557,7 +561,7 @@ func (b *StoreBackend) ForceImportQuarantine(ctx context.Context, path, releaseM
 	if !matcher.IsAudioFile(resolved) {
 		return fmt.Errorf("cannot force-import non-audio file %s", filepath.Base(resolved))
 	}
-	return b.recoverQuarantineFile(ctx, resolved, releaseMBID, "quarantine_force_import", "force-imported quarantined artifact", true)
+	return b.recoverQuarantineFile(ctx, resolved, rawMBID, "quarantine_force_import", "force-imported quarantined artifact", true)
 }
 
 func (b *StoreBackend) recoverQuarantineFile(ctx context.Context, resolved, releaseMBID, action, detail string, scanDirectFallback bool) error {
@@ -578,7 +582,9 @@ func (b *StoreBackend) recoverQuarantineFile(ctx context.Context, resolved, rele
 	mbid := domain.NormalizeMBID(releaseMBID)
 	if domain.IsValidMBID(mbid) && b.tagBackend != nil {
 		tgr := tagger.New(b.guard, b.tagBackend)
-		_, _ = tgr.ApplyTags(ctx, dst, tagger.TagPatch{ReleaseMBID: &mbid}, tagger.ApplyOptions{})
+		if _, tagErr := tgr.ApplyTags(ctx, dst, tagger.TagPatch{ReleaseMBID: &mbid}, tagger.ApplyOptions{}); tagErr != nil {
+			return fmt.Errorf("moved to %s but failed to tag release_mbid: %w", dst, tagErr)
+		}
 	}
 	if b.audit != nil {
 		hash, _ := worker.FileSHA256(dst)
