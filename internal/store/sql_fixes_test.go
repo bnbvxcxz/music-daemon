@@ -152,3 +152,20 @@ func TestUpdateWantedStatusGuardsAndNamedResultStructs(t *testing.T) {
 		t.Fatalf("expected UpdateWantedStatus SQL to guard prior status, got: %v", queries)
 	}
 }
+
+func TestTrackRepoPagesAlbArtistAndStarredCutoff(t *testing.T) {
+	if got := trackPageOrderBy("alb_artist", "asc"); !strings.Contains(got, "lt.artist_credit") {
+		t.Fatalf("trackPageOrderBy(alb_artist) = %q, want lt.artist_credit", got)
+	}
+	cur := encodeKeysetCursor("artist a", "42")
+	if expr, _, _, idVal, ok := trackKeysetInfo("alb_artist", "asc", cur); !ok || expr != "LOWER(lt.artist_credit)" || idVal != 42 {
+		t.Fatalf("trackKeysetInfo(alb_artist) = (%q, %d, %v)", expr, idVal, ok)
+	}
+	if next := nextTrackCursor("alb_artist", LibraryTrackRow{ID: 7, ArtistCredit: "Artist B"}); next == "" {
+		t.Fatal("nextTrackCursor(alb_artist) returned empty cursor")
+	}
+	whereSQL, _ := buildTrackPageWhere(TrackPageQuery{StarredCutoff: true})
+	if !strings.Contains(whereSQL, "ignore_cutoff = FALSE") || !strings.Contains(whereSQL, "NOT (LOWER(COALESCE(m.format, '')) IN") {
+		t.Fatalf("buildTrackWhereSQL(StarredCutoff) missing quality cutoff predicate: %q", whereSQL)
+	}
+}

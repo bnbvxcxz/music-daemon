@@ -21,7 +21,7 @@ import (
 // NormalizeSortQuery normalizes pagination and sort fields on a LibraryQuery.
 func NormalizeSortQuery(q LibraryQuery) LibraryQuery {
 	switch strings.ToLower(strings.TrimSpace(q.Tab)) {
-	case "albums", "artists", "tracks", "genres", "folders", "search":
+	case "albums", "artists", "tracks", "genres", "folders", "search", "merge_candidates":
 		q.Tab = strings.ToLower(strings.TrimSpace(q.Tab))
 	case "alb_artists":
 		q.Tab = "artists"
@@ -545,6 +545,10 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 	}
 	page := max(1, q.Page)
 	offset := (page - 1) * limit
+	knownTotal := 0
+	if q.Query == "" && q.Genre == "" && !q.Starred && !q.StarredCutoff {
+		knownTotal = stats.TrackCount
+	}
 	dbRows, total, nextCursor, err := b.st.Tracks().ListTracksPageWithCursor(qCtx, store.TrackPageQuery{
 		Query:         q.Query,
 		Genre:         q.Genre,
@@ -555,7 +559,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 		Limit:         limit,
 		Offset:        offset,
 		Cursor:        q.Cursor,
-		KnownTotal:    stats.TrackCount,
+		KnownTotal:    knownTotal,
 	})
 	if err != nil {
 		return LibraryView{}, false, err
@@ -573,7 +577,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 			Dir:           q.Dir,
 			Limit:         limit,
 			Offset:        offset,
-			KnownTotal:    stats.TrackCount,
+			KnownTotal:    knownTotal,
 		})
 		if err != nil {
 			return LibraryView{}, false, err

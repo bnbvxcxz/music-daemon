@@ -749,4 +749,7 @@ func TestWantedRetryFailedAndBlacklistReleaseGroup(t *testing.T) {
 	if len(clearedStatuses) == 0 || strings.Contains(clearedStatuses[0], "failed") {
 		t.Fatalf("ClearWanted(queue) must only clear non-failed prunable statuses, got %v", clearedStatuses)
 	}
+	if norm := NormalizeSortQuery(LibraryQuery{Tab: "merge_candidates"}); norm.Tab != "merge_candidates" {
+		t.Fatalf("NormalizeSortQuery(merge_candidates).Tab = %q, want merge_candidates", norm.Tab)
+	}
 }

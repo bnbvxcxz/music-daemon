@@ -403,7 +403,7 @@ func (s *Server) handleBatchTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	action := strings.TrimSpace(r.FormValue("action"))
 	switch action {
-	case "organize", "delete", "tag", "backfill_lyrics":
+	case "organize", "delete", "edit_tags", "backfill_lyrics":
 		if !s.requireWritableRoots(w, r) {
 			return
 		}

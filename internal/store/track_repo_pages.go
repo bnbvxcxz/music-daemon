@@ -54,7 +54,7 @@ func buildTrackPageWhere(q TrackPageQuery) (string, []any) {
 		conds = append(conds, `lt.starred = TRUE`)
 	}
 	if q.StarredCutoff {
-		conds = append(conds, `lt.starred = TRUE AND lt.ignore_cutoff = FALSE`)
+		conds = append(conds, `lt.starred = TRUE AND lt.ignore_cutoff = FALSE AND NOT (LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac', 'aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -70,7 +70,7 @@ func trackPageOrderBy(sortCol, dir string) string {
 	switch sortCol {
 	case "title":
 		return fmt.Sprintf("ORDER BY LOWER(lt.track_title) %s, lt.id %s", d, d)
-	case "artist":
+	case "artist", "alb_artist":
 		return fmt.Sprintf("ORDER BY LOWER(lt.artist_credit) %s, lt.id %s", d, d)
 	case "album":
 		return fmt.Sprintf("ORDER BY LOWER(lt.album_title) %s, lt.id %s", d, d)
@@ -125,7 +125,7 @@ func trackKeysetInfo(sortCol, dir string, cursor string) (colExpr string, op str
 		return "", "", nil, 0, false
 	}
 	switch sortCol {
-	case "artist":
+	case "artist", "alb_artist":
 		return "LOWER(lt.artist_credit)", op, parts[0], id, true
 	case "album":
 		return "LOWER(lt.album_title)", op, parts[0], id, true
@@ -144,7 +144,7 @@ func trackKeysetInfo(sortCol, dir string, cursor string) (colExpr string, op str
 
 func nextTrackCursor(sortCol string, row LibraryTrackRow) string {
 	switch sortCol {
-	case "artist":
+	case "artist", "alb_artist":
 		return encodeKeysetCursor(strings.ToLower(row.ArtistCredit), strconv.FormatInt(row.ID, 10))
 	case "album":
 		return encodeKeysetCursor(strings.ToLower(row.AlbumTitle), strconv.FormatInt(row.ID, 10))
@@ -230,15 +230,13 @@ func (r *pgTrackRepo) ListTracksPageWithCursor(ctx context.Context, q TrackPageQ
 		return r.listUnfilteredTracksPage(ctx, q, orderSQL, limit, offset)
 	}
 
-	total := q.KnownTotal
-	if total <= 0 || strings.TrimSpace(q.Cursor) == "" {
-		countFrom := "FROM library_tracks lt"
-		if strings.Contains(whereSQL, "m.") {
-			countFrom = trackFromJoin
-		}
-		if err := r.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) %s %s", countFrom, whereSQL), args...).Scan(&total); err != nil {
-			return nil, 0, "", fmt.Errorf("ListTracksPage count: %w", err)
-		}
+	var total int
+	countFrom := "FROM library_tracks lt"
+	if strings.Contains(whereSQL, "m.") {
+		countFrom = trackFromJoin
+	}
+	if err := r.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) %s %s", countFrom, whereSQL), args...).Scan(&total); err != nil {
+		return nil, 0, "", fmt.Errorf("ListTracksPage count: %w", err)
 	}
 	if !strings.Contains(orderSQL, "m.") {
 		if colExpr, op, val, idVal, ok := trackKeysetInfo(q.Sort, q.Dir, q.Cursor); ok {
@@ -313,7 +311,7 @@ func (r *pgTrackRepo) ListAlbumsPageWithCursor(ctx context.Context, q AlbumPageQ
 	if err != nil {
 		return nil, 0, "", err
 	}
-	if q.KnownTotal > 0 && strings.TrimSpace(q.Cursor) != "" {
+	if whereSQL == "" && q.KnownTotal > 0 && strings.TrimSpace(q.Cursor) != "" {
 		total = q.KnownTotal
 	}
 	var nextCursor string
@@ -1062,7 +1060,7 @@ func (r *pgTrackRepo) ListGenresPageWithCursor(ctx context.Context, q GenrePageQ
 	if err := rows.Err(); err != nil {
 		return nil, 0, "", fmt.Errorf("ListGenresPage rows: %w", err)
 	}
-	if q.KnownTotal > 0 && strings.TrimSpace(q.Cursor) != "" {
+	if q.Query == "" && q.KnownTotal > 0 && strings.TrimSpace(q.Cursor) != "" {
 		total = q.KnownTotal
 	}
 	var nextCursor string

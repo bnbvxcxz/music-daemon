@@ -134,6 +134,14 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 		t.Fatalf("POST /wanted/1/retry redirect = (%d, %q, %q), want 303 to /review?tab=failed", retryRec.Code, retryRec.Header().Get("Location"), retryRec.Body.String())
 	}
 
+	batchReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/library/tracks/batch", strings.NewReader("action=edit_tags&track_ids=1&title=X"))
+	batchReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	batchRec := httptest.NewRecorder()
+	h.ServeHTTP(batchRec, batchReq)
+	if batchRec.Code != http.StatusConflict {
+		t.Fatalf("POST /tracks/batch action=edit_tags on non-writable roots = %d, want 409", batchRec.Code)
+	}
+
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()
 	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))
