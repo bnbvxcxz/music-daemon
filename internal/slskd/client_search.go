@@ -299,9 +299,7 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 		search, err := c.GetSearch(ctx, searchID, true)
 		now := c.nowFn()
 		if err != nil {
-			activeExceeded := startedActive && !now.Before(deadline)
-			queuedExceeded := !startedActive && !now.Before(queuedDeadline)
-			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 5 || activeExceeded || queuedExceeded {
+			if shouldAbortSearchPoll(ctx, err, consecPollErrs, startedActive, now, deadline, queuedDeadline) {
 				return Search{}, err
 			}
 			consecPollErrs++
@@ -329,7 +327,7 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 			}
 		}
 
-		isDone := search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed")
+		isDone := isSearchCompleted(search)
 		if isDone || (startedActive && (now.After(deadline) || now.Sub(lastActivity) >= idleTTL)) || (!startedActive && now.After(queuedDeadline)) {
 			domain.Debugf("slskd: search=%s done=%t state=%q wasQueued=%t responses=%d", searchID, isDone, search.State, wasQueued, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
@@ -338,6 +336,20 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 			return search, nil
 		}
 	}
+}
+
+func shouldAbortSearchPoll(ctx context.Context, err error, consecPollErrs int, startedActive bool, now, deadline, queuedDeadline time.Time) bool {
+	if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 5 {
+		return true
+	}
+	if startedActive {
+		return !now.Before(deadline)
+	}
+	return !now.Before(queuedDeadline)
+}
+
+func isSearchCompleted(search Search) bool {
+	return search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed")
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {

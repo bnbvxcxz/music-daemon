@@ -146,18 +146,8 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 	lastQueue := make(map[string]int, len(transferIDs))
 	started := time.Now()
 	lastProgress := started
-	var missingSince time.Time
-	missingGrace := min(c.stallTimeout, 30*time.Second)
-	if missingGrace <= 0 {
-		missingGrace = 30 * time.Second
-	}
-	maxWait := max(c.stallTimeout*6, 30*time.Minute)
-	tailTimeout := min(maxWait, 10*time.Minute)
-	if c.stallTimeout > 0 && c.stallTimeout < time.Minute {
-		maxWait = c.stallTimeout * 10
-		tailTimeout = c.stallTimeout * 4
-	}
-	var tailSince time.Time
+	var missingSince, tailSince time.Time
+	missingGrace, maxWait, tailTimeout := computeTransferTimeouts(c.stallTimeout)
 	if c.poller == nil {
 		c.poller = newDownloadPoller()
 	}
@@ -190,29 +180,13 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			domain.Debugf("slskd: transfers complete user=%s count=%d", username, len(matched))
 			return matched, nil
 		}
-		if len(pendingTailIDs) > 0 && activeDownloading == 0 && (succeeded > 0 || len(transferIDs) > 1) {
-			if tailSince.IsZero() {
-				tailSince = time.Now()
-			} else if time.Since(tailSince) >= tailTimeout {
-				cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				for _, tid := range pendingTailIDs {
-					_ = c.DeleteTransfer(cancelCtx, username, tid, false)
-				}
-				cancel()
-				c.markPeerStalled(username)
-				return matched, fmt.Errorf("%w: queued/untouched tail timed out after %s for peer %s", ErrTransferStalled, tailTimeout, username)
-			}
-		} else {
-			tailSince = time.Time{}
+		tailActive := len(pendingTailIDs) > 0 && activeDownloading == 0 && (succeeded > 0 || len(transferIDs) > 1)
+		if advanceSinceTimer(&tailSince, tailActive, tailTimeout) {
+			c.cancelPendingTailTransfers(ctx, username, pendingTailIDs)
+			return matched, fmt.Errorf("%w: queued/untouched tail timed out after %s for peer %s", ErrTransferStalled, tailTimeout, username)
 		}
-		if len(matched) < len(transferIDs) {
-			if missingSince.IsZero() {
-				missingSince = time.Now()
-			} else if time.Since(missingSince) >= missingGrace {
-				return matched, fmt.Errorf("%w: transfer disappeared from slskd queue for peer %s", ErrTransferFailed, username)
-			}
-		} else {
-			missingSince = time.Time{}
+		if advanceSinceTimer(&missingSince, len(matched) < len(transferIDs), missingGrace) {
+			return matched, fmt.Errorf("%w: transfer disappeared from slskd queue for peer %s", ErrTransferFailed, username)
 		}
 		if time.Since(lastProgress) >= c.stallTimeout {
 			c.markPeerStalled(username)
@@ -223,6 +197,41 @@ func (c *Client) WaitForTransfers(ctx context.Context, username string, transfer
 			return matched, fmt.Errorf("%w: exceeded max transfer time %s for peer %s", ErrTransferStalled, maxWait, username)
 		}
 	}
+}
+
+func computeTransferTimeouts(stallTimeout time.Duration) (missingGrace, maxWait, tailTimeout time.Duration) {
+	missingGrace = min(stallTimeout, 30*time.Second)
+	if missingGrace <= 0 {
+		missingGrace = 30 * time.Second
+	}
+	maxWait = max(stallTimeout*6, 30*time.Minute)
+	tailTimeout = min(maxWait, 10*time.Minute)
+	if stallTimeout > 0 && stallTimeout < time.Minute {
+		maxWait = stallTimeout * 10
+		tailTimeout = stallTimeout * 4
+	}
+	return missingGrace, maxWait, tailTimeout
+}
+
+func advanceSinceTimer(since *time.Time, active bool, limit time.Duration) bool {
+	if !active {
+		*since = time.Time{}
+		return false
+	}
+	if since.IsZero() {
+		*since = time.Now()
+		return false
+	}
+	return time.Since(*since) >= limit
+}
+
+func (c *Client) cancelPendingTailTransfers(ctx context.Context, username string, pendingTailIDs []string) {
+	cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	for _, tid := range pendingTailIDs {
+		_ = c.DeleteTransfer(cancelCtx, username, tid, false)
+	}
+	cancel()
+	c.markPeerStalled(username)
 }
 
 func evalTransferSnapshot(username string, wanted map[string]bool, all []Transfer, lastBytes map[string]int64, lastQueue map[string]int, lastProgress *time.Time) ([]Transfer, int, []string, int, error) {
