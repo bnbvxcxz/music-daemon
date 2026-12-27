@@ -107,6 +107,7 @@ func (w *Worker) copyExistingTracksIntoRelease(ctx context.Context, rel domain.R
 			return nil, err
 		}
 		if !copied {
+			w.rollbackCandidate(ctx, rollbacks, musicRoot)
 			return nil, fmt.Errorf("expected staged copy for cross-release reuse of %s", src)
 		}
 		patch := tagger.PlanReleaseTags(rel, tr, nil)

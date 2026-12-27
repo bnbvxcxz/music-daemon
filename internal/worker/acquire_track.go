@@ -163,6 +163,9 @@ func (w *Worker) validateAndTagStaged(ctx context.Context, localSrc string, rel 
 	}
 	patch := tagger.PlanReleaseTags(rel, track, nil)
 	if _, err := w.tagger.ApplyTags(ctx, localSrc, patch, tagger.ApplyOptions{}); err != nil {
+		if quarantineDir != "" {
+			_, _ = QuarantineArtifact(localSrc, quarantineDir)
+		}
 		return err
 	}
 	return nil
@@ -264,7 +267,7 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 		return "", false, err
 	} else if copied {
 		localSrc = staged
-		defer w.removeWritableFile(staged, stagingRoot)
+		defer func() { w.removeWritableFile(localSrc, stagingRoot) }()
 	}
 	if err := w.validateAndTagStaged(ctx, localSrc, rel, track, quarantineDir); err != nil {
 		return "", false, err
@@ -339,6 +342,9 @@ func (w *Worker) promoteStagedTrackInternal(ctx context.Context, localSrc string
 			delete(usedDst, dstPath)
 		}
 		dstPath = reclaimed
+		if rollbackBackups != nil && len(*rollbackBackups) > 0 {
+			(*rollbackBackups)[len(*rollbackBackups)-1].dstPath = dstPath
+		}
 	}
 	if usedDst != nil {
 		usedDst[dstPath] = true

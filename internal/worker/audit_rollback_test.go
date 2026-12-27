@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,5 +170,44 @@ func TestAuditRevertByActorAndNewerEntryProtection(t *testing.T) {
 	gotB2, _ := os.ReadFile(fileB)
 	if string(gotB2) != "orig-B" {
 		t.Fatalf("fileB after reverting bob then alice = %q, want orig-B", string(gotB2))
+	}
+}
+
+type failingWriteTagBackend struct {
+	memTagBackend
+}
+
+func (failingWriteTagBackend) WriteTags(context.Context, string, tagger.TagPatch) error {
+	return errors.New("tag write failed")
+}
+
+func TestValidateAndTagStagedQuarantinesOnApplyTagsError(t *testing.T) {
+	root := t.TempDir()
+	staging := filepath.Join(root, "staging")
+	quarantine := filepath.Join(staging, "quarantine")
+	_ = os.MkdirAll(staging, 0o755)
+	_ = os.MkdirAll(quarantine, 0o755)
+
+	src := filepath.Join(staging, "01.flac")
+	if err := os.WriteFile(src, []byte("fLaC"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	guard := tagger.NewPathGuard([]string{staging}, nil)
+	tgr := tagger.New(guard, &failingWriteTagBackend{memTagBackend: memTagBackend{tags: map[string]tagger.AudioTags{
+		src: {Title: "Song", Artist: "Artist", DurationMS: 180000, BitrateKbps: 900},
+	}}})
+	w := &Worker{tagger: tgr, guard: guard}
+	err := w.validateAndTagStaged(
+		context.Background(),
+		src,
+		domain.Release{ArtistCredit: "Artist", Title: "Album"},
+		domain.TrackManifest{Title: "Song", ArtistCredit: "Artist", Position: 1, DurationMS: 180000},
+		quarantine,
+	)
+	if err == nil {
+		t.Fatal("expected ApplyTags error")
+	}
+	if _, statErr := os.Stat(src); !os.IsNotExist(statErr) {
+		t.Fatalf("expected staged file %s to be quarantined on ApplyTags failure", src)
 	}
 }
