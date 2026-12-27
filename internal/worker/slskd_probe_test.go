@@ -213,7 +213,7 @@ func TestWorkerProbeServicesTimeoutBackoff(t *testing.T) {
 	fake := &fakeProbeSlskd{err: context.DeadlineExceeded}
 	wrk := NewWorker(Config{}, nil, nil, nil, fake, nil, nil, nil, nil, nil, nil)
 	wrk.SetHealthRegistry(reg)
-	wrk.probeNowFn = func() time.Time { return now }
+	wrk.probe.nowFn = func() time.Time { return now }
 
 	// 1st probe times out -> sets 30s backoff.
 	wrk.ProbeServicesNow(context.Background())
