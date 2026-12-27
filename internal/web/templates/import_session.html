@@ -155,7 +155,7 @@
           + "<td style='min-width:14rem;'><div class='import-track-heading' style='font-weight:600;font-size:0.94rem;color:var(--fg);'>" + escHtml(t.title || "Untitled Track") + "</div><div class='track-path' style='margin:0.12rem 0 0.35rem;'>" + escHtml(t.relpath) + "</div><input type='text' class='wiz-tr-title' value='" + escHtml(t.title) + "' aria-label='Track title' placeholder='Track Title' style='width:100%;'></td>"
           + "<td><input type='text' class='wiz-tr-artist' value='" + escHtml(t.artist) + "' style='width:100%;'></td>"
           + "<td class='muted'>" + dur + "</td>"
-          + "<td><span class='badge'>" + escHtml(t.quality || "-") + "</span></td>";
+          + "<td><span class='badge' title='" + escHtml([t.bitrate_kbps ? (t.bitrate_kbps + " kbps") : "", t.bit_depth ? (t.bit_depth + "bit") : "", t.sample_rate ? (t.sample_rate + "Hz") : ""].filter(Boolean).join(" · ")) + "'>" + escHtml(t.quality || "-") + "</span></td>";
         const trTitleInp = tr.querySelector(".wiz-tr-title");
         const trHeading = tr.querySelector(".import-track-heading");
         if (trTitleInp && trHeading) {
@@ -336,17 +336,39 @@
         const total = item.file.size;
         let offset = 0;
         do {
-          const slice = item.file.slice(offset, Math.min(offset + CHUNK_SIZE, total));
+          const end = Math.min(offset + CHUNK_SIZE, total);
+          const slice = item.file.slice(offset, end);
           const url = "/upload/session/" + encodeURIComponent(SESSION_ID) + "/chunk?relpath=" + encodeURIComponent(item.relpath) + "&offset=" + offset + "&total=" + total;
-          const r = await fetch(url, { method: "PUT", body: slice });
-          if (!r.ok) throw new Error("chunk upload failed");
-          offset += slice.size;
+          let uploaded = false;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const r = await fetch(url, { method: "PUT", body: slice });
+              if (r.ok) {
+                const res = await r.json().catch(() => ({}));
+                offset = res.received_bytes || end;
+                uploaded = true;
+                break;
+              }
+              if (r.status !== 429 && r.status < 500) {
+                const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : ("Upload failed (HTTP " + r.status + ")");
+                throw new Error(errMsg);
+              }
+            } catch (e) {
+              if (e && e.message && !/fetch|network/i.test(e.message) && attempt === 0) throw e;
+            }
+            await new Promise(res => setTimeout(res, 600 * Math.pow(2, attempt)));
+          }
+          if (!uploaded) throw new Error("chunk upload failed after retries");
         } while (offset < total);
       }
-      await fetch("/upload/session/" + encodeURIComponent(SESSION_ID) + "/extract", { method: "POST" });
+      const exR = await fetch("/upload/session/" + encodeURIComponent(SESSION_ID) + "/extract", { method: "POST" });
+      if (!exR.ok) {
+        const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(exR) : ("Extract failed (HTTP " + exR.status + ")");
+        throw new Error(errMsg);
+      }
       loadSession();
-    } catch (_) {
-      setStatus("Failed to add tracks", "badge-err");
+    } catch (err) {
+      setStatus(err && err.message ? err.message : "Failed to add tracks", "badge-err");
     }
   }
 
@@ -362,6 +384,11 @@
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         if (sess.status === "error") {
           setStatus(sess.error || sess.message || "Error", "badge-err");
+          const container = document.getElementById("wiz-albums-container");
+          if (container && !sess.album_groups?.length) {
+            container.innerHTML = '<div class="card banner-danger"><div><span class="badge badge-err">Upload Error</span> <span class="muted">' + escHtml(sess.error || sess.message || "Failed to process upload.") + '</span></div><a class="btn" href="/import">← Back to Import</a></div>';
+          }
+          return;
         } else if (sess.status === "done") {
           setStatus(sess.message || "Done", "badge-ok");
         } else {

@@ -227,14 +227,50 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	if sess.Status != "uploading" {
+	if sess.Status != "uploading" && sess.Status != "ready" {
 		writeJSONError(w, http.StatusConflict, "upload session is not accepting chunks")
 		return
 	}
 	fileEntry, ok := findUploadSessionFile(sess, rel)
 	if !ok {
-		writeJSONError(w, http.StatusBadRequest, "file is not part of this upload session")
-		return
+		if sess.Status != "ready" {
+			writeJSONError(w, http.StatusBadRequest, "file is not part of this upload session")
+			return
+		}
+		if total > 0 && sess.TotalBytes+total > maxUploadSessionBytes {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload session exceeds maximum allowed size")
+			return
+		}
+		needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
+		if err := CheckFreeDiskSpace(s.backend.UploadRoot(r.Context()), needSpace); err != nil {
+			writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
+			return
+		}
+		UploadMu.Lock()
+		sess2, err2 := s.backend.LoadUploadSession(r.Context(), id)
+		if err2 == nil && sess2 != nil {
+			if _, exists := findUploadSessionFile(sess2, rel); !exists {
+				sess2.Status = "uploading"
+				sess2.Files = append(sess2.Files, UploadFileEntry{RelPath: rel, Size: total})
+				sess2.TotalBytes += total
+				_ = s.backend.SaveUploadSession(r.Context(), sess2)
+			}
+			sess = sess2
+		}
+		UploadMu.Unlock()
+		fileEntry, ok = findUploadSessionFile(sess, rel)
+		if !ok {
+			writeJSONError(w, http.StatusBadRequest, "file is not part of this upload session")
+			return
+		}
+	} else if sess.Status == "ready" {
+		UploadMu.Lock()
+		if sess2, err2 := s.backend.LoadUploadSession(r.Context(), id); err2 == nil && sess2 != nil {
+			sess2.Status = "uploading"
+			_ = s.backend.SaveUploadSession(r.Context(), sess2)
+			sess = sess2
+		}
+		UploadMu.Unlock()
 	}
 	if fileEntry.Size > 0 && offset > fileEntry.Size {
 		writeJSONError(w, http.StatusBadRequest, "chunk offset exceeds file size")

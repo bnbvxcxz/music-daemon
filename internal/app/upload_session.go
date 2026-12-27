@@ -95,9 +95,9 @@ type UploadTrackPreview struct {
 	AlbumArtistMBIDs []string `json:"album_artist_mbids,omitempty"`
 	AcoustIDScore    float64  `json:"acoustid_score,omitempty"`
 	FullPath         string   `json:"-"`
-	BitrateKbps      int      `json:"-"`
-	BitDepth         int      `json:"-"`
-	SampleRate       int      `json:"-"`
+	BitrateKbps      int      `json:"bitrate_kbps,omitempty"`
+	BitDepth         int      `json:"bit_depth,omitempty"`
+	SampleRate       int      `json:"sample_rate,omitempty"`
 }
 
 // UploadAlbumGroup represents UploadAlbumGroup data.
@@ -547,12 +547,12 @@ func (b *StoreBackend) finishUploadSession(ctx context.Context, id string, impor
 			log.Printf("ERROR upload[%s] stage=finish: %s", id, sess.Error)
 		case partialTargets && len(sess.AlbumGroups) > 0:
 			sess.Status = "ready"
-			sess.Error = ""
+			sess.Error = lastImportErr
 			sess.Message = fmt.Sprintf("Imported %d of %d track(s); %d album(s) remaining", imported, total, len(sess.AlbumGroups))
 			domain.Debugf("upload[%s] stage=partial_done: %s", id, sess.Message)
 		default:
 			sess.Status = "done"
-			sess.Error = ""
+			sess.Error = lastImportErr
 			sess.Message = fmt.Sprintf("Imported %d of %d track(s)", imported, total)
 			domain.Debugf("upload[%s] stage=done: %s", id, sess.Message)
 		}

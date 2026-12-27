@@ -472,3 +472,53 @@ func TestUploadChunkRejectsMissingSessionWrongStatusUndeclaredRelAndBadOffset(t 
 		t.Fatalf("non-uploading status = %d, want 409", rec.Code)
 	}
 }
+
+func TestUploadReadySessionAcceptsAddedTrackAndProgressUI(t *testing.T) {
+	tmp := t.TempDir()
+	musicRoot := filepath.Join(tmp, "music")
+	stagingRoot := filepath.Join(tmp, "staging")
+	for _, d := range []string{musicRoot, stagingRoot} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard := tagger.NewPathGuard([]string{musicRoot, stagingRoot}, nil)
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, guard)
+	_ = sb.SaveDirectoryConfig(context.Background(), DirectoryConfig{MusicRoot: musicRoot, StagingRoot: stagingRoot})
+	srv, err := NewServer(sb, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	sessID := "deadbeef77"
+	if err := sb.SaveUploadSession(context.Background(), &UploadSession{
+		ID:     sessID,
+		Status: "ready",
+		Files:  []UploadFileEntry{{RelPath: "01.flac", Size: 4}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/upload/session/"+sessID+"/chunk?relpath=02.flac&offset=0&total=4", strings.NewReader("test"))
+	req.Host = "localhost:8095"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ready session add-track chunk = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	upRec := httptest.NewRecorder()
+	h.ServeHTTP(upRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/upload.js", nil))
+	upJS := upRec.Body.String()
+	if !strings.Contains(upJS, `status === "extracting"`) || !strings.Contains(upJS, `parsed.status === "ready"`) {
+		t.Fatalf("upload.js missing extracting/importing progress or ready/paused poll stop")
+	}
+
+	impRec := httptest.NewRecorder()
+	h.ServeHTTP(impRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import", nil))
+	impBody := impRec.Body.String()
+	if !strings.Contains(impBody, `cr.status === 429 || cr.status >= 500`) || !strings.Contains(impBody, `if (!dz.contains(e.relatedTarget))`) {
+		t.Fatalf("/import missing fail-fast chunk error handling or dragleave guard")
+	}
+}

@@ -68,7 +68,6 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	targetedTotal := 0
 	targetedSet := make(map[string]bool)
 	importedRelSet := make(map[string]bool)
-	lastImportErr := ""
 	type resolvedTarget struct {
 		tgt   UploadAlbumImportTarget
 		paths []string
@@ -89,12 +88,24 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 		resolvedTargets = append(resolvedTargets, resolvedTarget{tgt: tgt, paths: grpPaths})
 	}
 	progressIdx := 0
+	var importErrs []string
+	seenImportErr := make(map[string]bool)
 	for _, rt := range resolvedTargets {
 		grpScanned, grpImported, grpErr := b.importUploadTargetWithSession(ctx, id, req, rt.tgt, rt.paths, coverSrc, len(targets) == 1, defaultGenres, rawDir, extDir, sessDir, dirs, stView.PathRules, qv, sessTrackByRel, &progressIdx, &imported, targetedTotal)
 		scanned = append(scanned, grpScanned...)
 		imported += grpImported
-		if grpErr != "" {
-			lastImportErr = grpErr
+		if grpErr != "" && !seenImportErr[grpErr] {
+			seenImportErr[grpErr] = true
+			importErrs = append(importErrs, grpErr)
+		}
+	}
+	errSummary := ""
+	if len(importErrs) > 0 {
+		const maxShown = 5
+		if len(importErrs) > maxShown {
+			errSummary = fmt.Sprintf("%s (+%d more)", strings.Join(importErrs[:maxShown], "; "), len(importErrs)-maxShown)
+		} else {
+			errSummary = strings.Join(importErrs, "; ")
 		}
 	}
 	partialTargets := len(req.Albums) > 0 && len(targetedSet) < len(audioPaths)
@@ -116,7 +127,7 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	if targetedTotal == 0 {
 		targetedTotal = len(audioPaths)
 	}
-	b.finishUploadSession(ctx, id, imported, targetedTotal, lastImportErr, partialTargets, importedRelSet, resultURL, resultLabel)
+	b.finishUploadSession(ctx, id, imported, targetedTotal, errSummary, partialTargets, importedRelSet, resultURL, resultLabel)
 }
 
 func isSubpathRel(rel string) bool {

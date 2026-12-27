@@ -18,7 +18,11 @@ function renderUploadFloatPopup(data) {
   const status = String(data.status || "uploading");
   const isDone = status === "done";
   const isErr = status === "error";
-  const pct = data.total > 0 ? Math.min(100, Math.round(((data.received || 0) / data.total) * 100)) : (isDone ? 100 : 0);
+  const pct = status === "extracting"
+    ? 100
+    : (status === "importing"
+      ? (data.totalTracks > 0 ? Math.min(100, Math.round(((data.importedCount || 0) / data.totalTracks) * 100)) : 50)
+      : (data.total > 0 ? Math.min(100, Math.round(((data.received || 0) / data.total) * 100)) : (isDone ? 100 : 0)));
   const badgeCls = isDone ? "badge-ok" : (isErr ? "badge-err" : "badge-warn");
   const href = isDone && data.resultUrl ? data.resultUrl : (status === "ready" ? ("/import/sessions/" + encodeURIComponent(data.id)) : "/import");
   const linkText = isDone && data.resultLabel ? ("Open " + data.resultLabel) : (isDone ? "View Import" : (status === "ready" ? "Open Review" : "Open Upload"));
@@ -180,7 +184,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!raw && !(window.__mdUploadState && window.__mdUploadState.uploading)) return;
     try {
       const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed && (parsed.status === "done" || parsed.status === "error") && !(window.__mdUploadState && window.__mdUploadState.uploading)) {
+      if (parsed && (parsed.status === "done" || parsed.status === "error" || parsed.status === "ready" || parsed.status === "paused") && !(window.__mdUploadState && window.__mdUploadState.uploading)) {
         renderUploadFloatPopup(parsed);
         return;
       }
