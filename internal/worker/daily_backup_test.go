@@ -91,4 +91,18 @@ func TestDailyBackupRunsWithoutMusicRootOrMediaFiles(t *testing.T) {
 	if len(snap.DefaultRule) == 0 {
 		t.Fatalf("expected default_monitoring_rule in backup, got %s", string(raw))
 	}
+
+	// Second backup within the same second must not collide.
+	t1 := time.Date(2026, 12, 26, 3, 0, 0, 1000, time.UTC)
+	t2 := time.Date(2026, 12, 26, 3, 0, 0, 2000, time.UTC)
+	if err := w.RunDailyMaintenanceAndBackup(context.Background(), t1); err != nil {
+		t.Fatalf("backup t1: %v", err)
+	}
+	if err := w.RunDailyMaintenanceAndBackup(context.Background(), t2); err != nil {
+		t.Fatalf("backup t2: %v", err)
+	}
+	matches2, err := filepath.Glob(filepath.Join(stagingDir, ".backups", "music-daemon-*.json.gz"))
+	if err != nil || len(matches2) != 3 {
+		t.Fatalf("expected 3 distinct backup files, got %v (err=%v)", matches2, err)
+	}
 }

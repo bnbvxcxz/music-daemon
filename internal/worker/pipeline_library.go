@@ -519,7 +519,7 @@ func (w *Worker) RunDailyMaintenanceAndBackup(ctx context.Context, now time.Time
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return fmt.Errorf("create daily backup dir: %w", err)
 	}
-	name := fmt.Sprintf("music-daemon-%s.json.gz", now.Format("20060102-150405"))
+	name := fmt.Sprintf("music-daemon-%s-%09d.json.gz", now.Format("20060102-150405"), now.Nanosecond())
 	dst := filepath.Join(backupDir, name)
 	if w.guard != nil {
 		if _, gErr := w.guard.AssertWritablePath(dst); gErr != nil {
@@ -831,6 +831,7 @@ func (w *Worker) runOvernightReplayGainPass(ctx context.Context, now time.Time) 
 	}
 	if _, err := RunReplayGainPass(ctx, w.st, w.tagger.Backend(), w.guard); err != nil {
 		domain.Debugf("worker: overnight replaygain pass err=%v", err)
+		return
 	}
 	if enc, err := json.Marshal(now); err == nil {
 		_ = w.st.State().Set(ctx, "last_replaygain_pass_at", string(enc))

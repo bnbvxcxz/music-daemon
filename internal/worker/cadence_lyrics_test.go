@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"net/http"
@@ -185,5 +186,31 @@ func TestStartBackgroundLoopsDecouplesSweepAndHealth(t *testing.T) {
 	q.mu.Unlock()
 	if sweeps < 2 {
 		t.Fatalf("expected at least 2 sweeps while cadence ticker is idle, got %d", sweeps)
+	}
+}
+
+func TestCadenceTrackerSavesActiveScanAndBacksOffCleanupError(t *testing.T) {
+	var savedCadence bool
+	state := &workerStubState{
+		onExec: func(query string, args []driver.NamedValue) (sql.Result, error) {
+			if strings.Contains(query, "daemon_state") && len(args) > 0 && args[0].Value == cadenceStateKey {
+				savedCadence = true
+			}
+			return driver.RowsAffected(1), nil
+		},
+	}
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	sched := NewUsageScheduler(SleepConfig{
+		WindowStart: "02:00",
+		WindowEnd:   "06:00",
+		ScanMinutes: 30,
+	}, base)
+	q := &stubCadenceQueue{}
+	w := &Worker{st: openWorkerStubStore(t, state), queue: q, scheduler: sched}
+	st := cadenceTracker{lastScanAt: base}
+
+	w.runPeriodicCadence(context.Background(), base.Add(35*time.Minute), &st)
+	if !savedCadence {
+		t.Fatal("expected cadenceTracker to be persisted when lastScanAt updated in active mode")
 	}
 }

@@ -11,11 +11,15 @@ type cadenceTracker struct {
 	LastScanAt       time.Time `json:"last_scan_at"`
 	LastMissingAt    time.Time `json:"last_missing_at"`
 	LastCleanupAt    time.Time `json:"last_cleanup_at"`
+	LastBackupAt     time.Time `json:"last_backup_at"`
 	LastImportSyncAt time.Time `json:"last_import_sync_at"`
 	LastUpgradeAt    time.Time `json:"last_upgrade_at"`
 	lastScanAt       time.Time
 	lastMissingAt    time.Time
 	lastCleanupAt    time.Time
+	lastCleanupErrAt time.Time
+	lastBackupAt     time.Time
+	lastBackupErrAt  time.Time
 	lastImportSyncAt time.Time
 	lastUpgradeAt    time.Time
 	lastArtistSyncAt time.Time
@@ -51,6 +55,7 @@ func mergeSavedCadence(dst *cadenceTracker, saved cadenceTracker) {
 	setIfNonZero(&dst.lastScanAt, saved.LastScanAt)
 	setIfNonZero(&dst.lastMissingAt, saved.LastMissingAt)
 	setIfNonZero(&dst.lastCleanupAt, saved.LastCleanupAt)
+	setIfNonZero(&dst.lastBackupAt, saved.LastBackupAt)
 	setIfNonZero(&dst.lastImportSyncAt, saved.LastImportSyncAt)
 	setIfNonZero(&dst.lastUpgradeAt, saved.LastUpgradeAt)
 	setIfNonZero(&dst.lastArtistSyncAt, saved.LastArtistSyncAt)
@@ -63,6 +68,7 @@ func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
 	st.LastScanAt = st.lastScanAt
 	st.LastMissingAt = st.lastMissingAt
 	st.LastCleanupAt = st.lastCleanupAt
+	st.LastBackupAt = st.lastBackupAt
 	st.LastImportSyncAt = st.lastImportSyncAt
 	st.LastUpgradeAt = st.lastUpgradeAt
 	st.LastArtistSyncAt = st.lastArtistSyncAt
@@ -78,6 +84,7 @@ func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cade
 	if sched == nil || w.queue == nil {
 		return
 	}
+	prev := *st
 	cfg := sched.Config()
 	if cfg.ScanMinutes > 0 && now.Sub(st.lastScanAt) >= time.Duration(cfg.ScanMinutes)*time.Minute {
 		if _, err := w.queue.EnqueueIdempotent(ctx, JobKindLibraryScan, map[string]any{"source": "cadence"}, "source", "cadence", now); err != nil {
@@ -86,11 +93,12 @@ func (w *Worker) runPeriodicCadence(ctx context.Context, now time.Time, st *cade
 			st.lastScanAt = now
 		}
 	}
-	if !sched.ShouldRunHeavyJob(now, false) {
-		return
+	if sched.ShouldRunHeavyJob(now, false) {
+		w.runHeavyCadence(ctx, now, cfg, st)
 	}
-	w.runHeavyCadence(ctx, now, cfg, st)
-	w.saveCadenceTracker(ctx, st)
+	if *st != prev {
+		w.saveCadenceTracker(ctx, st)
+	}
 }
 
 func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepConfig, st *cadenceTracker) {
@@ -125,15 +133,26 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 			}
 		}
 	}
-	if cfg.CleanupHours > 0 && now.Sub(st.lastCleanupAt) >= time.Duration(cfg.CleanupHours)*time.Hour {
+	const cadenceErrBackoff = 15 * time.Minute
+	if cfg.CleanupHours > 0 && now.Sub(st.lastCleanupAt) >= time.Duration(cfg.CleanupHours)*time.Hour && now.Sub(st.lastCleanupErrAt) >= cadenceErrBackoff {
 		_, leaseErr := w.queue.SweepExpiredLeases(ctx)
 		_ = w.SweepOrphanedStaging(ctx, time.Duration(cfg.CleanupHours)*time.Hour)
 		_, _ = w.SweepAuditTrashAndUploads(ctx, now)
-		backupErr := w.RunDailyMaintenanceAndBackup(ctx, now)
-		if leaseErr != nil || backupErr != nil {
-			log.Printf("WARN cadence: cleanup errors (leases=%v backup=%v)", leaseErr, backupErr)
+		if leaseErr != nil {
+			st.lastCleanupErrAt = now
+			log.Printf("WARN cadence: cleanup error (leases=%v)", leaseErr)
 		} else {
 			st.lastCleanupAt = now
+			st.lastCleanupErrAt = time.Time{}
+		}
+	}
+	if cfg.CleanupHours > 0 && now.Sub(st.lastBackupAt) >= time.Duration(cfg.CleanupHours)*time.Hour && now.Sub(st.lastBackupErrAt) >= cadenceErrBackoff {
+		if backupErr := w.RunDailyMaintenanceAndBackup(ctx, now); backupErr != nil {
+			st.lastBackupErrAt = now
+			log.Printf("WARN cadence: backup error: %v", backupErr)
+		} else {
+			st.lastBackupAt = now
+			st.lastBackupErrAt = time.Time{}
 		}
 	}
 }
