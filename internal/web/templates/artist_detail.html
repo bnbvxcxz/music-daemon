@@ -21,10 +21,10 @@
         {{if $remoteMBID}}
           <a class="btn" href="/artists/mbz/{{$remoteMBID}}?view={{or .View "grid"}}&filter={{or .Filter "all"}}">Remote MBZ View</a>
         {{else}}
-          <a class="btn" href="/artists/local?name={{urlquery $artName}}&show_mb=1">Remote MBZ View</a>
+          <a class="btn" href="/artists/local?name={{urlquery $artName}}&show_mb=1&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Remote MBZ View</a>
         {{end}}
       {{else}}
-        <a class="btn btn-primary" href="/artists/local?name={{urlquery $artName}}">Local View</a>
+        <a class="btn btn-primary" href="/artists/local?name={{urlquery $artName}}&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Local View</a>
       {{end}}
     </div>
     <button type="button" data-ui-action="artist-merge" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}">Merge Artists...</button>
@@ -205,7 +205,7 @@
       <input type="hidden" name="artist_name" value="{{.Card.ReleaseGroup.ArtistCredit}}">
       <input type="hidden" name="title" value="{{.Card.ReleaseGroup.Title}}">
       <input type="hidden" name="mode" value="grab_now">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view=list">
+      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Missing</button>
     </form>
     <form method="post" action="/wanted">
@@ -214,7 +214,7 @@
       <input type="hidden" name="artist_name" value="{{.Card.ReleaseGroup.ArtistCredit}}">
       <input type="hidden" name="title" value="{{.Card.ReleaseGroup.Title}}">
       <input type="hidden" name="mode" value="monitor_missing">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view=list">
+      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor</button>
     </form>
     <a class="btn" href="/release-groups/mbz/{{.Card.ReleaseGroup.MBID}}">Open Release Group</a>
@@ -260,11 +260,11 @@
               <input type="hidden" name="artist_name" value="{{.ReleaseGroup.ArtistCredit}}">
               <input type="hidden" name="title" value="{{.ReleaseGroup.Title}}">
               <input type="hidden" name="mode" value="grab_now">
-              <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view=list">
+              <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
               <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab</button>
             </form>
             {{end}}
-            {{template "release_menu" (dict "Card" . "ArtistMBID" $.ArtistMBID "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+            {{template "release_menu" (dict "Card" . "ArtistMBID" $.ArtistMBID "RootsReadOnlyMode" $.RootsReadOnlyMode "View" $.View "Filter" $.Filter)}}
           </div>
         </td>
       </tr>
@@ -289,11 +289,11 @@
   <div class="card"><span class="badge badge-warn"><span class="md-spinner"></span>Loading MusicBrainz discography &amp; bio...</span></div>
   {{end}}
   {{if .Detail.Error}}<div class="badge-err">{{.Detail.Error}}</div>{{end}}
-  {{template "release_section" (dict "Title" "Albums" "Items" .Detail.Albums "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Singles & EPs" "Items" .Detail.SinglesEPs "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Compilations" "Items" .Detail.Compilations "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Live & Bootlegs" "Items" .Detail.LiveBootlegs "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Appears On" "Items" .Detail.AppearsOn "View" .View "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Albums" "Items" .Detail.Albums "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Singles & EPs" "Items" .Detail.SinglesEPs "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Compilations" "Items" .Detail.Compilations "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Live & Bootlegs" "Items" .Detail.LiveBootlegs "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{template "release_section" (dict "Title" "Appears On" "Items" .Detail.AppearsOn "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
   {{if .Detail.UnmatchedLocalAlbums}}
   <h3>Unmatched Local Albums ({{len .Detail.UnmatchedLocalAlbums}})</h3>
   <div class="grid">

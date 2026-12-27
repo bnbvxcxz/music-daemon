@@ -86,3 +86,29 @@ func TestMergeAndArtistMatchErrorsUseErrQueryParam(t *testing.T) {
 		t.Fatalf("expected release_detail to render flash-toast-err for err= query param")
 	}
 }
+
+func TestLibraryGenreClearAndArtistTogglePreserveFilters(t *testing.T) {
+	srv, err := NewServer(&fakeWebBackend{}, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	h := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/library?tab=albums&genre=Jazz&folder=/music/jazz&view=list", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /library status=%d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `folder=%2Fmusic%2Fjazz`) || !strings.Contains(body, `view=list`) {
+		t.Fatalf("expected genre clear link to preserve folder and view params")
+	}
+
+	ctxReq := httptest.NewRequest(http.MethodGet, "/static/modals_context.js", nil)
+	ctxRec := httptest.NewRecorder()
+	h.ServeHTTP(ctxRec, ctxReq)
+	if !strings.Contains(ctxRec.Body.String(), `addCtxBtn(sub, "Edit Tags", () => openEditAlbumModal`) {
+		t.Fatal("expected album context menu label renamed from 'Edit Tags / Match' to 'Edit Tags'")
+	}
+}

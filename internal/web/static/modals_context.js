@@ -228,7 +228,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (!ro && (mbid || trackId)) {
       const tagAction = (localOnly || !mbid) ? ("/albums/local/" + encodeURIComponent(trackId) + "/tags") : ("/releases/mbz/" + encodeURIComponent(mbid) + "/tags");
-      addCtxBtn(sub, "Edit Tags / Match", () => openEditAlbumModal({ action: tagAction, title: title, artist: artist }));
+      addCtxBtn(sub, "Edit Tags", () => openEditAlbumModal({ action: tagAction, title: title, artist: artist }));
     }
     if (!ro && (mbid || trackId)) {
       addCtxBtn(sub, "Replace / Upgrade Album...", () => openReplaceAlbumModal(localOnly ? "" : mbid, trackId, title, artist));
