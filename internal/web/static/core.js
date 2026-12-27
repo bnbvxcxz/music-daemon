@@ -72,20 +72,16 @@ window.mdNavigate = function(targetUrl, replace) {
 
   const hashPart = hashIdx >= 0 ? targetUrl.slice(hashIdx) : "";
   if (hashPart) window.__mdPendingHash = hashPart;
-  if (window.htmx) {
+  if (window.htmx && typeof window.htmx.ajax === "function") {
     const destUrl = hashIdx >= 0 ? targetUrl.slice(0, hashIdx) : targetUrl;
-    const a = document.createElement("a");
-    a.href = destUrl;
-    a.style.display = "none";
-    a.setAttribute("hx-get", destUrl);
-    a.setAttribute("hx-target", "#main-content");
-    a.setAttribute("hx-select", "#main-content");
-    a.setAttribute("hx-swap", "outerHTML show:window:top");
-    a.setAttribute(replace ? "hx-replace-url" : "hx-push-url", "true");
-    bindTransientCleanup(a);
-    document.body.appendChild(a);
-    window.htmx.process(a);
-    a.click();
+    window.htmx.ajax("GET", destUrl, {
+      target: "#main-content",
+      select: "#main-content",
+      swap: "outerHTML show:window:top",
+    }).then(() => {
+      if (replace) window.history.replaceState({ htmx: true }, "", targetUrl);
+      else window.history.pushState({ htmx: true }, "", targetUrl);
+    });
     return;
   }
   if (replace) { window.location.replace(targetUrl); } else { window.location.href = targetUrl; }
