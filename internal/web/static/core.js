@@ -595,9 +595,9 @@ function wireBulk(allId, itemCls, countId) {
       updateCount();
     });
   }
-  const wiredKey = "bulkWired_" + itemCls;
-  if (selectAll && !selectAll.dataset[wiredKey]) {
-    selectAll.dataset[wiredKey] = "1";
+  const wiredAttr = "data-bulk-wired-" + itemCls;
+  if (selectAll && !selectAll.hasAttribute(wiredAttr)) {
+    selectAll.setAttribute(wiredAttr, "1");
     selectAll.addEventListener("change", () => {
       for (const c of getChecks()) c.checked = selectAll.checked;
       updateCount();

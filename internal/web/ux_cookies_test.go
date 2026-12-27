@@ -162,7 +162,7 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	if dupPageRec.Code != http.StatusOK || strings.Contains(dupPageBody, `class="btn active" href="/duplicates?tab=cross"`) || !strings.Contains(dupPageBody, `data-confirm="Delete selected duplicate files from disk?"`) {
 		t.Fatalf("GET /duplicates missing active toggle fix or bulk delete confirm: code=%d", dupPageRec.Code)
 	}
-	if !strings.Contains(js, `const wiredKey = "bulkWired_" + itemCls`) || !strings.Contains(js, `!lastChecked.isConnected`) {
+	if !strings.Contains(js, `const wiredAttr = "data-bulk-wired-" + itemCls`) || !strings.Contains(js, `!lastChecked.isConnected`) {
 		t.Fatalf("core.js missing per-itemCls wireBulk guard or disconnected anchor reset")
 	}
 	if !strings.Contains(libTrackRec.Body.String(), "Select Visible") || !strings.Contains(libTrackRec.Body.String(), `id="replace-album-auto-query"`) || !strings.Contains(libTrackRec.Body.String(), `hx-disabled-elt="this"`) {
