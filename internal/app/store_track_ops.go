@@ -581,7 +581,11 @@ func (b *StoreBackend) InspectTrack(ctx context.Context, trackID int64) (FileIns
 	lrcPath := strings.TrimSuffix(info.Path, filepath.Ext(info.Path)) + ".lrc"
 	if rawLRC, lerr := os.ReadFile(lrcPath); lerr == nil && len(rawLRC) > 0 {
 		info.Lyrics = string(rawLRC)
-		info.LyricsSource = "sidecar"
+		if info.LyricsSource == "embedded" {
+			info.LyricsSource = "sidecar + embedded"
+		} else {
+			info.LyricsSource = "sidecar"
+		}
 	}
 	if strings.TrimSpace(info.Lyrics) != "" {
 		info.LyricsPlain = lyrics.FormatPlainLyrics(info.Lyrics)

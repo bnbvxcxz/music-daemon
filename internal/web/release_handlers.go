@@ -14,6 +14,36 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
+func (s *Server) handleGetAlbumMeta(w http.ResponseWriter, r *http.Request) {
+	mbid := domain.NormalizeMBID(r.URL.Query().Get("mbid"))
+	tid, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("track_id")), 10, 64)
+	var detail ReleaseDetailView
+	var err error
+	if domain.IsValidMBID(mbid) {
+		detail, err = s.backend.GetReleaseDetail(r.Context(), mbid)
+	} else if tid > 0 {
+		detail, err = s.backend.GetLocalAlbumDetail(r.Context(), s.resolveAlbumRef(r.Context(), tid))
+	} else {
+		writeJSONError(w, http.StatusBadRequest, "mbid or track_id required")
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, FormatUserError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"title":          detail.Release.Title,
+		"album_artist":   detail.Release.ArtistCredit,
+		"date":           detail.Release.ReleaseDate,
+		"original_date":  detail.OriginalDate,
+		"label":          detail.Release.Label,
+		"catalog_number": detail.Release.CatalogNumber,
+		"barcode":        detail.Barcode,
+		"release_type":   detail.ReleaseType,
+		"total_discs":    detail.TotalDiscs,
+	})
+}
+
 func (s *Server) handleUpdateAlbumTags(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {

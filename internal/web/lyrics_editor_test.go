@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
 type lyricsEditorBackend struct {
@@ -36,6 +38,10 @@ func (b *lyricsEditorBackend) InspectTrack(_ context.Context, trackID int64) (Fi
 	info := b.inspectInfo
 	info.TrackID = trackID
 	return info, nil
+}
+
+func (b *lyricsEditorBackend) GetLocalAlbumDetail(_ context.Context, _ domain.AlbumRef) (ReleaseDetailView, error) {
+	return ReleaseDetailView{TotalDiscs: 2, Barcode: "123456"}, nil
 }
 
 func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
@@ -141,7 +147,22 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 	}
 	tagsRec := httptest.NewRecorder()
 	h.ServeHTTP(tagsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_tags.js", nil))
-	if !strings.Contains(tagsRec.Body.String(), "resetCoverSources") {
-		t.Fatal("expected modals_tags.js to use shared resetCoverSources helper")
+	tagsJS := tagsRec.Body.String()
+	for _, want := range []string{"resetCoverSources", "if (seq !== inspectModalSeq) return;", "Lyrics saved (sidecar + embedded)", "/albums/meta?mbid="} {
+		if !strings.Contains(tagsJS, want) {
+			t.Fatalf("expected %q in modals_tags.js", want)
+		}
+	}
+
+	// 7. GET /albums/meta returns 400 without params and 200 with track_id
+	metaBad := httptest.NewRecorder()
+	h.ServeHTTP(metaBad, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/albums/meta", nil))
+	if metaBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty /albums/meta, got %d", metaBad.Code)
+	}
+	metaOK := httptest.NewRecorder()
+	h.ServeHTTP(metaOK, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/albums/meta?track_id=42", nil))
+	if metaOK.Code != http.StatusOK || !strings.Contains(metaOK.Body.String(), `"total_discs"`) {
+		t.Fatalf("expected 200 JSON from /albums/meta?track_id=42, got %d %s", metaOK.Code, metaOK.Body.String())
 	}
 }

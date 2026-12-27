@@ -1041,6 +1041,22 @@ func (s *Server) handleTrackTranscodeCheck(w http.ResponseWriter, r *http.Reques
 			html.EscapeString(res.Status), html.EscapeString(res.Note))
 		return
 	}
-	_, _ = fmt.Fprintf(w, `<div class="actions" style="flex-direction:column;align-items:flex-start;"><div><span class="badge %s">%s</span> %s</div><img src="/tracks/%d/spectrogram.png" alt="Spectrogram" style="max-width:100%%;border-radius:var(--radius);border:1px solid var(--border);margin-top:0.35rem;"></div>`,
-		cls, html.EscapeString(res.Status), html.EscapeString(res.Note), id)
+	var formatLine string
+	if info, iErr := s.backend.InspectTrack(r.Context(), id); iErr == nil {
+		var parts []string
+		if info.Codec != "" {
+			parts = append(parts, strings.ToUpper(info.Codec))
+		}
+		if info.BitDepth > 0 || info.SampleRate > 0 {
+			parts = append(parts, fmt.Sprintf("%dbit / %dHz", info.BitDepth, info.SampleRate))
+		}
+		if info.BitrateKbps > 0 {
+			parts = append(parts, fmt.Sprintf("%d kbps", info.BitrateKbps))
+		}
+		if len(parts) > 0 {
+			formatLine = `<div class="muted" style="font-size:0.82rem;margin-top:0.2rem;">` + html.EscapeString(strings.Join(parts, " · ")) + `</div>`
+		}
+	}
+	_, _ = fmt.Fprintf(w, `<div class="actions" style="flex-direction:column;align-items:flex-start;"><div><span class="badge %s">%s</span> %s</div>%s<img src="/tracks/%d/spectrogram.png" alt="Spectrogram" style="max-width:100%%;border-radius:var(--radius);border:1px solid var(--border);margin-top:0.35rem;"></div>`,
+		cls, html.EscapeString(res.Status), html.EscapeString(res.Note), formatLine, id)
 }

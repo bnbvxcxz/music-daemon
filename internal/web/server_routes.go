@@ -131,6 +131,7 @@ func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /releases/mbz/{mbid}/refresh", s.handleRefreshRelease)
 	mux.HandleFunc("GET /releases/{mbid}", s.handleLegacyReleaseRedirect)
 	mux.HandleFunc("POST /releases/{mbid}/refresh", s.handleRefreshRelease)
+	mux.HandleFunc("GET /albums/meta", s.handleGetAlbumMeta)
 	mux.HandleFunc("GET /albums/local/{id}", s.handleLocalAlbumDetailPage)
 	mux.HandleFunc("POST /albums/local/{id}/tags", s.requireWritable(s.handleUpdateLocalAlbumTags))
 	mux.HandleFunc("POST /albums/local/{id}/cover", s.requireWritable(s.handleUpdateLocalAlbumCover))

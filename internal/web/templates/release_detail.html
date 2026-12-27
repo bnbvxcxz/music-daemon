@@ -122,11 +122,13 @@
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Library / Grab Release</button>
     </form>
     {{end}}
-    <button type="button" data-ui-action="edit-album-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}">Edit Album</button>
+    {{$albumRO := and (not .Detail.HasWritable) (gt .Detail.FirstTrackID 0)}}
+    {{if $albumRO}}<span class="badge">Read-Only</span>{{end}}
+    <button type="button" data-ui-action="edit-album-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Edit Album</button>
     {{if not .Detail.Release.MBID}}
     <button type="button" data-ui-action="match-album-modal">Match to MB</button>
     {{end}}
-    <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}">Change Artwork</button>
+    <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Change Artwork</button>
     {{if gt .Detail.FirstTrackID 0}}
     <a class="btn" href="/export/album.zip?album_id={{.Detail.FirstTrackID}}" hx-boost="false" download>Download ZIP</a>
     {{end}}

@@ -75,7 +75,7 @@ func (s *Server) handleSaveTrackLyrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode})
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/"), "Lyrics saved")

@@ -230,12 +230,17 @@ function openInspectModal(trackId) {
       if (seq !== inspectModalSeq) return;
       const mb = info.file_size_bytes ? (info.file_size_bytes / (1024 * 1024)).toFixed(2) + " MB" : "-";
       const dur = typeof mdFormatDurationMs === "function" ? mdFormatDurationMs(info.duration_ms) : "-";
+      const discTrk = (info.disc_number > 0 || info.track_number > 0) ? ((info.disc_number > 0 ? ("Disc " + info.disc_number + " · ") : "") + "Track " + (info.track_number || "-")) : "";
       const html = '<div class="table-wrap"><table><tbody>'
         + "<tr><th>Title</th><td>" + escHtml(info.title) + "</td></tr>"
         + "<tr><th>Artist / Album Artist</th><td>" + escHtml(info.artist) + " / " + escHtml(info.album_artist) + "</td></tr>"
         + "<tr><th>Album</th><td>" + escHtml(info.album) + (info.year ? " (" + escHtml(String(info.year)) + ")" : "") + "</td></tr>"
+        + (discTrk ? "<tr><th>Disc / Track</th><td>" + escHtml(discTrk) + "</td></tr>" : "")
+        + (info.genre ? "<tr><th>Genre</th><td>" + escHtml(info.genre) + "</td></tr>" : "")
+        + (info.isrc ? "<tr><th>ISRC</th><td><code>" + escHtml(info.isrc) + "</code></td></tr>" : "")
         + '<tr><th>Audio</th><td><span class="badge">' + escHtml(info.quality_label || info.codec) + "</span> " + escHtml(info.codec) + " · " + escHtml(info.bit_depth || "-") + "bit / " + escHtml(info.sample_rate || "-") + "Hz · " + escHtml(info.bitrate_kbps || "-") + " kbps · " + escHtml(dur) + "</td></tr>"
-        + "<tr><th>File Size</th><td>" + escHtml(mb) + (info.read_only ? ' <span class="badge">Read-Only</span>' : "") + "</td></tr>"
+        + (info.replaygain_db ? "<tr><th>ReplayGain</th><td><code>" + escHtml(info.replaygain_db) + "</code></td></tr>" : "")
+        + "<tr><th>File Size / Status</th><td>" + escHtml(mb) + " " + (info.read_only ? '<span class="badge">Read-Only</span>' : '<span class="badge badge-ok">Writable</span>') + "</td></tr>"
         + "<tr><th>Cover Art</th><td>" + escHtml(info.cover_info || "None") + "</td></tr>"
         + "<tr><th>Path</th><td><code>" + escHtml(info.path) + "</code></td></tr>"
         + (info.release_mbid ? '<tr><th>Release MBID</th><td><code>' + escHtml(info.release_mbid) + '</code> <a href="https://musicbrainz.org/release/' + encodeURIComponent(info.release_mbid) + '" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a></td></tr>' : "")
@@ -300,7 +305,10 @@ function openInspectModal(trackId) {
       }
       body.appendChild(actRow);
     })
-    .catch((err) => { body.innerHTML = '<span class="badge badge-err">' + escHtml(err && err.message ? err.message : "Failed to inspect track.") + "</span>"; });
+    .catch((err) => {
+      if (seq !== inspectModalSeq) return;
+      body.innerHTML = '<span class="badge badge-err">' + escHtml(err && err.message ? err.message : "Failed to inspect track.") + "</span>";
+    });
 }
 
 function openInspectInline(btn) {
@@ -363,7 +371,9 @@ function openEditTrackModal(trackId) {
     for (const cb of form.querySelectorAll('input[type="checkbox"][name^="clear_"]')) cb.checked = false;
   }
   const subBtn = form ? form.querySelector('button[type="submit"]') : null;
+  const lyrBtn = form ? form.querySelector('[data-ui-action="save-track-lyrics"]') : null;
   if (subBtn) subBtn.disabled = false;
+  if (lyrBtn) lyrBtn.disabled = false;
   if (window.OverlayManager) window.OverlayManager.openModal(m);
   else m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
@@ -389,6 +399,14 @@ function openEditTrackModal(trackId) {
       if (srcBadge && info.lyrics_source) {
         srcBadge.textContent = info.lyrics_source;
         srcBadge.style.display = "inline-block";
+      }
+      if (info.read_only) {
+        if (errBox) {
+          errBox.style.display = "block";
+          errBox.textContent = "This track is on a read-only mount — file tags and lyrics cannot be modified.";
+        }
+        if (subBtn) subBtn.disabled = true;
+        if (lyrBtn) lyrBtn.disabled = true;
       }
     }).catch((err) => {
       if (seq !== editTrackSeq) return;
@@ -494,23 +512,27 @@ function searchEditTrackMB() {
 
 function saveTrackLyricsOnly() {
   if (!activeEditTrackId) return;
+  const modeVal = document.getElementById("et-lyrics-mode")?.value || "";
   const body = new URLSearchParams();
   body.set("lyrics", document.getElementById("et-lyrics").value || "");
-  body.set("lyrics_mode", document.getElementById("et-lyrics-mode")?.value || "");
+  body.set("lyrics_mode", modeVal);
   body.set("redirect", window.location.pathname + window.location.search);
   fetch("/tracks/" + encodeURIComponent(activeEditTrackId) + "/lyrics", {
     method: "POST",
     headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString()
-  }).then(r => {
-    if (!r.ok) return r.text().then(t => { throw new Error(t || "Failed"); });
+  }).then(async r => {
+    if (!r.ok) throw new Error(await r.text().catch(() => "") || "Failed");
+    return r.json().catch(() => ({}));
+  }).then(res => {
     const em = document.getElementById("edit-track-modal");
     if (window.OverlayManager) window.OverlayManager.closeElement(em);
     else if (em) em.classList.remove("open");
-    if (typeof showFlashToast === "function") showFlashToast("Lyrics saved", false);
+    const m = (res && res.mode) || modeVal;
+    const label = m === "both" ? "Lyrics saved (sidecar + embedded)" : m === "sidecar" ? "Lyrics saved (sidecar .lrc)" : m === "embed" ? "Lyrics saved (embedded)" : "Lyrics saved";
+    if (typeof showFlashToast === "function") showFlashToast(label, false);
   }).catch(err => {
     if (typeof showFlashToast === "function") showFlashToast("Could not save lyrics: " + err.message, true);
-    else alert("Could not save lyrics: " + err.message);
   });
 }
 
@@ -572,11 +594,15 @@ function closeTopModal() {
   if (open.length) open[open.length - 1].classList.remove("open");
 }
 
+let editAlbumSeq = 0;
+
 function openEditAlbumModal(opts) {
   const modal = document.getElementById("edit-album-modal");
   const form = document.getElementById("edit-album-form");
   if (!modal || !form) return;
+  const seq = ++editAlbumSeq;
   form.action = opts.action || "";
+  for (const cb of form.querySelectorAll('input[type="checkbox"][name^="clear_"]')) cb.checked = false;
   const setVal = window.mdSetVal;
   setVal("edit-album-redirect", window.location.pathname + window.location.search);
   setVal("edit-album-title", opts.title);
@@ -590,11 +616,28 @@ function openEditAlbumModal(opts) {
   setVal("edit-album-discs", opts.discs);
   if (window.OverlayManager) window.OverlayManager.openModal(modal);
   else modal.classList.add("open");
+  if (!opts.hasFullMeta && (opts.mbid || opts.trackId)) {
+    fetch("/albums/meta?mbid=" + encodeURIComponent(opts.mbid || "") + "&track_id=" + encodeURIComponent(opts.trackId || ""))
+      .then(r => r.ok ? r.json() : null)
+      .then(meta => {
+        if (!meta || seq !== editAlbumSeq) return;
+        if (meta.title) setVal("edit-album-title", meta.title);
+        if (meta.album_artist) setVal("edit-album-artist", meta.album_artist);
+        if (meta.date) setVal("edit-album-date", meta.date);
+        if (meta.original_date) setVal("edit-album-orig-date", meta.original_date);
+        if (meta.label) setVal("edit-album-label", meta.label);
+        if (meta.catalog_number) setVal("edit-album-catno", meta.catalog_number);
+        if (meta.barcode) setVal("edit-album-barcode", meta.barcode);
+        if (meta.release_type) setVal("edit-album-type", meta.release_type);
+        if (meta.total_discs > 0) setVal("edit-album-discs", String(meta.total_discs));
+      }).catch(() => {});
+  }
 }
 
 function openEditAlbumModalFromBtn(btn) {
   if (!btn) return;
   openEditAlbumModal({
+    hasFullMeta: true,
     action: btn.dataset.action || "",
     title: btn.dataset.title || "",
     artist: btn.dataset.artist || "",
