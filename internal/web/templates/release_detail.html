@@ -466,7 +466,8 @@
       <strong>Reassign Track Files</strong>
       <button type="button" data-modal-close="reassign-tracks-modal">✕</button>
     </div>
-    <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/reassign">
+    <form id="reassign-tracks-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/reassign">
+      <div id="reassign-collision-warn" class="banner-warn" style="display:none;padding:0.45rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.5rem;font-size:0.82rem;"></div>
       <div class="table-wrap" style="max-height:55vh;overflow:auto;"><table>
         <thead><tr><th>Owned File</th><th>Target Slot / Disc &amp; Track #</th></tr></thead>
         <tbody>
@@ -478,8 +479,8 @@
               <div class="muted" style="font-size:0.78rem;">{{.Path}}</div>
             </td>
             <td>
-              <div class="actions">
-                <select name="slot_{{.ID}}" style="max-width:260px;">
+              <div class="actions" style="flex-wrap:wrap;gap:0.35rem;">
+                <select name="slot_{{.ID}}" style="max-width:260px;flex:1 1 180px;">
                   <option value="">Keep custom Disc/Track #</option>
                   {{range $.Detail.Tracks}}
                   <option value="{{.DiscNumber}}|{{.TrackNumber}}|{{.RecordingMBID}}|{{.ReleaseTrackMBID}}|{{.Title}}">{{.DiscNumber}}-{{.TrackNumber}} {{.Title}}</option>
@@ -517,6 +518,65 @@
     </form>
   </div>
 </div>
+
+<script>
+(function() {
+  const form = document.getElementById("reassign-tracks-form");
+  if (!form) return;
+  function checkReassignCollisions() {
+    const counts = new Map();
+    for (const tr of form.querySelectorAll("tbody tr")) {
+      const tid = tr.querySelector('input[name="track_id"]')?.value;
+      let d = 0, t = 0;
+      if (tid) {
+        d = parseInt(tr.querySelector(`input[name="disc_${tid}"]`)?.value || "0", 10) || 0;
+        t = parseInt(tr.querySelector(`input[name="track_${tid}"]`)?.value || "0", 10) || 0;
+      } else {
+        const sel = tr.querySelector('select[name^="disk_slot_"]');
+        if (sel && sel.value) {
+          const parts = sel.value.split("|");
+          d = parseInt(parts[0] || "0", 10) || 0;
+          t = parseInt(parts[1] || "0", 10) || 0;
+        }
+      }
+      tr.dataset.slotKey = (d > 0 && t > 0) ? `${d}-${t}` : "";
+      if (tr.dataset.slotKey) counts.set(tr.dataset.slotKey, (counts.get(tr.dataset.slotKey) || 0) + 1);
+    }
+    const dups = [];
+    for (const tr of form.querySelectorAll("tbody tr")) {
+      const k = tr.dataset.slotKey || "";
+      const isDup = !!(k && (counts.get(k) || 0) > 1);
+      tr.style.outline = isDup ? "1px solid var(--warn)" : "";
+      if (isDup && !dups.includes(k)) dups.push(k);
+    }
+    const warn = document.getElementById("reassign-collision-warn");
+    if (warn) {
+      if (dups.length) {
+        warn.style.display = "block";
+        warn.textContent = "Duplicate slot assignment detected (" + dups.map(k => "Disc " + k.replace("-", " Track ")).join(", ") + ").";
+      } else {
+        warn.style.display = "none";
+        warn.textContent = "";
+      }
+    }
+  }
+  form.addEventListener("change", (ev) => {
+    const sel = ev.target && ev.target.closest && ev.target.closest('select[name^="slot_"]');
+    if (sel) {
+      const id = sel.name.slice("slot_".length);
+      const parts = (sel.value || "").split("|");
+      const sd = parseInt(parts[0] || "0", 10);
+      const st = parseInt(parts[1] || "0", 10);
+      const dIn = form.querySelector(`input[name="disc_${id}"]`);
+      const tIn = form.querySelector(`input[name="track_${id}"]`);
+      if (sd > 0 && dIn) dIn.value = String(sd);
+      if (st > 0 && tIn) tIn.value = String(st);
+    }
+    checkReassignCollisions();
+  });
+  form.addEventListener("input", checkReassignCollisions);
+})();
+</script>
 
 <script>
 function isValidHarmonyURL(u) {

@@ -106,4 +106,13 @@ func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
 	if !strings.Contains(body, `id="match-album-form"`) || !strings.Contains(body, `name="redirect"`) {
 		t.Fatal("expected match-album-form to include hidden redirect input in release-group view")
 	}
+	for _, want := range []string{
+		`id="reassign-collision-warn"`,
+		`flex-wrap:wrap`,
+		`checkReassignCollisions`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected reassign modal to include %q", want)
+		}
+	}
 }
