@@ -220,7 +220,7 @@ async function runForBrowser(browserName) {
     if (!page.url().includes("show_mb=1") && !page.url().includes("/artists/mbz/")) {
       failures.push(`[${browserName}] expected remote toggle URL, got ${page.url()}`);
     }
-    const localBtn = page.locator('a[href="/artists/local?name=E2EArtist"].btn').first();
+    const localBtn = page.locator('a[href^="/artists/local?name=E2EArtist"].btn').first();
     await localBtn.waitFor({ state: "visible", timeout: 10000 });
     await Promise.all([
       page.waitForLoadState("networkidle").catch(() => {}),
