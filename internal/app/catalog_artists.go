@@ -1283,7 +1283,7 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 		b.clearLoadingNow("artist:" + mbid)
 		b.cat.artists.Set(mbid, view)
 
-		_ = b.setStateJSON(bgCtx, "mb_artist_cache:"+mbid, view)
+		_ = stateSet(bgCtx, b, "mb_artist_cache:"+mbid, view)
 		_ = store.PutEntityCacheJSON(bgCtx, b.st, "artist", mbid, view)
 		b.maybePruneEntityCache(bgCtx)
 	})

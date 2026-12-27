@@ -368,10 +368,6 @@ func (b *StoreBackend) getStatesMap(ctx context.Context, keys []string) map[stri
 	return m
 }
 
-func (b *StoreBackend) setStateJSON(ctx context.Context, key string, val any) error {
-	return stateSet(ctx, b, key, val)
-}
-
 func (b *StoreBackend) getCachedStateJSON(ctx context.Context, key string, maxAge time.Duration, dst any) (bool, error) {
 	if !b.st.HasDB() {
 		return false, nil

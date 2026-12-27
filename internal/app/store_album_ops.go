@@ -361,7 +361,7 @@ func (b *StoreBackend) SetPrimaryReleaseGroupEdition(ctx context.Context, rgMBID
 	if !domain.IsValidMBID(normRG) || !domain.IsValidMBID(normRel) {
 		return nil
 	}
-	return b.setStateJSON(ctx, primaryEditionStatePrefix+normRG, map[string]string{
+	return stateSet(ctx, b, primaryEditionStatePrefix+normRG, map[string]string{
 		"release_mbid": normRel,
 	})
 }

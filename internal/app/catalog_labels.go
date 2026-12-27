@@ -89,7 +89,7 @@ func (b *StoreBackend) RefreshLabelDetail(ctx context.Context, rawMBID string) e
 		prof := v.(mb.LabelProfile)
 		ctx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
 		defer cancel()
-		_ = b.setStateJSON(ctx, "mb_label:"+mbid, prof)
+		_ = stateSet(ctx, b, "mb_label:"+mbid, prof)
 		view := b.buildLabelView(ctx, prof, "ready", "")
 		b.cat.mu.Lock()
 		b.cat.clearLoading("label:" + mbid)

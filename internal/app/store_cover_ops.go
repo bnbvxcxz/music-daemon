@@ -746,9 +746,9 @@ func (b *StoreBackend) ProposeAlbumCovers(ctx context.Context, releaseMBID strin
 	})
 	RewriteLocalCoverProposals(localOut, mbid, trackID)
 	if len(remoteOut) > 0 {
-		_ = b.setStateJSON(ctx, cacheKey, remoteOut)
+		_ = stateSet(ctx, b, cacheKey, remoteOut)
 	} else if domain.IsValidMBID(mbid) {
-		_ = b.setStateJSON(ctx, "caa_missing:"+mbid, true)
+		_ = stateSet(ctx, b, "caa_missing:"+mbid, true)
 	}
 	return append(localOut, remoteOut...)
 }

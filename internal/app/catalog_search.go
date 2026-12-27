@@ -306,7 +306,7 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 			if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
 				b.clearLoadingNow("search:" + key)
 				if view.Status == "ready" && view.Error == "" {
-					_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
+					_ = stateSet(bgCtx, b, "mb_search:"+key, view)
 				}
 				return
 			}
@@ -335,7 +335,7 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 			Result:    res,
 		}
 		b.cat.searches.Set(key, view)
-		_ = b.setStateJSON(bgCtx, "mb_search:"+key, view)
+		_ = stateSet(bgCtx, b, "mb_search:"+key, view)
 	})
 	return nil
 }

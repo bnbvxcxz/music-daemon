@@ -543,7 +543,7 @@ func (b *StoreBackend) loadHealthCountsCached(qCtx context.Context) (healthTabCo
 		b.lib.mu.Lock()
 		b.lib.healthCounts.setWithSeq(loaded, seq, time.Now())
 		b.lib.mu.Unlock()
-		_ = b.setStateJSON(countsCtx, store.StateKeyHealthCounts, map[string]any{
+		_ = stateSet(countsCtx, b, store.StateKeyHealthCounts, map[string]any{
 			"seq":            seq,
 			"corrupt":        loaded.corrupt,
 			"missing_tags":   loaded.missingTags,
