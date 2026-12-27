@@ -574,6 +574,10 @@ function wireBulk(allId, itemCls, countId) {
       el.textContent = cnt + " selected";
       const bar = el.closest(".bulk-toolbar");
       if (bar) bar.style.display = cnt > 0 ? "flex" : "none";
+      const dupBtn = document.getElementById("dup-bulk-delete-btn");
+      if (dupBtn && itemCls === "dup-check") {
+        dupBtn.dataset.confirm = "Delete " + cnt + " selected duplicate file(s)? (Staged for undo in the Audit Log)";
+      }
     }
   };
   if (!window.__mdBulkWired) window.__mdBulkWired = {};

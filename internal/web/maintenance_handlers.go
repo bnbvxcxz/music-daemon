@@ -104,6 +104,10 @@ func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Reque
 	}
 	deleted, err := s.backend.DeleteDuplicatesBulk(r.Context(), paths)
 	if err != nil {
+		if deleted > 0 {
+			redirectWithError(w, r, redirectTarget(r, "/duplicates"), fmt.Sprintf("Deleted %d of %d before error: %s", deleted, len(paths), FormatUserError(err)))
+			return
+		}
 		handlePathGuardError(w, err, false)
 		return
 	}

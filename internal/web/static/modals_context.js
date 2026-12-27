@@ -259,6 +259,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!localOnly && mbid && !ro) {
       const div = document.createElement("div"); div.className = "ctx-divider"; ctxMenu.appendChild(div);
       addCtxPost(ctxMenu, "Delete Album Files...", "/releases/mbz/" + encodeURIComponent(mbid) + "/delete", true, "Delete writable files for \"" + title + "\"?", { redirect: curLoc });
+    } else if (trackId && !ro) {
+      const div = document.createElement("div"); div.className = "ctx-divider"; ctxMenu.appendChild(div);
+      addCtxPost(ctxMenu, "Delete Album Files...", "/library/albums/batch", true, "Delete writable files for \"" + title + "\"?", { action: "delete", album_ids: trackId, redirect: curLoc });
     }
     positionCtxMenu(x, y);
   };

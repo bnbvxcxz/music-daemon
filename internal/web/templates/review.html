@@ -99,7 +99,7 @@
                 <input type="text" name="release_mbid" class="quarantine-attach-mbid" placeholder="Release MBID">
                 <button type="button" hx-post="/quarantine/force-import" hx-include="closest div" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Attach to Album</button>
               </div>
-              <button type="button" class="btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file?">Purge</button>
+              <button type="button" class="btn-danger" hx-post="/quarantine/purge" hx-vals='{"path":{{printf "%q" .Path}}}' hx-confirm="Permanently delete this quarantined file? (Cannot be undone from Audit Log)">Purge</button>
             </div>
           </details>
         </div>

@@ -38,15 +38,17 @@ func (b *StoreBackend) DeleteDuplicatesBulk(ctx context.Context, targetPaths []s
 		resolved = append(resolved, r)
 	}
 	deleted := 0
+	defer func() {
+		if deleted > 0 {
+			b.diag.invalidateDups()
+			b.triggerSubsonicScan(ctx)
+		}
+	}()
 	for _, r := range resolved {
 		if err := b.deleteTrackFileWithAudit(ctx, 0, r, "delete_duplicate", "deleted duplicate track"); err != nil {
 			return deleted, fmt.Errorf("remove duplicate %s: %w", r, err)
 		}
 		deleted++
-	}
-	b.diag.invalidateDups()
-	if deleted > 0 {
-		b.triggerSubsonicScan(ctx)
 	}
 	return deleted, nil
 }

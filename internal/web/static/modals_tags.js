@@ -320,11 +320,14 @@ function openInspectInline(btn) {
   if (!m || !body || !titleEl) return;
   titleEl.textContent = "Inspect File — " + (d.title || "Track");
   const dur = typeof mdFormatDurationMs === "function" ? mdFormatDurationMs(parseInt(d.duration || "0", 10)) : "-";
+  const szNum = parseInt(d.size || "0", 10);
+  const szStr = szNum > 0 ? (szNum / (1024 * 1024)).toFixed(2) + " MB" : "";
   body.innerHTML = '<div class="table-wrap"><table><tbody>'
     + "<tr><th>Title</th><td>" + escHtml(d.title) + "</td></tr>"
     + "<tr><th>Artist</th><td>" + escHtml(d.artist) + "</td></tr>"
     + "<tr><th>Album</th><td>" + escHtml(d.album) + "</td></tr>"
-    + '<tr><th>Audio</th><td><span class="badge">' + escHtml(d.tier || d.codec) + "</span> " + escHtml(d.codec) + " · " + escHtml(d.bitDepth || "-") + "bit / " + escHtml(d.sampleRate || "-") + "Hz · " + escHtml(d.bitrate || "-") + " kbps · " + escHtml(dur) + "</td></tr>"
+    + '<tr><th>Audio</th><td><span class="badge">' + escHtml(d.tier || d.codec) + "</span> " + (d.codec ? escHtml(d.codec) + " · " : "") + escHtml(d.bitDepth || "-") + "bit / " + escHtml(d.sampleRate || "-") + "Hz · " + escHtml(d.bitrate || "-") + " kbps · " + escHtml(dur) + "</td></tr>"
+    + (szStr ? "<tr><th>File Size</th><td>" + escHtml(szStr) + "</td></tr>" : "")
     + "<tr><th>Status</th><td>" + (d.ro === "true" ? '<span class="badge">Read-Only</span>' : '<span class="badge badge-ok">Writable</span>') + "</td></tr>"
     + "<tr><th>Path</th><td><code>" + escHtml(d.path) + "</code></td></tr>"
     + (d.mbid ? "<tr><th>Release MBID</th><td><code>" + escHtml(d.mbid) + "</code></td></tr>" : "")
