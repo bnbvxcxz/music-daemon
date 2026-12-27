@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
@@ -449,7 +450,9 @@ func FingerprintFile(ctx context.Context, fpcalcBin, path string) (durationSec i
 			target = abs
 		}
 	}
-	out, err := exec.CommandContext(ctx, fpcalcBin, target).Output()
+	fpCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(fpCtx, fpcalcBin, target).Output()
 	if err != nil {
 		return 0, "", fmt.Errorf("run fpcalc: %w", err)
 	}

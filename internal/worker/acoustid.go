@@ -58,8 +58,8 @@ type AcoustIDClient struct {
 	Budget     httpclient.ProviderBudget
 	Spacing    time.Duration
 
-	fpcalcOnce sync.Once
-	fpcalcErr  error
+	fpcalcMu sync.Mutex
+	fpcalcOK bool
 }
 
 // NewAcoustIDClient constructs an AcoustIDClient with sensible defaults.
@@ -84,14 +84,18 @@ func (c *AcoustIDClient) LookupFile(ctx context.Context, path string) ([]AcoustI
 	if bin == "" {
 		bin = "fpcalc"
 	}
-	c.fpcalcOnce.Do(func() {
+	c.fpcalcMu.Lock()
+	ok := c.fpcalcOK
+	c.fpcalcMu.Unlock()
+	if !ok {
 		if _, err := exec.LookPath(bin); err != nil {
-			c.fpcalcErr = fmt.Errorf("fpcalc binary %q unavailable: %w", bin, err)
-			log.Printf("WARN AcoustID fingerprinting disabled: %v", c.fpcalcErr)
+			fpErr := fmt.Errorf("fpcalc binary %q unavailable: %w", bin, err)
+			log.Printf("WARN AcoustID fingerprinting disabled: %v", fpErr)
+			return nil, fpErr
 		}
-	})
-	if c.fpcalcErr != nil {
-		return nil, c.fpcalcErr
+		c.fpcalcMu.Lock()
+		c.fpcalcOK = true
+		c.fpcalcMu.Unlock()
 	}
 	durSec, fp, err := FingerprintFile(ctx, bin, path)
 	if err != nil {
@@ -147,6 +151,16 @@ func (c *AcoustIDClient) LookupFingerprint(ctx context.Context, durationSec int,
 	return matches, decErr
 }
 
+func formatAcoustIDAPIError(code int, msg string) error {
+	if code == 4 {
+		return fmt.Errorf("acoustid invalid API key (code 4): use an Application API key from https://acoustid.org/new-application, not your personal User API key")
+	}
+	if msg != "" {
+		return fmt.Errorf("acoustid error (code %d): %s", code, msg)
+	}
+	return nil
+}
+
 func formatAcoustIDError(err error) error {
 	var se *httpclient.HTTPStatusError
 	if !errors.As(err, &se) {
@@ -154,11 +168,8 @@ func formatAcoustIDError(err error) error {
 	}
 	var errPayload acoustidPayload
 	if json.Unmarshal(se.Body, &errPayload) == nil && errPayload.Error != nil {
-		if errPayload.Error.Code == 4 {
-			return fmt.Errorf("acoustid invalid API key (code 4): use an Application API key from https://acoustid.org/new-application, not your personal User API key")
-		}
-		if errPayload.Error.Message != "" {
-			return fmt.Errorf("acoustid error (code %d): %s", errPayload.Error.Code, errPayload.Error.Message)
+		if apiErr := formatAcoustIDAPIError(errPayload.Error.Code, errPayload.Error.Message); apiErr != nil {
+			return apiErr
 		}
 	}
 	return fmt.Errorf("acoustid lookup returned HTTP %d: %s", se.StatusCode, strings.TrimSpace(string(se.Body)))
@@ -218,9 +229,6 @@ func extractAcoustIDRelHits(rgs []acoustidReleaseGroupJSON) []AcoustIDReleaseHit
 				Country:    strings.TrimSpace(rel.Country),
 				TrackCount: trCount,
 			})
-			if len(hits) >= 8 {
-				return hits
-			}
 		}
 	}
 	return hits
@@ -228,21 +236,24 @@ func extractAcoustIDRelHits(rgs []acoustidReleaseGroupJSON) []AcoustIDReleaseHit
 
 func decodeAcoustIDPayload(payload acoustidPayload) ([]AcoustIDMatch, error) {
 	if payload.Status != "" && payload.Status != "ok" {
-		msg := payload.Status
-		if payload.Error != nil && payload.Error.Message != "" {
-			msg = payload.Error.Message
+		if payload.Error != nil {
+			if apiErr := formatAcoustIDAPIError(payload.Error.Code, payload.Error.Message); apiErr != nil {
+				return nil, apiErr
+			}
 		}
-		return nil, fmt.Errorf("acoustid error: %s", msg)
+		return nil, fmt.Errorf("acoustid error: %s", payload.Status)
 	}
-	seen := make(map[string]bool)
+	seenIdx := make(map[string]int)
 	var matches []AcoustIDMatch
 	for _, res := range payload.Results {
 		for _, rec := range res.Recordings {
 			recID := domain.NormalizeMBID(rec.ID)
-			if !domain.IsValidMBID(recID) || seen[recID] {
+			if !domain.IsValidMBID(recID) {
 				continue
 			}
-			seen[recID] = true
+			if idx, ok := seenIdx[recID]; ok && res.Score <= matches[idx].Score {
+				continue
+			}
 			var artistName, artistID, albumTitle, rgID string
 			if len(rec.Artists) > 0 {
 				artistName = strings.TrimSpace(rec.Artists[0].Name)
@@ -269,7 +280,12 @@ func decodeAcoustIDPayload(payload acoustidPayload) ([]AcoustIDMatch, error) {
 				m.ReleaseCountry = relHits[0].Country
 				m.TrackCount = relHits[0].TrackCount
 			}
-			matches = append(matches, m)
+			if idx, ok := seenIdx[recID]; ok {
+				matches[idx] = m
+			} else {
+				seenIdx[recID] = len(matches)
+				matches = append(matches, m)
+			}
 		}
 	}
 	sort.SliceStable(matches, func(i, j int) bool {

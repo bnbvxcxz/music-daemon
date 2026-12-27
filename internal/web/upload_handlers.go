@@ -477,7 +477,7 @@ func (s *Server) fingerprintUploadTrack(ctx context.Context, sessDir string, tr 
 	if lErr != nil {
 		return tr, false, lErr.Error()
 	}
-	if len(matches) == 0 {
+	if len(matches) == 0 || matches[0].Score < 0.60 {
 		return tr, false, ""
 	}
 	best := matches[0]
