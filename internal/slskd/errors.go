@@ -98,6 +98,7 @@ func isConnectingBody(body string) bool {
 func isLoggedOutBody(body string) bool {
 	low := strings.ToLower(body)
 	return strings.Contains(low, "logged out") ||
+		strings.Contains(low, "loggedout") ||
 		strings.Contains(low, "not logged in") ||
 		strings.Contains(low, "disconnected") ||
 		strings.Contains(low, "not connected")
@@ -129,6 +130,9 @@ func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan boo
 	if apiErr.StatusCode == http.StatusConflict && isConnectingBody(apiErr.Body) {
 		return 0, false, fmt.Errorf("%w: %s", ErrSoulseekConnecting, apiErr.Body)
 	}
+	if apiErr.StatusCode == http.StatusConflict && isLoggedOutBody(apiErr.Body) {
+		return defaultSearchBanCooldown, false, fmt.Errorf("%w: %s", ErrSoulseekLoggedOut, apiErr.Body)
+	}
 	if IsSoulseekBanText(apiErr.Body) {
 		cd := defaultSearchBanCooldown
 		if apiErr.RetryAfter > cd {
@@ -137,9 +141,6 @@ func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan boo
 		return cd, true, fmt.Errorf("%w: http %d %s", ErrSoulseekBanned, apiErr.StatusCode, apiErr.Body)
 	}
 	if apiErr.StatusCode == http.StatusConflict {
-		if isLoggedOutBody(apiErr.Body) {
-			return defaultSearchBanCooldown, false, fmt.Errorf("%w: %s", ErrSoulseekLoggedOut, apiErr.Body)
-		}
 		return 0, false, fmt.Errorf("slskd search conflict (retryable): %w", apiErr)
 	}
 	return 0, false, apiErr

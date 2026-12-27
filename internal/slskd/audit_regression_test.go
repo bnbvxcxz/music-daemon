@@ -1,6 +1,7 @@
 package slskd
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 )
@@ -59,10 +60,22 @@ func TestResolveSearchCtxTable(t *testing.T) {
 }
 
 func TestClassifySearchAPIError409(t *testing.T) {
-	// Explicit logout text triggers 30m ban/logout cooldown.
-	cd, _, err := ClassifySearchAPIError(&APIError{StatusCode: http.StatusConflict, Body: "Soulseek client is logged out"})
-	if cd <= 0 || !IsBanOrLogoutError(err) {
-		t.Fatalf("explicit logout 409 = (%v, %v), want cooldown + IsBanOrLogoutError", cd, err)
+	// Explicit logout/disconnect 409 text triggers ErrSoulseekLoggedOut (not ErrSoulseekBanned)
+	// and can be cleared on reconnect.
+	for _, body := range []string{"Soulseek client is logged out", "LoggedOut", "Server disconnected"} {
+		cd, isBan, err := ClassifySearchAPIError(&APIError{StatusCode: http.StatusConflict, Body: body})
+		if cd <= 0 || isBan || !errors.Is(err, ErrSoulseekLoggedOut) || errors.Is(err, ErrSoulseekBanned) {
+			t.Fatalf("logout/disconnect 409 (%q) = (%v, %v, %v), want ErrSoulseekLoggedOut and !isBan", body, cd, isBan, err)
+		}
+		cli := &Client{}
+		cli.pauseSearches(cd, err)
+		if cli.checkSearchPause() == nil {
+			t.Fatalf("expected search pause to be active for %q", body)
+		}
+		cli.clearSearchPauseIfConnected()
+		if err := cli.checkSearchPause(); err != nil {
+			t.Fatalf("expected search pause to clear on reconnect for %q, got %v", body, err)
+		}
 	}
 
 	// Unrecognized 409 body does NOT trigger 30m ErrSoulseekLoggedOut cooldown.
