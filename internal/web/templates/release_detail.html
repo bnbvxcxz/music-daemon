@@ -77,19 +77,28 @@
               <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
             </a>
             {{else}}
-            <form method="post" action="/releases/mbz/{{$.Detail.Release.MBID}}/switch-edition" style="margin:0;">
-              <input type="hidden" name="target_release_mbid" value="{{.MBID}}">
-              <button type="submit" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}#2a3140{{else}}transparent{{end}};border:none;width:100%;">
-                <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
-                  <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
-                  <span>
-                    {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
-                    {{if eq .MBID $.Detail.Release.MBID}}✓{{end}}
-                  </span>
-                </div>
-                <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
-              </button>
-            </form>
+            {{if eq .MBID $.Detail.Release.MBID}}
+            <div style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:rgba(99,102,241,0.16);border-bottom:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
+                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
+                <span>
+                  {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
+                  ✓
+                </span>
+              </div>
+              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
+            </div>
+            {{else}}
+            <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
+              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:0.5rem;">
+                <strong>{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}</strong>
+                <span>
+                  {{if index $.Detail.InLibraryEditions .MBID}}<span class="badge badge-ok">In Library</span>{{end}}
+                </span>
+              </div>
+              <span class="muted" style="font-size:0.74rem;">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}Unknown date{{end}}{{if .Country}} · {{.Country}}{{end}}{{if .Format}} · {{.Format}}{{end}}{{if gt .TrackCount 0}} · {{.TrackCount}} tracks{{else if gt (len .Tracks) 0}} · {{len .Tracks}} tracks{{end}}{{if .CatalogNumber}} · {{.CatalogNumber}}{{else if .Label}} · {{.Label}}{{end}}{{if gt (len .MBID) 8}} · {{slice .MBID 0 8}}{{end}}</span>
+            </button>
+            {{end}}
             {{end}}
             {{end}}
           </div>
@@ -226,6 +235,33 @@
     {{end}}
   </tbody>
 </table></div>
+
+{{if and .Detail.Release.MBID (not .Detail.IsReleaseGroupView)}}
+<div id="switch-edition-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="switch-edition-modal-title" data-backdrop-close="1">
+  <div class="modal-box" style="width:min(520px,100%);">
+    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+      <strong id="switch-edition-modal-title">Switch Release Edition</strong>
+      <button type="button" data-modal-close="switch-edition-modal">✕</button>
+    </div>
+    <p class="muted" style="margin:0 0 0.55rem 0;">Review the edition change before retagging owned tracks on disk.</p>
+    <div id="switch-edition-summary" style="padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:0.75rem;">
+      <div style="font-weight:600;" id="switch-edition-target-label"></div>
+      <div class="muted" style="font-size:0.8rem;margin-top:0.2rem;" id="switch-edition-diff"></div>
+      <div style="font-size:0.76rem;margin-top:0.2rem;"><code id="switch-edition-mbid-code"></code></div>
+    </div>
+    <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/switch-edition">
+      <input type="hidden" name="target_release_mbid" id="switch-edition-target-mbid">
+      <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+        <a class="btn" id="switch-edition-preview-link" href="#">Preview Edition</a>
+        <div class="actions" style="gap:0.4rem;">
+          <button type="button" data-modal-close="switch-edition-modal">Cancel</button>
+          <button type="submit">Apply edition to owned tracks</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}
 
 <div id="match-album-modal" class="modal-backdrop" role="dialog" aria-modal="true" data-backdrop-close="1">
   <div class="modal-box" style="width:min(640px,100%);">

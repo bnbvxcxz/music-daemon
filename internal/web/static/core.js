@@ -1455,6 +1455,30 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "transcode-modal" && typeof window.openTranscodeModalFromBtn === "function") window.openTranscodeModalFromBtn(actBtn);
     else if (act === "cover-modal" && typeof window.openCoverModalFromBtn === "function") window.openCoverModalFromBtn(actBtn);
     else if (act === "edit-album-modal" && typeof window.openEditAlbumModalFromBtn === "function") window.openEditAlbumModalFromBtn(actBtn);
+    else if (act === "preview-switch-edition") {
+      const modal = document.getElementById("switch-edition-modal");
+      const mbidIn = document.getElementById("switch-edition-target-mbid");
+      const lblEl = document.getElementById("switch-edition-target-label");
+      const diffEl = document.getElementById("switch-edition-diff");
+      const codeEl = document.getElementById("switch-edition-mbid-code");
+      const prevLink = document.getElementById("switch-edition-preview-link");
+      const targetMBID = actBtn.dataset.targetMbid || "";
+      if (mbidIn) mbidIn.value = targetMBID;
+      if (lblEl) lblEl.textContent = actBtn.dataset.targetLabel || targetMBID;
+      if (codeEl) codeEl.textContent = targetMBID;
+      if (prevLink) prevLink.href = actBtn.dataset.previewUrl || ("/releases/mbz/" + encodeURIComponent(targetMBID));
+      const ownedTracks = document.querySelectorAll("#match-album-track-ids span").length;
+      const ownedDiscs = parseInt(actBtn.dataset.ownedDiscs || "0", 10);
+      const targetTracks = parseInt(actBtn.dataset.targetTracks || "0", 10);
+      const targetDiscs = parseInt(actBtn.dataset.targetDiscs || "0", 10);
+      if (diffEl) {
+        const ownedStr = ownedTracks + " owned track" + (ownedTracks === 1 ? "" : "s") + (ownedDiscs > 0 ? " (" + ownedDiscs + " disc" + (ownedDiscs === 1 ? "" : "s") + ")" : "");
+        const targetStr = (targetTracks > 0 ? targetTracks + " track" + (targetTracks === 1 ? "" : "s") : "unknown tracks") + (targetDiscs > 0 ? " (" + targetDiscs + " disc" + (targetDiscs === 1 ? "" : "s") + ")" : "");
+        const mismatch = targetTracks > 0 && ownedTracks > 0 && targetTracks !== ownedTracks;
+        diffEl.innerHTML = escHtml(ownedStr + " → " + targetStr) + (mismatch ? ' <span class="badge badge-warn">Track count differs</span>' : "");
+      }
+      if (modal) OverlayManager.open(modal);
+    }
     else if (act === "match-album-modal" && typeof window.openMatchAlbumModal === "function") window.openMatchAlbumModal();
     else if (act === "replace-album-modal" && typeof window.openReplaceAlbumModal === "function") window.openReplaceAlbumModal(actBtn.dataset.mbid || "", actBtn.dataset.trackId || "", actBtn.dataset.title || "", actBtn.dataset.artist || "");
     else if (act === "toggle-pseudo-titles" && typeof window.toggleReleasePseudoTitles === "function") window.toggleReleasePseudoTitles();

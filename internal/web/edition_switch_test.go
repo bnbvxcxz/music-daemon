@@ -1,0 +1,77 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+type stubEditionSwitchBackend struct {
+	*fakeWebBackend
+	detail app.ReleaseDetailView
+}
+
+func (s *stubEditionSwitchBackend) GetReleaseDetail(_ context.Context, _ string) (app.ReleaseDetailView, error) {
+	return s.detail, nil
+}
+
+func TestReleaseDetailEditionSwitcherUsesPreviewModal(t *testing.T) {
+	const curMBID = "11111111-1111-1111-1111-111111111111"
+	const altMBID = "22222222-2222-2222-2222-222222222222"
+	const rgMBID = "33333333-3333-3333-3333-333333333333"
+
+	backend := &stubEditionSwitchBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ReleaseDetailView{
+			Release: domain.Release{
+				MBID:         curMBID,
+				Title:        "Test Album",
+				ArtistCredit: "Test Artist",
+			},
+			ReleaseGroupMBID: rgMBID,
+			TotalDiscs:       1,
+			Editions: []domain.Release{
+				{MBID: curMBID, Title: "Test Album", Disambiguation: "Original", TrackCount: 10},
+				{MBID: altMBID, Title: "Test Album", Disambiguation: "Deluxe", TrackCount: 14},
+			},
+			Tracks: []app.TrackRow{
+				{ID: 1, Title: "Track 1", Owned: true},
+			},
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/releases/mbz/"+curMBID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+
+	if !strings.Contains(body, `data-ui-action="preview-switch-edition"`) {
+		t.Fatal("expected edition dropdown to render preview-switch-edition button")
+	}
+	if !strings.Contains(body, `id="switch-edition-modal"`) {
+		t.Fatal("expected #switch-edition-modal confirmation modal")
+	}
+	if !strings.Contains(body, "Apply edition to owned tracks") {
+		t.Fatal("expected explicit 'Apply edition to owned tracks' confirmation label")
+	}
+	if strings.Contains(body, "#2a3140") {
+		t.Fatal("unexpected hardcoded #2a3140 dark-mode color in release_detail.html")
+	}
+	// Dropdown must not contain an immediate form per edition item.
+	if strings.Count(body, `/switch-edition"`) != 1 {
+		t.Fatalf("expected exactly 1 switch-edition form (inside confirmation modal), got %d", strings.Count(body, `/switch-edition"`))
+	}
+}
