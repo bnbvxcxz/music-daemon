@@ -340,6 +340,11 @@ function openEditTrackModal(trackId) {
   }
   const srcBadge = document.getElementById("et-lyrics-src");
   if (srcBadge) { srcBadge.style.display = "none"; srcBadge.textContent = ""; }
+  const errBox = document.getElementById("et-load-error");
+  if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
+  const form = document.getElementById("edit-track-form");
+  const subBtn = form ? form.querySelector('button[type="submit"]') : null;
+  if (subBtn) subBtn.disabled = false;
   if (window.OverlayManager) window.OverlayManager.openModal(m);
   else m.classList.add("open");
   fetch("/tracks/" + encodeURIComponent(trackId) + "/inspect")
@@ -366,7 +371,14 @@ function openEditTrackModal(trackId) {
         srcBadge.textContent = info.lyrics_source;
         srcBadge.style.display = "inline-block";
       }
-    }).catch(() => {});
+    }).catch((err) => {
+      if (seq !== editTrackSeq) return;
+      if (errBox) {
+        errBox.style.display = "block";
+        errBox.textContent = "Failed to load track metadata: " + ((err && err.message) ? err.message : "unknown error");
+      }
+      if (subBtn) subBtn.disabled = true;
+    });
 }
 
 function fingerprintEditTrack() {

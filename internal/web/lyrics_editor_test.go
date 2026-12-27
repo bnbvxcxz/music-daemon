@@ -15,7 +15,14 @@ type lyricsEditorBackend struct {
 	lastTrackID int64
 	lastLyrics  string
 	lastMode    string
+	lastTagUpd  TrackTagUpdate
 	inspectInfo FileInspectInfo
+}
+
+func (b *lyricsEditorBackend) UpdateTrackTags(_ context.Context, trackID int64, upd TrackTagUpdate) error {
+	b.lastTrackID = trackID
+	b.lastTagUpd = upd
+	return nil
 }
 
 func (b *lyricsEditorBackend) SaveTrackLyrics(_ context.Context, trackID int64, lyrics, mode string) error {
@@ -91,5 +98,21 @@ func TestSaveTrackLyricsAndInspectLyrics(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("save lyrics redirect status = %d", rec.Code)
+	}
+
+	// 4. UpdateTrackTags forwards lyrics_mode
+	tagForm := url.Values{}
+	tagForm.Set("title", "Test Track")
+	tagForm.Set("lyrics", "[00:02.00] Both")
+	tagForm.Set("lyrics_mode", "both")
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/tracks/42/tags", strings.NewReader(tagForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("update track tags status = %d", rec.Code)
+	}
+	if be.lastTagUpd.LyricsMode != "both" {
+		t.Fatalf("expected UpdateTrackTags LyricsMode=both, got %q", be.lastTagUpd.LyricsMode)
 	}
 }

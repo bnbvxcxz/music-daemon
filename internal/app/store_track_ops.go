@@ -49,7 +49,7 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 	if upd.ISRC != "" {
 		patch.ISRC = &upd.ISRC
 	}
-	if upd.Lyrics != "" {
+	if upd.Lyrics != "" && upd.LyricsMode != "sidecar" && upd.LyricsMode != "both" {
 		patch.Lyrics = &upd.Lyrics
 	}
 	if domain.IsValidMBID(upd.ReleaseTrackMBID) {
@@ -92,6 +92,11 @@ func (b *StoreBackend) UpdateTrackTags(ctx context.Context, trackID int64, upd T
 		return nil
 	}); err != nil {
 		return err
+	}
+	if upd.Lyrics != "" && (upd.LyricsMode == "sidecar" || upd.LyricsMode == "both") {
+		if lErr := b.SaveTrackLyrics(ctx, trackID, upd.Lyrics, upd.LyricsMode); lErr != nil {
+			return lErr
+		}
 	}
 	b.triggerSubsonicScan(ctx)
 	return nil

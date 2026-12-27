@@ -506,6 +506,7 @@ type TrackTagUpdate struct {
 	ArtistCredit     string
 	ISRC             string
 	Lyrics           string
+	LyricsMode       string
 	ReleaseTrackMBID string
 	RecordingMBID    string
 	ReleaseMBID      string

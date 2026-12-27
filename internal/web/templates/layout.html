@@ -285,6 +285,7 @@
         <button type="button" data-modal-close="edit-track-modal">✕</button>
       </div>
       <form id="edit-track-form" method="post" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
+        <div id="et-load-error" class="banner-warn" style="display:none;padding:0.45rem 0.65rem;border:1px solid var(--err);border-radius:var(--radius);margin-bottom:0.65rem;font-size:0.84rem;color:var(--err);"></div>
         <input type="hidden" id="et-redirect" name="redirect" value="">
         <div class="form-grid" style="margin-bottom:0.75rem;">
           <div><label class="muted">Disc #</label><input type="number" id="et-disc" name="disc_number"></div>
