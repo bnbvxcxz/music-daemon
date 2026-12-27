@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
 func (s *Server) handleUpdateAlbumTags(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +36,11 @@ func (s *Server) handleUpdateAlbumTags(w http.ResponseWriter, r *http.Request) {
 		TotalDiscs:    totalDiscs,
 	}
 	if err := s.backend.UpdateAlbumTags(r.Context(), domain.NewReleaseAlbumRef(mbid), upd); err != nil {
-		handlePathGuardError(w, err, false)
+		if errors.Is(err, tagger.ErrReadOnlyPath) || errors.Is(err, tagger.ErrOutsideWritableRoot) {
+			handlePathGuardError(w, err, false)
+			return
+		}
+		redirectWithError(w, r, redirectTarget(r, "/releases/mbz/"+mbid), FormatUserError(err))
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/releases/mbz/"+mbid), "Album tags updated")
@@ -187,7 +193,11 @@ func (s *Server) handleUpdateLocalAlbumTags(w http.ResponseWriter, r *http.Reque
 	}
 	ref := s.resolveAlbumRef(r.Context(), id)
 	if err := s.backend.UpdateAlbumTags(r.Context(), ref, upd); err != nil {
-		handlePathGuardError(w, err, false)
+		if errors.Is(err, tagger.ErrReadOnlyPath) || errors.Is(err, tagger.ErrOutsideWritableRoot) {
+			handlePathGuardError(w, err, false)
+			return
+		}
+		redirectWithError(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), FormatUserError(err))
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Album tags updated")

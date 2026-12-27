@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,7 +46,13 @@ func (b *StoreBackend) UpdateAlbumTags(ctx context.Context, ref domain.AlbumRef,
 	if err != nil {
 		return err
 	}
-	return b.UpdateAlbumTagsForPaths(ctx, paths, upd)
+	if err := b.UpdateAlbumTagsForPaths(ctx, paths, upd); err != nil {
+		return err
+	}
+	if b.st != nil && b.st.HasDB() && domain.IsValidMBID(ref.ReleaseMBID) && (upd.Title != "" || upd.AlbumArtist != "") {
+		b.ensureReleaseRow(ctx, ref.ReleaseMBID, "", upd.Title, upd.AlbumArtist)
+	}
+	return nil
 }
 
 // UpdateAlbumTagsForPaths updates tags across the specified album track paths.
@@ -53,6 +60,20 @@ func (b *StoreBackend) UpdateAlbumTagsForPaths(ctx context.Context, paths []stri
 	if len(paths) == 0 {
 		return nil
 	}
+	var writable, readOnly []string
+	for _, p := range paths {
+		if b.guard != nil {
+			if ro, rErr := b.guard.IsReadOnlyPath(p); rErr == nil && ro {
+				readOnly = append(readOnly, p)
+				continue
+			}
+		}
+		writable = append(writable, p)
+	}
+	if len(writable) == 0 {
+		return tagger.ErrReadOnlyPath
+	}
+
 	patch := tagger.TagPatch{}
 	if upd.Title != "" {
 		patch.Album = &upd.Title
@@ -88,18 +109,61 @@ func (b *StoreBackend) UpdateAlbumTagsForPaths(ctx context.Context, paths []stri
 		return fmt.Errorf("tag backend is not configured")
 	}
 	tgr := tagger.New(b.guard, b.tagBackend)
-	for _, p := range paths {
+	var written []string
+	var writeErrs []error
+	for _, p := range writable {
 		prev, _ := b.tagBackend.ReadTags(ctx, p)
 		diff, err := tgr.ApplyTags(ctx, p, patch, tagger.ApplyOptions{})
 		if err != nil {
-			return err
+			writeErrs = append(writeErrs, fmt.Errorf("%s: %w", filepath.Base(p), err))
+			continue
 		}
+		written = append(written, p)
 		if !diff.IsEmpty() {
 			b.recordTagAudit(ctx, b.st, "tag_write", p, "album tag update", prev)
 		}
 	}
-	b.triggerSubsonicScan(ctx)
+	if len(written) > 0 {
+		if dbErr := b.persistAlbumTagUpdatesDB(ctx, written, upd); dbErr != nil {
+			writeErrs = append(writeErrs, dbErr)
+		}
+		b.InvalidateLibraryCache()
+		b.triggerSubsonicScan(ctx)
+	}
+	if len(writeErrs) > 0 {
+		return fmt.Errorf("updated %d of %d writable track(s); %w", len(written), len(writable), errors.Join(writeErrs...))
+	}
+	if len(readOnly) > 0 {
+		return fmt.Errorf("updated %d writable track(s); skipped %d read-only path(s)", len(written), len(readOnly))
+	}
 	return nil
+}
+
+func (b *StoreBackend) persistAlbumTagUpdatesDB(ctx context.Context, paths []string, upd AlbumTagUpdate) error {
+	if b.st == nil || !b.st.HasDB() || len(paths) == 0 {
+		return nil
+	}
+	var year int
+	if len(upd.Date) >= 4 {
+		if y, err := strconv.Atoi(upd.Date[:4]); err == nil && y > 0 {
+			year = y
+		}
+	}
+	return b.st.InTx(ctx, "edit_album tx", func(txSt *store.Store) error {
+		for _, p := range paths {
+			if upd.Title != "" {
+				if err := txSt.Tracks().UpdateTrackAlbumTitleByPath(ctx, p, upd.Title); err != nil {
+					return err
+				}
+			}
+			if upd.AlbumArtist != "" || year > 0 {
+				if err := txSt.Tracks().UpsertTrackMetaBatchEdit(ctx, p, upd.AlbumArtist, "", year); err != nil {
+					return err
+				}
+			}
+		}
+		return txSt.Tracks().RefreshLibrarySummaries(ctx)
+	})
 }
 
 // MatchAlbum implements MatchAlbum.
