@@ -231,36 +231,58 @@ func (b *StoreBackend) syncMatchedTrackDB(ctx context.Context, txSt *store.Store
 			return err
 		}
 	}
+	albumArtistMBID := firstValidMBID(rel.ArtistMBIDs)
+	var trackArtistMBID string
 	if matchTrack {
 		if err := txSt.Tracks().MatchTrackMBIDs(ctx, trRow.ID, matchedTrack.RecordingMBID, newReleaseMBID); err != nil {
+			return err
+		}
+		if err := txSt.Tracks().UpdateTrackPartialTags(ctx, trRow.ID, matchedTrack.Title, matchedTrack.ArtistCredit, matchedTrack.RecordingMBID, matchedTrack.Position, matchedTrack.DiscNumber); err != nil {
+			return err
+		}
+		trackArtistMBID = firstValidMBID(matchedTrack.ArtistMBIDs)
+	}
+	if trackArtistMBID == "" && !matcher.IsVariousArtists(rel.ArtistCredit) {
+		trackArtistMBID = albumArtistMBID
+	}
+	if trackArtistMBID != "" || albumArtistMBID != "" {
+		if err := txSt.Tracks().UpsertTrackArtistMBIDs(ctx, path, trackArtistMBID, albumArtistMBID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func firstValidMBID(mbids []string) string {
+	for _, raw := range mbids {
+		norm := domain.NormalizeMBID(raw)
+		if domain.IsValidMBID(norm) {
+			return norm
+		}
+	}
+	return ""
+}
+
 func buildAlbumMatchPatch(relMBID string, rel domain.Release, matched domain.TrackManifest, hasTrack bool) tagger.TagPatch {
-	patch := tagger.TagPatch{ReleaseMBID: &relMBID}
-	if domain.IsValidMBID(rel.ReleaseGroupMBID) {
-		patch.ReleaseGroupMBID = &rel.ReleaseGroupMBID
-	}
-	if rel.Title != "" {
-		patch.Album = &rel.Title
-	}
-	if rel.ArtistCredit != "" {
-		patch.AlbumArtist = &rel.ArtistCredit
-	}
-	if rel.ReleaseDate != "" {
-		patch.Date = &rel.ReleaseDate
-	}
 	if hasTrack {
-		if domain.IsValidMBID(matched.RecordingMBID) {
-			patch.RecordingMBID = &matched.RecordingMBID
+		patch := tagger.PlanReleaseTags(rel, matched, nil)
+		if domain.IsValidMBID(relMBID) {
+			norm := domain.NormalizeMBID(relMBID)
+			patch.ReleaseMBID = &norm
 		}
-		if domain.IsValidMBID(matched.ReleaseTrackMBID) {
-			patch.ReleaseTrackMBID = &matched.ReleaseTrackMBID
-		}
+		return patch
 	}
+	patch := tagger.PlanReleaseTags(rel, domain.TrackManifest{}, nil)
+	if domain.IsValidMBID(relMBID) {
+		norm := domain.NormalizeMBID(relMBID)
+		patch.ReleaseMBID = &norm
+	}
+	// Without a matched track manifest, do not overwrite track-level number/disc/artist fields.
+	patch.TrackNumber = nil
+	patch.DiscNumber = nil
+	patch.Artist = nil
+	patch.Artists = nil
+	patch.ArtistMBIDs = nil
 	return patch
 }
 

@@ -165,6 +165,8 @@ func (b *FFmpegTagBackend) WriteTags(ctx context.Context, path string, patch tag
 	args = append(args, buildFFmpegMetadataArgs(ext, patch)...)
 	if strings.EqualFold(ext, ".mp3") {
 		args = append(args, "-id3v2_version", "3", "-write_id3v1", "1")
+	} else if isMP4Ext(strings.ToLower(ext)) {
+		args = append(args, "-movflags", "use_metadata_tags")
 	}
 	args = append(args, tmpPath)
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -233,20 +235,20 @@ func sanitizeAudioTags(tags *tagger.AudioTags) {
 func buildFFmpegMetadataArgs(ext string, patch tagger.TagPatch) []string {
 	var args []string
 	lowerExt := strings.ToLower(ext)
-	vorbis := isVorbisExt(lowerExt)
 	addMeta := func(k, v string) {
 		args = append(args, "-metadata", fmt.Sprintf("%s=%s", sanitizeFFmpegMeta(k), sanitizeFFmpegMeta(v)))
 	}
 	addMultiMeta := func(k string, vals []string) {
-		if vorbis {
-			for _, v := range vals {
-				if t := strings.TrimSpace(v); t != "" {
-					addMeta(k, t)
-				}
+		var cleaned []string
+		for _, v := range vals {
+			if t := strings.TrimSpace(v); t != "" {
+				cleaned = append(cleaned, t)
 			}
+		}
+		if len(cleaned) == 0 {
 			return
 		}
-		addMeta(k, strings.Join(vals, "; "))
+		addMeta(k, strings.Join(cleaned, "; "))
 	}
 	appendBasicMetadataArgs(addMeta, addMultiMeta, lowerExt, patch)
 	appendMBMetadataArgs(addMeta, addMultiMeta, patch)
@@ -271,8 +273,10 @@ func appendBasicMetadataArgs(addMeta func(k, v string), addMultiMeta func(k stri
 	if patch.AlbumArtist != nil {
 		if isVorbisExt(lowerExt) {
 			addMeta("ALBUMARTIST", *patch.AlbumArtist)
+			addMeta("album_artist", "")
 		} else {
 			addMeta("album_artist", *patch.AlbumArtist)
+			addMeta("ALBUMARTIST", "")
 		}
 	}
 	if patch.Album != nil {
@@ -280,20 +284,33 @@ func appendBasicMetadataArgs(addMeta func(k, v string), addMultiMeta func(k stri
 	}
 	if patch.Date != nil {
 		addMeta("date", *patch.Date)
+		if isVorbisExt(lowerExt) {
+			addMeta("year", "")
+		}
 	} else if patch.Year != nil {
 		addMeta("date", strconv.Itoa(*patch.Year))
 	}
 	if patch.TrackNumber != nil {
-		addMeta("track", formatCountedTag(*patch.TrackNumber, patch.TrackTotal))
+		if isVorbisExt(lowerExt) {
+			addMeta("track", strconv.Itoa(*patch.TrackNumber))
+		} else {
+			addMeta("track", formatCountedTag(*patch.TrackNumber, patch.TrackTotal))
+		}
 	}
 	if patch.TrackTotal != nil {
 		addMeta("tracktotal", strconv.Itoa(*patch.TrackTotal))
+		addMeta("totaltracks", "")
 	}
 	if patch.DiscNumber != nil {
-		addMeta("disc", formatCountedTag(*patch.DiscNumber, patch.DiscTotal))
+		if isVorbisExt(lowerExt) {
+			addMeta("disc", strconv.Itoa(*patch.DiscNumber))
+		} else {
+			addMeta("disc", formatCountedTag(*patch.DiscNumber, patch.DiscTotal))
+		}
 	}
 	if patch.DiscTotal != nil {
 		addMeta("disctotal", strconv.Itoa(*patch.DiscTotal))
+		addMeta("totaldiscs", "")
 	}
 	if patch.Genres != nil {
 		addMultiMeta("genre", *patch.Genres)
@@ -303,27 +320,36 @@ func appendBasicMetadataArgs(addMeta func(k, v string), addMultiMeta func(k stri
 func appendMBMetadataArgs(addMeta func(k, v string), addMultiMeta func(k string, vals []string), patch tagger.TagPatch) {
 	if patch.ArtistMBIDs != nil {
 		addMultiMeta("MUSICBRAINZ_ARTISTID", *patch.ArtistMBIDs)
+		addMeta("MusicBrainz Artist Id", "")
 	}
 	if patch.AlbumArtistMBIDs != nil {
 		addMultiMeta("MUSICBRAINZ_ALBUMARTISTID", *patch.AlbumArtistMBIDs)
+		addMeta("MusicBrainz Album Artist Id", "")
 	}
 	if patch.ReleaseGroupMBID != nil {
 		addMeta("MUSICBRAINZ_RELEASEGROUPID", *patch.ReleaseGroupMBID)
+		addMeta("MusicBrainz Release Group Id", "")
 	}
 	if patch.ReleaseMBID != nil {
 		addMeta("MUSICBRAINZ_ALBUMID", *patch.ReleaseMBID)
+		addMeta("MusicBrainz Album Id", "")
 	}
 	if patch.RecordingMBID != nil {
 		addMeta("MUSICBRAINZ_TRACKID", *patch.RecordingMBID)
+		addMeta("MusicBrainz Track Id", "")
 	}
 	if patch.ReleaseTrackMBID != nil {
 		addMeta("MUSICBRAINZ_RELEASETRACKID", *patch.ReleaseTrackMBID)
+		addMeta("MusicBrainz Release Track Id", "")
 	}
 	if patch.ReleaseCountry != nil {
 		addMeta("RELEASECOUNTRY", *patch.ReleaseCountry)
+		addMeta("MusicBrainz Album Release Country", "")
 	}
 	if patch.Label != nil {
 		addMultiMeta("LABEL", *patch.Label)
+		addMeta("PUBLISHER", "")
+		addMeta("ORGANIZATION", "")
 	}
 	if patch.Media != nil {
 		addMeta("MEDIA", *patch.Media)
@@ -339,12 +365,14 @@ func appendMBMetadataArgs(addMeta func(k, v string), addMultiMeta func(k string,
 	}
 	if patch.ReleaseType != nil {
 		addMeta("MUSICBRAINZ_ALBUMTYPE", *patch.ReleaseType)
+		addMeta("releasetype", "")
 	}
 	if patch.ISRC != nil {
 		addMeta("ISRC", *patch.ISRC)
 	}
 	if patch.Lyrics != nil {
 		addMeta("LYRICS", *patch.Lyrics)
+		addMeta("unsyncedlyrics", "")
 	}
 }
 
@@ -358,15 +386,15 @@ func formatCountedTag(num int, total *int) string {
 func clearFieldKeys(field string) []string {
 	switch field {
 	case "releaseMbid":
-		return []string{"MUSICBRAINZ_ALBUMID"}
+		return []string{"MUSICBRAINZ_ALBUMID", "MusicBrainz Album Id"}
 	case "releaseGroupMbid":
-		return []string{"MUSICBRAINZ_RELEASEGROUPID"}
+		return []string{"MUSICBRAINZ_RELEASEGROUPID", "MusicBrainz Release Group Id"}
 	case "releaseTrackMbid":
-		return []string{"MUSICBRAINZ_RELEASETRACKID"}
+		return []string{"MUSICBRAINZ_RELEASETRACKID", "MusicBrainz Release Track Id"}
 	case "releaseCountry":
-		return []string{"RELEASECOUNTRY"}
+		return []string{"RELEASECOUNTRY", "MusicBrainz Album Release Country"}
 	case "label":
-		return []string{"LABEL", "PUBLISHER"}
+		return []string{"LABEL", "PUBLISHER", "ORGANIZATION"}
 	case "media":
 		return []string{"MEDIA"}
 	case "barcode":
@@ -446,6 +474,8 @@ func (b *FFmpegTagBackend) WriteTagsAndCover(ctx context.Context, path string, p
 	args = append(args, buildFFmpegMetadataArgs(ext, patch)...)
 	if strings.EqualFold(ext, ".mp3") {
 		args = append(args, "-id3v2_version", "3", "-write_id3v1", "1")
+	} else if isMP4Ext(strings.ToLower(ext)) {
+		args = append(args, "-movflags", "use_metadata_tags")
 	}
 	args = append(args, tmpPath)
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -471,6 +501,15 @@ func (b *FFmpegTagBackend) WriteTagsAndCover(ctx context.Context, path string, p
 func isVorbisExt(ext string) bool {
 	switch ext {
 	case ".flac", ".ogg", ".oga", ".opus":
+		return true
+	default:
+		return false
+	}
+}
+
+func isMP4Ext(ext string) bool {
+	switch ext {
+	case ".m4a", ".mp4", ".m4b", ".m4p", ".m4r":
 		return true
 	default:
 		return false

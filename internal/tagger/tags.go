@@ -336,19 +336,24 @@ func PlanChanges(current AudioTags, wanted TagPatch, opts ApplyOptions) (TagDiff
 	p.applyStr("title", current.Title, wanted.Title, &out.Title)
 	p.applyStr("artist", current.Artist, wanted.Artist, &out.Artist)
 
-	// Avoid writing a redundant multi-value artists list when solo artist matches.
-	if wanted.Artists != nil && !isRedundantSoloArtist(current, wanted, out.Artist) {
+	// Avoid writing a redundant multi-value artists list when solo artist matches,
+	// and never clobber an existing multi-artist list with a single credit string.
+	if wanted.Artists != nil && !isRedundantSoloArtist(current, wanted, out.Artist) && !wouldClobberMultiArtist(current.Artists, *wanted.Artists) {
 		p.applySlice("artists", current.Artists, wanted.Artists, &out.Artists)
 	}
 
 	p.applyStr("albumArtist", current.AlbumArtist, wanted.AlbumArtist, &out.AlbumArtist)
 	p.applyStr("album", current.Album, wanted.Album, &out.Album)
 	p.applyInt("year", current.Year, wanted.Year, &out.Year)
-	p.applyStr("date", current.Date, wanted.Date, &out.Date)
+	if !wouldDowngradeDate(current.Date, wanted.Date) {
+		p.applyStr("date", current.Date, wanted.Date, &out.Date)
+	}
 	p.applyInt("trackNumber", current.TrackNumber, wanted.TrackNumber, &out.TrackNumber)
 	p.applyInt("discNumber", current.DiscNumber, wanted.DiscNumber, &out.DiscNumber)
 	p.applyInt("trackTotal", current.TrackTotal, wanted.TrackTotal, &out.TrackTotal)
 	p.applyInt("discTotal", current.DiscTotal, wanted.DiscTotal, &out.DiscTotal)
+	coupleCountedField(&out.TrackNumber, &out.TrackTotal, current.TrackNumber, current.TrackTotal)
+	coupleCountedField(&out.DiscNumber, &out.DiscTotal, current.DiscNumber, current.DiscTotal)
 	p.applySlice("genres", current.Genres, wanted.Genres, &out.Genres)
 	p.applySlice("artistMbid", current.ArtistMBIDs, wanted.ArtistMBIDs, &out.ArtistMBIDs)
 	p.applySlice("albumArtistMbid", current.AlbumArtistMBIDs, wanted.AlbumArtistMBIDs, &out.AlbumArtistMBIDs)
@@ -419,6 +424,31 @@ func isRedundantSoloArtist(current AudioTags, wanted TagPatch, plannedArtist *st
 		effArtist = *plannedArtist
 	}
 	return len(c) == 0 && len(w) == 1 && w[0] == effArtist
+}
+
+func wouldClobberMultiArtist(current, wanted []string) bool {
+	return len(cleanStringSlice(current)) > 1 && len(cleanStringSlice(wanted)) <= 1
+}
+
+func wouldDowngradeDate(current string, wanted *string) bool {
+	if wanted == nil {
+		return false
+	}
+	cur := strings.TrimSpace(current)
+	w := strings.TrimSpace(*wanted)
+	return cur != "" && w != "" && len(cur) > len(w) && strings.HasPrefix(cur, w+"-")
+}
+
+func coupleCountedField(num, total **int, curNum, curTotal int) {
+	if *num == nil && *total == nil {
+		return
+	}
+	if *num == nil && curNum > 0 {
+		*num = intPtrIfPositive(curNum)
+	}
+	if *total == nil && curTotal > 0 {
+		*total = intPtrIfPositive(curTotal)
+	}
 }
 
 func applyPlannedClears(current AudioTags, wanted TagPatch, opts ApplyOptions, out *TagPatch, diff *TagDiff) {

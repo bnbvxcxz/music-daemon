@@ -386,3 +386,55 @@ func TestMoveFileCJKPunctuationAndCleanupEmptyDirs(t *testing.T) {
 		t.Fatalf("expected LRC sidecar at %s: %v", dstLRC, err)
 	}
 }
+
+func TestPlanChangesCoupledTotalsMultiArtistAndSparseDate(t *testing.T) {
+	cur := AudioTags{
+		TrackNumber: 1,
+		TrackTotal:  0,
+		DiscNumber:  1,
+		DiscTotal:   2,
+		Artists:     []string{"Artist A", "Artist B"},
+		Date:        "2020-05-15",
+		Genres:      []string{"Electronic"},
+		ISRC:        "USRC17607839",
+	}
+	trkNum := 1
+	trkTot := 10
+	discNum := 2
+	singleCredit := "Artist A feat. Artist B"
+	sparseDate := "2020"
+	wanted := TagPatch{
+		TrackNumber: &trkNum,
+		TrackTotal:  &trkTot,
+		DiscNumber:  &discNum,
+		Artists:     &[]string{singleCredit},
+		Date:        &sparseDate,
+	}
+
+	diff, planned := PlanChanges(cur, wanted, ApplyOptions{})
+	if diff.IsEmpty() {
+		t.Fatal("expected non-empty diff")
+	}
+	// TrackTotal changed -> TrackNumber must be coupled so TRCK/trkn receives 1/10.
+	if planned.TrackNumber == nil || *planned.TrackNumber != 1 {
+		t.Fatalf("planned.TrackNumber = %v, want 1", planned.TrackNumber)
+	}
+	if planned.TrackTotal == nil || *planned.TrackTotal != 10 {
+		t.Fatalf("planned.TrackTotal = %v, want 10", planned.TrackTotal)
+	}
+	// DiscNumber changed -> DiscTotal must be coupled so TPOS/disk does not drop /2.
+	if planned.DiscNumber == nil || *planned.DiscNumber != 2 {
+		t.Fatalf("planned.DiscNumber = %v, want 2", planned.DiscNumber)
+	}
+	if planned.DiscTotal == nil || *planned.DiscTotal != 2 {
+		t.Fatalf("planned.DiscTotal = %v, want 2", planned.DiscTotal)
+	}
+	// Single credit string must not clobber existing multi-artist slice.
+	if planned.Artists != nil {
+		t.Fatalf("planned.Artists = %v, want nil (preserve multi-artist)", *planned.Artists)
+	}
+	// Year-only date must not clobber full YYYY-MM-DD date.
+	if planned.Date != nil {
+		t.Fatalf("planned.Date = %v, want nil (preserve full date)", *planned.Date)
+	}
+}

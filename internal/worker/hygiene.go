@@ -413,6 +413,9 @@ func applyFFmpegMetadata(ctx context.Context, ffmpegBin, path string, setMeta ma
 			args = append(args, "-metadata", k+"="+setMeta[k])
 		}
 	}
+	if isMP4Ext(strings.ToLower(ext)) {
+		args = append(args, "-movflags", "use_metadata_tags")
+	}
 	args = append(args, tmpPath)
 	if err := exec.CommandContext(ctx, ffmpegBin, args...).Run(); err != nil {
 		return fmt.Errorf("run ffmpeg hygiene: %w", err)

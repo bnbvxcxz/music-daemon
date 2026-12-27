@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -125,5 +126,142 @@ func TestBuildFFmpegMetadataArgsSanitizesNULAndMP3ID3(t *testing.T) {
 		}
 	} else {
 		t.Fatalf("ffmpeg generate mp3 failed: %v (%s)", err, string(out))
+	}
+}
+
+func TestFFmpegTagRoundTripMP3FLACM4A(t *testing.T) {
+	requireWorkerBinary(t, "ffmpeg")
+	requireWorkerBinary(t, "ffprobe")
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	backend := NewFFmpegTagBackend()
+	guard := tagger.NewPathGuard([]string{dir}, nil)
+	backend.SetPathGuard(guard)
+	tgr := tagger.New(guard, backend)
+
+	oldRelMBID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	newRelMBID := "11111111-1111-4111-8111-111111111111"
+	newRGMBID := "22222222-2222-4222-8222-222222222222"
+	newRecMBID := "33333333-3333-4333-8333-333333333333"
+	newRTMBID := "44444444-4444-4444-8444-444444444444"
+	art1MBID := "55555555-5555-4555-8555-555555555555"
+	art2MBID := "66666666-6666-4666-8666-666666666666"
+	albArtMBID := "77777777-7777-4777-8777-777777777777"
+
+	formats := []struct {
+		ext   string
+		codec string
+		extra []string
+	}{
+		{ext: ".mp3", codec: "libmp3lame", extra: []string{"-id3v2_version", "3", "-write_id3v1", "1"}},
+		{ext: ".flac", codec: "flac"},
+		{ext: ".m4a", codec: "aac", extra: []string{"-movflags", "use_metadata_tags"}},
+	}
+
+	for _, f := range formats {
+		t.Run(f.ext, func(t *testing.T) {
+			p := filepath.Join(dir, "track"+f.ext)
+			args := []string{
+				"-v", "error", "-y",
+				"-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "0.2",
+				"-c:a", f.codec,
+				"-metadata", "title=Old Title",
+				"-metadata", "artist=Artist One; Artist Two",
+				"-metadata", "artists=Artist One; Artist Two",
+				"-metadata", "album_artist=Stale Album Artist",
+				"-metadata", "ALBUMARTIST=Stale Album Artist 2",
+				"-metadata", "date=2021-08-14",
+				"-metadata", "genre=Synthpop",
+				"-metadata", "ISRC=USRC17607839",
+				"-metadata", "track=1",
+				"-metadata", "TOTALTRACKS=99",
+				"-metadata", "disc=1/2",
+				"-metadata", "MusicBrainz Album Id=" + oldRelMBID,
+			}
+			args = append(args, f.extra...)
+			args = append(args, p)
+			if out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
+				t.Skipf("ffmpeg %s unavailable: %v (%s)", f.ext, err, string(out))
+			}
+
+			rel := tagger.PlanReleaseTags(
+				func() (r domain.Release) {
+					r.MBID = newRelMBID
+					r.ReleaseGroupMBID = newRGMBID
+					r.Title = "Authoritative Album"
+					r.ArtistCredit = "Album Artist"
+					r.ArtistMBIDs = []string{albArtMBID}
+					r.ReleaseDate = "2021" // sparser than existing 2021-08-14
+					r.Tracks = make([]domain.TrackManifest, 10)
+					r.Tracks[0] = domain.TrackManifest{
+						DiscNumber:       2,
+						Position:         1,
+						Title:            "Authoritative Title",
+						ArtistCredit:     "Artist One & Artist Two",
+						ArtistMBIDs:      []string{art1MBID, art2MBID},
+						RecordingMBID:    newRecMBID,
+						ReleaseTrackMBID: newRTMBID,
+					}
+					for i := 1; i < 10; i++ {
+						r.Tracks[i] = domain.TrackManifest{DiscNumber: 2, Position: i + 1, Title: "Filler"}
+					}
+					return r
+				}(),
+				domain.TrackManifest{
+					DiscNumber:       2,
+					Position:         1,
+					Title:            "Authoritative Title",
+					ArtistCredit:     "Artist One & Artist Two",
+					ArtistMBIDs:      []string{art1MBID, art2MBID},
+					RecordingMBID:    newRecMBID,
+					ReleaseTrackMBID: newRTMBID,
+				},
+				nil,
+			)
+
+			if _, err := tgr.ApplyTags(ctx, p, rel, tagger.ApplyOptions{}); err != nil {
+				t.Fatalf("ApplyTags(%s): %v", f.ext, err)
+			}
+			// Also run hygiene (genre normalization + ReplayGain off) to verify M4A/FLAC/MP3 tags survive.
+			if err := ApplyTrackHygieneWithOptions(ctx, p, HygieneConfig{GenreAliases: map[string]string{"synthpop": "Synth-pop"}}, guard, backend, HygieneOptions{SkipReplayGain: true}); err != nil {
+				t.Fatalf("ApplyTrackHygieneWithOptions(%s): %v", f.ext, err)
+			}
+
+			got, err := backend.ReadTags(ctx, p)
+			if err != nil {
+				t.Fatalf("ReadTags(%s): %v", f.ext, err)
+			}
+			if got.TrackNumber != 1 || got.TrackTotal != 10 {
+				t.Fatalf("%s track/total = %d/%d, want 1/10", f.ext, got.TrackNumber, got.TrackTotal)
+			}
+			if got.DiscNumber != 2 || got.DiscTotal != 2 {
+				t.Fatalf("%s disc/total = %d/%d, want 2/2", f.ext, got.DiscNumber, got.DiscTotal)
+			}
+			if got.ReleaseMBID != newRelMBID || got.ReleaseGroupMBID != newRGMBID || got.RecordingMBID != newRecMBID || got.ReleaseTrackMBID != newRTMBID {
+				t.Fatalf("%s MBIDs mismatch: %+v", f.ext, got)
+			}
+			if len(got.ArtistMBIDs) != 2 || got.ArtistMBIDs[0] != art1MBID || got.ArtistMBIDs[1] != art2MBID {
+				t.Fatalf("%s ArtistMBIDs = %v, want [%s %s]", f.ext, got.ArtistMBIDs, art1MBID, art2MBID)
+			}
+			if len(got.AlbumArtistMBIDs) != 1 || got.AlbumArtistMBIDs[0] != albArtMBID {
+				t.Fatalf("%s AlbumArtistMBIDs = %v, want [%s]", f.ext, got.AlbumArtistMBIDs, albArtMBID)
+			}
+			if got.AlbumArtist != "Album Artist" {
+				t.Fatalf("%s AlbumArtist = %q, want Album Artist", f.ext, got.AlbumArtist)
+			}
+			if len(got.Artists) != 2 || got.Artists[0] != "Artist One" || got.Artists[1] != "Artist Two" {
+				t.Fatalf("%s multi-artist corrupted: %v", f.ext, got.Artists)
+			}
+			if got.Date != "2021-08-14" {
+				t.Fatalf("%s Date = %q, want preserved 2021-08-14", f.ext, got.Date)
+			}
+			if got.ISRC != "USRC17607839" {
+				t.Fatalf("%s ISRC = %q, want preserved USRC17607839", f.ext, got.ISRC)
+			}
+			if len(got.Genres) != 1 || got.Genres[0] != "Synth-pop" {
+				t.Fatalf("%s Genres = %v, want [Synth-pop]", f.ext, got.Genres)
+			}
+		})
 	}
 }

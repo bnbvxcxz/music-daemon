@@ -617,3 +617,57 @@ func TestAlbumRefSurvivesFirstTrackMutation(t *testing.T) {
 		t.Fatalf("ToggleLocalAlbumIgnoreMBMatching = (%v, %v), want (true, nil)", ignored, err)
 	}
 }
+
+func TestBuildAlbumMatchPatchConsistency(t *testing.T) {
+	relMBID := "11111111-1111-4111-8111-111111111111"
+	rgMBID := "22222222-2222-4222-8222-222222222222"
+	recMBID := "33333333-3333-4333-8333-333333333333"
+	rtMBID := "44444444-4444-4444-8444-444444444444"
+	artMBID := "55555555-5555-4555-8555-555555555555"
+	albArtMBID := "66666666-6666-4666-8666-666666666666"
+
+	rel := domain.Release{
+		MBID:             relMBID,
+		ReleaseGroupMBID: rgMBID,
+		Title:            "Matched Album",
+		ArtistCredit:     "Album Artist",
+		ArtistMBIDs:      []string{albArtMBID},
+		Tracks: []domain.TrackManifest{
+			{
+				DiscNumber:       1,
+				Position:         2,
+				Title:            "Matched Track",
+				ArtistCredit:     "Track Artist",
+				ArtistMBIDs:      []string{artMBID},
+				RecordingMBID:    recMBID,
+				ReleaseTrackMBID: rtMBID,
+			},
+		},
+	}
+
+	patch := buildAlbumMatchPatch(relMBID, rel, rel.Tracks[0], true)
+	if patch.ReleaseMBID == nil || *patch.ReleaseMBID != relMBID {
+		t.Fatalf("ReleaseMBID = %v, want %s", patch.ReleaseMBID, relMBID)
+	}
+	if patch.ReleaseGroupMBID == nil || *patch.ReleaseGroupMBID != rgMBID {
+		t.Fatalf("ReleaseGroupMBID = %v, want %s", patch.ReleaseGroupMBID, rgMBID)
+	}
+	if patch.RecordingMBID == nil || *patch.RecordingMBID != recMBID {
+		t.Fatalf("RecordingMBID = %v, want %s", patch.RecordingMBID, recMBID)
+	}
+	if patch.ReleaseTrackMBID == nil || *patch.ReleaseTrackMBID != rtMBID {
+		t.Fatalf("ReleaseTrackMBID = %v, want %s", patch.ReleaseTrackMBID, rtMBID)
+	}
+	if patch.TrackNumber == nil || *patch.TrackNumber != 2 || patch.TrackTotal == nil || *patch.TrackTotal != 1 {
+		t.Fatalf("TrackNumber/Total = %v/%v, want 2/1", patch.TrackNumber, patch.TrackTotal)
+	}
+	if patch.ArtistMBIDs == nil || len(*patch.ArtistMBIDs) != 1 || (*patch.ArtistMBIDs)[0] != artMBID {
+		t.Fatalf("ArtistMBIDs = %v, want [%s]", patch.ArtistMBIDs, artMBID)
+	}
+	if patch.AlbumArtistMBIDs == nil || len(*patch.AlbumArtistMBIDs) != 1 || (*patch.AlbumArtistMBIDs)[0] != albArtMBID {
+		t.Fatalf("AlbumArtistMBIDs = %v, want [%s]", patch.AlbumArtistMBIDs, albArtMBID)
+	}
+	if patch.Date != nil || patch.Genres != nil || patch.ISRC != nil || patch.Label != nil {
+		t.Fatalf("sparse MB response must leave missing fields nil: %+v", patch)
+	}
+}
