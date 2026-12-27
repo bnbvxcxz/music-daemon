@@ -324,9 +324,9 @@ func TestSortReleasesForCoverArt(t *testing.T) {
 }
 
 func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
+	var intCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/artist/int" && intCalls.Add(1) == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -353,8 +353,8 @@ func TestInteractivePriorityBlocksBackgroundAndHandles503(t *testing.T) {
 	if err := cli.getJSON(intCtx, "/artist/int", nil, &out); err != nil {
 		t.Fatalf("interactive 503 retry failed: %v", err)
 	}
-	if calls.Load() != 2 {
-		t.Fatalf("expected 2 calls for interactive 503 retry, got %d", calls.Load())
+	if intCalls.Load() != 2 {
+		t.Fatalf("expected 2 calls for interactive 503 retry, got %d", intCalls.Load())
 	}
 
 	// Interactive requests also bypass an open background outage pause.
