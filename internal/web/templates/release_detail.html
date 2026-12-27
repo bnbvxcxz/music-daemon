@@ -2,6 +2,7 @@
 <div id="release-detail-sync-wrap">
 {{$artMBID := ""}}{{if gt (len .Detail.Release.ArtistMBIDs) 0}}{{$artMBID = index .Detail.Release.ArtistMBIDs 0}}{{end}}
 {{$curURL := printf "/releases/mbz/%s" .Detail.Release.MBID}}{{if and .Detail.IsReleaseGroupView .Detail.ReleaseGroupMBID}}{{$curURL = printf "/release-groups/mbz/%s" .Detail.ReleaseGroupMBID}}{{if .Detail.Release.MBID}}{{$curURL = printf "/release-groups/mbz/%s?release=%s" .Detail.ReleaseGroupMBID .Detail.Release.MBID}}{{end}}{{else if .Detail.LocalAlbum}}{{$curURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
+{{if .Detail.SyncError}}<div class="flash-toast" role="alert"><span class="badge badge-err">Album match failed: {{.Detail.SyncError}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 {{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 
 <div class="page-header page-header-card">

@@ -317,6 +317,12 @@ func (b *StoreBackend) GetReleaseDetail(ctx context.Context, mbid string) (Relea
 	if b.catalog != nil && !hasFreshMBCache && len(detail.Tracks) == 0 {
 		detail.Syncing = b.triggerReleaseSyncAsync(ctx, mbid)
 	}
+	if b.cat.isRelSyncRunning(mbid) {
+		detail.Syncing = true
+	}
+	if syncErr := b.cat.popRelSyncErr(mbid); syncErr != "" {
+		detail.SyncError = syncErr
+	}
 
 	mergeMissingManifestTracks(&detail)
 	sortReleaseDetailTracks(detail.Tracks)

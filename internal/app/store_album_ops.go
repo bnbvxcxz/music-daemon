@@ -117,15 +117,11 @@ func (b *StoreBackend) MatchAlbumAsync(ctx context.Context, currentReleaseMBID, 
 	if err != nil {
 		return err
 	}
-	domain.Debugf("match_album: queued background match current=%s target=%s tracks=%d", currentReleaseMBID, newReleaseMBID, len(paths))
-	b.goTracked(ctx, func(bgCtx context.Context) {
-		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, newReleaseMBID); mErr != nil {
-			log.Printf("WARN background match_album %s -> %s: %v", currentReleaseMBID, newReleaseMBID, mErr)
-			return
-		}
-		domain.Debugf("match_album: completed current=%s target=%s tracks=%d", currentReleaseMBID, newReleaseMBID, len(paths))
-	})
-	return nil
+	normTarget, err := b.validateAlbumMatchTarget(paths, newReleaseMBID)
+	if err != nil {
+		return err
+	}
+	return b.runMatchAlbumAsync(ctx, paths, normTarget, "match_album "+currentReleaseMBID)
 }
 
 // MatchLocalAlbum matches an untagged local album and its individual tracks to a MusicBrainz release.
@@ -143,13 +139,47 @@ func (b *StoreBackend) MatchLocalAlbumAsync(ctx context.Context, ref domain.Albu
 	if err != nil {
 		return err
 	}
-	domain.Debugf("match_local_album: queued background match ref=%+v target=%s tracks=%d", ref, newReleaseMBID, len(paths))
+	normTarget, err := b.validateAlbumMatchTarget(paths, newReleaseMBID)
+	if err != nil {
+		return err
+	}
+	return b.runMatchAlbumAsync(ctx, paths, normTarget, fmt.Sprintf("match_local_album %+v", ref))
+}
+
+func (b *StoreBackend) validateAlbumMatchTarget(paths []string, newReleaseMBID string) (string, error) {
+	norm := domain.NormalizeMBID(newReleaseMBID)
+	if !domain.IsValidMBID(norm) {
+		return "", fmt.Errorf("invalid target release MBID")
+	}
+	if len(paths) == 0 {
+		return "", fmt.Errorf("no owned tracks found for album")
+	}
+	if b.guard != nil {
+		anyWritable := false
+		for _, p := range paths {
+			if ro, err := b.guard.IsReadOnlyPath(p); err != nil || !ro {
+				anyWritable = true
+				break
+			}
+		}
+		if !anyWritable {
+			return "", tagger.ErrReadOnlyPath
+		}
+	}
+	return norm, nil
+}
+
+func (b *StoreBackend) runMatchAlbumAsync(ctx context.Context, paths []string, normTarget, label string) error {
+	domain.Debugf("%s: queued background match target=%s tracks=%d", label, normTarget, len(paths))
+	b.cat.setRelSyncRunning(normTarget, true)
 	b.goTracked(ctx, func(bgCtx context.Context) {
-		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, newReleaseMBID); mErr != nil {
-			log.Printf("WARN background match_local_album %+v -> %s: %v", ref, newReleaseMBID, mErr)
+		defer b.cat.setRelSyncRunning(normTarget, false)
+		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, normTarget); mErr != nil {
+			b.cat.setRelSyncErr(normTarget, mErr.Error())
+			log.Printf("WARN background %s -> %s: %v", label, normTarget, mErr)
 			return
 		}
-		domain.Debugf("match_local_album: completed ref=%+v target=%s tracks=%d", ref, newReleaseMBID, len(paths))
+		domain.Debugf("%s: completed target=%s tracks=%d", label, normTarget, len(paths))
 	})
 	return nil
 }

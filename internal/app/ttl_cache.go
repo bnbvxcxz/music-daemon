@@ -77,6 +77,7 @@ type catalogCache struct {
 	loadingAt      map[string]time.Time
 	match          map[string]cachedMatchSearch
 	relSyncRunning map[string]bool
+	relSyncErr     map[string]string
 	relSyncChecked map[string]time.Time
 	relCache       map[string]cachedReleaseMeta
 }
@@ -88,6 +89,50 @@ func newCatalogCache() catalogCache {
 		labels:    make(map[string]LabelView),
 		loadingAt: make(map[string]time.Time),
 	}
+}
+
+func (c *catalogCache) isRelSyncRunning(key string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.relSyncRunning[key]
+}
+
+func (c *catalogCache) setRelSyncRunning(key string, running bool) {
+	c.mu.Lock()
+	if running {
+		if c.relSyncRunning == nil {
+			c.relSyncRunning = make(map[string]bool)
+		}
+		c.relSyncRunning[key] = true
+		delete(c.relSyncErr, key)
+	} else {
+		delete(c.relSyncRunning, key)
+	}
+	c.mu.Unlock()
+}
+
+func (c *catalogCache) setRelSyncErr(key, msg string) {
+	c.mu.Lock()
+	if c.relSyncErr == nil {
+		c.relSyncErr = make(map[string]string)
+	}
+	if msg == "" {
+		delete(c.relSyncErr, key)
+	} else {
+		c.relSyncErr[key] = msg
+	}
+	c.mu.Unlock()
+}
+
+func (c *catalogCache) popRelSyncErr(key string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.relSyncErr == nil {
+		return ""
+	}
+	msg := c.relSyncErr[key]
+	delete(c.relSyncErr, key)
+	return msg
 }
 
 func (c *catalogCache) invalidate(mbids ...string) {

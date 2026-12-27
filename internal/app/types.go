@@ -477,6 +477,7 @@ type ReleaseDetailView struct {
 	RemoteReleaseGroupMBID string
 	DiskFiles              []string
 	Syncing                bool
+	SyncError              string
 	NavidromeSynced        bool
 	NavidromeURL           string
 	HasAliases             bool
