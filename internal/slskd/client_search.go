@@ -219,6 +219,8 @@ func (c *Client) DeleteSearch(ctx context.Context, searchID string) error {
 	return nil
 }
 
+const defaultQueuedSearchTTL = 15 * time.Minute
+
 // SearchAndPoll runs a Soulseek search, polls until completion or idle timeout,
 // and deletes the search from slskd immediately after collecting responses.
 func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts SearchOptions) (Search, error) {
@@ -228,6 +230,33 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 			return cached, nil
 		}
 	}
+	if opts.BypassCache || cacheKey == "" {
+		return c.executeSearchAndPoll(ctx, searchText, cacheKey, opts)
+	}
+
+	sfCtx, sfCancel := context.WithTimeout(context.WithoutCancel(ctx), defaultQueuedSearchTTL+c.searchTimeout+time.Minute)
+	ch := c.searchFlight.DoChan(cacheKey, func() (any, error) {
+		defer sfCancel()
+		if c.searchCache != nil {
+			if cached, ok := c.searchCache.Get(cacheKey); ok {
+				return cached, nil
+			}
+		}
+		return c.executeSearchAndPoll(sfCtx, searchText, cacheKey, opts)
+	})
+
+	select {
+	case <-ctx.Done():
+		return Search{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return Search{}, res.Err
+		}
+		return cloneSearch(res.Val.(Search)), nil
+	}
+}
+
+func (c *Client) executeSearchAndPoll(ctx context.Context, searchText, cacheKey string, opts SearchOptions) (Search, error) {
 	searchID, err := c.CreateSearch(ctx, searchText, opts)
 	if err != nil {
 		return Search{}, err
@@ -255,8 +284,11 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 		idleTTL = time.Duration(opts.IdleTimeoutMS) * time.Millisecond
 	}
 
-	deadline := c.nowFn().Add(totalTTL)
-	lastActivity := c.nowFn()
+	queuedDeadline := c.nowFn().Add(defaultQueuedSearchTTL)
+	var deadline time.Time
+	var lastActivity time.Time
+	startedActive := false
+	wasQueued := false
 	lastCount := -1
 	consecPollErrs := 0
 
@@ -265,8 +297,11 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 			return Search{}, sleepErr
 		}
 		search, err := c.GetSearch(ctx, searchID, true)
+		now := c.nowFn()
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 5 || !c.nowFn().Before(deadline) {
+			activeExceeded := startedActive && !now.Before(deadline)
+			queuedExceeded := !startedActive && !now.Before(queuedDeadline)
+			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) || consecPollErrs >= 5 || activeExceeded || queuedExceeded {
 				return Search{}, err
 			}
 			consecPollErrs++
@@ -279,15 +314,24 @@ func (c *Client) pollSearchUntilComplete(ctx context.Context, searchID, cacheKey
 			}
 		}
 
+		if strings.Contains(strings.ToLower(search.State), "queued") {
+			wasQueued = true
+		} else if !startedActive {
+			startedActive = true
+			deadline = now.Add(totalTTL)
+			lastActivity = now
+		}
+
 		if curCount := len(search.Responses); curCount != lastCount {
 			lastCount = curCount
-			lastActivity = c.nowFn()
+			if startedActive {
+				lastActivity = now
+			}
 		}
 
 		isDone := search.IsComplete || strings.TrimSpace(search.EndedAt) != "" || strings.Contains(strings.ToLower(search.State), "completed")
-		now := c.nowFn()
-		if isDone || now.After(deadline) || now.Sub(lastActivity) >= idleTTL {
-			domain.Debugf("slskd: search=%s done=%t state=%q responses=%d", searchID, isDone, search.State, len(search.Responses))
+		if isDone || (startedActive && (now.After(deadline) || now.Sub(lastActivity) >= idleTTL)) || (!startedActive && now.After(queuedDeadline)) {
+			domain.Debugf("slskd: search=%s done=%t state=%q wasQueued=%t responses=%d", searchID, isDone, search.State, wasQueued, len(search.Responses))
 			if c.searchCache != nil && len(search.Responses) > 0 {
 				c.searchCache.Set(cacheKey, search)
 			}

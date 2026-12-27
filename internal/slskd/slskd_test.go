@@ -806,3 +806,106 @@ func TestSearchAndPollToleratesTransientPollErrors(t *testing.T) {
 		t.Fatalf("expected 1 response, got %d", len(res.Responses))
 	}
 }
+
+func TestSearchAndPollQueuedDefersActiveTTL(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v0/searches":
+			_, _ = w.Write([]byte(`{"id":"s-queued"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v0/searches/s-queued":
+			n := polls.Add(1)
+			if n <= 8 {
+				_ = json.NewEncoder(w).Encode(Search{ID: "s-queued", State: "Queued"})
+				return
+			}
+			if n == 9 {
+				_ = json.NewEncoder(w).Encode(Search{ID: "s-queued", State: "InProgress"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(Search{
+				ID:         "s-queued",
+				State:      "Completed",
+				IsComplete: true,
+				Responses: []SearchResponse{
+					{Username: "peer1", Files: []SearchFile{{Filename: `@@peer1\A\B\01.flac`, Size: 1000, Length: 60}}},
+				},
+			})
+		case r.Method == http.MethodPut || r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(
+		srv.URL,
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithPollInterval(10*time.Millisecond),
+		WithSearchTimeouts(50*time.Millisecond, 50*time.Millisecond),
+	)
+	res, err := c.SearchAndPoll(context.Background(), "queued test", SearchOptions{})
+	if err != nil {
+		t.Fatalf("SearchAndPoll failed: %v", err)
+	}
+	if len(res.Responses) != 1 {
+		t.Fatalf("expected 1 response after leaving Queued state, got %d", len(res.Responses))
+	}
+}
+
+func TestSearchAndPollDeduplicatesInFlight(t *testing.T) {
+	var creates atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v0/searches":
+			creates.Add(1)
+			time.Sleep(40 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"id":"s-sf"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v0/searches/s-sf":
+			_ = json.NewEncoder(w).Encode(Search{
+				ID:         "s-sf",
+				State:      "Completed",
+				IsComplete: true,
+				Responses: []SearchResponse{
+					{Username: "peer1", Files: []SearchFile{{Filename: `@@peer1\A\B\01.flac`, Size: 1000, Length: 60}}},
+				},
+			})
+		case r.Method == http.MethodPut || r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(
+		srv.URL,
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithPollInterval(5*time.Millisecond),
+		WithSearchTimeouts(2*time.Second, time.Second),
+	)
+	const n = 5
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := c.SearchAndPoll(context.Background(), "dedupe query", SearchOptions{FileLimit: 50})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(res.Responses) != 1 {
+				errs <- fmt.Errorf("expected 1 response, got %d", len(res.Responses))
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := creates.Load(); got != 1 {
+		t.Fatalf("expected 1 upstream CreateSearch call, got %d", got)
+	}
+}

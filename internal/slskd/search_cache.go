@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	defaultSearchCacheTTL        = 5 * time.Minute
+	defaultSearchCacheTTL        = 10 * time.Minute
 	defaultSearchCacheMaxEntries = 128
 )
 

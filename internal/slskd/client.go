@@ -14,6 +14,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 )
 
@@ -103,6 +104,7 @@ type Client struct {
 	peerCooldown       map[string]time.Time
 	peerRRIdx          int
 	searchCache        *SearchCache
+	searchFlight       singleflight.Group
 	poller             *downloadPoller
 }
 
