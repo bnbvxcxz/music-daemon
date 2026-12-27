@@ -11,10 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bnbvxcxz/music-daemon/internal/coverart"
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
-	"github.com/bnbvxcxz/music-daemon/internal/lyrics"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
@@ -902,7 +901,7 @@ func (s *Server) handleSaveCoverSettings(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	cfg := coverart.DefaultConfig()
+	cfg := app.DefaultCoverArtConfig()
 	cfg.EnabledProviders = map[string]bool{
 		"caa":    r.FormValue("prov_caa") == "1",
 		"itunes": r.FormValue("prov_itunes") == "1",
@@ -936,11 +935,11 @@ func (s *Server) handleSaveLyricsSettings(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadRequest, "invalid form")
 		return
 	}
-	cfg := lyrics.DefaultConfig()
+	cfg := app.DefaultLyricsConfig()
 	cfg.EnabledProviders = map[string]bool{
-		lyrics.ProviderLRCLIB:    r.FormValue("prov_lrclib") == "1",
-		lyrics.ProviderNetEase:   r.FormValue("prov_netease") == "1",
-		lyrics.ProviderLyricsOVH: r.FormValue("prov_lyricsovh") == "1",
+		app.LyricProviderLRCLIB:    r.FormValue("prov_lrclib") == "1",
+		app.LyricProviderNetEase:   r.FormValue("prov_netease") == "1",
+		app.LyricProviderLyricsOVH: r.FormValue("prov_lyricsovh") == "1",
 	}
 	var prio []string
 	for _, p := range strings.Split(r.FormValue("priority"), ",") {

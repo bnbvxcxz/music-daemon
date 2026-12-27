@@ -28,10 +28,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
-	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 	xdraw "golang.org/x/image/draw"
@@ -777,40 +777,7 @@ func (s *Server) serveTrackAudio(w http.ResponseWriter, r *http.Request, downloa
 }
 
 func proxySubsonicTrackStream(w http.ResponseWriter, r *http.Request, dc DownloaderConfig, title string) bool {
-	if strings.TrimSpace(dc.SubsonicURL) == "" || strings.TrimSpace(title) == "" {
-		return false
-	}
-	sc := subsonic.NewClient(dc.SubsonicURL, dc.SubsonicUser, dc.SubsonicPass)
-	songs, err := sc.Search3(r.Context(), title, 1)
-	if err != nil || len(songs) == 0 {
-		return false
-	}
-	streamURL, err := sc.BuildStreamURL(songs[0].ID)
-	if err != nil {
-		return false
-	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, streamURL, nil)
-	if err != nil {
-		return false
-	}
-	if rng := r.Header.Get("Range"); rng != "" {
-		req.Header.Set("Range", rng)
-	}
-	sResp, err := httpclient.NewClient(30 * time.Second).Do(req)
-	if err != nil {
-		return false
-	}
-	defer sResp.Body.Close()
-	for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
-		if v := sResp.Header.Get(hdr); v != "" {
-			w.Header().Set(hdr, v)
-		}
-	}
-	if sResp.StatusCode >= 200 && sResp.StatusCode < 400 {
-		w.WriteHeader(sResp.StatusCode)
-	}
-	_, _ = io.Copy(w, sResp.Body)
-	return true
+	return app.ProxySubsonicTrackStream(w, r, dc, title)
 }
 
 func (s *Server) handleStreamQuarantine(w http.ResponseWriter, r *http.Request) {

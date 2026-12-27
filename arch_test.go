@@ -641,16 +641,11 @@ func TestMutatingRoutesRequireWritableParity(t *testing.T) {
 func TestWebNonAppImportsRatchet(t *testing.T) {
 	allowed := map[string]bool{
 		"github.com/bnbvxcxz/music-daemon/internal/app":        true,
-		"github.com/bnbvxcxz/music-daemon/internal/coverart":   true,
 		"github.com/bnbvxcxz/music-daemon/internal/domain":     true,
 		"github.com/bnbvxcxz/music-daemon/internal/httpclient": true,
-		"github.com/bnbvxcxz/music-daemon/internal/lyrics":     true,
 		"github.com/bnbvxcxz/music-daemon/internal/matcher":    true,
-		"github.com/bnbvxcxz/music-daemon/internal/mb":         true,
-		"github.com/bnbvxcxz/music-daemon/internal/subsonic":   true,
 		"github.com/bnbvxcxz/music-daemon/internal/tagger":     true,
 		"github.com/bnbvxcxz/music-daemon/internal/worker":     true,
-		"github.com/bnbvxcxz/music-daemon/internal/ytdlp":      true,
 	}
 	fset := token.NewFileSet()
 	files, err := filepath.Glob(filepath.Join("internal", "web", "*.go"))

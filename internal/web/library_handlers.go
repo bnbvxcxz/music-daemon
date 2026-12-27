@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 )
 
 func saveLibraryPrefsCookie(w http.ResponseWriter, qp url.Values, prefs libraryPrefs, tab, artistMode, sortBy, dir, genre, albumView string, groupRG bool) {
@@ -235,7 +235,7 @@ func (s *Server) handleSaveDownloaders(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg = NormalizeDownloaderConfig(cfg)
 	if err := s.backend.SaveDownloaderConfig(r.Context(), cfg); err != nil {
-		if errors.Is(err, ytdlp.ErrInvalidBinary) {
+		if errors.Is(err, app.ErrInvalidYtdlpBinary) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

@@ -14,10 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
-	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
-	"github.com/bnbvxcxz/music-daemon/internal/mb"
 )
 
 func (s *Server) handleUpdateTrackTags(w http.ResponseWriter, r *http.Request) {
@@ -123,11 +122,11 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 	album := strings.TrimSpace(r.URL.Query().Get("album"))
 	trackCnt, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("tracks")))
 	if kind == "release" && (artist != "" || album != "") {
-		if fielded := mb.BuildReleaseSearchQuery(artist, album); fielded != "" {
+		if fielded := app.BuildMBReleaseSearchQuery(artist, album); fielded != "" {
 			q = fielded
 		}
 	}
-	searchCtx, cancel := context.WithTimeout(mb.WithMaxBusyRetries(httpclient.WithInteractivePriority(r.Context()), 1), 6*time.Second)
+	searchCtx, cancel := context.WithTimeout(app.WithMBMaxBusyRetries(app.WithInteractivePriority(r.Context()), 1), 6*time.Second)
 	defer cancel()
 	if kind == "artist" {
 		s.handleMatchArtistSearch(searchCtx, w, q, r.URL.Query().Get("albums"))
@@ -140,7 +139,7 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if kind == "release" && (artist != "" || album != "" || trackCnt > 0) {
-		rels = mb.RankReleaseMatches(rels, artist, album, trackCnt)
+		rels = app.RankMBReleaseMatches(rels, artist, album, trackCnt)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var b strings.Builder
@@ -256,9 +255,9 @@ func (s *Server) mergeSplitArtistFallback(ctx context.Context, q string, albumSe
 	return candidates, unambiguous
 }
 
-func scoreArtistMatchCandidates(q string, res mb.CatalogSearchResult, albumSet map[string]struct{}) ([]artistMatchCandidate, bool) {
+func scoreArtistMatchCandidates(q string, res app.MBCatalogSearchResult, albumSet map[string]struct{}) ([]artistMatchCandidate, bool) {
 	rgByArtist := make(map[string]map[string]struct{})
-	addRGs := func(hits []mb.ReleaseGroupHit) {
+	addRGs := func(hits []app.MBReleaseGroupHit) {
 		for _, rg := range hits {
 			if rg.ArtistMBID == "" {
 				continue
@@ -322,7 +321,7 @@ func scoreArtistMatchCandidates(q string, res mb.CatalogSearchResult, albumSet m
 	return candidates, unambiguous
 }
 
-func writeRecordingMatchListHTML(b *strings.Builder, recs []mb.RecordingSearchHit) {
+func writeRecordingMatchListHTML(b *strings.Builder, recs []app.MBRecordingSearchHit) {
 	if len(recs) == 0 {
 		b.WriteString(`<li class="muted">No matching recordings found.</li>`)
 		return
