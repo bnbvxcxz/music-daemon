@@ -111,7 +111,7 @@ function loadRemoteCoverProposals() {
       if (pstat && mbid) {
         const hasLocal = currentSrc && !currentSrc.startsWith("data:") && !currentSrc.includes("coverartarchive.org");
         if (hasLocal && !hasCAA) {
-          pstat.innerHTML = '<span class="badge badge-ok">Local Cover ✓</span> <span class="badge badge-warn">Missing on Cover Art Archive</span> · <a href="https://musicbrainz.org/release/' + encodeURIComponent(mbid) + '/add-cover-art" target="_blank" rel="noopener">Upload to MusicBrainz CAA ↗</a>';
+          pstat.innerHTML = '<span class="badge badge-ok">Local Cover ✓</span> <span class="badge badge-warn">Missing on Cover Art Archive</span> · <a href="https://musicbrainz.org/release/' + encodeURIComponent(mbid) + '/add-cover-art" target="_blank" rel="noopener noreferrer">Upload to MusicBrainz CAA ↗</a>';
         } else if (hasCAA) {
           pstat.innerHTML = '<span class="badge badge-ok">Cover Art Archive ✓</span>';
         }
@@ -222,8 +222,8 @@ function openInspectModal(trackId) {
         + "<tr><th>File Size</th><td>" + escHtml(mb) + (info.read_only ? ' <span class="badge">Read-Only</span>' : "") + "</td></tr>"
         + "<tr><th>Cover Art</th><td>" + escHtml(info.cover_info || "None") + "</td></tr>"
         + "<tr><th>Path</th><td><code>" + escHtml(info.path) + "</code></td></tr>"
-        + (info.release_mbid ? '<tr><th>Release MBID</th><td><code>' + escHtml(info.release_mbid) + '</code> <a href="https://musicbrainz.org/release/' + encodeURIComponent(info.release_mbid) + '" target="_blank" rel="noopener">MusicBrainz ↗</a></td></tr>' : "")
-        + (info.recording_mbid ? '<tr><th>Recording MBID</th><td><code>' + escHtml(info.recording_mbid) + '</code> <a href="https://musicbrainz.org/recording/' + encodeURIComponent(info.recording_mbid) + '" target="_blank" rel="noopener">MusicBrainz ↗</a></td></tr>' : "")
+        + (info.release_mbid ? '<tr><th>Release MBID</th><td><code>' + escHtml(info.release_mbid) + '</code> <a href="https://musicbrainz.org/release/' + encodeURIComponent(info.release_mbid) + '" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a></td></tr>' : "")
+        + (info.recording_mbid ? '<tr><th>Recording MBID</th><td><code>' + escHtml(info.recording_mbid) + '</code> <a href="https://musicbrainz.org/recording/' + encodeURIComponent(info.recording_mbid) + '" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a></td></tr>' : "")
         + (info.lyrics ? "<tr><th>Lyrics" + (info.lyrics_source ? " (" + escHtml(info.lyrics_source) + ")" : "") + '</th><td><pre id="inspect-lyrics-pre" style="white-space:pre-wrap;max-height:140px;overflow:auto;margin:0;font-size:0.8rem;">' + escHtml(info.lyrics_plain || info.lyrics) + "</pre>" + ((info.lyrics_plain && info.lyrics_plain !== info.lyrics) ? '<button type="button" id="inspect-lyrics-toggle-btn" class="badge" style="margin-top:0.35rem;cursor:pointer;">Show Raw eLRC</button>' : "") + "</td></tr>" : "")
         + "</tbody></table></div>";
       body.innerHTML = html;

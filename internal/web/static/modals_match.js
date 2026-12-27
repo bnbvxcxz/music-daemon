@@ -49,7 +49,7 @@ function loadMergePreview(ids, compareMbid) {
         + (p.remote_note ? '<span class="badge">' + escHtml(p.remote_note) + "</span>" : "")
         + "</div>";
       if (p.collisions && p.collisions.length) {
-        html += '<div style="padding:0.5rem 0.65rem;border:1px solid #854d0e;background:#1c1917;border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">'
+        html += '<div class="banner-warn" style="padding:0.5rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">'
           + '<strong style="color:var(--warn);">Disc/Track Collisions (' + p.collisions.length + "):</strong> ";
         html += p.collisions.map(c => "D" + c.disc + "-T" + c.track + " (" + escHtml((c.titles || []).join(" / ")) + ")").join("; ");
         html += " — consider enabling <em>Auto-renumber discs</em>.</div>";

@@ -226,6 +226,15 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 		t.Fatalf("/api/fs/browse missing writable:true or real_dir: code=%d body=%s", fsRec.Code, fsRec.Body.String())
 	}
 
+	if strings.Contains(mtRec.Body.String(), `rel="noopener"`) {
+		t.Fatalf("modals_tags.js must use rel=\"noopener noreferrer\" on external links")
+	}
+	mmRec := httptest.NewRecorder()
+	h.ServeHTTP(mmRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/modals_match.js", nil))
+	if strings.Contains(mmRec.Body.String(), "#1c1917") || strings.Contains(mmRec.Body.String(), "#854d0e") {
+		t.Fatalf("modals_match.js must not contain hardcoded dark-mode hex colors")
+	}
+
 	// 2. library.html and duplicates.html wrap messages/errors in .flash-toast.
 	libRec := httptest.NewRecorder()
 	h.ServeHTTP(libRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?msg=Saved+OK&err=Sync+Failed", nil))
