@@ -193,11 +193,41 @@ window.mdSearchMusicBrainz = function(opts) {
     }
     html += "</ul>";
     box.innerHTML = html;
+    const listEl = box.querySelector("ul.match-list");
     for (const btn of box.querySelectorAll(".md-mb-pick")) {
       btn.addEventListener("click", () => {
         const picked = items[parseInt(btn.dataset.idx || "0", 10)];
-        if (picked && typeof opts.onSelect === "function") opts.onSelect(picked.id, picked);
-        box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(picked.id) + "</span>";
+        if (!picked) return;
+        if (typeof opts.onSelect === "function") opts.onSelect(picked.id, picked);
+        if (listEl) listEl.style.display = "none";
+        const prevCard = box.querySelector(".md-mb-selected");
+        if (prevCard) prevCard.remove();
+        const card = document.createElement("div");
+        card.className = "md-mb-selected";
+        card.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.5rem 0.65rem;border:1px solid var(--ok,#22c55e);border-radius:var(--radius-sm);background:var(--surface-2,rgba(34,197,94,0.08));";
+        const meta = kind === "recording"
+          ? [picked.artist, picked.album, picked.date, picked.country, picked.format].filter(Boolean).join(" · ")
+          : [picked.artist, picked.date, picked.country, picked.format, picked.label, picked.status].filter(Boolean).join(" · ");
+        const localCount = Number(opts.tracks) || 0;
+        const targetCount = Number(picked.tracks) || 0;
+        let countBadge = "";
+        if (localCount > 0 && targetCount > 0) {
+          const same = localCount === targetCount;
+          countBadge = `<span class="badge ${same ? "badge-ok" : "badge-warn"}">Local: ${localCount} → Target: ${targetCount} tracks</span>`;
+        } else if (targetCount > 0) {
+          countBadge = `<span class="badge">${targetCount} tracks</span>`;
+        }
+        card.innerHTML = `<div style="min-width:0;">`
+          + `<div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;"><span class="badge badge-ok">Selected</span><strong>${escHtml(picked.title)}</strong>${picked.disambig ? ` <span class="muted" style="font-size:0.75rem;">(${escHtml(picked.disambig)})</span>` : ""} ${countBadge}</div>`
+          + (meta ? `<div class="muted" style="font-size:0.75rem;margin-top:0.15rem;">${escHtml(meta)}</div>` : "")
+          + `<div style="font-size:0.74rem;margin-top:0.15rem;"><code>${escHtml(picked.id)}</code></div>`
+          + `</div>`
+          + `<button type="button" class="md-mb-change" style="white-space:nowrap;">Change selection</button>`;
+        card.querySelector(".md-mb-change").addEventListener("click", () => {
+          card.remove();
+          if (listEl) listEl.style.display = "flex";
+        });
+        box.prepend(card);
       });
     }
   };

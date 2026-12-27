@@ -75,3 +75,35 @@ func TestReleaseDetailEditionSwitcherUsesPreviewModal(t *testing.T) {
 		t.Fatalf("expected exactly 1 switch-edition form (inside confirmation modal), got %d", strings.Count(body, `/switch-edition"`))
 	}
 }
+
+func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
+	const curMBID = "11111111-1111-1111-1111-111111111111"
+	const rgMBID = "33333333-3333-3333-3333-333333333333"
+
+	backend := &stubEditionSwitchBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ReleaseDetailView{
+			Release: domain.Release{
+				MBID:         curMBID,
+				Title:        "Test Album",
+				ArtistCredit: "Test Artist",
+			},
+			ReleaseGroupMBID:   rgMBID,
+			IsReleaseGroupView: true,
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/releases/mbz/"+curMBID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="match-album-form"`) || !strings.Contains(body, `name="redirect"`) {
+		t.Fatal("expected match-album-form to include hidden redirect input in release-group view")
+	}
+}
