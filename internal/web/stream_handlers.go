@@ -13,6 +13,7 @@ import (
 	"image/jpeg"
 	_ "image/png" // Register PNG decoder for cover thumbnail generation.
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -975,7 +976,8 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 	select {
 	case transcodeSem <- struct{}{}:
 		defer func() { <-transcodeSem }()
-	case <-r.Context().Done():
+	default:
+		http.Error(w, "stream transcode capacity reached", http.StatusServiceUnavailable)
 		return
 	}
 	ffArgs := []string{"-v", "error", "-threads", "2"}
@@ -1024,7 +1026,9 @@ func serveAudioFile(w http.ResponseWriter, r *http.Request, path string) {
 		reap()
 		return
 	}
-	_ = cmd.Wait()
+	if waitErr := cmd.Wait(); waitErr != nil && r.Context().Err() == nil {
+		log.Printf("WARN stream transcode ffmpeg wait %s: %v", path, waitErr)
+	}
 }
 
 func (s *Server) handleTrackSpectrogram(w http.ResponseWriter, r *http.Request) {

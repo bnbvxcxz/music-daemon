@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -156,5 +157,30 @@ func TestCoverThumbLRUAndPruneThrottle(t *testing.T) {
 	pruneThumbDir(dir, 1024, time.Hour)
 	if _, err := os.Stat(tmpFile2); err != nil {
 		t.Fatal("expected second pruneThumbDir within 30m to be throttled")
+	}
+}
+
+func TestServeAudioFileTranscodeSaturationReturns503(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	// Fill transcodeSem completely.
+	slots := cap(transcodeSem)
+	for i := 0; i < slots; i++ {
+		transcodeSem <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < slots; i++ {
+			<-transcodeSem
+		}
+	}()
+
+	p := filepath.Join(t.TempDir(), "test.flac")
+	_ = os.WriteFile(p, []byte("fLaC"), 0o644)
+	r := httptest.NewRequest(http.MethodGet, "/stream/track/1?transcode=1", nil)
+	w := httptest.NewRecorder()
+	serveAudioFile(w, r, p)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when transcodeSem saturated, got %d", w.Code)
 	}
 }
