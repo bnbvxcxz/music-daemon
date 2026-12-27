@@ -96,8 +96,8 @@ func TestRunUploadImportCleansUpRawAndExtractedDirs(t *testing.T) {
 	}
 
 	sb.RunUploadImport(sessID, UploadImportRequest{Mode: "library"})
-	if _, err := os.Stat(filepath.Join(sessDir, "raw")); !os.IsNotExist(err) {
-		t.Fatalf("expected raw dir to be removed after runUploadImport, stat err=%v", err)
+	if _, err := os.Stat(rawFile); err != nil {
+		t.Fatalf("expected failed source file %s to be preserved after failed import, stat err=%v", rawFile, err)
 	}
 	if _, err := os.Stat(filepath.Join(sessDir, "session.json")); err != nil {
 		t.Fatalf("expected session.json preserved for status polling: %v", err)
