@@ -21,10 +21,10 @@ var (
 	featTokenRe         = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?)\b`)
 	artistFeatTokenRe   = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?|with|pres\.?|presents)\b`)
 	artistSplitRe       = regexp.MustCompile(`(?i)\s*(?:,|;|/|、|&|\+|×|\band\b|\bvs\.?\b)\s*`)
-	multiSpaceRe  = regexp.MustCompile(`\s+`)
-	volumeRe      = regexp.MustCompile(`(?i)\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b`)
-	yearPrefixRe  = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
-	romanNumerals = []string{"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"}
+	multiSpaceRe        = regexp.MustCompile(`\s+`)
+	volumeRe            = regexp.MustCompile(`(?i)\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b`)
+	yearPrefixRe        = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
+	romanNumerals       = []string{"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"}
 )
 
 // TrackSearchContext represents TrackSearchContext data.
