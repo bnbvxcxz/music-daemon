@@ -313,12 +313,15 @@ type UnifiedArtistHit struct {
 // UnifiedAlbumHit represents UnifiedAlbumHit data.
 type UnifiedAlbumHit struct {
 	MBID             string
+	ReleaseGroupMBID string
+	ArtistMBID       string
 	Title            string
 	ArtistName       string
 	PrimaryType      string
 	FirstReleaseDate string
 	CoverURL         string
 	DetailURL        string
+	LocalDetailURL   string
 	InLibrary        bool
 	Quality          string
 	TrackCount       int

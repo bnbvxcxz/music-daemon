@@ -117,7 +117,7 @@
   {{if $hasLocalAlb}}
   <div class="grid">
     {{range .UnifiedAlbums}}{{if .InLibrary}}
-    {{template "album_card" (dict "Href" .DetailURL "Title" .Title "Artist" .ArtistName "MBID" .MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Selectable" true "Date" .FirstReleaseDate "PrimaryType" .PrimaryType "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "In Library" "LocalOnly" (eq $.Scope "local"))}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .LocalDetailURL "Title" .Title "Artist" .ArtistName "ArtistMBID" .ArtistMBID "MBID" .MBID "ReleaseGroupMBID" .ReleaseGroupMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Selectable" true "Date" .FirstReleaseDate "PrimaryType" .PrimaryType "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "In Library" "LocalOnly" (eq $.Scope "local"))}}
     {{end}}{{end}}
   </div>
   {{end}}
@@ -157,6 +157,13 @@
 
   {{if .UnifiedTracks}}
   <h3>Tracks ({{.TrackPagination.Total}})</h3>
+  <div id="wanted-tracks-bar" class="card" style="display:none;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+    <span id="wanted-tracks-count" class="muted">0 selected</span>
+    <div class="actions">
+      <button type="button" data-ui-action="clear-wanted-sel">Clear</button>
+      <button type="button" data-ui-action="submit-wanted-sel" class="btn-primary">Grab Selected Missing</button>
+    </div>
+  </div>
   <div class="table-wrap"><table>
     <thead><tr><th class="col-check"><input type="checkbox" id="select-all-tracks" aria-label="Select all tracks"></th><th>Title</th><th class="col-artist">Artist</th><th>Album</th><th>Status / Quality</th><th class="col-actions">Actions</th></tr></thead>
     <tbody>

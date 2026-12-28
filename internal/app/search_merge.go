@@ -180,12 +180,15 @@ func buildLocalUnifiedAlbumHit(al LibraryAlbumRow, isLocalScope bool) UnifiedAlb
 	}
 	return UnifiedAlbumHit{
 		MBID:             mbid,
+		ReleaseGroupMBID: domain.NormalizeMBID(al.ReleaseGroupMBID),
+		ArtistMBID:       domain.NormalizeMBID(al.ArtistMBID),
 		Title:            al.Title,
 		ArtistName:       al.AlbumArtist,
 		PrimaryType:      "Album",
 		FirstReleaseDate: yearStr,
 		CoverURL:         al.CoverURL,
 		DetailURL:        detailURL,
+		LocalDetailURL:   localAlbumURL(al.FirstTrackID),
 		InLibrary:        true,
 		Quality:          al.Quality,
 		TrackCount:       al.TrackCount,
@@ -232,12 +235,17 @@ func mergeUnifiedAlbums(view *SearchView) []UnifiedAlbumHit {
 				if rg.PrimaryType != "" {
 					albums[idx].PrimaryType = rg.PrimaryType
 				}
+				if albums[idx].ReleaseGroupMBID == "" && mbid != "" {
+					albums[idx].ReleaseGroupMBID = mbid
+				}
 			}
 			continue
 		}
 		newIdx := len(albums)
 		albums = append(albums, UnifiedAlbumHit{
 			MBID:             mbid,
+			ReleaseGroupMBID: mbid,
+			ArtistMBID:       domain.NormalizeMBID(rg.ArtistMBID),
 			Title:            rg.Title,
 			ArtistName:       rg.ArtistName,
 			PrimaryType:      rg.PrimaryType,

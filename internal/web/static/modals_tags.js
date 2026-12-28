@@ -272,7 +272,11 @@ function openInspectModal(trackId) {
       const specBtn = document.createElement("button");
       specBtn.type = "button";
       specBtn.textContent = "Spectrogram";
-      specBtn.addEventListener("click", () => openTranscodeModal(info.track_id, info.title || "Track"));
+      specBtn.addEventListener("click", () => {
+        if (window.OverlayManager) window.OverlayManager.closeElement(m);
+        else m.classList.remove("open");
+        openTranscodeModal(info.track_id, info.title || "Track");
+      });
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.textContent = "Edit Tags / Lyrics";

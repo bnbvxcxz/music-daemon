@@ -322,11 +322,12 @@
               <option value="sidecar">Sidecar (.lrc only)</option>
               <option value="embed">Embedded only</option>
             </select>
+            </div>
           </div>
           <textarea id="et-lyrics" name="lyrics" rows="5" placeholder="[00:12.34] Synced or plain lyrics..." style="width:100%;margin-top:0.25rem;font-family:var(--mono, monospace);font-size:0.82rem;"></textarea>
         </div>
         <div class="actions" style="justify-content:space-between;">
-          <button type="button" data-ui-action="save-track-lyrics">Save Lyrics Only</button>
+          <button type="button" id="et-save-lyrics-btn" data-ui-action="save-track-lyrics">Save Lyrics Only</button>
           <div class="actions">
             <button type="button" data-modal-close="edit-track-modal">Cancel</button>
             <button type="submit">Save Track Tags</button>

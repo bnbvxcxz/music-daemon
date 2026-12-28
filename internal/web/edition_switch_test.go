@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -142,6 +144,30 @@ func TestAPIAlbumTracksEndpoints(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, `"id":42`) || !strings.Contains(body, `"Owned Track"`) || strings.Contains(body, `"Missing Track"`) {
 		t.Fatalf("unexpected /api/releases/mbz/.../tracks body: %s", body)
+	}
+}
+
+type failingSubsonicBackend struct {
+	*fakeWebBackend
+}
+
+func (failingSubsonicBackend) TriggerSubsonicScan(context.Context) (subsonic.ScanStatus, error) {
+	return subsonic.ScanStatus{}, errors.New("subsonic unreachable")
+}
+
+func TestSubsonicScanErrorReturnsNon2xx(t *testing.T) {
+	srv, err := NewServer(failingSubsonicBackend{fakeWebBackend: &fakeWebBackend{}}, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/settings/subsonic/scan", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code < 400 {
+		t.Fatalf("expected non-2xx status on Subsonic scan failure, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Header().Get("HX-Trigger"), "showToast") {
+		t.Fatalf("expected HX-Trigger showToast header on failure, got %q", rec.Header().Get("HX-Trigger"))
 	}
 }
 

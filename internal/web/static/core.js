@@ -452,7 +452,9 @@ document.addEventListener("click", (e) => {
   }
 
   if (e.target.classList && e.target.classList.contains("modal-backdrop") && e.target.classList.contains("open")) {
-    window.OverlayManager.closeElement(e.target);
+    if (e.target.dataset.backdropClose === "1") {
+      window.OverlayManager.closeElement(e.target);
+    }
     return;
   }
 
@@ -1589,13 +1591,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const openId = ev.target.closest("[data-modal-open]");
     if (openId) {
       const m = document.getElementById(openId.dataset.modalOpen);
-      if (m) m.classList.add("open");
+      if (m) window.OverlayManager.openModal(m);
       return;
     }
     const closeId = ev.target.closest("[data-modal-close]");
     if (closeId) {
       const m = document.getElementById(closeId.dataset.modalClose);
-      if (m) m.classList.remove("open");
+      if (m) window.OverlayManager.closeElement(m);
       return;
     }
     if (ev.target && ev.target.classList && ev.target.classList.contains("modal-backdrop") && ev.target.dataset.backdropClose === "1") {

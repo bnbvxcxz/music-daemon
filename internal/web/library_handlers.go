@@ -286,6 +286,8 @@ func (s *Server) handleTriggerSubsonicScan(w http.ResponseWriter, r *http.Reques
 	st, err := s.backend.TriggerSubsonicScan(r.Context())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
+		setHXToastHeader(w, "Navidrome Scan Error: "+err.Error(), true, nil)
+		w.WriteHeader(http.StatusBadGateway)
 		_, _ = fmt.Fprintf(w, `<div id="conn-test-result" class="actions" style="margin-top:0.65rem;"><span class="badge badge-err">Navidrome Scan Error: %s</span></div>`, html.EscapeString(err.Error()))
 		return
 	}
