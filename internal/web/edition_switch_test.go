@@ -247,6 +247,49 @@ func TestArtistDetailLocalViewStaysOnMBZRoute(t *testing.T) {
 	}
 }
 
+func TestReleaseDetailSingleHeroAndGroupedMenu(t *testing.T) {
+	const curMBID = "11111111-1111-1111-1111-111111111111"
+	const altMBID = "22222222-2222-2222-2222-222222222222"
+	const rgMBID = "33333333-3333-3333-3333-333333333333"
+	backend := &stubEditionSwitchBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ReleaseDetailView{
+			Release: domain.Release{
+				MBID:         curMBID,
+				Title:        "Single Hero Album",
+				ArtistCredit: "Test Artist",
+			},
+			ReleaseGroupMBID: rgMBID,
+			Editions: []domain.Release{
+				{MBID: curMBID, Title: "Single Hero Album"},
+				{MBID: altMBID, Title: "Single Hero Album", Disambiguation: "Deluxe"},
+			},
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+curMBID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Count(body, `<h1 style="margin:0;">Single Hero Album</h1>`) != 1 || strings.Contains(body, `<h2 style="margin:0;">Single Hero Album</h2>`) {
+		t.Fatal("expected single h1 hero title without duplicate h2")
+	}
+	if !strings.Contains(body, "All Pressings →") {
+		t.Fatal("expected All Pressings link inside Edition Switcher footer")
+	}
+	for _, grp := range []string{">Metadata<", ">Files &amp; Audio<", ">External<", ">Danger<"} {
+		if !strings.Contains(body, grp) {
+			t.Fatalf("expected grouped menu label %s", grp)
+		}
+	}
+}
+
 func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
 	const curMBID = "11111111-1111-1111-1111-111111111111"
 	const rgMBID = "33333333-3333-3333-3333-333333333333"

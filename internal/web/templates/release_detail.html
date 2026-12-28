@@ -6,85 +6,85 @@
 {{if .Error}}<div class="flash-toast flash-toast-err" role="alert"><span>{{.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 {{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 
-<div class="page-header page-header-card">
-  <div class="page-header-text">
-    <h1>{{.Detail.Release.Title}}</h1>
-    <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
-  </div>
-  <div class="actions page-header-actions">
-    {{$localURL := .Detail.LocalURL}}{{if and (not $localURL) .Detail.LocalAlbum (gt .Detail.FirstTrackID 0)}}{{$localURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
-    {{$remoteURL := .Detail.RemoteURL}}{{if and (not $remoteURL) (not .Detail.LocalAlbum)}}{{$remoteURL = $curURL}}{{end}}
-    {{if or $localURL $remoteURL}}
-    <div class="btn-group view-toggle" role="group" aria-label="View mode">
-      {{if .Detail.LocalAlbum}}
-        {{if $remoteURL}}
-        <a class="btn" href="{{$remoteURL}}">Remote MBZ View</a>
-        {{else}}
-        <button type="button" data-ui-action="match-album-modal">Remote MBZ View</button>
-        {{end}}
-      {{else}}
-        {{if $localURL}}
-        <a class="btn btn-primary" href="{{$localURL}}">Local View</a>
-        {{else}}
-        <button type="button" disabled title="No owned local tracks for this release">Local View</button>
-        {{end}}
-      {{end}}
-    </div>
-    {{end}}
-    {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}<a class="btn" href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}">All Pressings</a>{{end}}
-    <a class="btn" href="/library?tab=albums">← Albums</a>
-  </div>
-</div>
-
-<div id="release-hero-card" class="card release-hero-card">
-  <div class="actions">
-    <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" data-cover-lightbox="1" style="width:96px;height:96px;cursor:zoom-in;">
-    <div>
-      <h2 style="margin:0;">{{.Detail.Release.Title}}</h2>
-      <div>{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}</div>
-      <div class="muted">
-        {{if .Detail.Release.ReleaseDate}}Date: {{.Detail.Release.ReleaseDate}} · {{end}}
-        {{if .Detail.Release.Label}}Label: {{if .Detail.Release.LabelMBID}}<a href="/labels/{{.Detail.Release.LabelMBID}}">{{.Detail.Release.Label}}</a>{{else}}{{.Detail.Release.Label}}{{end}} · {{end}}
-        {{if .Detail.Release.CatalogNumber}}Cat#: {{.Detail.Release.CatalogNumber}} · {{end}}
-        {{if .Detail.Barcode}}Barcode: {{.Detail.Barcode}} · {{end}}
-        {{if .Detail.Release.Format}}Format: {{.Detail.Release.Format}}{{end}}
-      </div>
-      <div class="actions" style="margin-top:0.35rem;">
-        {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
-        {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code> <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</a>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code> <a class="btn" href="https://musicbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;">MusicBrainz ↗</a>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
-        {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
-        {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
-        {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
-          <span class="badge badge-ok">Local Cover ✓</span>
-          <span class="badge badge-warn">Missing on CAA</span>
-          <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.15rem 0.45rem;">Upload to CAA ↗</a>
-        {{end}}
-        {{if gt (len .Detail.Editions) 1}}
-        <details class="menu" style="display:inline-block;">
-          <summary style="padding:0.2rem 0.55rem;font-size:0.8rem;">
-            {{if .Detail.SelectedEditionLabel}}{{.Detail.SelectedEditionLabel}}{{else}}{{if eq .Detail.Release.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Detail.Release.Disambiguation}}{{.Detail.Release.Disambiguation}}{{else}}Standard{{end}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}{{end}} ▾
-          </summary>
-          <div class="menu-pop" style="left:0;right:auto;min-width:19rem;max-height:320px;overflow-y:auto;">
-            {{range .Detail.Editions}}
-            {{$rowDict := dict "Edition" . "PrimaryMBID" $.Detail.PrimaryEditionMBID "InLibrary" $.Detail.InLibraryEditions "CurrentMBID" $.Detail.Release.MBID}}
-            {{if $.Detail.IsReleaseGroupView}}
-            <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
-              {{template "edition_row_body" $rowDict}}
-            </a>
-            {{else if eq .MBID $.Detail.Release.MBID}}
-            <div style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:rgba(99,102,241,0.16);border-bottom:1px solid var(--border);">
-              {{template "edition_row_body" $rowDict}}
+<div id="release-hero-card" class="card release-hero-card" style="flex-direction:column;align-items:stretch;gap:0.75rem;">
+  <div class="actions" style="justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:0.75rem;">
+    <div class="actions" style="align-items:flex-start;flex:1 1 360px;">
+      <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" data-cover-lightbox="1" style="width:96px;height:96px;cursor:zoom-in;flex-shrink:0;">
+      <div style="min-width:0;flex:1;">
+        <h1 style="margin:0;">{{.Detail.Release.Title}}</h1>
+        <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
+        <div class="muted" style="margin-top:0.2rem;">
+          {{if .Detail.Release.Label}}Label: {{if .Detail.Release.LabelMBID}}<a href="/labels/{{.Detail.Release.LabelMBID}}">{{.Detail.Release.Label}}</a>{{else}}{{.Detail.Release.Label}}{{end}} · {{end}}
+          {{if .Detail.Release.CatalogNumber}}Cat#: {{.Detail.Release.CatalogNumber}} · {{end}}
+          {{if .Detail.Barcode}}Barcode: {{.Detail.Barcode}} · {{end}}
+          {{if .Detail.Release.Format}}Format: {{.Detail.Release.Format}}{{end}}
+        </div>
+        <div class="actions" style="margin-top:0.35rem;">
+          {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
+          {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
+          {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
+          {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
+          {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
+            <span class="badge badge-ok">Local Cover ✓</span>
+            <span class="badge badge-warn">Missing on CAA</span>
+            <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.15rem 0.45rem;">Upload to CAA ↗</a>
+          {{end}}
+          {{if gt (len .Detail.Editions) 1}}
+          <details class="menu" style="display:inline-block;">
+            <summary style="padding:0.2rem 0.55rem;font-size:0.8rem;">
+              {{if .Detail.SelectedEditionLabel}}{{.Detail.SelectedEditionLabel}}{{else}}{{if eq .Detail.Release.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Detail.Release.Disambiguation}}{{.Detail.Release.Disambiguation}}{{else}}Standard{{end}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}{{end}} ▾
+            </summary>
+            <div class="menu-pop" style="left:0;right:auto;min-width:19rem;max-height:320px;overflow-y:auto;">
+              {{range .Detail.Editions}}
+              {{$rowDict := dict "Edition" . "PrimaryMBID" $.Detail.PrimaryEditionMBID "InLibrary" $.Detail.InLibraryEditions "CurrentMBID" $.Detail.Release.MBID}}
+              {{if $.Detail.IsReleaseGroupView}}
+              <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
+                {{template "edition_row_body" $rowDict}}
+              </a>
+              {{else if eq .MBID $.Detail.Release.MBID}}
+              <div style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:rgba(99,102,241,0.16);border-bottom:1px solid var(--border);">
+                {{template "edition_row_body" $rowDict}}
+              </div>
+              {{else}}
+              <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-target-discs="{{.DiscCount}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
+                {{template "edition_row_body" $rowDict}}
+              </button>
+              {{end}}
+              {{end}}
+              {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}
+              <div style="padding:0.35rem 0.55rem;border-top:1px solid var(--border);background:var(--sidebar);">
+                <a href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}" style="font-size:0.8rem;">All Pressings →</a>
+              </div>
+              {{end}}
             </div>
-            {{else}}
-            <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-target-discs="{{.DiscCount}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
-              {{template "edition_row_body" $rowDict}}
-            </button>
-            {{end}}
-            {{end}}
-          </div>
-        </details>
+          </details>
+          {{else if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}
+          <a class="btn" href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}" style="min-height:0;padding:0.15rem 0.5rem;font-size:0.78rem;">All Pressings</a>
+          {{end}}
+        </div>
+      </div>
+    </div>
+    <div class="actions page-header-actions" style="flex-shrink:0;">
+      {{$localURL := .Detail.LocalURL}}{{if and (not $localURL) .Detail.LocalAlbum (gt .Detail.FirstTrackID 0)}}{{$localURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
+      {{$remoteURL := .Detail.RemoteURL}}{{if and (not $remoteURL) (not .Detail.LocalAlbum)}}{{$remoteURL = $curURL}}{{end}}
+      {{if or $localURL $remoteURL}}
+      <div class="btn-group view-toggle" role="group" aria-label="View mode">
+        {{if .Detail.LocalAlbum}}
+          {{if $remoteURL}}
+          <a class="btn" href="{{$remoteURL}}">Remote MBZ View</a>
+          {{else}}
+          <button type="button" data-ui-action="match-album-modal">Remote MBZ View</button>
+          {{end}}
+        {{else}}
+          {{if $localURL}}
+          <a class="btn btn-primary" href="{{$localURL}}">Local View</a>
+          {{else}}
+          <button type="button" disabled title="No owned local tracks for this release">Local View</button>
+          {{end}}
         {{end}}
       </div>
+      {{end}}
+      <a class="btn" href="/library?tab=albums">← Albums</a>
     </div>
   </div>
   <div class="actions">
@@ -118,6 +118,16 @@
       <summary aria-label="More album actions" title="More album actions">⋯</summary>
       <div class="menu-pop" style="min-width:14rem;">
         {{if .Detail.Release.MBID}}
+        <div class="muted" style="font-size:0.7rem;text-transform:uppercase;padding:0.2rem 0.5rem;">Metadata</div>
+        <button type="button" data-ui-action="match-album-modal">Re-match to MB</button>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/refresh" style="margin:0;">
+          <button type="submit">Sync MB</button>
+        </form>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/lyrics" style="margin:0;">
+          <button type="submit">Backfill Lyrics</button>
+        </form>
+        <div class="ctx-divider"></div>
+        <div class="muted" style="font-size:0.7rem;text-transform:uppercase;padding:0.2rem 0.5rem;">Files &amp; Audio</div>
         <form method="post" action="/wanted" style="margin:0;">
           <input type="hidden" name="kind" value="release">
           <input type="hidden" name="mbid" value="{{.Detail.Release.MBID}}">
@@ -127,22 +137,20 @@
           <input type="hidden" name="redirect" value="{{$curURL}}">
           <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>{{if .Detail.FirstTrackID}}Grab Missing{{else}}Add to Library / Grab Release{{end}}</button>
         </form>
-        <button type="button" data-ui-action="match-album-modal">Re-match to MB</button>
-        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/refresh" style="margin:0;">
-          <button type="submit">Sync MB</button>
-        </form>
-        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/lyrics" style="margin:0;">
-          <button type="submit">Backfill Lyrics</button>
-        </form>
-        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/seed" style="margin:0;">
-          <button type="submit">MB Seed</button>
-        </form>
-        <a class="btn" href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer">Harmony Actions ↗</a>
         <a class="btn" href="/export/playlist.m3u?release_mbid={{.Detail.Release.MBID}}" hx-boost="false">Export M3U</a>
         {{if .Detail.HasWritable}}
         <button type="button" data-modal-open="reassign-tracks-modal" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
         <button type="button" data-ui-action="replace-album-modal" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
         {{end}}
+        <div class="ctx-divider"></div>
+        <div class="muted" style="font-size:0.7rem;text-transform:uppercase;padding:0.2rem 0.5rem;">External</div>
+        <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a>
+        <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/seed" style="margin:0;">
+          <button type="submit">MB Seed</button>
+        </form>
+        <a class="btn" href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer">Harmony Actions ↗</a>
+        <div class="ctx-divider"></div>
+        <div class="muted" style="font-size:0.7rem;text-transform:uppercase;padding:0.2rem 0.5rem;">Danger</div>
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/unmatch" style="margin:0;" data-confirm="Clear MusicBrainz Release MBID from all local tracks on this album?">
           <button type="submit">Unmatch</button>
         </form>
