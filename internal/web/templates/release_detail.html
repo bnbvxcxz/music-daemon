@@ -368,8 +368,8 @@
           });
         }
       })();
-      let matchAlbumAidSeq = 0;
-      let matchAlbumAidCtrl = null;
+      var matchAlbumAidSeq = window.mdMatchAlbumAidSeq || 0;
+      var matchAlbumAidCtrl = window.mdMatchAlbumAidCtrl || null;
       function runMatchAlbumSearch() {
         const album = (document.getElementById("match-album-q")?.value || "").trim();
         const artist = (document.getElementById("match-album-artist")?.value || "").trim();

@@ -288,6 +288,9 @@ func TestReleaseDetailSingleHeroAndGroupedMenu(t *testing.T) {
 			t.Fatalf("expected grouped menu label %s", grp)
 		}
 	}
+	if strings.Contains(body, "let matchAlbumAidSeq") || strings.Contains(body, "let matchAlbumAidCtrl") {
+		t.Fatal("release_detail.html must use var instead of top-level let for HTMX re-navigation safety")
+	}
 }
 
 func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {

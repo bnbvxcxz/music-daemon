@@ -964,7 +964,7 @@ async function runForBrowser(browserName) {
     await page.goto(`${BASE_URL}/search?scope=unified&q=test`, { waitUntil: "networkidle" });
     const unifiedScopeVal = await page.locator("#global-search-scope").inputValue();
     const unifiedBtnText = (await page.locator("#global-search-mode").innerText()).trim();
-    if (unifiedScopeVal !== "remote" || unifiedBtnText !== "MB") {
+    if (unifiedScopeVal !== "remote" || unifiedBtnText !== "All") {
       failures.push(`[${browserName}] /search?scope=unified topbar desync: scope=${unifiedScopeVal} btn=${unifiedBtnText}`);
     }
     const localScopeLink = page.locator('[data-search-scope-btn="local"]').first();
