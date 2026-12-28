@@ -411,12 +411,34 @@ function mdSetCleanField(id, val, badgeId, srcLabel) {
   }
 }
 
+function setEditTrackTab(tabName) {
+  const tabs = document.getElementById("et-tabs");
+  const form = document.getElementById("edit-track-form");
+  if (!tabs || !form) return;
+  const target = tabName || "tags";
+  for (const btn of tabs.querySelectorAll("[data-et-tab]")) {
+    btn.classList.toggle("active", btn.dataset.etTab === target);
+  }
+  for (const panel of form.querySelectorAll("[data-et-panel]")) {
+    panel.style.display = (panel.dataset.etPanel === target) ? "" : "none";
+  }
+}
+
 function openEditTrackModal(trackId) {
   const seq = ++editTrackSeq;
   activeEditTrackId = trackId;
   activeEditTrackMeta = { album: "", durationMs: 0 };
   const m = document.getElementById("edit-track-modal");
   const form = document.getElementById("edit-track-form");
+  const etTabs = document.getElementById("et-tabs");
+  if (etTabs && etTabs.dataset.wired !== "1") {
+    etTabs.dataset.wired = "1";
+    etTabs.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-et-tab]");
+      if (btn) setEditTrackTab(btn.dataset.etTab);
+    });
+  }
+  setEditTrackTab("tags");
   mdWireDirtyForm("edit-track-form", (el) => {
     if (el.id === "et-title") mdSetFieldSourceBadge("et-title-src", el.value.trim() ? "Edited" : "");
     if (el.id === "et-rec-mbid") { el.dataset.pickSource = "edited"; mdSetFieldSourceBadge("et-rec-src", el.value.trim() ? "Edited" : ""); }

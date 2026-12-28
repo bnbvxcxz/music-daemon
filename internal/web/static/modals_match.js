@@ -648,6 +648,36 @@ window.openReplaceAlbumModal = openReplaceAlbumModal;
 window.openPickReleaseModal = openPickReleaseModal;
 
 function openPickReleaseModal(targetInput, initialQuery) {
+  const matchModal = document.getElementById("match-album-modal");
+  if (matchModal) {
+    const qInp = document.getElementById("match-album-q");
+    const aInp = document.getElementById("match-album-artist");
+    const resEl = document.getElementById("match-album-results");
+    const form = document.getElementById("match-album-form");
+    const aidBtn = document.getElementById("match-album-acoustid-btn");
+    if (qInp) qInp.value = initialQuery || "";
+    if (aInp) aInp.value = "";
+    if (form) form.style.display = "none";
+    if (aidBtn) aidBtn.style.display = "none";
+    if (window.OverlayManager) window.OverlayManager.openModal(matchModal);
+    else matchModal.classList.add("open");
+    if (resEl && qInp && qInp.value.trim() && typeof window.mdSearchMusicBrainz === "function") {
+      window.mdSearchMusicBrainz({
+        kind: "release",
+        query: qInp.value.trim(),
+        resultsEl: resEl,
+        serverUrl: "/match/search?kind=release&q=" + encodeURIComponent(qInp.value.trim()),
+        onSelect: (mbid) => {
+          if (targetInput) targetInput.value = mbid;
+          if (form) form.style.display = "";
+          if (aidBtn) aidBtn.style.display = "";
+          if (window.OverlayManager) window.OverlayManager.closeElement(matchModal);
+          else matchModal.classList.remove("open");
+        }
+      });
+    }
+    return;
+  }
   const modal = document.getElementById("pick-release-modal");
   const qInp = document.getElementById("pick-release-query");
   const resEl = document.getElementById("pick-release-results");

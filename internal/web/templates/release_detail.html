@@ -265,52 +265,53 @@
 </div>
 {{end}}
 
-<div id="match-album-modal" class="modal-backdrop" role="dialog" aria-modal="true" data-backdrop-close="1">
-  <div class="modal-box" style="width:min(640px,100%);">
-    <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+<div id="match-album-modal" class="modal-backdrop drawer-right" role="dialog" aria-modal="true" data-backdrop-close="1">
+  <div class="modal-box modal-shell">
+    <div class="modal-header">
       <strong>Match Album to MusicBrainz Release</strong>
       <button type="button" data-modal-close="match-album-modal">✕</button>
     </div>
-    <div style="margin-bottom:0.75rem;">
-      <label class="muted">Search MusicBrainz (runs directly from browser) or identify via AcoustID</label>
-      <div class="actions" style="flex-wrap:wrap;gap:0.4rem;">
-        <input type="text" id="match-album-q" value="{{.Detail.Release.Title}}" placeholder="Album title" style="flex:1 1 160px;min-width:0;">
-        <input type="text" id="match-album-artist" value="{{.Detail.Release.ArtistCredit}}" placeholder="Artist" style="flex:0.8 1 130px;min-width:0;">
-        <button type="button" data-ui-action="run-match-album-search">Search MB</button>
-        <button type="button" id="match-album-acoustid-btn" data-ui-action="fingerprint-match-album" title="Fingerprint owned album tracks via AcoustID">AcoustID</button>
+    <div class="modal-body">
+      <div style="margin-bottom:0.75rem;">
+        <label class="muted">Search MusicBrainz (runs directly from browser) or identify via AcoustID</label>
+        <div class="actions" style="flex-wrap:wrap;gap:0.4rem;">
+          <input type="text" id="match-album-q" value="{{.Detail.Release.Title}}" placeholder="Album title" style="flex:1 1 160px;min-width:0;">
+          <input type="text" id="match-album-artist" value="{{.Detail.Release.ArtistCredit}}" placeholder="Artist" style="flex:0.8 1 130px;min-width:0;">
+          <button type="button" data-ui-action="run-match-album-search">Search MB</button>
+          <button type="button" id="match-album-acoustid-btn" data-ui-action="fingerprint-match-album" title="Fingerprint owned album tracks via AcoustID">AcoustID</button>
+        </div>
+        <div id="match-album-track-ids" style="display:none;">{{range .Detail.Tracks}}{{if .Owned}}<span data-id="{{.ID}}"></span>{{end}}{{end}}</div>
+        <div id="match-album-results" style="margin-top:0.5rem;"></div>
       </div>
-      <div id="match-album-track-ids" style="display:none;">{{range .Detail.Tracks}}{{if .Owned}}<span data-id="{{.ID}}"></span>{{end}}{{end}}</div>
-      <div id="match-album-results" style="margin-top:0.5rem;"></div>
+      {{if and (not .Detail.LocalAlbum) .Detail.Release.MBID}}
+      <form id="match-album-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/match">
+        {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
+        <div class="form-grid" style="margin-bottom:0.85rem;">
+          <div>
+            <div class="actions" style="justify-content:space-between;align-items:center;"><label class="muted">Target Release MBID <span id="match-target-src" class="badge" style="display:none;"></span></label><button type="button" id="match-target-revert" style="display:none;min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;">Revert</button></div>
+            <input type="text" id="match-target-mbid" name="target_release_mbid" value="{{.Detail.Release.MBID}}" data-initial-val="{{.Detail.Release.MBID}}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required>
+          </div>
+        </div>
+      </form>
+      {{else if gt .Detail.FirstTrackID 0}}
+      <form id="match-album-form" method="post" action="/albums/local/{{.Detail.FirstTrackID}}/match">
+        {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
+        <div class="form-grid" style="margin-bottom:0.85rem;">
+          <div>
+            <div class="actions" style="justify-content:space-between;align-items:center;"><label class="muted">Target Release MBID <span id="match-target-src" class="badge" style="display:none;"></span></label><button type="button" id="match-target-revert" style="display:none;min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;">Revert</button></div>
+            <input type="text" id="match-target-mbid" name="target_release_mbid" data-initial-val="" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required>
+          </div>
+        </div>
+      </form>
+      {{end}}
     </div>
-    {{if and (not .Detail.LocalAlbum) .Detail.Release.MBID}}
-    <form id="match-album-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/match">
-      {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
-      <div class="form-grid" style="margin-bottom:0.85rem;">
-        <div>
-          <div class="actions" style="justify-content:space-between;align-items:center;"><label class="muted">Target Release MBID <span id="match-target-src" class="badge" style="display:none;"></span></label><button type="button" id="match-target-revert" style="display:none;min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;">Revert</button></div>
-          <input type="text" id="match-target-mbid" name="target_release_mbid" value="{{.Detail.Release.MBID}}" data-initial-val="{{.Detail.Release.MBID}}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required>
-        </div>
-      </div>
-      <div class="actions" style="justify-content:flex-end;">
+    <div class="modal-footer">
+      <span></span>
+      <div class="actions">
         <button type="button" data-modal-close="match-album-modal">Cancel</button>
-        <button type="submit">Match Release</button>
+        <button type="submit" form="match-album-form" class="btn-primary">{{if and (not .Detail.LocalAlbum) .Detail.Release.MBID}}Match Release{{else}}Match Album &amp; Tracks{{end}}</button>
       </div>
-    </form>
-    {{else if gt .Detail.FirstTrackID 0}}
-    <form id="match-album-form" method="post" action="/albums/local/{{.Detail.FirstTrackID}}/match">
-      {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
-      <div class="form-grid" style="margin-bottom:0.85rem;">
-        <div>
-          <div class="actions" style="justify-content:space-between;align-items:center;"><label class="muted">Target Release MBID <span id="match-target-src" class="badge" style="display:none;"></span></label><button type="button" id="match-target-revert" style="display:none;min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;">Revert</button></div>
-          <input type="text" id="match-target-mbid" name="target_release_mbid" data-initial-val="" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required>
-        </div>
-      </div>
-      <div class="actions" style="justify-content:flex-end;">
-        <button type="button" data-modal-close="match-album-modal">Cancel</button>
-        <button type="submit">Match Album &amp; Tracks</button>
-      </div>
-    </form>
-    {{end}}
+    </div>
     <script>
       function toggleReleasePseudoTitles() {
         const btn = document.getElementById("toggle-pseudo-titles-btn");
@@ -506,6 +507,10 @@
       function openMatchAlbumModal() {
         const m = document.getElementById("match-album-modal");
         if (!m) return;
+        const form = document.getElementById("match-album-form");
+        const aidBtn = document.getElementById("match-album-acoustid-btn");
+        if (form) form.style.display = "";
+        if (aidBtn) aidBtn.style.display = "";
         if (window.OverlayManager) window.OverlayManager.openModal(m);
         else m.classList.add("open");
         runMatchAlbumSearch();

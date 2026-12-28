@@ -304,6 +304,7 @@ func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
 			},
 			ReleaseGroupMBID:   rgMBID,
 			IsReleaseGroupView: true,
+			HasWritable:        true,
 		},
 	}
 	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
