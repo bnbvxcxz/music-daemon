@@ -239,6 +239,14 @@ func (c *Client) runSingleflightGet(ctx context.Context, path string, params url
 
 		body, reqErr := c.doBytes(sfCtx, path, params)
 		for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
+			if !httpclient.IsInteractivePriority(sfCtx) {
+				if waitErr := c.priorityGate.WaitBackground(sfCtx); waitErr != nil {
+					return nil, waitErr
+				}
+				if outErr := c.checkOutage(); outErr != nil {
+					return nil, outErr
+				}
+			}
 			backoff := c.computeBusyBackoff(sfCtx, attempt, reqErr, sfTimeout)
 			if backoff < 0 {
 				c.recordFailure(reqErr)

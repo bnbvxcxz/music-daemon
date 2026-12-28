@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -690,7 +691,7 @@ func (w *Worker) slskdUnavailableForAcquire() error {
 }
 
 func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
-	if err == nil {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return time.Time{}, false
 	}
 	var circErr *httpclient.CircuitOpenError
@@ -702,6 +703,31 @@ func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
 		return until.Add(2 * time.Second), true
 	}
 	if errors.Is(err, mb.ErrUpstreamPaused) || strings.Contains(err.Error(), "in cooldown until") {
+		return now.Add(35 * time.Second), true
+	}
+	var apiErr *mb.APIError
+	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests) {
+		wait := 35 * time.Second
+		if apiErr.RetryAfter > wait && apiErr.RetryAfter <= 5*time.Minute {
+			wait = apiErr.RetryAfter
+		}
+		return now.Add(wait), true
+	}
+	var statusErr *httpclient.HTTPStatusError
+	if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusServiceUnavailable || statusErr.StatusCode == http.StatusTooManyRequests) {
+		return now.Add(35 * time.Second), true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return now.Add(35 * time.Second), true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return now.Add(35 * time.Second), true
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "i/o timeout") ||
+		strings.Contains(lower, "tls handshake timeout") ||
+		strings.Contains(lower, "context deadline exceeded") {
 		return now.Add(35 * time.Second), true
 	}
 	return time.Time{}, false

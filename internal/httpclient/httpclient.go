@@ -699,9 +699,13 @@ func doBytesOnce(ctx context.Context, client *http.Client, cfg JSONRequest, defa
 		return nil, 0, err
 	}
 	host := strings.ToLower(req.URL.Host)
-	isHalfOpen, circErr := defaultCircuits.allow(host, time.Now())
-	if circErr != nil {
-		return nil, 0, circErr
+	isHalfOpen := false
+	if !IsInteractivePriority(ctx) {
+		var circErr error
+		isHalfOpen, circErr = defaultCircuits.allow(host, time.Now())
+		if circErr != nil {
+			return nil, 0, circErr
+		}
 	}
 	if client == nil {
 		client = NewClient(15 * time.Second)
