@@ -271,7 +271,8 @@ document.addEventListener("DOMContentLoaded", () => {
       addCtxPost(ctxMenu, "Delete Album Files...", "/releases/mbz/" + encodeURIComponent(mbid) + "/delete", true, "Delete writable files for \"" + title + "\"?", { redirect: curLoc });
     } else if (trackId && !ro) {
       const div = document.createElement("div"); div.className = "ctx-divider"; ctxMenu.appendChild(div);
-      addCtxPost(ctxMenu, "Delete Album Files...", "/library/albums/batch", true, "Delete writable files for \"" + title + "\"?", { action: "delete", album_ids: trackId, redirect: curLoc });
+      const deleteRedirect = /^\/albums\/local\/\d+/.test(curLoc) ? "/library?tab=albums" : curLoc;
+      addCtxPost(ctxMenu, "Delete Album Files...", "/library/albums/batch", true, "Delete writable files for \"" + title + "\"?", { action: "delete", album_ids: trackId, redirect: deleteRedirect });
     }
     positionCtxMenu(x, y);
   };

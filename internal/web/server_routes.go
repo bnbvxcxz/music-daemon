@@ -128,11 +128,13 @@ func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
 	// Releases, Release Groups, Tag/Cover Editors & Matching
 	mux.HandleFunc("GET /release-groups/mbz/{mbid}", s.handleReleaseGroupDetailPage)
 	mux.HandleFunc("GET /releases/mbz/{mbid}", s.handleReleaseDetailPage)
+	mux.HandleFunc("GET /api/releases/mbz/{mbid}/tracks", s.handleAPIReleaseTracks)
 	mux.HandleFunc("POST /releases/mbz/{mbid}/refresh", s.handleRefreshRelease)
 	mux.HandleFunc("GET /releases/{mbid}", s.handleLegacyReleaseRedirect)
 	mux.HandleFunc("POST /releases/{mbid}/refresh", s.handleRefreshRelease)
 	mux.HandleFunc("GET /albums/meta", s.handleGetAlbumMeta)
 	mux.HandleFunc("GET /albums/local/{id}", s.handleLocalAlbumDetailPage)
+	mux.HandleFunc("GET /api/albums/local/{id}/tracks", s.handleAPILocalAlbumTracks)
 	mux.HandleFunc("POST /albums/local/{id}/tags", s.requireWritable(s.handleUpdateLocalAlbumTags))
 	mux.HandleFunc("POST /albums/local/{id}/cover", s.requireWritable(s.handleUpdateLocalAlbumCover))
 	mux.HandleFunc("POST /albums/local/{id}/match", s.handleMatchLocalAlbum)

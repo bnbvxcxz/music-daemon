@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 )
@@ -1101,6 +1102,57 @@ func (s *Server) handleLocalAlbumDetailPage(w http.ResponseWriter, r *http.Reque
 		"Message": r.URL.Query().Get("msg"),
 		"Error":   r.URL.Query().Get("err"),
 	})
+}
+
+type albumTrackItemJSON struct {
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+}
+
+func writeAlbumTracksJSON(w http.ResponseWriter, detail app.ReleaseDetailView) {
+	tracks := make([]albumTrackItemJSON, 0, len(detail.Tracks))
+	for _, tr := range detail.Tracks {
+		if !tr.Owned || tr.ID <= 0 {
+			continue
+		}
+		tracks = append(tracks, albumTrackItemJSON{
+			ID:     tr.ID,
+			Title:  tr.Title,
+			Artist: domain.FirstNonEmpty(tr.ArtistCredit, detail.Release.ArtistCredit),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": tracks})
+}
+
+func (s *Server) handleAPIReleaseTracks(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	detail, err := s.backend.GetReleaseDetail(r.Context(), mbid)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeAlbumTracksJSON(w, detail)
+}
+
+func (s *Server) handleAPILocalAlbumTracks(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ref, err := s.backend.ResolveAlbumRef(r.Context(), id)
+	if err != nil {
+		ref = domain.NewTrackAlbumRef(id)
+	}
+	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), ref)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeAlbumTracksJSON(w, detail)
 }
 
 func (s *Server) handleHomePage(w http.ResponseWriter, r *http.Request) {
