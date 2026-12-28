@@ -14,11 +14,13 @@ import (
 )
 
 var (
-	parenRe       = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
-	relSuffixRe   = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$`)
-	versionSufRe  = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$`)
-	featTokenRe   = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?)\b`)
-	artistSplitRe = regexp.MustCompile(`(?i)\s*(?:,|;|/|、|&|\+|×|\band\b|\bvs\.?\b)\s*`)
+	parenRe             = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
+	decorativeBracketRe = regexp.MustCompile(`「[^」]*」|『[^』]*』|~[^~]*~`)
+	relSuffixRe         = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$`)
+	versionSufRe        = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$`)
+	featTokenRe         = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?)\b`)
+	artistFeatTokenRe   = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?|with|pres\.?|presents)\b`)
+	artistSplitRe       = regexp.MustCompile(`(?i)\s*(?:,|;|/|、|&|\+|×|\band\b|\bvs\.?\b)\s*`)
 	multiSpaceRe  = regexp.MustCompile(`\s+`)
 	volumeRe      = regexp.MustCompile(`(?i)\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b`)
 	yearPrefixRe  = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
@@ -321,9 +323,11 @@ func CandidateFromSearchFile(_ string, f SearchFile) matcher.Candidate {
 
 type resolvedSearchCtx struct {
 	artistName    string
+	primaryArtist string
 	trackArtist   string
 	albumName     string
 	coreAlbumName string
+	splitAlbum    string
 	albumVariant  string
 	alias         string
 	releaseYear   string
@@ -339,14 +343,21 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 	comp := ctx.Compilation || matcher.IsVariousArtists(rawArtist)
 	rawAlbum := stripReleaseTypeSuffix(ctx.AlbumName)
 
-	var artistName string
+	var artistName, primaryArtist string
 	if !comp {
 		artistName = SoulseekQueryText(normalizeArtistForSearch(rawArtist))
+		if p := SoulseekQueryText(primaryArtistForSearch(rawArtist)); p != "" && !strings.EqualFold(p, artistName) {
+			primaryArtist = p
+		}
 	}
 	albumName := SoulseekQueryText(rawAlbum)
 	core := SoulseekQueryText(coreAlbumTitle(rawAlbum))
 	if strings.EqualFold(core, albumName) {
 		core = ""
+	}
+	var splitAlbum string
+	if sp := SoulseekQueryText(splitAlbumTitle(rawAlbum)); sp != "" && !strings.EqualFold(sp, albumName) && !strings.EqualFold(sp, core) {
+		splitAlbum = sp
 	}
 	variant := SoulseekQueryText(volumeVariant(coreAlbumTitle(rawAlbum)))
 	if strings.EqualFold(variant, albumName) {
@@ -407,9 +418,11 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 
 	return resolvedSearchCtx{
 		artistName:    artistName,
+		primaryArtist: primaryArtist,
 		trackArtist:   trackArtist,
 		albumName:     albumName,
 		coreAlbumName: core,
+		splitAlbum:    splitAlbum,
 		albumVariant:  variant,
 		alias:         alias,
 		releaseYear:   year,
@@ -429,12 +442,31 @@ func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
 			wildcardQueries = []string{q}
 		}
 	}
+	var primaryQueries []string
+	if r.primaryArtist != "" {
+		if q := artistAlbumQuery(r, r.primaryArtist, false); q != "" {
+			primaryQueries = append(primaryQueries, q)
+		}
+		if r.coreAlbumName != "" {
+			if q := joinParts(r.primaryArtist, r.coreAlbumName); q != "" {
+				primaryQueries = append(primaryQueries, q)
+			}
+		}
+	}
 	var coreQueries []string
 	if r.coreAlbumName != "" {
 		if r.artistName != "" {
 			coreQueries = []string{joinParts(r.artistName, r.coreAlbumName)}
 		} else {
 			coreQueries = []string{r.coreAlbumName}
+		}
+	}
+	var splitQueries []string
+	if r.splitAlbum != "" {
+		if lead := domain.FirstNonEmpty(r.primaryArtist, r.artistName); lead != "" {
+			splitQueries = []string{joinParts(lead, r.splitAlbum)}
+		} else {
+			splitQueries = []string{r.splitAlbum}
 		}
 	}
 	var volQueries []string
@@ -449,7 +481,9 @@ func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
 	}
 	return []SearchTier{
 		{Name: "album_without_year", Queries: []string{artistAlbumQuery(r, r.artistName, false)}},
+		{Name: "primary_artist_album", Queries: primaryQueries},
 		{Name: "core_album", Queries: coreQueries},
+		{Name: "split_album", Queries: splitQueries},
 		{Name: "volume_variant", Queries: volQueries},
 		{Name: "album_alias", Queries: albumAliasQueries},
 		{Name: "alias_album", Queries: []string{artistAlbumQuery(r, r.alias, true)}},
@@ -645,15 +679,40 @@ func normalizeArtistForSearch(raw string) string {
 	if t == "" {
 		return ""
 	}
-	// If featuring credits are present, extract the primary artist before feat./ft./featuring.
-	if loc := featTokenRe.FindStringIndex(t); loc != nil {
+	// If featuring/with/pres. credits are present, extract the primary artist before the connector.
+	if loc := artistFeatTokenRe.FindStringIndex(t); loc != nil {
 		if primary := strings.TrimSpace(t[:loc[0]]); primary != "" {
 			t = primary
 		} else {
-			t = strings.TrimSpace(featTokenRe.ReplaceAllString(t, " "))
+			t = strings.TrimSpace(artistFeatTokenRe.ReplaceAllString(t, " "))
 		}
 	}
 	// Avoid stuffing 4+ artist names into a single AND-query; pick primary artist when bloated.
+	parts := splitArtistCredits(t)
+	if len(parts) >= 4 {
+		return parts[0]
+	}
+	return t
+}
+
+func primaryArtistForSearch(raw string) string {
+	t := strings.TrimSpace(raw)
+	if t == "" {
+		return ""
+	}
+	if loc := artistFeatTokenRe.FindStringIndex(t); loc != nil {
+		if primary := strings.TrimSpace(t[:loc[0]]); primary != "" {
+			t = primary
+		}
+	}
+	parts := splitArtistCredits(t)
+	if len(parts) >= 2 {
+		return parts[0]
+	}
+	return t
+}
+
+func splitArtistCredits(t string) []string {
 	parts := artistSplitRe.Split(t, -1)
 	var nonEmpty []string
 	for _, p := range parts {
@@ -661,18 +720,30 @@ func normalizeArtistForSearch(raw string) string {
 			nonEmpty = append(nonEmpty, s)
 		}
 	}
-	if len(nonEmpty) >= 4 {
-		return nonEmpty[0]
-	}
-	return t
+	return nonEmpty
 }
 
 func coreAlbumTitle(s string) string {
-	stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(parenRe.ReplaceAllString(s, " "), " "))
+	cleaned := parenRe.ReplaceAllString(s, " ")
+	cleaned = decorativeBracketRe.ReplaceAllString(cleaned, " ")
+	stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(cleaned, " "))
+	stripped = stripReleaseTypeSuffix(stripped)
 	if stripped == "" {
 		return strings.TrimSpace(s)
 	}
 	return stripped
+}
+
+func splitAlbumTitle(s string) string {
+	for _, sep := range []string{" / ", " + "} {
+		if idx := strings.Index(s, sep); idx > 0 {
+			first := coreAlbumTitle(s[:idx])
+			if len([]rune(first)) >= 4 {
+				return first
+			}
+		}
+	}
+	return ""
 }
 
 // DiversifyByPeer partitions ranked candidates into first-per-username followed by

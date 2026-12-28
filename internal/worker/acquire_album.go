@@ -352,14 +352,13 @@ func (w *Worker) tryAcquireRelease(
 	}
 	repScores := w.LoadPeerReputationScores(ctx)
 
-	const maxSlskdSearchQueries = 4
+	const maxSlskdSearchQueries = 6
 	var lastErr error
 	var lastPeer string
 	matchedAny := false
-	sawPlainResponses := false
 
 	for _, tier := range tiers {
-		if tier.BroadFallback && sawPlainResponses {
+		if tier.BroadFallback && matchedAny {
 			continue
 		}
 		for _, q := range tier.Queries {
@@ -370,10 +369,7 @@ func (w *Worker) tryAcquireRelease(
 			if _, cached := searchCache[qKey]; !cached && len(searchCache) >= maxSlskdSearchQueries {
 				return nil, matchedAny, lastPeer, lastErr
 			}
-			importedPaths, peer, planned, hadResp, sErr := w.tryReleaseQuery(ctx, p, q, manifest, rel, slskdCli, profile, failedPeers, searchCache, repScores, hyg)
-			if !tier.BroadFallback && hadResp {
-				sawPlainResponses = true
-			}
+			importedPaths, peer, planned, _, sErr := w.tryReleaseQuery(ctx, p, q, manifest, rel, slskdCli, profile, failedPeers, searchCache, repScores, hyg)
 			if planned {
 				matchedAny = true
 			}
