@@ -117,9 +117,10 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	if dupTab != "cross" {
 		dupTab = "same"
 	}
-	if tab == "quarantine" {
+	switch tab {
+	case "quarantine":
 		qItems, pg = PaginateSlice(qItems, page, limit, 50)
-	} else if tab == "cleanup" {
+	case "cleanup":
 		dupView, _ = s.backend.GetDuplicatesView(r.Context())
 		if dupTab == "cross" {
 			dupShown = dupView.CrossReleaseGroups
@@ -129,7 +130,7 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 		dupShown, pg = PaginateSlice(dupShown, page, limit, 50)
 		libView, _ := s.backend.GetLibrary(r.Context(), LibraryQuery{Tab: "merge_candidates"})
 		mergeCandidates = libView.MergeCandidates
-	} else {
+	default:
 		items, pg = PaginateSlice(items, page, limit, 50)
 	}
 	s.renderPage(w, r, "review", map[string]any{

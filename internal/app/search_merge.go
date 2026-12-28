@@ -228,18 +228,7 @@ func mergeUnifiedAlbums(view *SearchView) []UnifiedAlbumHit {
 		mbid := domain.NormalizeMBID(rg.MBID)
 		idx := lookupAlbumHitIdx(mbid, rg.ArtistName, rg.Title, byMBID, byPair)
 		if idx >= 0 {
-			if albums[idx].InLibrary {
-				if albums[idx].MBID == "" && mbid != "" {
-					albums[idx].MBID = mbid
-					byMBID[mbid] = idx
-				}
-				if rg.PrimaryType != "" {
-					albums[idx].PrimaryType = rg.PrimaryType
-				}
-				if albums[idx].ReleaseGroupMBID == "" && mbid != "" {
-					albums[idx].ReleaseGroupMBID = mbid
-				}
-			}
+			mergeMatchedLocalAlbum(&albums[idx], rg, mbid, idx, byMBID)
 			continue
 		}
 		newIdx := len(albums)
@@ -263,6 +252,22 @@ func mergeUnifiedAlbums(view *SearchView) []UnifiedAlbumHit {
 		}
 	}
 	return albums
+}
+
+func mergeMatchedLocalAlbum(hit *UnifiedAlbumHit, rg mb.ReleaseGroupHit, mbid string, idx int, byMBID map[string]int) {
+	if !hit.InLibrary {
+		return
+	}
+	if hit.MBID == "" && mbid != "" {
+		hit.MBID = mbid
+		byMBID[mbid] = idx
+	}
+	if rg.PrimaryType != "" {
+		hit.PrimaryType = rg.PrimaryType
+	}
+	if hit.ReleaseGroupMBID == "" && mbid != "" {
+		hit.ReleaseGroupMBID = mbid
+	}
 }
 
 func lookupAlbumHitIdx(mbid, artist, title string, byMBID, byPair map[string]int) int {

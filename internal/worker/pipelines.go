@@ -598,19 +598,23 @@ func (w *Worker) deferLimitStep(jobID int64, now time.Time) (int, bool) {
 func (w *Worker) deferOrFailJob(ctx context.Context, job *Job, until time.Time, dispatchErr error) {
 	now := time.Now().UTC()
 	count, exceeded := w.deferLimitStep(job.ID, now)
-	if !exceeded {
-		if count > 1 {
-			extra := min(time.Duration(1<<min(count-2, 5))*15*time.Second, 10*time.Minute)
-			if minRunAt := now.Add(extra); until.Before(minRunAt) {
-				until = minRunAt
-			}
+	if exceeded {
+		if err := w.queue.Fail(ctx, job.ID, fmt.Errorf("deferral limit exceeded: %w", dispatchErr)); err != nil {
+			log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 		}
-		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
-			if err := deferrer.Defer(ctx, job.ID, until, dispatchErr.Error()); err != nil {
-				log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
-			}
-			return
+		return
+	}
+	if count > 1 {
+		extra := min(time.Duration(1<<min(count-2, 5))*15*time.Second, 10*time.Minute)
+		if minRunAt := now.Add(extra); until.Before(minRunAt) {
+			until = minRunAt
 		}
+	}
+	if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
+		if err := deferrer.Defer(ctx, job.ID, until, dispatchErr.Error()); err != nil {
+			log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+		}
+		return
 	}
 	if err := w.queue.Fail(ctx, job.ID, fmt.Errorf("deferral limit exceeded: %w", dispatchErr)); err != nil {
 		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)

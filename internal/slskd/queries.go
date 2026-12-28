@@ -393,28 +393,9 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 	}
 
 	year := yearPrefixRe.FindString(ctx.ReleaseYear)
-	var trackVars []string
-	for _, v := range buildTrackVariants(ctx.TrackName) {
-		cleaned := strings.TrimSpace(multiSpaceRe.ReplaceAllString(featTokenRe.ReplaceAllString(v, " "), " "))
-		if q := SoulseekQueryText(cleaned); q != "" {
-			trackVars = append(trackVars, q)
-		}
-	}
-
-	var albumAliases []string
-	for _, aa := range ctx.AlbumAliases {
-		q := SoulseekQueryText(stripReleaseTypeSuffix(aa))
-		if q != "" && !strings.EqualFold(q, albumName) {
-			albumAliases = append(albumAliases, q)
-		}
-	}
-	var titleAliases []string
-	for _, ta := range ctx.TitleAliases {
-		cleaned := strings.TrimSpace(multiSpaceRe.ReplaceAllString(featTokenRe.ReplaceAllString(ta, " "), " "))
-		if q := SoulseekQueryText(cleaned); q != "" {
-			titleAliases = append(titleAliases, q)
-		}
-	}
+	trackVars := cleanSearchVariants(buildTrackVariants(ctx.TrackName), true, 12, "")
+	albumAliases := cleanSearchVariants(ctx.AlbumAliases, false, 4, albumName)
+	titleAliases := cleanSearchVariants(ctx.TitleAliases, true, 4, "")
 
 	return resolvedSearchCtx{
 		artistName:    artistName,
@@ -432,6 +413,23 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 		albumAliases:  uniqueNonEmpty(albumAliases, 4),
 		titleAliases:  uniqueNonEmpty(titleAliases, 4),
 	}
+}
+
+func cleanSearchVariants(items []string, stripFeat bool, limit int, exclude string) []string {
+	var out []string
+	for _, item := range items {
+		s := item
+		if stripFeat {
+			s = strings.TrimSpace(multiSpaceRe.ReplaceAllString(featTokenRe.ReplaceAllString(s, " "), " "))
+		} else {
+			s = stripReleaseTypeSuffix(s)
+		}
+		q := SoulseekQueryText(s)
+		if q != "" && (exclude == "" || !strings.EqualFold(q, exclude)) {
+			out = append(out, q)
+		}
+	}
+	return uniqueNonEmpty(out, limit)
 }
 
 func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
