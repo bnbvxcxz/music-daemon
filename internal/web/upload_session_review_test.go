@@ -195,3 +195,43 @@ func TestUploadQueueAndDedicatedReviewPage(t *testing.T) {
 		t.Fatalf("expected discarded session directory to be removed")
 	}
 }
+
+func TestApplyFingerprintSessionUpdatesPreservesUserEdits(t *testing.T) {
+	tmp := t.TempDir()
+	uploadRoot := filepath.Join(tmp, ".uploads")
+	if err := os.MkdirAll(uploadRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fb := &uploadReviewTestBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		uploadRoot:     uploadRoot,
+	}
+	srv, err := NewServer(fb, tagger.NewPathGuard([]string{tmp}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Latest session on disk has user-edited Title and assigned ReleaseMBID on track 1,
+	// and placeholder metadata on track 2.
+	sess := &UploadSession{
+		ID:     "sessmerge01",
+		Status: "ready",
+		Tracks: []UploadTrackPreview{
+			{RelPath: "01.flac", Title: "User Edited Title", Artist: "User Artist", ReleaseMBID: "11111111-1111-4111-8111-111111111111"},
+			{RelPath: "02.flac", Title: "02", Artist: "Unknown Artist", Album: "Uploaded Album"},
+		},
+	}
+	if err := fb.SaveUploadSession(context.Background(), sess); err != nil {
+		t.Fatal(err)
+	}
+	updates := map[string]UploadTrackPreview{
+		"01.flac": {RelPath: "01.flac", Title: "AcoustID Title", Artist: "AcoustID Artist", RecordingMBID: "22222222-2222-4222-8222-222222222222", AcoustIDScore: 0.95},
+		"02.flac": {RelPath: "02.flac", Title: "Real Title", Artist: "Real Artist", Album: "Real Album", RecordingMBID: "33333333-3333-4333-8333-333333333333", AcoustIDScore: 0.92},
+	}
+	merged := srv.applyFingerprintSessionUpdates(context.Background(), "sessmerge01", updates, sess)
+	if merged.Tracks[0].Title != "User Edited Title" || merged.Tracks[0].RecordingMBID != "" {
+		t.Fatalf("expected track 0 with assigned ReleaseMBID to be skipped, got %+v", merged.Tracks[0])
+	}
+	if merged.Tracks[1].Title != "Real Title" || merged.Tracks[1].Artist != "Real Artist" || merged.Tracks[1].Album != "Real Album" || merged.Tracks[1].RecordingMBID == "" {
+		t.Fatalf("expected track 1 placeholders to be filled by AcoustID, got %+v", merged.Tracks[1])
+	}
+}

@@ -517,8 +517,36 @@ func (s *Server) applyFingerprintSessionUpdates(ctx context.Context, id string, 
 		return fallback
 	}
 	for i := range latest.Tracks {
-		if upd, ok := updates[latest.Tracks[i].RelPath]; ok {
-			latest.Tracks[i] = upd
+		upd, ok := updates[latest.Tracks[i].RelPath]
+		if !ok {
+			continue
+		}
+		cur := &latest.Tracks[i]
+		// Skip tracks whose ReleaseMBID was assigned or changed while fingerprinting ran.
+		if cur.ReleaseMBID != "" && cur.ReleaseMBID != upd.ReleaseMBID {
+			continue
+		}
+		if cur.RecordingMBID == "" && upd.RecordingMBID != "" {
+			cur.RecordingMBID = upd.RecordingMBID
+		}
+		if cur.ReleaseGroupMBID == "" && upd.ReleaseGroupMBID != "" {
+			cur.ReleaseGroupMBID = upd.ReleaseGroupMBID
+		}
+		if upd.AcoustIDScore > 0 {
+			cur.AcoustIDScore = upd.AcoustIDScore
+		}
+		stem := strings.TrimSuffix(filepath.Base(cur.RelPath), filepath.Ext(cur.RelPath))
+		if upd.Title != "" && (cur.Title == "" || cur.Title == stem) {
+			cur.Title = upd.Title
+		}
+		if upd.Artist != "" && (cur.Artist == "" || strings.EqualFold(cur.Artist, "Unknown Artist")) {
+			cur.Artist = upd.Artist
+		}
+		if upd.AlbumArtist != "" && (cur.AlbumArtist == "" || strings.EqualFold(cur.AlbumArtist, "Unknown Artist")) {
+			cur.AlbumArtist = upd.AlbumArtist
+		}
+		if upd.Album != "" && (cur.Album == "" || strings.EqualFold(cur.Album, "Uploaded Album") || strings.EqualFold(cur.Album, "Unknown Album")) {
+			cur.Album = upd.Album
 		}
 	}
 	latest.AlbumGroups = GroupUploadTracksByAlbum(latest.Tracks)
