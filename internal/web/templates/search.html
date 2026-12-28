@@ -112,49 +112,47 @@
 
   {{if .UnifiedAlbums}}
   <h3>Albums &amp; Releases ({{.AlbumPagination.Total}})</h3>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Release</th><th class="col-artist">Artist</th><th>Date</th><th>Status</th><th class="col-actions">Actions</th></tr></thead>
-    <tbody>
-      {{range .UnifiedAlbums}}
-      {{$status := .StatusLabel}}{{if not $status}}{{if .InLibrary}}{{$status = "In Library"}}{{else}}{{$status = "Missing"}}{{end}}{{end}}
-      <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-mbid="{{.MBID}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-ctx-track-id="{{.FirstTrackID}}" data-href="{{.DetailURL}}" data-local-href="{{.LocalDetailURL}}" data-title="{{.Title}}" data-artist="{{.ArtistName}}" data-ro="{{.ReadOnly}}">
-        <td>
-          <div class="actions" style="gap:0.55rem;flex-wrap:nowrap;">
-            {{if .CoverURL}}<img class="thumb-sm" src="{{thumbURL .CoverURL}}" alt="" loading="lazy" style="width:36px;height:36px;flex-shrink:0;" onerror="this.style.display='none'">{{end}}
-            <div style="min-width:0;">
-              <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
-              {{if .PrimaryType}} <span class="badge">{{.PrimaryType}}</span>{{end}}
-              {{if .Quality}} <span class="badge">{{.Quality}}</span>{{end}}
-              {{if .MBID}}<div class="muted"><code>{{.MBID}}</code></div>{{end}}
+  <div class="grid">
+    {{range .UnifiedAlbums}}
+    {{$status := .StatusLabel}}{{if not $status}}{{if .InLibrary}}{{$status = "In Library"}}{{else}}{{$status = "Missing"}}{{end}}{{end}}
+    <div class="grid-card album-card" data-ctx-type="album" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-mbid="{{.MBID}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-ctx-track-id="{{.FirstTrackID}}" data-href="{{.DetailURL}}" data-local-href="{{.LocalDetailURL}}" data-title="{{.Title}}" data-artist="{{.ArtistName}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.MBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.FirstTrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}"{{if eq $.Scope "local"}} data-local-view="1"{{end}}>
+      <div class="actions" style="justify-content:space-between;align-items:flex-start;gap:0.5rem;">
+        <div class="actions" style="gap:0.55rem;min-width:0;flex:1;">
+          <a href="{{.DetailURL}}" style="flex-shrink:0;">
+            <img class="thumb" src="{{if .CoverURL}}{{thumbURL .CoverURL}}{{else}}/static/placeholder.svg{{end}}" alt="{{.Title}}" loading="lazy" style="width:56px;height:56px;" onerror="this.onerror=null;this.src=FALLBACK_COVER;">
+          </a>
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><a href="{{.DetailURL}}" title="{{.Title}}">{{.Title}}</a></div>
+            <div class="muted" style="font-size:0.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID "LocalOnly" (eq $.Scope "local"))}}</div>
+            <div class="actions" style="margin-top:0.3rem;gap:0.25rem;flex-wrap:wrap;">
+              <span class="badge {{if eq $status "In Library"}}badge-ok{{else if or (eq $status "Partial") (eq $status "Queued")}}badge-warn{{end}}">{{$status}}</span>
+              {{if .PrimaryType}}<span class="badge">{{.PrimaryType}}</span>{{end}}
+              {{if .Quality}}<span class="badge">{{.Quality}}</span>{{end}}
+              {{if .FirstReleaseDate}}<span class="badge">{{.FirstReleaseDate}}</span>{{end}}
             </div>
           </div>
-        </td>
-        <td class="muted col-artist" title="{{.ArtistName}}">{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID "LocalOnly" (eq $.Scope "local"))}}</td>
-        <td class="muted">{{.FirstReleaseDate}}</td>
-        <td>
-          <span class="badge {{if eq $status "In Library"}}badge-ok{{else if or (eq $status "Partial") (eq $status "Queued")}}badge-warn{{end}}">{{$status}}</span>
-        </td>
-        <td class="col-actions">
-          {{if .InLibrary}}
-            <a class="btn" href="{{.DetailURL}}">Open</a>
-          {{else}}
-            <form method="post" action="/wanted" class="inline">
-              <input type="hidden" name="kind" value="release_group">
-              <input type="hidden" name="mbid" value="{{.MBID}}">
-              <input type="hidden" name="artist_name" value="{{.ArtistName}}">
-              <input type="hidden" name="title" value="{{.Title}}">
-              <select name="mode">
-                <option value="grab_now">Grab Now</option>
-                <option value="monitor_missing">Monitor Missing</option>
-              </select>
-              <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue</button>
-            </form>
-          {{end}}
-        </td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table></div>
+        </div>
+      </div>
+      <div class="actions" style="justify-content:flex-end;margin-top:0.45rem;">
+        {{if .InLibrary}}
+          <a class="btn" href="{{.DetailURL}}">Open</a>
+        {{else}}
+          <form method="post" action="/wanted" class="inline">
+            <input type="hidden" name="kind" value="release_group">
+            <input type="hidden" name="mbid" value="{{.MBID}}">
+            <input type="hidden" name="artist_name" value="{{.ArtistName}}">
+            <input type="hidden" name="title" value="{{.Title}}">
+            <select name="mode">
+              <option value="grab_now">Grab Now</option>
+              <option value="monitor_missing">Monitor Missing</option>
+            </select>
+            <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue</button>
+          </form>
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+  </div>
   {{template "pagination" (dict "Pagination" .AlbumPagination "BaseURL" (printf "/search?scope=%s&q=%s&artpage=%d&tpage=%d" .Scope (urlquery .Query) .ArtistPagination.Page .TrackPagination.Page) "PageParam" "apage" "HideLimit" true "Label" "albums")}}
   {{end}}
 
