@@ -323,6 +323,7 @@ type UnifiedAlbumHit struct {
 	DetailURL        string
 	LocalDetailURL   string
 	InLibrary        bool
+	StatusLabel      string
 	Quality          string
 	TrackCount       int
 	FirstTrackID     int64

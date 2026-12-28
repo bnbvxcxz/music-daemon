@@ -112,46 +112,49 @@
 
   {{if .UnifiedAlbums}}
   <h3>Albums &amp; Releases ({{.AlbumPagination.Total}})</h3>
-  {{$hasLocalAlb := false}}{{$hasRemoteAlb := false}}
-  {{range .UnifiedAlbums}}{{if .InLibrary}}{{$hasLocalAlb = true}}{{else}}{{$hasRemoteAlb = true}}{{end}}{{end}}
-  {{if $hasLocalAlb}}
-  <div class="grid">
-    {{range .UnifiedAlbums}}{{if .InLibrary}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .LocalDetailURL "Title" .Title "Artist" .ArtistName "ArtistMBID" .ArtistMBID "MBID" .MBID "ReleaseGroupMBID" .ReleaseGroupMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Selectable" true "Date" .FirstReleaseDate "PrimaryType" .PrimaryType "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "In Library" "LocalOnly" (eq $.Scope "local"))}}
-    {{end}}{{end}}
-  </div>
-  {{end}}
-  {{if $hasRemoteAlb}}
   <div class="table-wrap"><table>
-    <thead><tr><th>Release</th><th class="col-artist">Artist</th><th>Date</th><th class="col-actions">Actions</th></tr></thead>
+    <thead><tr><th>Release</th><th class="col-artist">Artist</th><th>Date</th><th>Status</th><th class="col-actions">Actions</th></tr></thead>
     <tbody>
-      {{range .UnifiedAlbums}}{{if not .InLibrary}}
-      <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.MBID}}" data-href="{{.DetailURL}}" data-title="{{.Title}}" data-artist="{{.ArtistName}}">
+      {{range .UnifiedAlbums}}
+      {{$status := .StatusLabel}}{{if not $status}}{{if .InLibrary}}{{$status = "In Library"}}{{else}}{{$status = "Missing"}}{{end}}{{end}}
+      <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-mbid="{{.MBID}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-ctx-track-id="{{.FirstTrackID}}" data-href="{{.DetailURL}}" data-local-href="{{.LocalDetailURL}}" data-title="{{.Title}}" data-artist="{{.ArtistName}}" data-ro="{{.ReadOnly}}">
         <td>
-          <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
-          {{if .PrimaryType}} <span class="badge">{{.PrimaryType}}</span>{{end}}
-          {{if .MBID}}<div class="muted"><code>{{.MBID}}</code></div>{{end}}
+          <div class="actions" style="gap:0.55rem;flex-wrap:nowrap;">
+            {{if .CoverURL}}<img class="thumb-sm" src="{{thumbURL .CoverURL}}" alt="" loading="lazy" style="width:36px;height:36px;flex-shrink:0;" onerror="this.style.display='none'">{{end}}
+            <div style="min-width:0;">
+              <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
+              {{if .PrimaryType}} <span class="badge">{{.PrimaryType}}</span>{{end}}
+              {{if .Quality}} <span class="badge">{{.Quality}}</span>{{end}}
+              {{if .MBID}}<div class="muted"><code>{{.MBID}}</code></div>{{end}}
+            </div>
+          </div>
         </td>
-        <td class="muted col-artist" title="{{.ArtistName}}">{{template "artist_link" (dict "Name" .ArtistName "LocalOnly" (eq $.Scope "local"))}}</td>
+        <td class="muted col-artist" title="{{.ArtistName}}">{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID "LocalOnly" (eq $.Scope "local"))}}</td>
         <td class="muted">{{.FirstReleaseDate}}</td>
+        <td>
+          <span class="badge {{if eq $status "In Library"}}badge-ok{{else if or (eq $status "Partial") (eq $status "Queued")}}badge-warn{{end}}">{{$status}}</span>
+        </td>
         <td class="col-actions">
-          <form method="post" action="/wanted" class="inline">
-            <input type="hidden" name="kind" value="release_group">
-            <input type="hidden" name="mbid" value="{{.MBID}}">
-            <input type="hidden" name="artist_name" value="{{.ArtistName}}">
-            <input type="hidden" name="title" value="{{.Title}}">
-            <select name="mode">
-              <option value="grab_now">Grab Now</option>
-              <option value="monitor_missing">Monitor Missing</option>
-            </select>
-            <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue</button>
-          </form>
+          {{if .InLibrary}}
+            <a class="btn" href="{{.DetailURL}}">Open</a>
+          {{else}}
+            <form method="post" action="/wanted" class="inline">
+              <input type="hidden" name="kind" value="release_group">
+              <input type="hidden" name="mbid" value="{{.MBID}}">
+              <input type="hidden" name="artist_name" value="{{.ArtistName}}">
+              <input type="hidden" name="title" value="{{.Title}}">
+              <select name="mode">
+                <option value="grab_now">Grab Now</option>
+                <option value="monitor_missing">Monitor Missing</option>
+              </select>
+              <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue</button>
+            </form>
+          {{end}}
         </td>
       </tr>
-      {{end}}{{end}}
+      {{end}}
     </tbody>
   </table></div>
-  {{end}}
   {{template "pagination" (dict "Pagination" .AlbumPagination "BaseURL" (printf "/search?scope=%s&q=%s&artpage=%d&tpage=%d" .Scope (urlquery .Query) .ArtistPagination.Page .TrackPagination.Page) "PageParam" "apage" "HideLimit" true "Label" "albums")}}
   {{end}}
 

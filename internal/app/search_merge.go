@@ -190,6 +190,7 @@ func buildLocalUnifiedAlbumHit(al LibraryAlbumRow, isLocalScope bool) UnifiedAlb
 		DetailURL:        detailURL,
 		LocalDetailURL:   localAlbumURL(al.FirstTrackID),
 		InLibrary:        true,
+		StatusLabel:      "In Library",
 		Quality:          al.Quality,
 		TrackCount:       al.TrackCount,
 		FirstTrackID:     al.FirstTrackID,
@@ -252,6 +253,7 @@ func mergeUnifiedAlbums(view *SearchView) []UnifiedAlbumHit {
 			FirstReleaseDate: rg.FirstReleaseDate,
 			DetailURL:        "/release-groups/mbz/" + mbid,
 			InLibrary:        false,
+			StatusLabel:      "Missing",
 		})
 		if mbid != "" {
 			byMBID[mbid] = newIdx
