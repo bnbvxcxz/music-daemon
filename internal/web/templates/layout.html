@@ -52,8 +52,8 @@
       <form id="global-search-form" method="get" action="/search" class="inline">
         {{$tbScope := "local"}}{{if or (eq .SearchScope "remote") (eq .SearchScope "unified")}}{{$tbScope = "remote"}}{{else if eq .SearchScope "local"}}{{$tbScope = "local"}}{{else if .TopbarSearchScope}}{{$tbScope = .TopbarSearchScope}}{{end}}
         <input id="global-search-scope" type="hidden" name="scope" value="{{$tbScope}}">
-        <button type="button" id="global-search-mode" {{if eq $tbScope "remote"}}class="active" {{end}}data-ui-action="toggle-search-scope" title="Toggle Local (/) vs Remote MusicBrainz (Ctrl+/)">{{if eq $tbScope "remote"}}MB{{else}}Local{{end}}</button>
-        <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="{{if eq $tbScope "remote"}}Search MusicBrainz... (Ctrl+/){{else}}Search library... (/){{end}}" size="24">
+        <button type="button" id="global-search-mode" {{if eq $tbScope "remote"}}class="active" {{end}}data-ui-action="toggle-search-scope" title="Toggle Local (/) vs All / MusicBrainz (Ctrl+/)">{{if eq $tbScope "remote"}}All{{else}}Local{{end}}</button>
+        <input id="global-search" type="search" name="q" value="{{.Query}}" placeholder="{{if eq $tbScope "remote"}}Search all (Ctrl+/){{else}}Search local... (/){{end}}" size="24">
         <button type="submit">Search</button>
       </form>
       <button type="button" id="theme-mode-toggle" title="Cycle theme mode (Dark / Light / System)">Theme</button>
@@ -574,7 +574,7 @@
     <a href="/"><span>Home</span></a>
     <a href="/library"><span>Music</span></a>
     <a href="/search"><span>Search</span></a>
-    <a href="/activity?tab=queue"><span>Queue</span></a>
+    <a href="/activity?tab=queue"><span>Activity</span></a>
     <button type="button" data-ui-action="toggle-sidebar" aria-label="More navigation"><span>More</span></button>
   </nav>
 
@@ -606,7 +606,7 @@
         <div class="nav-group-label">{{.Title}}</div>
         <nav class="side-nav">
           {{range .Items}}
-          <a href="{{.Href}}"><span>{{.Label}}</span>{{if gt .Badge 0}} <span class="badge {{if eq .BadgeKind "err"}}badge-err{{else if eq .BadgeKind "warn"}}badge-warn{{end}}">{{.Badge}}</span>{{end}}</a>
+          <a href="{{.Href}}" {{if eq $.Nav .Key}}class="active"{{end}}><span>{{.Label}}</span>{{if gt .Badge 0}} <span class="badge {{if eq .BadgeKind "err"}}badge-err{{else if eq .BadgeKind "warn"}}badge-warn{{end}}">{{.Badge}}</span>{{end}}</a>
           {{end}}
         </nav>
       </div>

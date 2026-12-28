@@ -161,13 +161,13 @@ function setSearchScope(scope, skipCookie) {
     document.cookie = "md_search_scope=" + sc.value + "; path=/; max-age=2592000; SameSite=Lax";
   }
   if (sc.value === "remote") {
-    btn.textContent = "MB";
+    btn.textContent = "All";
     btn.classList.add("active");
-    inp.placeholder = "Search MusicBrainz... (Ctrl+/)";
+    inp.placeholder = "Search all (Ctrl+/)";
   } else {
     btn.textContent = "Local";
     btn.classList.remove("active");
-    inp.placeholder = "Search library... (/)";
+    inp.placeholder = "Search local... (/)";
   }
 }
 

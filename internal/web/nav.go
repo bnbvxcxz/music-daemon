@@ -44,8 +44,8 @@ func BuildNavSections(footer FooterStatus) []NavSection {
 		{
 			Title: "Acquire",
 			Items: []NavItem{
-				{Key: "artists", Label: "Artists", Href: "/artists"},
-				{Key: "queue", Label: "Queue", Href: "/activity", Badge: actBadge, BadgeKind: actKind},
+				{Key: "artists", Label: "Monitored", Href: "/artists"},
+				{Key: "queue", Label: "Activity", Href: "/activity", Badge: actBadge, BadgeKind: actKind},
 				{Key: "import", Label: "Import", Href: "/import"},
 			},
 		},

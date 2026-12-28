@@ -66,3 +66,26 @@ func TestBuildNavSectionsQueueBadgeUsesPendingJobs(t *testing.T) {
 	}
 	t.Fatal("missing queue nav item")
 }
+
+func TestFooterStatusPreservesActiveSidebarNav(t *testing.T) {
+	t.Parallel()
+	b := &stubChunk7Backend{fakeWebBackend: &fakeWebBackend{}}
+	srv, err := NewServer(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/status/footer", nil)
+	req.Header.Set("HX-Current-URL", "http://localhost:8080/activity?tab=queue")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /status/footer, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `href="/activity" class="active"`) {
+		t.Fatalf("expected OOB sidebar to keep active class on /activity, got:\n%s", body)
+	}
+	if !strings.Contains(body, `>Monitored<`) || !strings.Contains(body, `>Activity<`) {
+		t.Fatalf("expected Monitored and Activity sidebar labels, got:\n%s", body)
+	}
+}

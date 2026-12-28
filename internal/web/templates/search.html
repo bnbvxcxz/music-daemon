@@ -6,8 +6,8 @@
   </div>
   <div class="actions page-header-actions">
     <div class="btn-group view-toggle" role="group" aria-label="Search scope">
-      <a class="btn{{if ne .Search.Scope "local"}} active{{end}}" href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified">Unified Search (Ctrl+/)</a>
-      <a class="btn{{if eq .Search.Scope "local"}} active{{end}}" href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local">Local Only (/)</a>
+      <a class="btn{{if ne .Search.Scope "local"}} active{{end}}" href="/search?scope=unified&q={{urlquery .Search.Query}}" data-search-scope-btn="unified">All (Ctrl+/)</a>
+      <a class="btn{{if eq .Search.Scope "local"}} active{{end}}" href="/search?scope=local&q={{urlquery .Search.Query}}" data-search-scope-btn="local">Local (/)</a>
     </div>
   </div>
 </div>

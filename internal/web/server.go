@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"runtime"
@@ -824,6 +825,42 @@ func (s *Server) applyRuntimeSaturation(ft FooterStatus) FooterStatus {
 	return ft
 }
 
+func navKeyFromURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	p := u.Path
+	switch {
+	case p == "/" || p == "":
+		return "home"
+	case strings.HasPrefix(p, "/library"), strings.HasPrefix(p, "/releases"), strings.HasPrefix(p, "/release-groups"), strings.HasPrefix(p, "/albums"), strings.HasPrefix(p, "/labels"):
+		return "library"
+	case strings.HasPrefix(p, "/search"):
+		return "search"
+	case strings.HasPrefix(p, "/stats"):
+		return "stats"
+	case strings.HasPrefix(p, "/artists"):
+		return "artists"
+	case strings.HasPrefix(p, "/activity"), strings.HasPrefix(p, "/queue"):
+		return "queue"
+	case strings.HasPrefix(p, "/import"), strings.HasPrefix(p, "/upload"):
+		return "import"
+	case strings.HasPrefix(p, "/maintenance/health"):
+		return "health"
+	case strings.HasPrefix(p, "/duplicates"):
+		return "duplicates"
+	case strings.HasPrefix(p, "/review"), strings.HasPrefix(p, "/quarantine"):
+		return "review"
+	case strings.HasPrefix(p, "/settings"):
+		return "settings"
+	case strings.HasPrefix(p, "/logs"):
+		return "logs"
+	default:
+		return ""
+	}
+}
+
 func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	t := s.templates["home"]
 	if t == nil {
@@ -836,7 +873,9 @@ func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	okRoots, _ := s.rootsWritable(r.Context())
 	ft := s.applyRuntimeSaturation(s.backend.FooterStatus(r.Context()))
+	nav := navKeyFromURL(r.Header.Get("HX-Current-URL"))
 	data := map[string]any{
+		"Nav":               nav,
 		"Footer":            ft,
 		"NavSections":       BuildNavSections(ft),
 		"SidebarOOB":        true,

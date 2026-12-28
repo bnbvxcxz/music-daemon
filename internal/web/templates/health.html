@@ -48,15 +48,16 @@
 </div>
 
 {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
+<h3 style="margin:0 0 0.5rem;">Library Hygiene</h3>
 <div class="grid">
-  <a href="/maintenance/health?tab=corrupt" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Corrupt / 0-Duration</div><strong>{{index .HealthCounts "corrupt"}}</strong></a>
-  <a href="/maintenance/health?tab=missing_tags" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Missing Core Tags</div><strong>{{index .HealthCounts "missing_tags"}}</strong></a>
-  <a href="/maintenance/health?tab=missing_mbids" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Missing Release MBID</div><strong>{{index .HealthCounts "missing_mbids"}}</strong></a>
-  <a href="/maintenance/health?tab=missing_covers" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Missing Cover Art</div><strong>{{index .HealthCounts "missing_covers"}}</strong></a>
+  <a href="/maintenance/health?tab=corrupt" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Hygiene: Corrupt / 0-Duration</div><strong>{{index .HealthCounts "corrupt"}}</strong></a>
+  <a href="/maintenance/health?tab=missing_tags" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Hygiene: Missing Core Tags</div><strong>{{index .HealthCounts "missing_tags"}}</strong></a>
+  <a href="/maintenance/health?tab=missing_mbids" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Hygiene: Missing Release MBID</div><strong>{{index .HealthCounts "missing_mbids"}}</strong></a>
+  <a href="/maintenance/health?tab=missing_covers" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Hygiene: Missing Cover Art</div><strong>{{index .HealthCounts "missing_covers"}}</strong></a>
 </div>
 
 <div class="grid" style="margin-bottom:1.25rem;">
-  <a href="/activity?tab=wanted" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Active Wanted</div><strong>{{.Health.Diagnostics.ActiveWanted}}</strong></a>
+  <a href="/activity?tab=queue" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Active Wanted</div><strong>{{.Health.Diagnostics.ActiveWanted}}</strong></a>
   <a href="/review?tab=failed" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Failed Wanted</div><strong>{{.Health.Diagnostics.FailedWanted}}</strong></a>
   <a href="/maintenance/health?tab=jobs" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Stale Jobs (Expired Lease)</div><strong>{{.Health.Diagnostics.StaleJobs}}</strong></a>
   <a href="/maintenance/health?tab=jobs" class="grid-card" style="text-decoration:none;color:inherit;"><div class="muted">Failed Jobs</div><strong>{{.Health.Diagnostics.FailedJobs}}</strong></a>
