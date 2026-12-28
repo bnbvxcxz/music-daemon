@@ -738,11 +738,35 @@ async function runForBrowser(browserName) {
           albLink.click(),
         ]);
         await assertLayoutClean("seeded album detail");
-        const editAlbBtn = page.locator('[data-ui-action="edit-album-modal"]').first();
-        if ((await editAlbBtn.count()) === 1) {
-          await editAlbBtn.click();
-          await page.waitForTimeout(100);
-          await page.keyboard.press("Escape");
+        if ((await page.locator("#release-hero-card h1").count()) !== 1) {
+          failures.push(`[${browserName}] album detail expected single h1 inside #release-hero-card`);
+        }
+        for (const [act, modalSel] of [
+          ["edit-album-modal", "#edit-album-modal.open"],
+          ["cover-modal", "#cover-picker-modal.open"],
+          ["match-album-modal", "#match-album-modal.open"],
+        ]) {
+          const btn = page.locator(`[data-ui-action="${act}"]`).first();
+          if ((await btn.count()) === 1 && (await btn.isEnabled())) {
+            await btn.click();
+            await page.locator(modalSel).waitFor({ state: "visible", timeout: 5000 });
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(100);
+          }
+        }
+        const trackMore = page.locator("tr.track-row .track-more").first();
+        if ((await trackMore.count()) === 1) {
+          await trackMore.click();
+          const editItem = page.locator('#album-ctx-menu button:has-text("Edit Tags")').first();
+          if ((await editItem.count()) === 1) {
+            await editItem.click();
+            await page.locator("#edit-track-modal.open").waitFor({ state: "visible", timeout: 5000 });
+            for (const tab of ["match", "lyrics", "tags"]) {
+              await page.locator(`#et-tabs [data-et-tab="${tab}"]`).click();
+              await page.waitForTimeout(50);
+            }
+            await page.keyboard.press("Escape");
+          }
         }
       }
     }
