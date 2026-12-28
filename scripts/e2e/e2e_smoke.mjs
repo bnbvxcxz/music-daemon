@@ -761,9 +761,9 @@ async function runForBrowser(browserName) {
         const trackMore = page.locator("tr.track-row .track-more").first();
         if ((await trackMore.count()) === 1) {
           await trackMore.click();
-          const manageSub = page.locator('#album-ctx-menu .ctx-sub').first();
+          const manageSub = page.locator('#album-ctx-menu .ctx-subwrap > button').first();
           if ((await manageSub.count()) === 1) {
-            await manageSub.hover();
+            await manageSub.click();
           }
           const editItem = page.locator('#album-ctx-menu button:has-text("Edit Tags")').first();
           if ((await editItem.count()) === 1) {
