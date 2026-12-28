@@ -359,13 +359,8 @@ func (w *Worker) tryAcquireRelease(
 	sawPlainResponses := false
 
 	for _, tier := range tiers {
-		if tier.BroadFallback {
-			if strings.HasPrefix(tier.Name, "wildcard_") && sawPlainResponses {
-				continue
-			}
-			if matchedAny {
-				continue
-			}
+		if shouldSkipReleaseTier(tier, sawPlainResponses, matchedAny) {
+			continue
 		}
 		for _, q := range tier.Queries {
 			qKey := strings.ToLower(strings.TrimSpace(q))
@@ -399,6 +394,16 @@ func (w *Worker) tryAcquireRelease(
 		}
 	}
 	return nil, matchedAny, lastPeer, lastErr
+}
+
+func shouldSkipReleaseTier(tier slskd.SearchTier, sawPlainResponses, matchedAny bool) bool {
+	if !tier.BroadFallback {
+		return false
+	}
+	if strings.HasPrefix(tier.Name, "wildcard_") && sawPlainResponses {
+		return true
+	}
+	return matchedAny
 }
 
 func (w *Worker) tryReleaseQuery(

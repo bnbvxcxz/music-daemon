@@ -122,11 +122,11 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	case "cleanup":
 		dupView, _ = s.backend.GetDuplicatesView(r.Context())
 		if dupTab == "cross" {
-			var shown = dupView.CrossReleaseGroups
+			shown := dupView.CrossReleaseGroups
 			shown, pg = PaginateSlice(shown, page, limit, 50)
 			dupShown = shown
 		} else {
-			var shown = dupView.Groups
+			shown := dupView.Groups
 			shown, pg = PaginateSlice(shown, page, limit, 50)
 			dupShown = shown
 		}
