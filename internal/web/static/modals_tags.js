@@ -171,8 +171,8 @@ function closeCoverModal() {
   revokeCoverPreviewObjURL();
   const m = document.getElementById("cover-picker-modal");
   if (!m) return;
-  if (window.OverlayManager) window.OverlayManager.closeElement(m);
-  else m.classList.remove("open");
+  m.classList.remove("open");
+  if (window.OverlayManager) window.OverlayManager.remove(m);
 }
 
 function openCoverLightbox(src, title) {
@@ -199,8 +199,8 @@ function openCoverLightbox(src, title) {
 function closeCoverLightbox() {
   const m = document.getElementById("cover-lightbox-modal");
   if (!m) return;
-  if (window.OverlayManager) window.OverlayManager.closeElement(m);
-  else m.classList.remove("open");
+  m.classList.remove("open");
+  if (window.OverlayManager) window.OverlayManager.remove(m);
 }
 
 function setCoverPreviewFile(file) {
