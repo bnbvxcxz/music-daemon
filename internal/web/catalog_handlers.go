@@ -644,10 +644,6 @@ func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) 
 	}
 	filter = normalizeArtistFilter(filter)
 	filterArtistDetailCards(&detail, filter)
-	if strings.TrimSpace(r.URL.Query().Get("show_mb")) == "0" && title != "" {
-		http.Redirect(w, r, "/artists/local?name="+url.QueryEscape(title), http.StatusSeeOther)
-		return
-	}
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}

@@ -17,18 +17,26 @@
       <button type="button" class="js-match-artist-btn" data-artist="{{$artName}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Match to MB</button>
     {{end}}
     <div class="btn-group view-toggle" role="group" aria-label="View mode">
-      {{if and .Detail.IsLocalOnly (not .Detail.ShowRemoteMB)}}
+      {{if .Detail.IsLocalOnly}}
         {{if $remoteMBID}}
           <a class="btn" href="/artists/mbz/{{$remoteMBID}}?view={{or .View "grid"}}&filter={{or .Filter "all"}}">Remote MBZ View</a>
-        {{else}}
+        {{else if not .Detail.ShowRemoteMB}}
           <a class="btn" href="/artists/local?name={{urlquery $artName}}&show_mb=1&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Remote MBZ View</a>
+        {{else}}
+          <a class="btn btn-primary" href="/artists/local?name={{urlquery $artName}}&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Local View</a>
         {{end}}
       {{else}}
-        <a class="btn btn-primary" href="/artists/local?name={{urlquery $artName}}&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Local View</a>
+        <a class="btn{{if eq .Filter "owned"}} btn-primary active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=owned">Local View</a>
+        <a class="btn{{if ne .Filter "owned"}} btn-primary active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=all">MBZ View</a>
       {{end}}
     </div>
-    <button type="button" data-ui-action="artist-merge" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}">Merge Artists...</button>
     <a class="btn" href="/library?tab=artists">← Artists</a>
+    <details class="menu" style="display:inline-block;">
+      <summary aria-label="More artist actions" title="More artist actions">⋯</summary>
+      <div class="menu-pop" style="min-width:12rem;">
+        <button type="button" data-ui-action="artist-merge" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}">Merge Artists...</button>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -153,30 +161,35 @@
     <a class="btn{{if eq .Filter "owned"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=owned">Owned Only</a>
     <a class="btn{{if eq .Filter "monitored"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=monitored">Monitored</a>
   </div>
-  <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/monitoring" class="inline">
-    <strong>Monitoring Rules:</strong>
-    {{$mode := .Detail.Artist.RuleMode}}
-    {{$pid := .Detail.Artist.RulePresetID}}
-    {{if eq $mode "preset"}}
-      <span class="badge badge-ok">Preset: {{.Detail.Artist.RulePresetName}}</span>
-    {{else if eq $mode "custom"}}
-      <span class="badge">Custom</span>
-    {{else}}
-      <span class="badge badge-ok">Default</span>
-    {{end}}
-    <select name="rule_mode" id="artist-rule-mode" onchange="toggleArtistRuleMode(this.value)">
-      <option value="default" {{if and (ne $mode "preset") (ne $mode "custom")}}selected{{end}}>Default (Follow Global Default)</option>
-      {{range .MonitoringPresets}}
-        <option value="preset:{{.ID}}" {{if and (eq $mode "preset") (eq $pid .ID)}}selected{{end}}>Preset: {{.Name}}</option>
+  {{$mode := .Detail.Artist.RuleMode}}
+  {{$pid := .Detail.Artist.RulePresetID}}
+  <details class="drawer" style="margin-top:0;flex:1 1 100%;">
+    <summary>
+      Monitoring Rules:
+      {{if eq $mode "preset"}}
+        <span class="badge badge-ok">Preset: {{.Detail.Artist.RulePresetName}}</span>
+      {{else if eq $mode "custom"}}
+        <span class="badge">Custom</span>
+      {{else}}
+        <span class="badge badge-ok">Default</span>
       {{end}}
-      <option value="custom" {{if eq $mode "custom"}}selected{{end}}>Custom Rule</option>
-    </select>
-    <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
-      {{template "monitoring_rule_editor" (dict "Rule" .Detail.Artist.Rule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
-    </div>
-    <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items</label>
-    <button type="submit">Save Rules</button>
-  </form>
+      <span class="muted" style="margin-left:0.35rem;font-size:0.78rem;">Edit rules</span>
+    </summary>
+    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/monitoring" class="inline" style="margin-top:0.65rem;">
+      <select name="rule_mode" id="artist-rule-mode" onchange="toggleArtistRuleMode(this.value)">
+        <option value="default" {{if and (ne $mode "preset") (ne $mode "custom")}}selected{{end}}>Default (Follow Global Default)</option>
+        {{range .MonitoringPresets}}
+          <option value="preset:{{.ID}}" {{if and (eq $mode "preset") (eq $pid .ID)}}selected{{end}}>Preset: {{.Name}}</option>
+        {{end}}
+        <option value="custom" {{if eq $mode "custom"}}selected{{end}}>Custom Rule</option>
+      </select>
+      <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
+        {{template "monitoring_rule_editor" (dict "Rule" .Detail.Artist.Rule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
+      </div>
+      <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items</label>
+      <button type="submit">Save Rules</button>
+    </form>
+  </details>
   <script>
   function toggleArtistRuleMode(val) {
     var box = document.getElementById('artist-custom-rule-fields');

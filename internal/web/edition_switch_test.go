@@ -10,6 +10,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -198,6 +199,51 @@ func TestSourceBadgesAndAcoustIDLockRendered(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %q in rendered release detail page", want)
 		}
+	}
+}
+
+type stubArtistDetailBackend struct {
+	*fakeWebBackend
+	detail app.ArtistDetailView
+}
+
+func (s *stubArtistDetailBackend) GetArtistDetail(_ context.Context, _ string) (app.ArtistDetailView, error) {
+	return s.detail, nil
+}
+
+func TestArtistDetailLocalViewStaysOnMBZRoute(t *testing.T) {
+	const artMBID = "44444444-4444-4444-8444-444444444444"
+	backend := &stubArtistDetailBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ArtistDetailView{
+			Artist: app.ArtistRow{
+				MBID:     artMBID,
+				Name:     "Perfume",
+				RuleMode: "preset",
+			},
+			Profile: mb.ArtistProfile{
+				MBID: artMBID,
+				Name: "Perfume",
+			},
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	// ?show_mb=0 must not bounce matched artist to /artists/local?name=...
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+artMBID+"?show_mb=0", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 (no ping-pong redirect), got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "/artists/mbz/"+artMBID) || !strings.Contains(body, "filter=owned") {
+		t.Fatalf("expected Local View toggle to stay on /artists/mbz/%s with filter=owned", artMBID)
+	}
+	if !strings.Contains(body, "<details class=\"drawer\"") {
+		t.Fatal("expected Monitoring Rules to be collapsed inside details.drawer")
 	}
 }
 
