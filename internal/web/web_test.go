@@ -136,7 +136,7 @@ func TestWebQueueArtistsReviewAndPathGuardDuplicates(t *testing.T) {
 		"/artists?view=grid",
 		"/artists/mbz/33333333-3333-4333-8333-333333333333",
 		"/releases/mbz/11111111-1111-4111-8111-111111111111",
-		"/duplicates",
+		"/review?tab=cleanup",
 		"/review",
 		"/settings",
 		"/healthz",
@@ -1341,7 +1341,7 @@ func TestWebPanicsRoutingAndBackupFixes(t *testing.T) {
 		t.Fatalf("activity page still contains broken /?tab= or needs_upgrade links")
 	}
 
-	for _, p := range []string{"/settings?tab=backup", "/stats"} {
+	for _, p := range []string{"/settings?tab=backup", "/library?tab=overview"} {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, p, nil))
 		if !strings.Contains(rec.Body.String(), `hx-boost="false" href="/settings/backup"`) {
@@ -1811,11 +1811,11 @@ func TestSettingsDownloadersPriorityAndModalHandlers(t *testing.T) {
 		t.Fatalf("upgrades tab missing expected UX elements (code=%d)", recUp.Code)
 	}
 
-	// Duplicates page renders separate Within-Release vs Cross-Release tabs.
+	// Cleanup tab renders separate Within-Release vs Cross-Release tabs.
 	recD1 := httptest.NewRecorder()
-	h.ServeHTTP(recD1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
+	h.ServeHTTP(recD1, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=cleanup", nil))
 	recD2 := httptest.NewRecorder()
-	h.ServeHTTP(recD2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates?tab=cross", nil))
+	h.ServeHTTP(recD2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=cleanup&duptab=cross", nil))
 	if !strings.Contains(recD1.Body.String(), "Within-Release Duplicates") || !strings.Contains(recD2.Body.String(), "Cross-Release Shared Recordings") {
 		t.Fatalf("duplicates tabs missing within/cross-release split")
 	}

@@ -64,8 +64,15 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tab := qp.Get("tab")
+	if tab == "merge_candidates" {
+		http.Redirect(w, r, "/review?tab=cleanup", http.StatusSeeOther)
+		return
+	}
 	if !qp.Has("tab") && prefs.Tab != "" {
 		tab = prefs.Tab
+	}
+	if tab == "merge_candidates" {
+		tab = "overview"
 	}
 	artistMode := qp.Get("artist_mode")
 	if !qp.Has("artist_mode") && prefs.ArtistMode != "" {
@@ -117,10 +124,15 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 	s.invalidateRootsCache()
 	view.Message = qp.Get("msg")
 	view.Error = qp.Get("err")
+	var statsView StatsView
+	if view.Query.Tab == "overview" || view.Query.Tab == "" {
+		statsView, _, _ = s.loadStatsPageData(r, "", 1, 50)
+	}
 	s.renderPage(w, r, "library", map[string]any{
 		"Title":   "Library",
 		"Nav":     "library",
 		"Library": view,
+		"Stats":   statsView,
 	})
 }
 

@@ -81,9 +81,9 @@ func TestDuplicatesPartialDeleteSpecLineAndLocalAlbumDelete(t *testing.T) {
 		t.Fatalf("expected partial delete err= redirect, got %q", loc)
 	}
 
-	// 2. Duplicates page renders spec line, merged Protected (Read-Only) badge, and Audit Log copy.
+	// 2. Cleanup tab renders spec line, merged Protected (Read-Only) badge, and Audit Log copy.
 	dupRec := httptest.NewRecorder()
-	h.ServeHTTP(dupRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
+	h.ServeHTTP(dupRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=cleanup", nil))
 	dupBody := dupRec.Body.String()
 	for _, want := range []string{"24bit/96000Hz", "Protected (Read-Only)", "Staged for undo in the Audit Log"} {
 		if !strings.Contains(dupBody, want) {

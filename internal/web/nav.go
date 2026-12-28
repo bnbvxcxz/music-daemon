@@ -38,7 +38,6 @@ func BuildNavSections(footer FooterStatus) []NavSection {
 				{Key: "home", Label: "Home", Href: "/"},
 				{Key: "library", Label: "Music", Href: "/library"},
 				{Key: "search", Label: "Search", Href: "/search"},
-				{Key: "stats", Label: "Stats", Href: "/stats"},
 			},
 		},
 		{
@@ -53,7 +52,6 @@ func BuildNavSections(footer FooterStatus) []NavSection {
 			Title: "Maintain",
 			Items: []NavItem{
 				{Key: "health", Label: "Health", Href: "/maintenance/health", Badge: footer.HealthCnt, BadgeKind: "err"},
-				{Key: "duplicates", Label: "Duplicates", Href: "/duplicates"},
 				{Key: "review", Label: "Review", Href: "/review", Badge: footer.ReviewCnt + footer.QuarantineCnt, BadgeKind: "warn"},
 			},
 		},

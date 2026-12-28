@@ -47,8 +47,8 @@ func TestTabAwareDefaultSortAndStatsAlias(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats?view=below_cutoff", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /stats?view=below_cutoff status = %d", rec.Code)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/library?tab=tracks&smart=below_cutoff" {
+		t.Fatalf("GET /stats?view=below_cutoff status=%d loc=%q", rec.Code, rec.Header().Get("Location"))
 	}
 
 	recH := httptest.NewRecorder()

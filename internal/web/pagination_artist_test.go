@@ -129,11 +129,10 @@ func TestStatsPagination(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats?page=2&limit=50", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /stats?page=2 status = %d", rec.Code)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("GET /stats?page=2 status = %d, want 303", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "Page 2 of 2 (60 tracks)") || !strings.Contains(body, "StatTrack-51") || strings.Contains(body, "StatTrack-01") {
-		t.Fatalf("stats pagination mismatch")
+	if loc := rec.Header().Get("Location"); loc != "/library?tab=overview" {
+		t.Fatalf("GET /stats?page=2 Location = %q, want /library?tab=overview", loc)
 	}
 }

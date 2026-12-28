@@ -146,8 +146,8 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 
 	statsRec := httptest.NewRecorder()
 	h.ServeHTTP(statsRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats", nil))
-	if statsRec.Code != http.StatusOK || !strings.Contains(statsRec.Body.String(), "/stats?smart=below_cutoff") {
-		t.Fatalf("GET /stats missing below_cutoff smart view link: code=%d", statsRec.Code)
+	if statsRec.Code != http.StatusSeeOther || statsRec.Header().Get("Location") != "/library?tab=overview" {
+		t.Fatalf("GET /stats expected 303 -> /library?tab=overview: code=%d loc=%q", statsRec.Code, statsRec.Header().Get("Location"))
 	}
 
 	libTrackRec := httptest.NewRecorder()
@@ -157,10 +157,10 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	}
 
 	dupPageRec := httptest.NewRecorder()
-	h.ServeHTTP(dupPageRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates", nil))
+	h.ServeHTTP(dupPageRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=cleanup", nil))
 	dupPageBody := dupPageRec.Body.String()
-	if dupPageRec.Code != http.StatusOK || strings.Contains(dupPageBody, `class="btn active" href="/duplicates?tab=cross"`) || !strings.Contains(dupPageBody, `data-confirm="Delete selected duplicate files? (Staged for undo in the Audit Log)"`) {
-		t.Fatalf("GET /duplicates missing active toggle fix or bulk delete confirm: code=%d", dupPageRec.Code)
+	if dupPageRec.Code != http.StatusOK || strings.Contains(dupPageBody, `class="btn active" href="/review?tab=cleanup&duptab=cross"`) || !strings.Contains(dupPageBody, `data-confirm="Delete selected duplicate files? (Staged for undo in the Audit Log)"`) {
+		t.Fatalf("GET /review?tab=cleanup missing active toggle fix or bulk delete confirm: code=%d", dupPageRec.Code)
 	}
 	if !strings.Contains(js, `const wiredAttr = "data-bulk-wired-" + itemCls`) || !strings.Contains(js, `!lastChecked.isConnected`) {
 		t.Fatalf("core.js missing per-itemCls wireBulk guard or disconnected anchor reset")
@@ -253,9 +253,9 @@ func TestUXToastCoreJSAndInlineBadges(t *testing.T) {
 	}
 
 	dupRec := httptest.NewRecorder()
-	h.ServeHTTP(dupRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/duplicates?msg=Cleaned&err=Failed", nil))
+	h.ServeHTTP(dupRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=cleanup&msg=Cleaned&err=Failed", nil))
 	if dupRec.Code != http.StatusOK {
-		t.Fatalf("GET /duplicates status = %d", dupRec.Code)
+		t.Fatalf("GET /review?tab=cleanup status = %d", dupRec.Code)
 	}
 	dupBody := dupRec.Body.String()
 	if !strings.Contains(dupBody, `class="flash-toast"`) || !strings.Contains(dupBody, `class="flash-toast flash-toast-err"`) {
@@ -367,7 +367,7 @@ func TestCookiePreferencesPersistence(t *testing.T) {
 	}
 
 	// 4. md_search_scope persists topbar search scope.
-	reqScope := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats", nil)
+	reqScope := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=overview", nil)
 	reqScope.AddCookie(&http.Cookie{Name: cookieSearchScope, Value: "remote"})
 	recScope := httptest.NewRecorder()
 	h.ServeHTTP(recScope, reqScope)
@@ -446,11 +446,11 @@ func TestStatsLayoutLogsSeverityTimezoneAndFooter(t *testing.T) {
 	_, h := newUXTestServer(t)
 
 	recStats := httptest.NewRecorder()
-	h.ServeHTTP(recStats, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stats", nil))
+	h.ServeHTTP(recStats, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/library?tab=overview", nil))
 	statsBody := recStats.Body.String()
 	for _, want := range []string{`class="stats-breakdown-grid"`, `stats-genres-card`, `stats-genre-pills`, `"historyCacheSize":10`, `"refreshOnHistoryMiss":false`, `md_tz=`} {
 		if !strings.Contains(statsBody, want) {
-			t.Fatalf("/stats missing %q", want)
+			t.Fatalf("/library?tab=overview missing %q", want)
 		}
 	}
 

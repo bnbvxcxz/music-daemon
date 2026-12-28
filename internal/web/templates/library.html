@@ -18,7 +18,6 @@
   <a href="/library?tab=genres" {{if eq .Library.Query.Tab "genres"}}class="active"{{end}}>Genres ({{.Library.GenreCount}})</a>
   <a href="/library?tab=tracks" {{if eq .Library.Query.Tab "tracks"}}class="active"{{end}}>Tracks ({{.Library.TrackCount}})</a>
   <a href="/library?tab=folders" {{if eq .Library.Query.Tab "folders"}}class="active"{{end}}>Folders</a>
-  <a href="/library?tab=merge_candidates" {{if eq .Library.Query.Tab "merge_candidates"}}class="active"{{end}}>Merge Candidates{{if .Library.MergeCandidates}} ({{len .Library.MergeCandidates}}){{end}}</a>
 </div>
 
 <div class="card">
@@ -103,6 +102,32 @@
   <div class="grid-card"><div class="muted">Indexed Tracks</div><strong>{{.Library.TrackCount}}</strong></div>
   <div class="grid-card"><div class="muted">Writable / Read-Only</div><strong>{{.Library.WritableCnt}} / {{.Library.ReadOnlyCnt}}</strong></div>
   <div class="grid-card"><div class="muted">Genres</div><strong>{{.Library.GenreCount}}</strong></div>
+  {{if gt .Stats.Stats.TotalBytes 0}}<div class="grid-card"><div class="muted">Total Size</div><strong>{{formatBytes .Stats.Stats.TotalBytes}}</strong></div>{{end}}
+</div>
+<div class="stats-breakdown-grid" style="margin-bottom:1rem;">
+  <div class="grid-card">
+    <strong>By Format</strong>
+    {{range .Stats.Stats.ByFormat}}<div>{{.Label}}: <strong>{{.Count}}</strong></div>{{else}}<div class="muted">None</div>{{end}}
+  </div>
+  <div class="grid-card">
+    <strong>By Quality Tier</strong>
+    {{range .Stats.Stats.ByTier}}<div>{{.Label}}: <strong>{{.Count}}</strong></div>{{else}}<div class="muted">None</div>{{end}}
+  </div>
+  <div class="grid-card">
+    <strong>By Root / Mount</strong>
+    {{range .Stats.Stats.ByRoot}}<div><code>{{.Label}}</code>: <strong>{{.Count}}</strong></div>{{else}}<div class="muted">None</div>{{end}}
+  </div>
+  <div class="grid-card stats-genres-card">
+    <strong>Top Genres</strong>
+    <div class="stats-genre-pills">
+      {{range .Stats.Stats.TopGenres}}<span class="badge">{{.Label}}: <strong>{{.Count}}</strong></span>{{else}}<span class="muted">None</span>{{end}}
+    </div>
+  </div>
+</div>
+<div class="actions" style="margin-bottom:1rem;">
+  <a class="btn" hx-boost="false" href="/export/playlist.m3u">Export .m3u</a>
+  <a class="btn" hx-boost="false" href="/export/library.csv">Export CSV</a>
+  <a class="btn" hx-boost="false" href="/settings/backup">Export JSON</a>
 </div>
 {{if eq .Library.TrackCount 0}}
 <div class="card">

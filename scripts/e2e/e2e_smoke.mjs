@@ -87,12 +87,10 @@ async function runForBrowser(browserName) {
       "/",
       "/library",
       "/search",
-      "/stats",
       "/artists",
       "/activity",
       "/import",
       "/maintenance/health",
-      "/duplicates",
       "/review",
       "/settings",
       "/logs",
@@ -451,8 +449,8 @@ async function runForBrowser(browserName) {
 
     // Aborted in-flight poll on rapid navigation (must not overwrite new page)
     await page.goto(`${BASE_URL}/artists/local?name=E2EArtist&show_mb=1`, { waitUntil: "domcontentloaded" });
-    await clickSidebarAndCheck("/stats");
-    if (!page.url().includes("/stats")) {
+    await clickSidebarAndCheck("/library");
+    if (!page.url().includes("/library")) {
       failures.push(`[${browserName}] rapid navigation away from polling page failed (url=${page.url()})`);
     }
 
@@ -855,7 +853,7 @@ async function runForBrowser(browserName) {
     }
 
     // Basic user pages: /duplicates, /review, /artists
-    for (const p of ["/duplicates", "/review", "/artists"]) {
+    for (const p of ["/review?tab=cleanup", "/review", "/artists"]) {
       await page.goto(`${BASE_URL}${p}`, { waitUntil: "networkidle" });
       await assertLayoutClean(`page ${p}`);
     }

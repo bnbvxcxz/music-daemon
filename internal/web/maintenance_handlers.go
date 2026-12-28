@@ -15,36 +15,17 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
 func (s *Server) handleDuplicatesPage(w http.ResponseWriter, r *http.Request) {
-	dv, err := s.backend.GetDuplicatesView(r.Context())
-	if err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
-		return
+	target := "/review?tab=cleanup"
+	if q := r.URL.RawQuery; q != "" {
+		target += "&" + q
 	}
-	dv.Message = r.URL.Query().Get("msg")
-	tab := strings.TrimSpace(r.URL.Query().Get("tab"))
-	shown := dv.Groups
-	if tab == "cross" {
-		shown = dv.CrossReleaseGroups
-	} else {
-		tab = "same"
-	}
-	page, limit := parsePageParams(r, 50)
-	shown, pg := PaginateSlice(shown, page, limit, 50)
-	s.renderPage(w, r, "duplicates", map[string]any{
-		"Title":      "Duplicate Review",
-		"Nav":        "duplicates",
-		"Duplicates": shown,
-		"DupTab":     tab,
-		"DupView":    dv,
-		"Pagination": pg,
-		"Message":    dv.Message,
-		"Error":      r.URL.Query().Get("err"),
-	})
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *Server) handleRescanDuplicates(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +97,7 @@ func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	tab := strings.TrimSpace(r.URL.Query().Get("tab"))
-	if tab != "quarantine" {
+	if tab != "quarantine" && tab != "cleanup" {
 		tab = "failed"
 	}
 	items, err := s.backend.ListWanted(r.Context(), string(domain.WantedStatusFailed))
@@ -129,8 +110,25 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	quarantineTotal := len(qItems)
 	page, limit := parsePageParams(r, 50)
 	var pg PageMeta
+	var dupView DuplicatesView
+	var dupShown []scanner.DuplicateGroup
+	var mergeCandidates []app.MergeCandidateGroup
+	dupTab := strings.TrimSpace(r.URL.Query().Get("duptab"))
+	if dupTab != "cross" {
+		dupTab = "same"
+	}
 	if tab == "quarantine" {
 		qItems, pg = PaginateSlice(qItems, page, limit, 50)
+	} else if tab == "cleanup" {
+		dupView, _ = s.backend.GetDuplicatesView(r.Context())
+		if dupTab == "cross" {
+			dupShown = dupView.CrossReleaseGroups
+		} else {
+			dupShown = dupView.Groups
+		}
+		dupShown, pg = PaginateSlice(dupShown, page, limit, 50)
+		libView, _ := s.backend.GetLibrary(r.Context(), LibraryQuery{Tab: "merge_candidates"})
+		mergeCandidates = libView.MergeCandidates
 	} else {
 		items, pg = PaginateSlice(items, page, limit, 50)
 	}
@@ -140,6 +138,10 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 		"Tab":             tab,
 		"Items":           items,
 		"Quarantine":      qItems,
+		"DupView":         dupView,
+		"Duplicates":      dupShown,
+		"DupTab":          dupTab,
+		"MergeCandidates": mergeCandidates,
 		"ItemsTotal":      itemsTotal,
 		"QuarantineTotal": quarantineTotal,
 		"Pagination":      pg,
@@ -515,18 +517,11 @@ func (s *Server) handleStatsPage(w http.ResponseWriter, r *http.Request) {
 	if smart == "" {
 		smart = strings.TrimSpace(r.URL.Query().Get("view"))
 	}
-	page, limit := parsePageParams(r, 50)
-	view, pg, err := s.loadStatsPageData(r, smart, page, limit)
-	if err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
+	if smart != "" {
+		http.Redirect(w, r, "/library?tab=tracks&smart="+url.QueryEscape(smart), http.StatusSeeOther)
 		return
 	}
-	s.renderPage(w, r, "stats", map[string]any{
-		"Title":      "Library Stats",
-		"Nav":        "stats",
-		"Stats":      view,
-		"Pagination": pg,
-	})
+	http.Redirect(w, r, "/library?tab=overview", http.StatusSeeOther)
 }
 
 func (s *Server) loadAuditPageData(r *http.Request) (AuditView, PageMeta, error) {
