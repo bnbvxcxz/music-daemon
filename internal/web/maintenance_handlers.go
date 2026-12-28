@@ -15,7 +15,6 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
-	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
@@ -111,7 +110,7 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	page, limit := parsePageParams(r, 50)
 	var pg PageMeta
 	var dupView DuplicatesView
-	var dupShown []scanner.DuplicateGroup
+	var dupShown any
 	var mergeCandidates []app.MergeCandidateGroup
 	dupTab := strings.TrimSpace(r.URL.Query().Get("duptab"))
 	if dupTab != "cross" {
@@ -123,11 +122,14 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	case "cleanup":
 		dupView, _ = s.backend.GetDuplicatesView(r.Context())
 		if dupTab == "cross" {
-			dupShown = dupView.CrossReleaseGroups
+			var shown = dupView.CrossReleaseGroups
+			shown, pg = PaginateSlice(shown, page, limit, 50)
+			dupShown = shown
 		} else {
-			dupShown = dupView.Groups
+			var shown = dupView.Groups
+			shown, pg = PaginateSlice(shown, page, limit, 50)
+			dupShown = shown
 		}
-		dupShown, pg = PaginateSlice(dupShown, page, limit, 50)
 		libView, _ := s.backend.GetLibrary(r.Context(), LibraryQuery{Tab: "merge_candidates"})
 		mergeCandidates = libView.MergeCandidates
 	default:

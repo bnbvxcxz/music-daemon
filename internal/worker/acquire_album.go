@@ -356,10 +356,16 @@ func (w *Worker) tryAcquireRelease(
 	var lastErr error
 	var lastPeer string
 	matchedAny := false
+	sawPlainResponses := false
 
 	for _, tier := range tiers {
-		if tier.BroadFallback && matchedAny {
-			continue
+		if tier.BroadFallback {
+			if strings.HasPrefix(tier.Name, "wildcard_") && sawPlainResponses {
+				continue
+			}
+			if matchedAny {
+				continue
+			}
 		}
 		for _, q := range tier.Queries {
 			qKey := strings.ToLower(strings.TrimSpace(q))
@@ -369,7 +375,10 @@ func (w *Worker) tryAcquireRelease(
 			if _, cached := searchCache[qKey]; !cached && len(searchCache) >= maxSlskdSearchQueries {
 				return nil, matchedAny, lastPeer, lastErr
 			}
-			importedPaths, peer, planned, _, sErr := w.tryReleaseQuery(ctx, p, q, manifest, rel, slskdCli, profile, failedPeers, searchCache, repScores, hyg)
+			importedPaths, peer, planned, hadResp, sErr := w.tryReleaseQuery(ctx, p, q, manifest, rel, slskdCli, profile, failedPeers, searchCache, repScores, hyg)
+			if !tier.BroadFallback && hadResp {
+				sawPlainResponses = true
+			}
 			if planned {
 				matchedAny = true
 			}
