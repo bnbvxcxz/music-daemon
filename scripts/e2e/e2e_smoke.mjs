@@ -431,6 +431,10 @@ async function runForBrowser(browserName) {
 
     // Modal OverlayManager Esc & backdrop close on artist page
     await page.goto(`${BASE_URL}/artists/local?name=E2EArtist`, { waitUntil: "networkidle" });
+    const moreArtistMenu = page.locator('.page-header-actions details.menu summary').first();
+    if ((await moreArtistMenu.count()) === 1) {
+      await moreArtistMenu.click();
+    }
     const mergeModalBtn = page.locator('[data-ui-action="artist-merge"]').first();
     if ((await mergeModalBtn.count()) === 1) {
       await mergeModalBtn.click();
