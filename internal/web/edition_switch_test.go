@@ -74,6 +74,43 @@ func TestReleaseDetailEditionSwitcherUsesPreviewModal(t *testing.T) {
 	if strings.Count(body, `/switch-edition"`) != 1 {
 		t.Fatalf("expected exactly 1 switch-edition form (inside confirmation modal), got %d", strings.Count(body, `/switch-edition"`))
 	}
+	if !strings.Contains(body, `data-target-discs="`) {
+		t.Fatal("expected edition switcher button to include data-target-discs")
+	}
+	if !strings.Contains(body, `data-ignore-cutoff="`) || !strings.Contains(body, `data-ignore-mb="`) {
+		t.Fatal("expected track row to include data-ignore-cutoff and data-ignore-mb")
+	}
+}
+
+func TestReleaseDetailEmptyMBIDGuards(t *testing.T) {
+	backend := &stubEditionSwitchBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ReleaseDetailView{
+			Release: domain.Release{
+				Title:        "Orphan RG",
+				ArtistCredit: "Test Artist",
+			},
+			ReleaseGroupMBID:   "33333333-3333-3333-3333-333333333333",
+			IsReleaseGroupView: true,
+			HasWritable:        true,
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/release-groups/mbz/33333333-3333-3333-3333-333333333333", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, bad := range []string{`/releases/mbz//tags`, `/releases/mbz//cover`, `/releases/mbz//match`, `/releases/mbz//reassign`} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("unexpected empty-MBID release URL %q in rendered HTML", bad)
+		}
+	}
 }
 
 func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {

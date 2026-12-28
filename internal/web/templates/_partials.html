@@ -45,7 +45,7 @@
 {{end}}
 
 {{define "track_row"}}
-<tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-artist-mbid="{{.ArtistMBID}}" data-album="{{.Album}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-rec-mbid="{{.RecordingMBID}}" data-ro="{{.ReadOnly}}"{{if .LocalOnly}} data-local-view="1"{{end}}{{if .AlbumHref}} data-album-url="{{.AlbumHref}}"{{end}}>
+<tr class="track-row" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-artist-mbid="{{.ArtistMBID}}" data-album="{{.Album}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-rec-mbid="{{.RecordingMBID}}" data-ro="{{.ReadOnly}}" data-ignore-cutoff="{{if .IgnoreCutoff}}true{{else}}false{{end}}" data-ignore-mb="{{if .IgnoreMB}}true{{else}}false{{end}}"{{if .LocalOnly}} data-local-view="1"{{end}}{{if .AlbumHref}} data-album-url="{{.AlbumHref}}"{{end}}>
   {{if eq .Mode "release"}}
     <td class="col-check">
       {{if .Owned}}<input type="checkbox" class="track-select" value="{{.ID}}" aria-label="Select track">

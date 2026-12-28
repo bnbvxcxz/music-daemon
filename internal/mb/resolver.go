@@ -647,6 +647,7 @@ func mapRelease(raw mbRelease) domain.Release {
 		}
 	}
 	rel.Tracks, rel.Format = mapReleaseMediaTracks(raw.Media, relCreditStr, relArtistIDs)
+	rel.DiscCount = len(raw.Media)
 	return rel
 }
 

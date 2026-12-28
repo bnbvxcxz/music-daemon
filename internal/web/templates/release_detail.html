@@ -76,7 +76,7 @@
               {{template "edition_row_body" $rowDict}}
             </div>
             {{else}}
-            <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
+            <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-target-discs="{{.DiscCount}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
               {{template "edition_row_body" $rowDict}}
             </button>
             {{end}}
@@ -102,11 +102,15 @@
     {{end}}
     {{$albumRO := and (not .Detail.HasWritable) (gt .Detail.FirstTrackID 0)}}
     {{if $albumRO}}<span class="badge">Read-Only</span>{{end}}
+    {{if or .Detail.LocalAlbum .Detail.Release.MBID}}
     <button type="button" data-ui-action="edit-album-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Edit Album</button>
+    {{end}}
     {{if not .Detail.Release.MBID}}
     <button type="button" data-ui-action="match-album-modal">Match to MB</button>
     {{end}}
+    {{if or .Detail.LocalAlbum .Detail.Release.MBID}}
     <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Change Artwork</button>
+    {{end}}
     {{if gt .Detail.FirstTrackID 0}}
     <a class="btn" href="/export/album.zip?album_id={{.Detail.FirstTrackID}}" hx-boost="false" download>Download ZIP</a>
     {{end}}
@@ -219,7 +223,7 @@
     {{$singleArtist := isSingleArtistAlbum .Detail.Release.ArtistCredit .Detail.Tracks}}
     {{range .Detail.Tracks}}
     {{if .ShowDiscHeader}}<tr class="disc-header-row"><td colspan="7"><strong>Disc {{.DiscNumber}}</strong></td></tr>{{end}}
-    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" $.Detail.LocalAlbum "AlbumHref" $curURL)}}
+    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "IgnoreMB" .IgnoreMBMatching "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" $.Detail.LocalAlbum "AlbumHref" $curURL)}}
     {{else}}
     <tr><td colspan="7" class="muted">No tracks indexed for this release yet.</td></tr>
     {{end}}
@@ -270,7 +274,7 @@
       <div id="match-album-track-ids" style="display:none;">{{range .Detail.Tracks}}{{if .Owned}}<span data-id="{{.ID}}"></span>{{end}}{{end}}</div>
       <div id="match-album-results" style="margin-top:0.5rem;"></div>
     </div>
-    {{if not .Detail.LocalAlbum}}
+    {{if and (not .Detail.LocalAlbum) .Detail.Release.MBID}}
     <form id="match-album-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/match">
       {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
       <div class="form-grid" style="margin-bottom:0.85rem;">
@@ -281,7 +285,7 @@
         <button type="submit">Match Release</button>
       </div>
     </form>
-    {{else}}
+    {{else if gt .Detail.FirstTrackID 0}}
     <form id="match-album-form" method="post" action="/albums/local/{{.Detail.FirstTrackID}}/match">
       {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
       <div class="form-grid" style="margin-bottom:0.85rem;">
@@ -448,6 +452,7 @@
   </div>
 </div>
 
+{{if and .Detail.Release.MBID .Detail.HasWritable}}
 <div id="reassign-tracks-modal" class="modal-backdrop" role="dialog" aria-modal="true" data-backdrop-close="1">
   <div class="modal-box" style="max-width:780px;width:95%;">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
@@ -565,6 +570,7 @@
   form.addEventListener("input", checkReassignCollisions);
 })();
 </script>
+{{end}}
 
 <script>
 function isValidHarmonyURL(u) {

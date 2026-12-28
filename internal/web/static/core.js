@@ -1642,7 +1642,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const mismatch = targetTracks > 0 && ownedTracks > 0 && targetTracks !== ownedTracks;
         diffEl.innerHTML = escHtml(ownedStr + " → " + targetStr) + (mismatch ? ' <span class="badge badge-warn">Track count differs</span>' : "");
       }
-      if (modal) OverlayManager.open(modal);
+      if (modal) OverlayManager.openModal(modal);
     }
     else if (act === "match-album-modal" && typeof window.openMatchAlbumModal === "function") window.openMatchAlbumModal();
     else if (act === "replace-album-modal" && typeof window.openReplaceAlbumModal === "function") window.openReplaceAlbumModal(actBtn.dataset.mbid || "", actBtn.dataset.trackId || "", actBtn.dataset.title || "", actBtn.dataset.artist || "");

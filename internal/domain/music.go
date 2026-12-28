@@ -343,6 +343,7 @@ type Release struct {
 	Label             string
 	LabelMBID         string
 	PseudoReleaseMBID string
+	DiscCount         int
 	TrackCount        int
 	Tracks            []TrackManifest
 }
