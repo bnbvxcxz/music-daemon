@@ -349,12 +349,101 @@ function openInspectInline(btn) {
   else m.classList.add("open");
 }
 
+function mdSetFieldSourceBadge(badgeId, label) {
+  const b = document.getElementById(badgeId);
+  if (!b) return;
+  if (label) {
+    b.textContent = label;
+    b.style.display = "inline-block";
+  } else {
+    b.textContent = "";
+    b.style.display = "none";
+  }
+}
+
+function mdUpdateEditTrackRevertBtn() {
+  const rev = document.getElementById("et-revert-btn");
+  const form = document.getElementById("edit-track-form");
+  if (!rev || !form) return;
+  const changed = Array.from(form.querySelectorAll("input, textarea")).some(el => {
+    if (!el.id || el.type === "hidden" || el.type === "checkbox") return false;
+    return (el.dataset.dirty === "1") || (typeof el.dataset.initialVal === "string" && el.value !== el.dataset.initialVal);
+  });
+  rev.style.display = changed ? "inline-block" : "none";
+}
+
+function mdWireDirtyForm(formId, onInputExtra) {
+  const form = document.getElementById(formId);
+  if (!form || form.dataset.dirtyWired === "1") return;
+  form.dataset.dirtyWired = "1";
+  const handler = (ev) => {
+    const el = ev.target;
+    if (!el || !el.matches("input, textarea, select") || el.type === "hidden") return;
+    el.dataset.dirty = "1";
+    if (typeof onInputExtra === "function") onInputExtra(el);
+  };
+  form.addEventListener("input", handler);
+  form.addEventListener("change", handler);
+}
+
+function mdResetFormDirty(formId) {
+  const form = document.getElementById(formId);
+  if (!form) return;
+  for (const el of form.querySelectorAll("input, textarea, select")) {
+    delete el.dataset.dirty;
+    delete el.dataset.initialVal;
+    delete el.dataset.pickSource;
+  }
+}
+
+function mdSetCleanField(id, val, badgeId, srcLabel) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const str = val == null ? "" : String(val);
+  if (el.dataset.initialVal === undefined) {
+    el.dataset.initialVal = str;
+  }
+  if (el.dataset.dirty === "1") return;
+  el.value = str;
+  el.dataset.initialVal = str;
+  if (badgeId) {
+    mdSetFieldSourceBadge(badgeId, str ? (srcLabel || "") : "");
+  }
+}
+
 function openEditTrackModal(trackId) {
   const seq = ++editTrackSeq;
   activeEditTrackId = trackId;
   activeEditTrackMeta = { album: "", durationMs: 0 };
   const m = document.getElementById("edit-track-modal");
   const form = document.getElementById("edit-track-form");
+  mdWireDirtyForm("edit-track-form", (el) => {
+    if (el.id === "et-title") mdSetFieldSourceBadge("et-title-src", el.value.trim() ? "Edited" : "");
+    if (el.id === "et-rec-mbid") { el.dataset.pickSource = "edited"; mdSetFieldSourceBadge("et-rec-src", el.value.trim() ? "Edited" : ""); }
+    if (el.id === "et-rel-mbid") { el.dataset.pickSource = "edited"; mdSetFieldSourceBadge("et-rel-src", el.value.trim() ? "Edited" : ""); }
+    mdUpdateEditTrackRevertBtn();
+  });
+  const revBtn = document.getElementById("et-revert-btn");
+  if (revBtn && revBtn.dataset.wired !== "1") {
+    revBtn.dataset.wired = "1";
+    revBtn.addEventListener("click", () => {
+      for (const el of form.querySelectorAll("input, textarea")) {
+        if (!el.id || el.type === "hidden" || el.type === "checkbox") continue;
+        if (typeof el.dataset.initialVal === "string") el.value = el.dataset.initialVal;
+        delete el.dataset.dirty;
+        delete el.dataset.pickSource;
+      }
+      mdSetFieldSourceBadge("et-title-src", document.getElementById("et-title")?.value.trim() ? "Tags" : "");
+      mdSetFieldSourceBadge("et-rec-src", document.getElementById("et-rec-mbid")?.value.trim() ? "Tags" : "");
+      mdSetFieldSourceBadge("et-rel-src", document.getElementById("et-rel-mbid")?.value.trim() ? "Tags" : "");
+      mdUpdateEditTrackRevertBtn();
+    });
+  }
+  mdResetFormDirty("edit-track-form");
+  mdSetFieldSourceBadge("et-title-src", "");
+  mdSetFieldSourceBadge("et-rec-src", "");
+  mdSetFieldSourceBadge("et-rel-src", "");
+  mdUpdateEditTrackRevertBtn();
   form.setAttribute("action", "/tracks/" + encodeURIComponent(trackId) + "/tags");
   if (window.htmx && typeof window.htmx.process === "function") {
     window.htmx.process(form);
@@ -402,15 +491,16 @@ function openEditTrackModal(trackId) {
     .then(info => {
       if (seq !== editTrackSeq) return;
       document.getElementById("edit-track-modal-title").textContent = "Edit Track — " + (info.title || ("#" + trackId));
-      document.getElementById("et-disc").value = info.disc_number > 0 ? info.disc_number : "";
-      document.getElementById("et-track").value = info.track_number > 0 ? info.track_number : "";
+      mdSetCleanField("et-disc", info.disc_number > 0 ? info.disc_number : "");
+      mdSetCleanField("et-track", info.track_number > 0 ? info.track_number : "");
       activeEditTrackMeta = { album: info.album || "", durationMs: Number(info.duration_ms || 0) };
-      document.getElementById("et-title").value = info.title || "";
-      document.getElementById("et-artist").value = info.artist || "";
-      document.getElementById("et-isrc").value = info.isrc || "";
-      document.getElementById("et-rec-mbid").value = info.recording_mbid || "";
-      if (relInp) relInp.value = info.release_mbid || "";
-      document.getElementById("et-lyrics").value = info.lyrics || "";
+      mdSetCleanField("et-title", info.title || "", "et-title-src", "Tags");
+      mdSetCleanField("et-artist", info.artist || "");
+      mdSetCleanField("et-isrc", info.isrc || "");
+      mdSetCleanField("et-rec-mbid", info.recording_mbid || "", "et-rec-src", "Tags");
+      if (relInp) mdSetCleanField("et-rel-mbid", info.release_mbid || "", "et-rel-src", "Tags");
+      mdSetCleanField("et-lyrics", info.lyrics || "");
+      mdUpdateEditTrackRevertBtn();
       if (srcBadge && info.lyrics_source) {
         srcBadge.textContent = info.lyrics_source;
         srcBadge.style.display = "inline-block";
@@ -476,26 +566,34 @@ function fingerprintEditTrack() {
       btn.addEventListener("click", () => {
         const m = matches[parseInt(btn.dataset.idx || "0", 10)];
         if (!m) return;
-        const inp = document.getElementById("et-rec-mbid");
-        if (inp) inp.value = m.recording_mbid;
-        const rInp = document.getElementById("et-rel-mbid");
-        if (rInp && m.release_mbid) rInp.value = m.release_mbid;
-        box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(m.recording_mbid) + "</span>";
+        mdConfirmTrackPickOverwrite(box, { recMBID: m.recording_mbid, relMBID: m.release_mbid || "", source: "AcoustID" }, () => {
+          const inp = document.getElementById("et-rec-mbid");
+          if (inp) { inp.value = m.recording_mbid; inp.dataset.dirty = "1"; inp.dataset.pickSource = "acoustid"; }
+          mdSetFieldSourceBadge("et-rec-src", "AcoustID");
+          const rInp = document.getElementById("et-rel-mbid");
+          if (rInp && m.release_mbid) { rInp.value = m.release_mbid; rInp.dataset.dirty = "1"; rInp.dataset.pickSource = "acoustid"; mdSetFieldSourceBadge("et-rel-src", "AcoustID"); }
+          mdUpdateEditTrackRevertBtn();
+          box.innerHTML = '<span class="badge badge-ok">Selected ' + escHtml(m.recording_mbid) + "</span>";
+        });
       });
     }
     for (const btn of box.querySelectorAll(".et-aid-apply")) {
       btn.addEventListener("click", () => {
         const m = matches[parseInt(btn.dataset.idx || "0", 10)];
         if (!m) return;
-        const inp = document.getElementById("et-rec-mbid");
-        if (inp) inp.value = m.recording_mbid;
-        const rInp = document.getElementById("et-rel-mbid");
-        if (rInp && m.release_mbid) rInp.value = m.release_mbid;
-        const tInp = document.getElementById("et-title");
-        if (tInp && m.title) tInp.value = m.title;
-        const aInp = document.getElementById("et-artist");
-        if (aInp && m.artist) aInp.value = m.artist;
-        box.innerHTML = '<span class="badge badge-ok">Applied AcoustID match ' + escHtml(m.recording_mbid) + "</span>";
+        mdConfirmTrackPickOverwrite(box, { recMBID: m.recording_mbid, relMBID: m.release_mbid || "", title: m.title || "", artist: m.artist || "", source: "AcoustID" }, () => {
+          const inp = document.getElementById("et-rec-mbid");
+          if (inp) { inp.value = m.recording_mbid; inp.dataset.dirty = "1"; inp.dataset.pickSource = "acoustid"; }
+          mdSetFieldSourceBadge("et-rec-src", "AcoustID");
+          const rInp = document.getElementById("et-rel-mbid");
+          if (rInp && m.release_mbid) { rInp.value = m.release_mbid; rInp.dataset.dirty = "1"; rInp.dataset.pickSource = "acoustid"; mdSetFieldSourceBadge("et-rel-src", "AcoustID"); }
+          const tInp = document.getElementById("et-title");
+          if (tInp && m.title) { tInp.value = m.title; tInp.dataset.dirty = "1"; mdSetFieldSourceBadge("et-title-src", "AcoustID"); }
+          const aInp = document.getElementById("et-artist");
+          if (aInp && m.artist) { aInp.value = m.artist; aInp.dataset.dirty = "1"; }
+          mdUpdateEditTrackRevertBtn();
+          box.innerHTML = '<span class="badge badge-ok">Applied AcoustID match ' + escHtml(m.recording_mbid) + "</span>";
+        });
       });
     }
   }).catch(err => {
@@ -503,6 +601,27 @@ function fingerprintEditTrack() {
     if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
     box.innerHTML = '<span class="badge badge-err">AcoustID failed: ' + escHtml(err.message || "lookup error") + "</span>";
   });
+}
+
+function mdConfirmTrackPickOverwrite(box, next, applyFn) {
+  const recInp = document.getElementById("et-rec-mbid");
+  const curRec = (recInp?.value || "").trim();
+  const curPick = recInp?.dataset.pickSource || "";
+  const needsConfirm = (curPick === "acoustid" || curPick === "mb" || curPick === "edited") && curRec && next.recMBID && curRec !== next.recMBID;
+  if (!needsConfirm || !box) {
+    applyFn();
+    return;
+  }
+  const prevWarn = box.querySelector(".et-overwrite-warn");
+  if (prevWarn) prevWarn.remove();
+  const warn = document.createElement("div");
+  warn.className = "et-overwrite-warn banner-warn";
+  warn.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.6rem;border:1px solid var(--warn);border-radius:var(--radius-sm);margin-bottom:0.45rem;flex-wrap:wrap;";
+  warn.innerHTML = `<span style="font-size:0.8rem;">Replace existing pick <code>${escHtml(curRec)}</code> with ${escHtml(next.source || "new")} <code>${escHtml(next.recMBID)}</code>?</span>`
+    + `<span class="actions" style="gap:0.35rem;"><button type="button" class="et-ow-keep">Keep Current</button><button type="button" class="btn-primary et-ow-replace">Replace</button></span>`;
+  warn.querySelector(".et-ow-keep").addEventListener("click", () => warn.remove());
+  warn.querySelector(".et-ow-replace").addEventListener("click", () => { warn.remove(); applyFn(); });
+  box.prepend(warn);
 }
 
 function searchEditTrackMB() {
@@ -520,10 +639,14 @@ function searchEditTrackMB() {
     resultsEl: box,
     serverUrl: "/match/search?kind=recording&q=" + encodeURIComponent(q),
     onSelect: (mbid, picked) => {
-      const inp = document.getElementById("et-rec-mbid");
-      if (inp) inp.value = mbid;
-      const rInp = document.getElementById("et-rel-mbid");
-      if (rInp && picked && picked.releaseId) rInp.value = picked.releaseId;
+      mdConfirmTrackPickOverwrite(box, { recMBID: mbid, relMBID: (picked && picked.releaseId) || "", source: "MB" }, () => {
+        const inp = document.getElementById("et-rec-mbid");
+        if (inp) { inp.value = mbid; inp.dataset.dirty = "1"; inp.dataset.pickSource = "mb"; }
+        mdSetFieldSourceBadge("et-rec-src", "MB");
+        const rInp = document.getElementById("et-rel-mbid");
+        if (rInp && picked && picked.releaseId) { rInp.value = picked.releaseId; rInp.dataset.dirty = "1"; rInp.dataset.pickSource = "mb"; mdSetFieldSourceBadge("et-rel-src", "MB"); }
+        mdUpdateEditTrackRevertBtn();
+      });
     }
   });
 }
@@ -626,6 +749,8 @@ function openEditAlbumModal(opts) {
   const form = document.getElementById("edit-album-form");
   if (!modal || !form) return;
   const seq = ++editAlbumSeq;
+  mdWireDirtyForm("edit-album-form");
+  mdResetFormDirty("edit-album-form");
   form.action = opts.action || "";
   for (const cb of form.querySelectorAll('input[type="checkbox"][name^="clear_"]')) cb.checked = false;
   const setVal = window.mdSetVal;
@@ -646,15 +771,20 @@ function openEditAlbumModal(opts) {
       .then(r => r.ok ? r.json() : null)
       .then(meta => {
         if (!meta || seq !== editAlbumSeq) return;
-        if (meta.title) setVal("edit-album-title", meta.title);
-        if (meta.album_artist) setVal("edit-album-artist", meta.album_artist);
-        if (meta.date) setVal("edit-album-date", meta.date);
-        if (meta.original_date) setVal("edit-album-orig-date", meta.original_date);
-        if (meta.label) setVal("edit-album-label", meta.label);
-        if (meta.catalog_number) setVal("edit-album-catno", meta.catalog_number);
-        if (meta.barcode) setVal("edit-album-barcode", meta.barcode);
-        if (meta.release_type) setVal("edit-album-type", meta.release_type);
-        if (meta.total_discs > 0) setVal("edit-album-discs", String(meta.total_discs));
+        const setClean = (id, v) => {
+          const el = document.getElementById(id);
+          if (el && el.dataset.dirty === "1") return;
+          setVal(id, v);
+        };
+        if (meta.title) setClean("edit-album-title", meta.title);
+        if (meta.album_artist) setClean("edit-album-artist", meta.album_artist);
+        if (meta.date) setClean("edit-album-date", meta.date);
+        if (meta.original_date) setClean("edit-album-orig-date", meta.original_date);
+        if (meta.label) setClean("edit-album-label", meta.label);
+        if (meta.catalog_number) setClean("edit-album-catno", meta.catalog_number);
+        if (meta.barcode) setClean("edit-album-barcode", meta.barcode);
+        if (meta.release_type) setClean("edit-album-type", meta.release_type);
+        if (meta.total_discs > 0) setClean("edit-album-discs", String(meta.total_discs));
       }).catch(() => {});
   }
 }

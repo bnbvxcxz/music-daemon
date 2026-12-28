@@ -278,7 +278,10 @@
     <form id="match-album-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/match">
       {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
       <div class="form-grid" style="margin-bottom:0.85rem;">
-        <div><label class="muted">Target Release MBID</label><input type="text" id="match-target-mbid" name="target_release_mbid" value="{{.Detail.Release.MBID}}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required></div>
+        <div>
+          <div class="actions" style="justify-content:space-between;align-items:center;"><label class="muted">Target Release MBID <span id="match-target-src" class="badge" style="display:none;"></span></label><button type="button" id="match-target-revert" style="display:none;min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;">Revert</button></div>
+          <input type="text" id="match-target-mbid" name="target_release_mbid" value="{{.Detail.Release.MBID}}" data-initial-val="{{.Detail.Release.MBID}}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required>
+        </div>
       </div>
       <div class="actions" style="justify-content:flex-end;">
         <button type="button" data-modal-close="match-album-modal">Cancel</button>
@@ -289,7 +292,10 @@
     <form id="match-album-form" method="post" action="/albums/local/{{.Detail.FirstTrackID}}/match">
       {{if .Detail.IsReleaseGroupView}}<input type="hidden" name="redirect" value="{{$curURL}}">{{end}}
       <div class="form-grid" style="margin-bottom:0.85rem;">
-        <div><label class="muted">Target Release MBID</label><input type="text" id="match-target-mbid" name="target_release_mbid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required></div>
+        <div>
+          <div class="actions" style="justify-content:space-between;align-items:center;"><label class="muted">Target Release MBID <span id="match-target-src" class="badge" style="display:none;"></span></label><button type="button" id="match-target-revert" style="display:none;min-height:0;padding:0.1rem 0.4rem;font-size:0.74rem;">Revert</button></div>
+          <input type="text" id="match-target-mbid" name="target_release_mbid" data-initial-val="" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required>
+        </div>
       </div>
       <div class="actions" style="justify-content:flex-end;">
         <button type="button" data-modal-close="match-album-modal">Cancel</button>
@@ -317,12 +323,52 @@
           }
         }
       }
+      function setMatchAlbumTarget(mbid, srcLabel) {
+        const inp = document.getElementById("match-target-mbid");
+        const badge = document.getElementById("match-target-src");
+        const rev = document.getElementById("match-target-revert");
+        if (inp && typeof mbid === "string") inp.value = mbid;
+        if (badge) {
+          if (srcLabel && inp && inp.value.trim()) {
+            badge.textContent = srcLabel;
+            badge.style.display = "inline-block";
+          } else {
+            badge.textContent = "";
+            badge.style.display = "none";
+          }
+        }
+        if (rev && inp) {
+          const initVal = inp.dataset.initialVal || "";
+          rev.style.display = (inp.value.trim() !== initVal.trim()) ? "inline-block" : "none";
+        }
+      }
+      (function wireMatchTargetSource() {
+        const inp = document.getElementById("match-target-mbid");
+        const rev = document.getElementById("match-target-revert");
+        if (inp && !inp.dataset.srcWired) {
+          inp.dataset.srcWired = "1";
+          if (inp.value.trim()) setMatchAlbumTarget(inp.value.trim(), "Tags");
+          inp.addEventListener("input", () => setMatchAlbumTarget(inp.value, "Edited"));
+        }
+        if (rev && !rev.dataset.srcWired) {
+          rev.dataset.srcWired = "1";
+          rev.addEventListener("click", () => {
+            if (!inp) return;
+            const initVal = inp.dataset.initialVal || "";
+            setMatchAlbumTarget(initVal, initVal ? "Tags" : "");
+          });
+        }
+      })();
+      let matchAlbumAidSeq = 0;
+      let matchAlbumAidCtrl = null;
       function runMatchAlbumSearch() {
         const album = (document.getElementById("match-album-q")?.value || "").trim();
         const artist = (document.getElementById("match-album-artist")?.value || "").trim();
         const box = document.getElementById("match-album-results");
         if (!window.mdSearchMusicBrainz || !box) return;
-        const tracks = {{len .Detail.Tracks}};
+        if (matchAlbumAidCtrl) { try { matchAlbumAidCtrl.abort(); } catch (_) {} matchAlbumAidCtrl = null; }
+        const ownedCount = document.querySelectorAll("#match-album-track-ids span[data-id]").length;
+        const tracks = ownedCount || {{len .Detail.Tracks}};
         window.mdSearchMusicBrainz({
           kind: "release",
           artist: artist,
@@ -331,8 +377,7 @@
           resultsEl: box,
           serverUrl: "/match/search?kind=release&artist=" + encodeURIComponent(artist) + "&album=" + encodeURIComponent(album) + "&tracks=" + tracks,
           onSelect: (mbid) => {
-            const inp = document.getElementById("match-target-mbid");
-            if (inp) inp.value = mbid;
+            setMatchAlbumTarget(mbid, "MB");
           }
         });
       }
@@ -344,16 +389,23 @@
           box.innerHTML = '<span class="badge badge-warn">No local tracks on disk to fingerprint.</span>';
           return;
         }
+        const lockSeq = typeof mdLockMatchSource === "function" ? mdLockMatchSource(box, "acoustid") : 0;
+        if (matchAlbumAidCtrl) { try { matchAlbumAidCtrl.abort(); } catch (_) {} }
+        matchAlbumAidCtrl = typeof AbortController === "function" ? new AbortController() : null;
+        const myAidSeq = ++matchAlbumAidSeq;
         box.innerHTML = '<span class="muted"><span class="md-spinner"></span>Fingerprinting album tracks via AcoustID...</span>';
         const body = new URLSearchParams();
         for (const id of ids) body.append("track_ids", id);
         fetch("/albums/fingerprint", {
           method: "POST",
           headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-          body: body.toString()
+          body: body.toString(),
+          signal: matchAlbumAidCtrl ? matchAlbumAidCtrl.signal : undefined
         }).then(async r => {
           const data = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+          if (myAidSeq !== matchAlbumAidSeq) return;
+          if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
           const matches = Array.isArray(data.matches) ? data.matches : [];
           if (!matches.length) {
             const errTxt = data.error || "";
@@ -387,8 +439,7 @@
             btn.addEventListener("click", () => {
               const m = matches[parseInt(btn.dataset.idx || "0", 10)];
               if (!m || !m.release_mbid) return;
-              const inp = document.getElementById("match-target-mbid");
-              if (inp) inp.value = m.release_mbid;
+              setMatchAlbumTarget(m.release_mbid, "AcoustID");
               const listEl = box.querySelector("ul.match-list");
               if (listEl) listEl.style.display = "none";
               const prevCard = box.querySelector(".md-mb-selected");
@@ -396,7 +447,7 @@
               const card = document.createElement("div");
               card.className = "md-mb-selected";
               card.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.5rem 0.65rem;border:1px solid var(--ok,#22c55e);border-radius:var(--radius-sm);background:var(--surface-2,rgba(34,197,94,0.08));";
-              const localCount = {{len .Detail.Tracks}};
+              const localCount = ids.length;
               const targetCount = Number(m.track_count) || 0;
               const countBadge = (localCount > 0 && targetCount > 0)
                 ? `<span class="badge ${localCount === targetCount ? "badge-ok" : "badge-warn"}">Local: ${localCount} → Target: ${targetCount} tracks</span>`
@@ -421,6 +472,9 @@
             });
           }
         }).catch(err => {
+          if (err && err.name === "AbortError") return;
+          if (myAidSeq !== matchAlbumAidSeq) return;
+          if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
           const msg = (err && err.message) ? err.message : "lookup error";
           if (/acoustid|api key|not configured/i.test(msg)) {
             box.innerHTML = '<span class="badge badge-warn">AcoustID API key is not configured. <a href="/settings?tab=downloaders">Configure in Settings →</a></span>';

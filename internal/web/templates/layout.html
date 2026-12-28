@@ -291,14 +291,14 @@
         <div class="form-grid" style="margin-bottom:0.75rem;">
           <div><label class="muted">Disc #</label><input type="number" id="et-disc" name="disc_number"></div>
           <div><label class="muted">Track #</label><input type="number" id="et-track" name="track_number"></div>
-          <div><label class="muted">Title</label><input type="text" id="et-title" name="title"></div>
+          <div><label class="muted">Title <span id="et-title-src" class="badge" style="display:none;"></span></label><input type="text" id="et-title" name="title"></div>
           <div><label class="muted">Artist</label><input type="text" id="et-artist" name="artist_credit"></div>
           <div>
             <div class="actions" style="justify-content:space-between;"><label class="muted">ISRC</label><label class="muted" style="font-size:0.76rem;"><input type="checkbox" name="clear_isrc" value="1"> Clear</label></div>
             <input type="text" id="et-isrc" name="isrc">
           </div>
           <div>
-            <div class="actions" style="justify-content:space-between;"><label class="muted">Recording MBID</label><label class="muted" style="font-size:0.76rem;"><input type="checkbox" name="clear_recording_mbid" value="1"> Clear</label></div>
+            <div class="actions" style="justify-content:space-between;"><label class="muted">Recording MBID <span id="et-rec-src" class="badge" style="display:none;"></span></label><label class="muted" style="font-size:0.76rem;"><input type="checkbox" name="clear_recording_mbid" value="1"> Clear</label></div>
             <div class="actions" style="flex-wrap:wrap;gap:0.4rem;">
               <input type="text" id="et-rec-mbid" name="recording_mbid" style="flex:1 1 180px;min-width:0;">
               <button type="button" data-ui-action="search-edit-track-mb">Find MBID</button>
@@ -306,7 +306,7 @@
             </div>
           </div>
           <div>
-            <div class="actions" style="justify-content:space-between;"><label class="muted">Release MBID (optional)</label><label class="muted" style="font-size:0.76rem;"><input type="checkbox" name="clear_release_mbid" value="1"> Clear</label></div>
+            <div class="actions" style="justify-content:space-between;"><label class="muted">Release MBID (optional) <span id="et-rel-src" class="badge" style="display:none;"></span></label><label class="muted" style="font-size:0.76rem;"><input type="checkbox" name="clear_release_mbid" value="1"> Clear</label></div>
             <input type="text" id="et-rel-mbid" name="release_mbid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
           </div>
           <div id="et-mb-results" style="grid-column:1 / -1;font-size:0.82rem;"></div>
@@ -329,6 +329,7 @@
         <div class="actions" style="justify-content:space-between;">
           <button type="button" id="et-save-lyrics-btn" data-ui-action="save-track-lyrics">Save Lyrics Only</button>
           <div class="actions">
+            <button type="button" id="et-revert-btn" style="display:none;">Revert</button>
             <button type="button" data-modal-close="edit-track-modal">Cancel</button>
             <button type="submit">Save Track Tags</button>
           </div>

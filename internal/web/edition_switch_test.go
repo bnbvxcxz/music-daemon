@@ -171,6 +171,36 @@ func TestSubsonicScanErrorReturnsNon2xx(t *testing.T) {
 	}
 }
 
+func TestSourceBadgesAndAcoustIDLockRendered(t *testing.T) {
+	const curMBID = "11111111-1111-1111-1111-111111111111"
+	backend := &stubEditionSwitchBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ReleaseDetailView{
+			Release: domain.Release{
+				MBID:         curMBID,
+				Title:        "Test Album",
+				ArtistCredit: "Test Artist",
+			},
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer err: %v", err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+curMBID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`id="et-title-src"`, `id="et-rec-src"`, `id="et-rel-src"`, `id="et-revert-btn"`, `id="match-target-src"`, `id="match-target-revert"`, `mdLockMatchSource(box, "acoustid")`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in rendered release detail page", want)
+		}
+	}
+}
+
 func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
 	const curMBID = "11111111-1111-1111-1111-111111111111"
 	const rgMBID = "33333333-3333-3333-3333-333333333333"
