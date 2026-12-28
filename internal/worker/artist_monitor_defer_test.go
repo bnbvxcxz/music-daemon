@@ -1,7 +1,10 @@
 package worker
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,5 +104,35 @@ func TestArtistMonitorDefersOnOpenBreaker(t *testing.T) {
 	w3.handleDispatchError(context.Background(), &Job{ID: 4, Kind: JobKindArtistSync, Attempts: 1, MaxAttempts: 3}, time.Millisecond, mb.ErrUpstreamPaused)
 	if q2.deferCalls != 2 || q2.failCalls != 0 {
 		t.Fatalf("expected release_acquire & artist_sync deferCalls=2 failCalls=0, got defer=%d fail=%d", q2.deferCalls, q2.failCalls)
+	}
+
+	// Once MB cooldown is recorded on a worker, RunOnce skips ClaimNext until cooldown closes (no claim/defer storm).
+	qStorm := &deferSpyQueue{
+		jobs: []*Job{
+			{ID: 10, Kind: JobKindArtistMonitor, Attempts: 1, MaxAttempts: 3, Payload: payload},
+			{ID: 11, Kind: JobKindArtistMonitor, Attempts: 1, MaxAttempts: 3, Payload: payload},
+			{ID: 12, Kind: JobKindArtistMonitor, Attempts: 1, MaxAttempts: 3, Payload: payload},
+		},
+	}
+	wStorm := NewWorker(Config{}, nil, qStorm, errMBClient{err: mb.ErrUpstreamPaused}, nil, nil, nil, guard, nil, nil, nil)
+	if worked, _ := wStorm.RunOnce(context.Background()); !worked {
+		t.Fatal("expected initial job to run and trip cooldown")
+	}
+	if worked, err := wStorm.RunOnce(context.Background()); worked || err != nil {
+		t.Fatalf("expected second RunOnce during MB cooldown to back off (worked=false, err=nil), got worked=%v err=%v", worked, err)
+	}
+	if len(qStorm.jobs) != 2 {
+		t.Fatalf("expected remaining 2 jobs to stay unclaimed during cooldown, got %d remaining", len(qStorm.jobs))
+	}
+
+	// logBreakerDeferral must log the actual job kind rather than hardcoding artist_monitor.
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+	wLog := NewWorker(Config{}, nil, q2, errMBClient{err: mb.ErrUpstreamPaused}, nil, nil, nil, guard, nil, nil, nil)
+	wLog.logBreakerDeferral(99, JobKindReleaseAcquire, time.Now().UTC().Add(30*time.Second), mb.ErrUpstreamPaused)
+	if !strings.Contains(logBuf.String(), "release_acquire deferred until") {
+		t.Fatalf("expected log to mention release_acquire, got %q", logBuf.String())
 	}
 }

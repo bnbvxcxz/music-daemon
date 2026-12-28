@@ -451,6 +451,19 @@ func (c *Client) recordSuccess() {
 	c.outageMu.Unlock()
 }
 
+// OutageUntil returns the timestamp until which background MusicBrainz requests are paused, if any.
+func (c *Client) OutageUntil() time.Time {
+	if c == nil {
+		return time.Time{}
+	}
+	c.outageMu.Lock()
+	defer c.outageMu.Unlock()
+	if !c.pausedUntil.IsZero() && c.now().Before(c.pausedUntil) {
+		return c.pausedUntil
+	}
+	return time.Time{}
+}
+
 func doSingleflight[T any](ctx context.Context, sf *singleflight.Group, key string, timeout time.Duration, fn func(context.Context) (T, error)) (T, error) {
 	if err := ctx.Err(); err != nil {
 		var zero T

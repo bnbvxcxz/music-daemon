@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,10 @@ type ReleaseGroupLister interface {
 // RecordingLookup is an optional extension of MusicBrainzClient for recording-level metadata enrichment.
 type RecordingLookup interface {
 	GetRecording(ctx context.Context, recordingMBID string) (domain.TrackManifest, error)
+}
+
+type mbOutageChecker interface {
+	OutageUntil() time.Time
 }
 
 // SlskdClient represents SlskdClient data.
@@ -110,6 +115,14 @@ func (a *MBAdapter) GetReleaseGroupReleases(ctx context.Context, releaseGroupMBI
 // GetRecording implements GetRecording.
 func (a *MBAdapter) GetRecording(ctx context.Context, recordingMBID string) (domain.TrackManifest, error) {
 	return a.Client.GetRecording(ctx, recordingMBID)
+}
+
+// OutageUntil returns the underlying MusicBrainz client's background pause deadline, if any.
+func (a *MBAdapter) OutageUntil() time.Time {
+	if a == nil || a.Client == nil {
+		return time.Time{}
+	}
+	return a.Client.OutageUntil()
 }
 
 // ArtistMonitorPayload represents ArtistMonitorPayload data.
@@ -214,6 +227,7 @@ type Worker struct {
 	active              *ActiveDownloadRegistry
 	wakeCh              chan struct{}
 	lastBreakerWarnUnix atomic.Int64
+	mbCooldownUntilUnix atomic.Int64
 }
 
 type probeState struct {
@@ -420,6 +434,18 @@ func (w *Worker) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+			now := time.Now().UTC()
+			if until := w.mbBreakerOpenUntil(now); until.After(now) {
+				wait := min(until.Sub(now), 1*time.Minute)
+				t := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return ctx.Err()
+				case <-t.C:
+				}
+				continue
+			}
 			worked, err := w.RunOnce(ctx)
 			if err != nil && ctx.Err() != nil {
 				return ctx.Err()
@@ -442,6 +468,10 @@ func (w *Worker) Start(ctx context.Context) error {
 // RunOnce implements RunOnce.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if paused, err := w.queue.IsQueuePaused(ctx); err == nil && paused {
+		return false, nil
+	}
+	now := time.Now().UTC()
+	if until := w.mbBreakerOpenUntil(now); until.After(now) {
 		return false, nil
 	}
 	job, err := w.queue.ClaimNext(ctx, w.cfg.LeaseDuration)
@@ -488,12 +518,17 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	defer cancel()
 	dec := ClassifyAcquireError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, time.Now().UTC())
 	if dec.Action == AcquireActionDefer {
-		w.deferOrFailJob(failCtx, job, dec.DeferUntil, dispatchErr)
+		deferAt := dec.DeferUntil
+		if dec.Reason == "musicbrainz_breaker" {
+			w.recordMBBreakerCooldown(deferAt)
+			deferAt = addBreakerDeferJitter(deferAt)
+		}
+		w.deferOrFailJob(failCtx, job, deferAt, dispatchErr)
 		switch dec.Reason {
 		case "musicbrainz_breaker":
-			w.logBreakerDeferral(job.ID, dec.DeferUntil, dispatchErr)
+			w.logBreakerDeferral(job.ID, job.Kind, deferAt, dispatchErr)
 		case "slskd_unavailable":
-			domain.Debugf("worker deferred %s until %s (job_id=%d): %v", job.Kind, dec.DeferUntil.UTC().Format(time.RFC3339), job.ID, dispatchErr)
+			domain.Debugf("worker deferred %s until %s (job_id=%d): %v", job.Kind, deferAt.UTC().Format(time.RFC3339), job.ID, dispatchErr)
 		}
 		if dec.MarkWantedDeferred {
 			w.markWantedDeferred(failCtx, job, dispatchErr.Error())
@@ -529,6 +564,11 @@ func (w *Worker) clearDeferCount(jobID int64) {
 }
 
 func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
+	_, exceeded := w.deferLimitStep(jobID, now)
+	return exceeded
+}
+
+func (w *Worker) deferLimitStep(jobID int64, now time.Time) (int, bool) {
 	w.deferMu.Lock()
 	defer w.deferMu.Unlock()
 	if w.deferCounts == nil {
@@ -549,13 +589,21 @@ func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
 	w.deferCounts[jobID] = tr
 	if tr.count > maxJobDeferrals || (!tr.firstSeen.IsZero() && now.Sub(tr.firstSeen) > maxJobDeferAge) {
 		delete(w.deferCounts, jobID)
-		return true
+		return tr.count, true
 	}
-	return false
+	return tr.count, false
 }
 
 func (w *Worker) deferOrFailJob(ctx context.Context, job *Job, until time.Time, dispatchErr error) {
-	if !w.deferLimitExceeded(job.ID, time.Now().UTC()) {
+	now := time.Now().UTC()
+	count, exceeded := w.deferLimitStep(job.ID, now)
+	if !exceeded {
+		if count > 1 {
+			extra := min(time.Duration(1<<min(count-2, 5))*15*time.Second, 10*time.Minute)
+			if minRunAt := now.Add(extra); until.Before(minRunAt) {
+				until = minRunAt
+			}
+		}
 		if deferrer, hasDefer := w.queue.(JobDeferrer); hasDefer {
 			if err := deferrer.Defer(ctx, job.ID, until, dispatchErr.Error()); err != nil {
 				log.Printf("WARN worker defer job_id=%d kind=%s: %v", job.ID, job.Kind, err)
@@ -659,15 +707,54 @@ func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (w *Worker) logBreakerDeferral(jobID int64, runAt time.Time, err error) {
+func (w *Worker) mbBreakerOpenUntil(now time.Time) time.Time {
+	var best time.Time
+	if ns := w.mbCooldownUntilUnix.Load(); ns > 0 {
+		if t := time.Unix(0, ns).UTC(); t.After(now) {
+			best = t
+		}
+	}
+	if checker, ok := w.mb.(mbOutageChecker); ok {
+		if t := checker.OutageUntil().UTC(); t.After(now) && t.After(best) {
+			best = t
+		}
+	}
+	for _, cs := range httpclient.OpenCircuits() {
+		if cs.State == "open" && strings.Contains(strings.ToLower(cs.Host), "musicbrainz") && cs.OpenUntil.After(now) && cs.OpenUntil.After(best) {
+			best = cs.OpenUntil.UTC()
+		}
+	}
+	return best
+}
+
+func (w *Worker) recordMBBreakerCooldown(until time.Time) {
+	ns := until.UTC().UnixNano()
+	for {
+		cur := w.mbCooldownUntilUnix.Load()
+		if cur >= ns {
+			return
+		}
+		if w.mbCooldownUntilUnix.CompareAndSwap(cur, ns) {
+			return
+		}
+	}
+}
+
+func addBreakerDeferJitter(base time.Time) time.Time {
+	jitter := time.Duration(1+rand.IntN(15)) * time.Second
+	return base.Add(jitter)
+}
+
+func (w *Worker) logBreakerDeferral(jobID int64, kind string, runAt time.Time, err error) {
+	label := domain.FirstNonEmpty(strings.TrimSpace(kind), "worker_job")
 	nowUnix := time.Now().Unix()
 	prev := w.lastBreakerWarnUnix.Load()
 	if nowUnix-prev >= 30 && w.lastBreakerWarnUnix.CompareAndSwap(prev, nowUnix) {
-		log.Printf("WARN artist_monitor deferred until %s due to MusicBrainz cooldown/circuit breaker (job_id=%d): %v",
-			runAt.UTC().Format(time.RFC3339), jobID, err)
+		log.Printf("WARN %s deferred until %s due to MusicBrainz cooldown/circuit breaker (job_id=%d): %v",
+			label, runAt.UTC().Format(time.RFC3339), jobID, err)
 		return
 	}
-	domain.Debugf("artist_monitor deferred until %s (job_id=%d): %v", runAt.UTC().Format(time.RFC3339), jobID, err)
+	domain.Debugf("%s deferred until %s (job_id=%d): %v", label, runAt.UTC().Format(time.RFC3339), jobID, err)
 }
 
 func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) (context.Context, func()) {
