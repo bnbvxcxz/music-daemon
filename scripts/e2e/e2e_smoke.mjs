@@ -738,9 +738,10 @@ async function runForBrowser(browserName) {
       const albLink = page.locator('#library-results a[href^="/albums/local/"]').first();
       if ((await albLink.count()) === 1) {
         await Promise.all([
-          page.waitForLoadState("networkidle").catch(() => {}),
+          page.waitForURL((u) => u.pathname.startsWith("/albums/local/"), { timeout: 10000 }),
           albLink.click(),
         ]);
+        await page.locator("#release-hero-card h1").first().waitFor({ state: "visible", timeout: 10000 });
         await assertLayoutClean("seeded album detail");
         if ((await page.locator("#release-hero-card h1").count()) !== 1) {
           failures.push(`[${browserName}] album detail expected single h1 inside #release-hero-card`);
