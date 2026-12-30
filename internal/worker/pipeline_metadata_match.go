@@ -18,6 +18,7 @@ import (
 
 const (
 	metadataMatchStateKey        = "metadata_match_cooldowns"
+	metadataMatchPageSize        = 500
 	defaultMetadataMatchLimit    = 12
 	maxMetadataMatchLimit        = 25
 	metadataMatchBaseCooldown    = 7 * 24 * time.Hour
@@ -97,57 +98,114 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 		return sum, &httpclient.CircuitOpenError{Host: "musicbrainz.org", Until: until}
 	}
 
-	rows, err := w.st.Tracks().ListTracksMissingReleaseMBID(ctx, 500)
-	if err != nil {
-		return sum, fmt.Errorf("metadata_match list missing: %w", err)
-	}
-	groups := groupUnmatchedLocalAlbums(rows)
-	if len(groups) == 0 {
-		w.logMetadataMatchSummary(sum)
-		return sum, nil
-	}
-
 	cooldowns := w.loadMetadataMatchCooldowns(ctx, now)
 	cooldownDirty := false
 	processed := 0
 	anyMatched := false
+	var breakerErr error
+	var carry localAlbumGroup
+	hasCarry := false
+	offset := 0
 
-	for _, grp := range groups {
-		if ctx.Err() != nil {
-			break
+	evalGroup := func(grp localAlbumGroup) bool {
+		if ctx.Err() != nil || processed >= limit {
+			return false
 		}
 		if grp.allIgnored {
 			sum.SkippedIgnored++
-			continue
+			return true
 		}
 		if isAlbumAlreadyFullyMatched(grp.tracks) {
-			continue
+			return true
 		}
 		if ent, ok := cooldowns[grp.key]; ok && ent.CooldownUntil.After(now) {
-			continue
-		}
-		if processed >= limit {
-			break
+			return true
 		}
 		processed++
 
-		matched, dirty, breakerErr := w.processMetadataMatchGroup(ctx, grp, cooldowns, now, &sum)
+		matched, dirty, bErr := w.processMetadataMatchGroup(ctx, grp, cooldowns, now, &sum)
 		if dirty {
 			cooldownDirty = true
 		}
 		if matched {
 			anyMatched = true
+			for _, tr := range grp.tracks {
+				if !domain.IsValidMBID(tr.ReleaseMBID) && offset > 0 {
+					offset--
+				}
+			}
 		}
-		if breakerErr != nil {
+		if bErr != nil {
+			breakerErr = bErr
+			return false
+		}
+		return processed < limit
+	}
+
+	seenAny := false
+	for processed < limit && ctx.Err() == nil && breakerErr == nil {
+		rows, err := w.st.Tracks().ListTracksMissingReleaseMBIDPage(ctx, metadataMatchPageSize, offset)
+		if err != nil {
 			if cooldownDirty {
 				w.saveMetadataMatchCooldowns(ctx, cooldowns)
 			}
 			if anyMatched {
 				_ = w.st.Tracks().RefreshLibrarySummaries(ctx)
 			}
-			w.logMetadataMatchSummary(sum)
-			return sum, breakerErr
+			return sum, fmt.Errorf("metadata_match list missing: %w", err)
 		}
+		if len(rows) == 0 {
+			if hasCarry {
+				evalGroup(carry)
+				hasCarry = false
+			}
+			break
+		}
+		seenAny = true
+		offset += len(rows)
+		eof := len(rows) < metadataMatchPageSize
+		pageGroups := groupUnmatchedLocalAlbums(rows)
+
+		var ready []localAlbumGroup
+		if hasCarry {
+			mergedIdx := -1
+			for i := range pageGroups {
+				if pageGroups[i].key == carry.key {
+					pageGroups[i] = mergeLocalAlbumGroups(carry, pageGroups[i])
+					mergedIdx = i
+					break
+				}
+			}
+			if mergedIdx == -1 {
+				ready = append(ready, carry)
+			}
+			hasCarry = false
+		}
+		if !eof && len(pageGroups) > 0 {
+			carry = pageGroups[len(pageGroups)-1]
+			hasCarry = true
+			pageGroups = pageGroups[:len(pageGroups)-1]
+		}
+		ready = append(ready, pageGroups...)
+
+		keepGoing := true
+		for _, grp := range ready {
+			if !evalGroup(grp) {
+				keepGoing = false
+				break
+			}
+		}
+		if eof || !keepGoing {
+			break
+		}
+	}
+	if hasCarry && processed < limit && ctx.Err() == nil && breakerErr == nil {
+		evalGroup(carry)
+	}
+
+	if !seenAny {
+		w.logMetadataMatchSummary(sum)
+		return sum, nil
 	}
 
 	if cooldownDirty {
@@ -159,7 +217,7 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 		}
 	}
 	w.logMetadataMatchSummary(sum)
-	return sum, nil
+	return sum, breakerErr
 }
 
 func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGroup, cooldowns map[string]metadataMatchCooldownEntry, now time.Time, sum *MetadataMatchSummary) (matched, cooldownDirty bool, breakerErr error) {
@@ -237,19 +295,36 @@ func groupUnmatchedLocalAlbums(rows []store.LibraryTrackRow) []localAlbumGroup {
 	out := make([]localAlbumGroup, 0, len(order))
 	for _, k := range order {
 		grp := byKey[k]
-		sort.SliceStable(grp.tracks, func(i, j int) bool {
-			di, dj := max(grp.tracks[i].DiscNumber, 1), max(grp.tracks[j].DiscNumber, 1)
-			if di != dj {
-				return di < dj
-			}
-			if grp.tracks[i].TrackNumber != grp.tracks[j].TrackNumber {
-				return grp.tracks[i].TrackNumber < grp.tracks[j].TrackNumber
-			}
-			return grp.tracks[i].ID < grp.tracks[j].ID
-		})
+		sortLocalAlbumGroupTracks(grp.tracks)
 		out = append(out, *grp)
 	}
 	return out
+}
+
+func sortLocalAlbumGroupTracks(tracks []store.LibraryTrackRow) {
+	sort.SliceStable(tracks, func(i, j int) bool {
+		di, dj := max(tracks[i].DiscNumber, 1), max(tracks[j].DiscNumber, 1)
+		if di != dj {
+			return di < dj
+		}
+		if tracks[i].TrackNumber != tracks[j].TrackNumber {
+			return tracks[i].TrackNumber < tracks[j].TrackNumber
+		}
+		return tracks[i].ID < tracks[j].ID
+	})
+}
+
+func mergeLocalAlbumGroups(dst, src localAlbumGroup) localAlbumGroup {
+	if dst.rgMBID == "" && src.rgMBID != "" {
+		dst.rgMBID = src.rgMBID
+	}
+	if dst.artist == "" && src.artist != "" {
+		dst.artist = src.artist
+	}
+	dst.allIgnored = dst.allIgnored && src.allIgnored
+	dst.tracks = append(dst.tracks, src.tracks...)
+	sortLocalAlbumGroupTracks(dst.tracks)
+	return dst
 }
 
 func isAlbumAlreadyFullyMatched(tracks []store.LibraryTrackRow) bool {
@@ -394,7 +469,7 @@ func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) 
 		if len(samples) > 1 && ranked[i].votes < len(samples) {
 			continue
 		}
-		rel, err := w.mb.GetRelease(ctx, ranked[i].mbid)
+		rel, err := w.cachedGetRelease(ctx, ranked[i].mbid, releaseCacheTTL)
 		if err != nil {
 			if _, isBreaker := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); isBreaker {
 				return metadataMatchCandidate{}, false, err
@@ -522,7 +597,9 @@ func (w *Worker) applyMetadataMatch(ctx context.Context, grp localAlbumGroup, re
 	}
 	// Ensure releases row exists so QueueQualityUpgrades resolves release -> release_group mapping.
 	if domain.IsValidMBID(relMBID) {
-		_ = w.st.Artists().UpsertRelease(ctx, rel, rgMBID)
+		if err := w.st.Artists().UpsertRelease(ctx, rel, rgMBID); err != nil {
+			log.Printf("WARN metadata_match: upsert release %s (rg=%s): %v", relMBID, rgMBID, err)
+		}
 	}
 
 	if err := w.st.InTx(ctx, "metadata_match_apply", func(txSt *store.Store) error {
@@ -670,7 +747,9 @@ func recordMetadataMatchCooldown(m map[string]metadataMatchCooldownEntry, key st
 }
 
 func escapeMBQueryTerm(s string) string {
-	return strings.ReplaceAll(strings.TrimSpace(s), `"`, `\"`)
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, `"`, `\"`)
 }
 
 func metadataNameSimilarity(a, b string) float64 {

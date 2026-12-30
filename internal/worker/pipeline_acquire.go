@@ -130,7 +130,7 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 	var err error
 	switch {
 	case domain.IsValidMBID(p.ReleaseMBID):
-		rel, err = w.mb.GetRelease(ctx, p.ReleaseMBID)
+		rel, err = w.cachedGetRelease(ctx, p.ReleaseMBID, releaseCacheTTL)
 		mergedOrMissing := (err != nil && isMBNotFoundErr(err)) || (err == nil && (len(rel.Tracks) == 0 || (rel.MBID != "" && domain.NormalizeMBID(rel.MBID) != domain.NormalizeMBID(p.ReleaseMBID))))
 		if mergedOrMissing {
 			targetRG := domain.FirstNonEmpty(rel.ReleaseGroupMBID, p.ReleaseGroupMBID)
