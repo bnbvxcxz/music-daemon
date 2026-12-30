@@ -36,11 +36,32 @@ func openTestPostgres(t *testing.T) *store.Store {
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("ping postgres: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;`); err != nil {
+	// Serialize Postgres tests across packages running in parallel (e.g. go test ./...)
+	// since each test resets and migrates the shared public schema.
+	const testDBAdvisoryLockID int64 = 904217835619
+	lockConn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("acquire postgres lock connection: %v", err)
+	}
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer lockCancel()
+	if _, err := lockConn.ExecContext(lockCtx, `SELECT pg_advisory_lock($1)`, testDBAdvisoryLockID); err != nil {
+		_ = lockConn.Close()
+		t.Fatalf("acquire postgres test advisory lock: %v", err)
+	}
+	t.Cleanup(func() {
+		unlockCtx, unlockCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer unlockCancel()
+		_, _ = lockConn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock($1)`, testDBAdvisoryLockID)
+		_ = lockConn.Close()
+	})
+	resetCtx, resetCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer resetCancel()
+	if _, err := db.ExecContext(resetCtx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;`); err != nil {
 		t.Fatalf("reset public schema: %v", err)
 	}
 	st := store.New(db)
-	if err := st.Migrate(ctx); err != nil {
+	if err := st.Migrate(resetCtx); err != nil {
 		t.Fatalf("migrate postgres: %v", err)
 	}
 	return st
