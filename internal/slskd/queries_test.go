@@ -153,6 +153,12 @@ func TestBuildAlbumSearchTiers_CompoundAndCJKReleases(t *testing.T) {
 			wantAnyOf: []string{"James Ferraro WĒNQUÁN", "james ferraro wenquan"},
 		},
 		{
+			name:      "diacritic folded core album fallback with edition suffix",
+			artist:    "James Ferraro",
+			album:     "WĒNQUÁN (Deluxe Edition)",
+			wantAnyOf: []string{"James Ferraro WĒNQUÁN", "james ferraro wenquan deluxe edition", "james ferraro wenquan"},
+		},
+		{
 			name:      "trailing periods stripped",
 			artist:    "tipToe.",
 			album:     "fancyBranch.",

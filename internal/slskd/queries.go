@@ -322,21 +322,22 @@ func CandidateFromSearchFile(_ string, f SearchFile) matcher.Candidate {
 }
 
 type resolvedSearchCtx struct {
-	artistName    string
-	primaryArtist string
-	trackArtist   string
-	albumName     string
-	coreAlbumName string
-	splitAlbum    string
-	foldedAlbum   string
-	albumVariant  string
-	alias         string
-	releaseYear   string
-	selfTitled    bool
-	shortAlbum    bool
-	trackVariants []string
-	albumAliases  []string
-	titleAliases  []string
+	artistName      string
+	primaryArtist   string
+	trackArtist     string
+	albumName       string
+	coreAlbumName   string
+	splitAlbum      string
+	foldedAlbum     string
+	foldedCoreAlbum string
+	albumVariant    string
+	alias           string
+	releaseYear     string
+	selfTitled      bool
+	shortAlbum      bool
+	trackVariants   []string
+	albumAliases    []string
+	titleAliases    []string
 }
 
 func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
@@ -363,6 +364,12 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 	var foldedAlbum string
 	if f := domain.FoldSearchText(rawAlbum); f != "" && !strings.EqualFold(f, albumName) && !strings.EqualFold(f, core) && !strings.EqualFold(f, splitAlbum) {
 		foldedAlbum = f
+	}
+	var foldedCoreAlbum string
+	if core != "" {
+		if fc := domain.FoldSearchText(core); fc != "" && !strings.EqualFold(fc, albumName) && !strings.EqualFold(fc, core) && !strings.EqualFold(fc, splitAlbum) && !strings.EqualFold(fc, foldedAlbum) {
+			foldedCoreAlbum = fc
+		}
 	}
 	variant := SoulseekQueryText(volumeVariant(coreAlbumTitle(rawAlbum)))
 	if strings.EqualFold(variant, albumName) {
@@ -403,21 +410,22 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 	titleAliases := cleanSearchVariants(ctx.TitleAliases, true, 4, "")
 
 	return resolvedSearchCtx{
-		artistName:    artistName,
-		primaryArtist: primaryArtist,
-		trackArtist:   trackArtist,
-		albumName:     albumName,
-		coreAlbumName: core,
-		splitAlbum:    splitAlbum,
-		foldedAlbum:   foldedAlbum,
-		albumVariant:  variant,
-		alias:         alias,
-		releaseYear:   year,
-		selfTitled:    artistName != "" && strings.EqualFold(artistName, albumName),
-		shortAlbum:    len([]rune(albumName)) > 0 && len([]rune(albumName)) < 4,
-		trackVariants: uniqueNonEmpty(trackVars, 12),
-		albumAliases:  uniqueNonEmpty(albumAliases, 4),
-		titleAliases:  uniqueNonEmpty(titleAliases, 4),
+		artistName:      artistName,
+		primaryArtist:   primaryArtist,
+		trackArtist:     trackArtist,
+		albumName:       albumName,
+		coreAlbumName:   core,
+		splitAlbum:      splitAlbum,
+		foldedAlbum:     foldedAlbum,
+		foldedCoreAlbum: foldedCoreAlbum,
+		albumVariant:    variant,
+		alias:           alias,
+		releaseYear:     year,
+		selfTitled:      artistName != "" && strings.EqualFold(artistName, albumName),
+		shortAlbum:      len([]rune(albumName)) > 0 && len([]rune(albumName)) < 4,
+		trackVariants:   uniqueNonEmpty(trackVars, 12),
+		albumAliases:    uniqueNonEmpty(albumAliases, 4),
+		titleAliases:    uniqueNonEmpty(titleAliases, 4),
 	}
 }
 
@@ -474,15 +482,20 @@ func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
 		}
 	}
 	var foldedQueries []string
-	if r.foldedAlbum != "" {
+	appendFolded := func(album string) {
+		if album == "" {
+			return
+		}
 		if lead := domain.FirstNonEmpty(r.primaryArtist, r.artistName); lead != "" {
 			if fLead := domain.FoldSearchText(lead); fLead != "" {
-				foldedQueries = []string{joinParts(fLead, r.foldedAlbum)}
+				foldedQueries = append(foldedQueries, joinParts(fLead, album))
 			}
 		} else {
-			foldedQueries = []string{r.foldedAlbum}
+			foldedQueries = append(foldedQueries, album)
 		}
 	}
+	appendFolded(r.foldedAlbum)
+	appendFolded(r.foldedCoreAlbum)
 	var volQueries []string
 	if r.albumVariant != "" {
 		volQueries = []string{joinParts(r.artistName, r.albumVariant)}
