@@ -523,6 +523,8 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 		if dec.Reason == "musicbrainz_breaker" {
 			w.recordMBBreakerCooldown(deferAt)
 			deferAt = addBreakerDeferJitter(deferAt)
+		} else if dec.Reason == "slskd_unavailable" {
+			deferAt = addBreakerDeferJitter(deferAt)
 		}
 		w.deferOrFailJob(failCtx, job, deferAt, dispatchErr)
 		switch dec.Reason {
@@ -540,7 +542,15 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 		log.Printf("ERROR worker job_id=%d kind=%s attempt=%d dur=%s err=%v", job.ID, job.Kind, job.Attempts, dur, dispatchErr)
 	}
 	w.clearDeferCount(job.ID)
-	if err := w.queue.Fail(failCtx, job.ID, dispatchErr); err != nil {
+	if dec.Permanent {
+		if pf, ok := w.queue.(PermanentFailer); ok {
+			if err := pf.FailPermanent(failCtx, job.ID, dispatchErr); err != nil {
+				log.Printf("WARN worker permanent fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+			}
+		} else if err := w.queue.Fail(failCtx, job.ID, dispatchErr); err != nil {
+			log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
+		}
+	} else if err := w.queue.Fail(failCtx, job.ID, dispatchErr); err != nil {
 		log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 	}
 	if dec.MarkWantedDeferred {
@@ -667,7 +677,7 @@ func slskdUnavailableDeferUntil(err error, now time.Time) (time.Time, bool) {
 	if err == nil {
 		return time.Time{}, false
 	}
-	if slskd.IsConnectingError(err) {
+	if slskd.IsConnectingError(err) || errors.Is(err, slskd.ErrSearchConflict) {
 		return now.Add(20 * time.Second), true
 	}
 	if errors.Is(err, ErrSlskdUnavailable) || errors.Is(err, slskd.ErrTransientOutage) {

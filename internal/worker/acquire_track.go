@@ -659,6 +659,11 @@ func (w *Worker) ensureStagedCopy(src string) (string, bool, error) {
 	}
 	dst := tmp.Name()
 	in, err := os.Open(cleanSrc)
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		// Brief settle wait in case the download dir is still flushing after slskd reported completion.
+		time.Sleep(1 * time.Second)
+		in, err = os.Open(cleanSrc)
+	}
 	if err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(dst)

@@ -173,4 +173,11 @@ func TestClassifyHTTPErrorPureTable(t *testing.T) {
 	if !isBanExplicit || cdBan < defaultSearchBanCooldown || !errors.Is(errBan, ErrSoulseekBanned) {
 		t.Fatalf("explicit ban = (%v, %v, %v), want ErrSoulseekBanned", cdBan, isBanExplicit, errBan)
 	}
+	cd409, isBan409, err409 := ClassifySearchAPIError(&APIError{
+		StatusCode: http.StatusConflict,
+		Body:       "The server connection must be connected and logged in to perform a search (currently: Connected)",
+	})
+	if isBan409 || cd409 != 0 || !errors.Is(err409, ErrSearchConflict) {
+		t.Fatalf("409 Connected = (%v, %v, %v), want ErrSearchConflict without ban cooldown", cd409, isBan409, err409)
+	}
 }

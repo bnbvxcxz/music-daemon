@@ -27,7 +27,17 @@ type AcquireErrorDecision struct {
 	DeferUntil         time.Time
 	MarkWantedDeferred bool
 	MarkExhaustedFail  bool
+	Permanent          bool
 	Reason             string
+}
+
+const noMatchRetryBackoff = 6 * time.Hour
+
+func isNoReleasesForGroupErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no releases found for release group")
 }
 
 // ClassifyAcquireError maps a dispatch error and job metadata to a deterministic retry/defer/pause/fail decision.
@@ -48,6 +58,23 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 				Action:     AcquireActionDefer,
 				DeferUntil: runAt,
 				Reason:     "slskd_unavailable",
+			}
+		}
+		if isNoReleasesForGroupErr(err) {
+			return AcquireErrorDecision{
+				Action:            AcquireActionFail,
+				MarkExhaustedFail: true,
+				Permanent:         true,
+				Reason:            "no_releases_in_group",
+			}
+		}
+		if errors.Is(err, ErrNoMatchingRelease) || strings.Contains(strings.ToLower(err.Error()), "no matching release found on slskd") {
+			exhausted := maxAttempts > 0 && attempts >= maxAttempts
+			return AcquireErrorDecision{
+				Action:            AcquireActionFail,
+				DeferUntil:        now.Add(noMatchRetryBackoff),
+				MarkExhaustedFail: exhausted,
+				Reason:            "no_matching_release",
 			}
 		}
 	}

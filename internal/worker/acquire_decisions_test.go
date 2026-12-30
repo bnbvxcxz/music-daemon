@@ -186,6 +186,37 @@ func TestClassifyAcquireError(t *testing.T) {
 			wantReason:        "failed",
 			wantExhaustedFail: true,
 		},
+		{
+			name:        "slskd 409 search conflict defers without consuming attempt",
+			jobKind:     JobKindReleaseAcquire,
+			err:         slskd.ErrSearchConflict,
+			attempts:    1,
+			maxAttempts: 3,
+			wantAction:  AcquireActionDefer,
+			wantReason:  "slskd_unavailable",
+			wantDeferAt: now.Add(20 * time.Second),
+		},
+		{
+			name:              "no matching release on slskd uses long retry backoff",
+			jobKind:           JobKindReleaseAcquire,
+			err:               ErrNoMatchingRelease,
+			attempts:          1,
+			maxAttempts:       3,
+			wantAction:        AcquireActionFail,
+			wantReason:        "no_matching_release",
+			wantDeferAt:       now.Add(noMatchRetryBackoff),
+			wantExhaustedFail: false,
+		},
+		{
+			name:              "no releases found for release group fails permanently without retries",
+			jobKind:           JobKindReleaseAcquire,
+			err:               errors.New("resolve best release rg-1: no releases found for release group rg-1"),
+			attempts:          1,
+			maxAttempts:       3,
+			wantAction:        AcquireActionFail,
+			wantReason:        "no_releases_in_group",
+			wantExhaustedFail: true,
+		},
 	}
 
 	for _, tc := range cases {

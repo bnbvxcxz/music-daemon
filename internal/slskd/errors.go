@@ -24,6 +24,7 @@ var (
 	ErrUnauthorized       = errors.New("slskd unauthorized")
 	ErrRateLimited        = errors.New("slskd rate limited")
 	ErrTransientOutage    = errors.New("slskd transient outage")
+	ErrSearchConflict     = errors.New("slskd search conflict (retryable)")
 )
 
 // APIError represents APIError data.
@@ -141,7 +142,7 @@ func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan boo
 		return cd, true, fmt.Errorf("%w: http %d %s", ErrSoulseekBanned, apiErr.StatusCode, apiErr.Body)
 	}
 	if apiErr.StatusCode == http.StatusConflict {
-		return 0, false, fmt.Errorf("slskd search conflict (retryable): %w", apiErr)
+		return 0, false, fmt.Errorf("%w: %w", ErrSearchConflict, apiErr)
 	}
 	return 0, false, apiErr
 }

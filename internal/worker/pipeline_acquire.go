@@ -109,9 +109,12 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 	return w.finishReleaseAcquireFailure(ctx, p, rel, matchedAny, lastPeer, lastErr)
 }
 
+// ErrNoMatchingRelease indicates no matching release was found on slskd for the requested album.
+var ErrNoMatchingRelease = errors.New("no matching release found on slskd")
+
 func (w *Worker) finishReleaseAcquireFailure(ctx context.Context, p ReleaseAcquirePayload, rel domain.Release, matchedAny bool, lastPeer string, lastErr error) error {
 	if !matchedAny && lastErr == nil {
-		lastErr = fmt.Errorf("no matching release found on slskd for %s - %s", rel.ArtistCredit, rel.Title)
+		lastErr = fmt.Errorf("%w for %s - %s", ErrNoMatchingRelease, rel.ArtistCredit, rel.Title)
 	} else if lastErr == nil {
 		lastErr = fmt.Errorf("all matched peers failed for %s - %s", rel.ArtistCredit, rel.Title)
 	}
@@ -459,6 +462,7 @@ func (w *Worker) sweepSlskdStageDir(slskdStageDir string, cutoff time.Time, acti
 func isTransientSlskdErr(err error) bool {
 	return errors.Is(err, slskd.ErrTransientOutage) ||
 		errors.Is(err, slskd.ErrRateLimited) ||
+		errors.Is(err, slskd.ErrSearchConflict) ||
 		slskd.IsConnectingError(err) ||
 		slskd.IsBanOrLogoutError(err)
 }

@@ -31,6 +31,7 @@ type JobRepo interface {
 	ExtendLease(ctx context.Context, jobID int64, now time.Time, leaseDuration time.Duration) error
 	Complete(ctx context.Context, jobID int64) error
 	Fail(ctx context.Context, jobID int64, errMsg string, retryAt time.Time) error
+	FailPermanent(ctx context.Context, jobID int64, errMsg string) error
 	FailWithBackoff(ctx context.Context, jobID int64, errMsg string, computeRetry func(attempts int) time.Time) error
 	Defer(ctx context.Context, jobID int64, runAt time.Time, errMsg string) error
 	SweepExpiredLeases(ctx context.Context, now time.Time) (int64, error)
@@ -200,6 +201,23 @@ func (r *pgJobRepo) Complete(ctx context.Context, jobID int64) error {
 		WHERE id = $1 AND status = 'running'`, jobID)
 	if err != nil {
 		return fmt.Errorf("complete job: %w", err)
+	}
+	return nil
+}
+
+func (r *pgJobRepo) FailPermanent(ctx context.Context, jobID int64, errMsg string) error {
+	if r.db == nil {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET status = 'failed',
+		    lease_expires_at = NULL,
+		    last_error = $2,
+		    updated_at = NOW()
+		WHERE id = $1 AND status = 'running'`, jobID, errMsg)
+	if err != nil {
+		return fmt.Errorf("fail job permanently: %w", err)
 	}
 	return nil
 }

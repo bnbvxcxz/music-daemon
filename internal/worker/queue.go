@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
@@ -63,6 +64,11 @@ type LeaseExtender interface {
 // JobDeferrer is optionally implemented by JobQueue backends to reschedule a job past an upstream cooldown without burning an attempt.
 type JobDeferrer interface {
 	Defer(ctx context.Context, jobID int64, runAt time.Time, reason string) error
+}
+
+// PermanentFailer is optionally implemented by JobQueue backends to mark a job failed without further retries.
+type PermanentFailer interface {
+	FailPermanent(ctx context.Context, jobID int64, jobErr error) error
 }
 
 // PostgresQueue represents PostgresQueue data.
@@ -243,6 +249,18 @@ func (q *PostgresQueue) Defer(ctx context.Context, jobID int64, runAt time.Time,
 	return q.st.Jobs().Defer(ctx, jobID, runAt, reason)
 }
 
+// FailPermanent marks a job failed immediately without scheduling another retry.
+func (q *PostgresQueue) FailPermanent(ctx context.Context, jobID int64, jobErr error) error {
+	if q.st == nil {
+		return fmt.Errorf("store is nil")
+	}
+	errMsg := ""
+	if jobErr != nil {
+		errMsg = jobErr.Error()
+	}
+	return q.st.Jobs().FailPermanent(ctx, jobID, errMsg)
+}
+
 // Fail records a job error and either schedules an exponential-backoff retry or marks it failed.
 func (q *PostgresQueue) Fail(ctx context.Context, jobID int64, jobErr error) error {
 	if q.st == nil {
@@ -256,6 +274,9 @@ func (q *PostgresQueue) Fail(ctx context.Context, jobID int64, jobErr error) err
 		delay := ComputeBackoff(attempts, q.baseBackoff, q.maxBackoff)
 		if slskd.IsBanOrLogoutError(jobErr) && delay < slskdBanCooldown {
 			delay = slskdBanCooldown
+		}
+		if errors.Is(jobErr, ErrNoMatchingRelease) && delay < noMatchRetryBackoff {
+			delay = noMatchRetryBackoff
 		}
 		return time.Now().UTC().Add(delay)
 	})
