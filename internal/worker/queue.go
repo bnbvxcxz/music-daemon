@@ -25,6 +25,7 @@ const (
 	JobKindLibraryScan      = "library_scan"
 	JobKindLyricsBackfill   = "lyrics_backfill"
 	JobKindUpgradePass      = "upgrade_pass"
+	JobKindMetadataMatch    = "metadata_match"
 
 	defaultLeaseDuration = 5 * time.Minute
 	defaultBaseBackoff   = 30 * time.Second

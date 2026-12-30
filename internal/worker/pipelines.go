@@ -45,6 +45,11 @@ type RecordingLookup interface {
 	GetRecording(ctx context.Context, recordingMBID string) (domain.TrackManifest, error)
 }
 
+// ReleaseSearcher is an optional extension of MusicBrainzClient for release search during background MBID auto-matching.
+type ReleaseSearcher interface {
+	SearchReleases(ctx context.Context, query string, limit int) ([]domain.Release, error)
+}
+
 type mbOutageChecker interface {
 	OutageUntil() time.Time
 }
@@ -116,6 +121,11 @@ func (a *MBAdapter) GetReleaseGroupReleases(ctx context.Context, releaseGroupMBI
 // GetRecording implements GetRecording.
 func (a *MBAdapter) GetRecording(ctx context.Context, recordingMBID string) (domain.TrackManifest, error) {
 	return a.Client.GetRecording(ctx, recordingMBID)
+}
+
+// SearchReleases implements ReleaseSearcher.
+func (a *MBAdapter) SearchReleases(ctx context.Context, query string, limit int) ([]domain.Release, error) {
+	return a.Client.SearchReleases(ctx, query, limit)
 }
 
 // OutageUntil returns the underlying MusicBrainz client's background pause deadline, if any.
@@ -929,6 +939,12 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 		return w.handleLyricsBackfill(ctx, p)
 	case JobKindUpgradePass:
 		return w.handleUpgradePass(ctx)
+	case JobKindMetadataMatch:
+		var p MetadataMatchPayload
+		if len(job.Payload) > 0 {
+			_ = json.Unmarshal(job.Payload, &p)
+		}
+		return w.handleMetadataMatch(ctx, p)
 	default:
 		return fmt.Errorf("unknown job kind %q", job.Kind)
 	}

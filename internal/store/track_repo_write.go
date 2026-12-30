@@ -561,6 +561,31 @@ func (r *pgTrackRepo) UpsertTrackArtistMBIDs(ctx context.Context, path, artistMB
 	return nil
 }
 
+// FillMissingTrackArtistMBIDs sets artist_mbid / album_artist_mbid only when empty/missing.
+func (r *pgTrackRepo) FillMissingTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error {
+	if r.db == nil {
+		return nil
+	}
+	aMBID := domain.NormalizeMBID(artistMBID)
+	aaMBID := domain.NormalizeMBID(albumArtistMBID)
+	if aMBID == "" && aaMBID == "" {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO library_track_meta (path, artist_mbid, album_artist_mbid, updated_at)
+		VALUES ($1, $2, $3, NOW())
+		ON CONFLICT (path) DO UPDATE SET
+			artist_mbid       = COALESCE(NULLIF(library_track_meta.artist_mbid, ''), NULLIF(EXCLUDED.artist_mbid, ''), ''),
+			album_artist_mbid = COALESCE(NULLIF(library_track_meta.album_artist_mbid, ''), NULLIF(EXCLUDED.album_artist_mbid, ''), ''),
+			updated_at        = NOW()`,
+		path, aMBID, aaMBID)
+	if err != nil {
+		return fmt.Errorf("FillMissingTrackArtistMBIDs: %w", err)
+	}
+	r.bumpSeq()
+	return nil
+}
+
 func (r *pgTrackRepo) GetArtistMBIDForTrackPaths(ctx context.Context, paths []string) (string, error) {
 	if r.db == nil || len(paths) == 0 {
 		return "", nil

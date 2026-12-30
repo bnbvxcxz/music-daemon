@@ -43,7 +43,7 @@ func isNoReleasesForGroupErr(err error) bool {
 // ClassifyAcquireError maps a dispatch error and job metadata to a deterministic retry/defer/pause/fail decision.
 func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, now time.Time) AcquireErrorDecision {
 	switch jobKind {
-	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire:
+	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire, JobKindMetadataMatch:
 		if runAt, ok := musicBrainzBreakerDeferUntil(err, now); ok {
 			return AcquireErrorDecision{
 				Action:     AcquireActionDefer,

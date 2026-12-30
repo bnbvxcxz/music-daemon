@@ -328,6 +328,7 @@ type TrackWriter interface {
 	UpdateTrackDiscNumberByPath(ctx context.Context, path string, discNumber int) error
 	UpsertTrackAlbumArtist(ctx context.Context, path, albumArtist string) error
 	UpsertTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error
+	FillMissingTrackArtistMBIDs(ctx context.Context, path, artistMBID, albumArtistMBID string) error
 	UpsertTrackMetaBatchEdit(ctx context.Context, path, albumArtist, genres string, year int) error
 	UpsertTrackMetaAudio(ctx context.Context, path string, bps, depth, sr int) error
 	UpsertTrackReleaseTrackMBID(ctx context.Context, path, releaseTrackMBID string) error

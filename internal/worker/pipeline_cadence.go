@@ -22,8 +22,10 @@ type cadenceTracker struct {
 	lastBackupErrAt  time.Time
 	lastImportSyncAt time.Time
 	lastUpgradeAt    time.Time
-	lastArtistSyncAt time.Time
-	LastArtistSyncAt time.Time `json:"last_artist_sync_at"`
+	lastArtistSyncAt    time.Time
+	LastArtistSyncAt    time.Time `json:"last_artist_sync_at"`
+	lastMetadataMatchAt time.Time
+	LastMetadataMatchAt time.Time `json:"last_metadata_match_at"`
 }
 
 const cadenceStateKey = "cadence_tracker"
@@ -59,6 +61,7 @@ func mergeSavedCadence(dst *cadenceTracker, saved cadenceTracker) {
 	setIfNonZero(&dst.lastImportSyncAt, saved.LastImportSyncAt)
 	setIfNonZero(&dst.lastUpgradeAt, saved.LastUpgradeAt)
 	setIfNonZero(&dst.lastArtistSyncAt, saved.LastArtistSyncAt)
+	setIfNonZero(&dst.lastMetadataMatchAt, saved.LastMetadataMatchAt)
 }
 
 func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
@@ -72,6 +75,7 @@ func (w *Worker) saveCadenceTracker(ctx context.Context, st *cadenceTracker) {
 	st.LastImportSyncAt = st.lastImportSyncAt
 	st.LastUpgradeAt = st.lastUpgradeAt
 	st.LastArtistSyncAt = st.lastArtistSyncAt
+	st.LastMetadataMatchAt = st.lastMetadataMatchAt
 	if err := w.st.State().SetJSON(ctx, cadenceStateKey, st); err != nil {
 		log.Printf("WARN cadence: save tracker: %v", err)
 	}
@@ -121,6 +125,14 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 			log.Printf("WARN cadence: enqueue artist sync: %v", err)
 		} else {
 			st.lastArtistSyncAt = now
+		}
+	}
+	metaInterval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
+	if now.Sub(st.lastMetadataMatchAt) >= metaInterval {
+		if _, err := w.queue.EnqueueIdempotent(ctx, JobKindMetadataMatch, MetadataMatchPayload{Limit: defaultMetadataMatchLimit, Source: "cadence"}, "source", "cadence", now); err != nil {
+			log.Printf("WARN cadence: enqueue metadata match: %v", err)
+		} else {
+			st.lastMetadataMatchAt = now
 		}
 	}
 	if w.isUpgradePolicyEnabled(ctx) {
