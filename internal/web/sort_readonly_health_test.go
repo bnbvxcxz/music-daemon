@@ -60,6 +60,17 @@ func TestTabAwareDefaultSortAndStatsAlias(t *testing.T) {
 	if strings.Contains(body, `action="/tracks/`) && strings.Contains(body, `>Ignore MB<`) {
 		t.Fatalf("/maintenance/health?tab=missing_mbids should not render per-row <form> for Ignore MB")
 	}
+	if !strings.Contains(body, `action="/maintenance/auto-match"`) || !strings.Contains(body, `Run Auto-Match`) {
+		t.Fatalf("/maintenance/health?tab=missing_mbids missing Run Auto-Match trigger")
+	}
+
+	reqM := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/maintenance/auto-match", strings.NewReader("redirect=%2Fmaintenance%2Fhealth%3Ftab%3Dmissing_mbids"))
+	reqM.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recM := httptest.NewRecorder()
+	h.ServeHTTP(recM, reqM)
+	if recM.Code != http.StatusSeeOther || !strings.Contains(recM.Header().Get("Location"), "Queued+background+MBID+auto-match+job") {
+		t.Fatalf("POST /maintenance/auto-match = (%d, %q)", recM.Code, recM.Header().Get("Location"))
+	}
 }
 
 func TestReadOnlyRootsAllowScan(t *testing.T) {

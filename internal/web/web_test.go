@@ -719,6 +719,7 @@ func TestHTTPHTMXSmokeAllRoutesAndPartials(t *testing.T) {
 func (f *fakeWebBackend) DeleteRelease(context.Context, string) (int, error)  { return 0, nil }
 func (f *fakeWebBackend) BackfillReleaseLyrics(context.Context, string) error { return nil }
 func (f *fakeWebBackend) QueueQualityUpgrades(context.Context) (int, error)   { return 0, nil }
+func (f *fakeWebBackend) EnqueueMetadataMatch(context.Context) (int64, error) { return 1, nil }
 func (f *fakeWebBackend) ListQuarantine(context.Context) ([]QuarantineItem, error) {
 	return []QuarantineItem{{Name: "bad.mp3", Path: "/staging/quarantine/bad.mp3", SizeBytes: 128}}, nil
 }

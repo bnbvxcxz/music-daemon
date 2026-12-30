@@ -341,6 +341,17 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 	return queued, nil
 }
 
+// EnqueueMetadataMatch queues an idempotent background metadata_match job.
+func (b *StoreBackend) EnqueueMetadataMatch(ctx context.Context) (int64, error) {
+	if b.st == nil || !b.st.HasDB() || b.queue == nil {
+		return 0, nil
+	}
+	return b.queue.EnqueueIdempotent(ctx, worker.JobKindMetadataMatch, worker.MetadataMatchPayload{
+		Limit:  12,
+		Source: "manual",
+	}, "source", "manual", time.Now().UTC())
+}
+
 func (b *StoreBackend) loadUpgradeCandidateTracks(ctx context.Context, pol UpgradePolicy, defProf judge.QualityProfile) ([]TrackRow, error) {
 	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
 	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)

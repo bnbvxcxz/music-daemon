@@ -49,6 +49,7 @@ type QueueService interface {
 	DeleteDuplicate(ctx context.Context, path string) error
 	DeleteDuplicatesBulk(ctx context.Context, paths []string) (int, error)
 	QueueQualityUpgrades(ctx context.Context) (int, error)
+	EnqueueMetadataMatch(ctx context.Context) (int64, error)
 	ListQuarantine(ctx context.Context) ([]QuarantineItem, error)
 	PurgeQuarantine(ctx context.Context, path string) error
 	RetryQuarantine(ctx context.Context, path string) error

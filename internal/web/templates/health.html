@@ -312,6 +312,10 @@
 <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;flex-wrap:wrap;">
   <h3 style="margin:0;">Tracks Missing Release MBID ({{if .Health.MissingMBIDsTotal}}{{.Health.MissingMBIDsTotal}}{{else}}{{len .Health.MissingMBIDs}}{{end}})</h3>
   <div class="actions">
+    <form method="post" action="/maintenance/auto-match" class="inline">
+      <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+      <button type="submit" class="btn-primary">Run Auto-Match</button>
+    </form>
     <a href="/maintenance/health?tab=missing_mbids&view=albums" class="btn{{if ne .HealthView "tracks"}} btn-primary{{end}}">Albums</a>
     <a href="/maintenance/health?tab=missing_mbids&view=tracks" class="btn{{if eq .HealthView "tracks"}} btn-primary{{end}}">Tracks</a>
   </div>

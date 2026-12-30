@@ -134,6 +134,10 @@
     <div class="actions">
       <a class="btn" href="/stats?smart=below_cutoff">Inspect in Stats</a>
       <a class="btn" hx-boost="false" href="/export/playlist.m3u?view=below_cutoff">Export M3U</a>
+      <form method="post" action="/maintenance/auto-match" class="inline">
+        <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
+        <button type="submit">Run Auto-Match</button>
+      </form>
       <form method="post" action="/stats/queue-upgrades" class="inline">
         <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
         <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>

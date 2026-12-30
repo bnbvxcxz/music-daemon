@@ -21,6 +21,10 @@
     </div>
     <div class="actions" style="gap:0.45rem;">
       <a class="btn" href="/stats?smart=below_cutoff">Inspect Below-Cutoff Tracks</a>
+      <form method="post" action="/maintenance/auto-match" class="inline">
+        <input type="hidden" name="redirect" value="/settings?tab=upgrades">
+        <button type="submit">Run Auto-Match</button>
+      </form>
       <form method="post" action="/stats/queue-upgrades" class="inline">
         <input type="hidden" name="redirect" value="/settings?tab=upgrades">
         <button type="submit" {{if or $.RootsReadOnlyMode .Settings.SlskdNotSharing}}disabled title="Requires writable roots and active slskd sharing"{{end}}>Run Upgrade Pass Now</button>

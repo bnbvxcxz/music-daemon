@@ -795,6 +795,23 @@ func (s *Server) handleQueueUpgrades(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, redirectTarget(r, "/stats?smart=below_cutoff"), fmt.Sprintf("Queued %d upgrade(s)", n))
 }
 
+func (s *Server) handleEnqueueMetadataMatch(w http.ResponseWriter, r *http.Request) {
+	id, err := s.backend.EnqueueMetadataMatch(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := "Auto-match job already queued"
+	if id > 0 {
+		msg = "Queued background MBID auto-match job"
+	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]any{"job_id": id, "message": msg})
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=missing_mbids"), msg)
+}
+
 func (s *Server) handleQuarantinePage(w http.ResponseWriter, r *http.Request) {
 	target := "/review?tab=quarantine"
 	if msg := strings.TrimSpace(r.URL.Query().Get("msg")); msg != "" {
