@@ -321,8 +321,18 @@ func (b *StoreBackend) SaveUpgradePolicy(ctx context.Context, policy UpgradePoli
 
 const upgradeTrackCooldown = 7 * 24 * time.Hour
 
-// QueueQualityUpgrades implements QueueQualityUpgrades.
+// QueueQualityUpgrades queues eligible quality upgrades up to the configured per-run policy cap.
 func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
+	pol := b.loadUpgradePolicy(ctx)
+	return b.queueQualityUpgrades(ctx, max(pol.MaxPerRun, 1))
+}
+
+// QueueAllQualityUpgrades queues all eligible quality upgrades without a per-run cap.
+func (b *StoreBackend) QueueAllQualityUpgrades(ctx context.Context) (int, error) {
+	return b.queueQualityUpgrades(ctx, 0)
+}
+
+func (b *StoreBackend) queueQualityUpgrades(ctx context.Context, maxRun int) (int, error) {
 	if b.st == nil || !b.st.HasDB() || b.queue == nil {
 		return 0, nil
 	}
@@ -333,7 +343,6 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 		}
 	}
 	pol := b.loadUpgradePolicy(ctx)
-	maxRun := min(max(pol.MaxPerRun, 1), 25)
 	cooldown := max(pol.CooldownHours, 1)
 
 	b.mu.RLock()
@@ -350,7 +359,7 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 	queued := 0
 	seenRel := make(map[string]bool)
 	for _, tr := range tracks {
-		if queued >= maxRun {
+		if maxRun > 0 && queued >= maxRun {
 			break
 		}
 		if !tr.NeedsUpgrade {
@@ -370,7 +379,11 @@ func (b *StoreBackend) QueueQualityUpgrades(ctx context.Context) (int, error) {
 			queued++
 		}
 	}
-	log.Printf("upgrade queue pass: queued %d release(s) (cap %d, min_age=%dd, cooldown=%dh)", queued, maxRun, pol.MinAgeDays, cooldown)
+	if maxRun > 0 {
+		log.Printf("upgrade queue pass: queued %d release(s) (cap %d, min_age=%dd, cooldown=%dh)", queued, maxRun, pol.MinAgeDays, cooldown)
+	} else {
+		log.Printf("upgrade queue pass: queued %d release(s) (uncapped, min_age=%dd, cooldown=%dh)", queued, pol.MinAgeDays, cooldown)
+	}
 	return queued, nil
 }
 

@@ -766,7 +766,17 @@ func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleQueueUpgrades(w http.ResponseWriter, r *http.Request) {
-	n, err := s.backend.QueueQualityUpgrades(r.Context())
+	var (
+		n   int
+		err error
+	)
+	if all, ok := s.backend.(interface {
+		QueueAllQualityUpgrades(context.Context) (int, error)
+	}); ok {
+		n, err = all.QueueAllQualityUpgrades(r.Context())
+	} else {
+		n, err = s.backend.QueueQualityUpgrades(r.Context())
+	}
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
