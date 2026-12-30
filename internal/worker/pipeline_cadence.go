@@ -128,14 +128,7 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 			st.lastArtistSyncAt = now
 		}
 	}
-	metaInterval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
-	if now.Sub(st.lastMetadataMatchAt) >= metaInterval {
-		if _, err := w.queue.EnqueueIdempotent(ctx, JobKindMetadataMatch, MetadataMatchPayload{Limit: defaultMetadataMatchLimit, Source: "cadence"}, "source", "cadence", now); err != nil {
-			log.Printf("WARN cadence: enqueue metadata match: %v", err)
-		} else {
-			st.lastMetadataMatchAt = now
-		}
-	}
+	w.enqueueCadenceMetadataMatch(ctx, now, cfg, st)
 	if w.isUpgradePolicyEnabled(ctx) {
 		interval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
 		if now.Sub(st.lastUpgradeAt) >= interval {
@@ -168,6 +161,18 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 			st.lastBackupErrAt = time.Time{}
 		}
 	}
+}
+
+func (w *Worker) enqueueCadenceMetadataMatch(ctx context.Context, now time.Time, cfg SleepConfig, st *cadenceTracker) {
+	metaInterval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
+	if now.Sub(st.lastMetadataMatchAt) < metaInterval {
+		return
+	}
+	if _, err := w.queue.EnqueueIdempotent(ctx, JobKindMetadataMatch, MetadataMatchPayload{Limit: defaultMetadataMatchLimit, Source: "cadence"}, "source", "cadence", now); err != nil {
+		log.Printf("WARN cadence: enqueue metadata match: %v", err)
+		return
+	}
+	st.lastMetadataMatchAt = now
 }
 
 // AllowScheduledMonitor reports whether scheduled artist monitoring may run at now.

@@ -311,60 +311,8 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 			return fmt.Errorf("clear %s: %w", tbl, err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `
-		WITH album_agg AS (
-			SELECT
-				CASE
-					WHEN release_mbid IS NOT NULL THEN 'rel:' || release_mbid::text
-					ELSE 'dir:' || (CASE WHEN strpos(path, '/') > 0 THEN left(path, length(path) - strpos(reverse(path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(album_title, ''), 'Unknown Album'))
-				END AS album_key,
-				MIN(id) AS first_track_id,
-				MIN(path) AS first_track_path,
-				COALESCE(MAX(release_mbid::text), '') AS release_mbid,
-				COALESCE(MAX(release_group_mbid), '') AS release_group_mbid,
-				COALESCE(NULLIF(MAX(NULLIF(album_artist, '')), ''), NULLIF(MAX(artist_credit), ''), 'Unknown Artist') AS album_artist,
-				COALESCE(NULLIF(MAX(album_title), ''), 'Unknown Album') AS title,
-				COALESCE(MAX(year), 0) AS year,
-				COUNT(*)::int AS track_count,
-				GREATEST(1, COUNT(DISTINCT NULLIF(disc_number, 0)))::int AS disc_count,
-				BOOL_AND(read_only) AS read_only,
-				COALESCE(MAX(bitrate_kbps), 0) AS bitrate_kbps,
-				COALESCE(MAX(bit_depth), 0) AS bit_depth,
-				COALESCE(MAX(sample_rate), 0) AS sample_rate,
-				MAX(created_at) AS created_at,
-				MAX(ctime) AS ctime
-			FROM _lib_summary_base
-			GROUP BY 1
-		)
-		INSERT INTO library_album_summaries (
-			album_key, first_track_id, first_track_path, release_mbid, release_group_mbid,
-			album_artist, title, year, track_count, disc_count, read_only,
-			bitrate_kbps, bit_depth, sample_rate, created_at, ctime, has_cover
-		)
-		SELECT
-			a.album_key, a.first_track_id, a.first_track_path, a.release_mbid, a.release_group_mbid,
-			a.album_artist, a.title, a.year, a.track_count, a.disc_count, a.read_only,
-			a.bitrate_kbps, a.bit_depth, a.sample_rate, a.created_at, a.ctime,
-			EXISTS (SELECT 1 FROM _covered_album_keys c WHERE c.album_key = a.album_key)
-		FROM album_agg a
-		ON CONFLICT (album_key) DO UPDATE SET
-			first_track_id = EXCLUDED.first_track_id,
-			first_track_path = EXCLUDED.first_track_path,
-			release_mbid = EXCLUDED.release_mbid,
-			release_group_mbid = EXCLUDED.release_group_mbid,
-			album_artist = EXCLUDED.album_artist,
-			title = EXCLUDED.title,
-			year = EXCLUDED.year,
-			track_count = EXCLUDED.track_count,
-			disc_count = EXCLUDED.disc_count,
-			read_only = EXCLUDED.read_only,
-			bitrate_kbps = EXCLUDED.bitrate_kbps,
-			bit_depth = EXCLUDED.bit_depth,
-			sample_rate = EXCLUDED.sample_rate,
-			created_at = EXCLUDED.created_at,
-			ctime = EXCLUDED.ctime,
-			has_cover = EXCLUDED.has_cover`); err != nil {
-		return fmt.Errorf("refresh library_album_summaries: %w", err)
+	if err := refreshAlbumSummariesTx(ctx, tx); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO library_artist_summaries (artist_key, name, album_count, track_count, created_at, ctime)
@@ -422,6 +370,65 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 			COUNT(*) FILTER (WHERE starred = TRUE)::int
 		FROM _lib_summary_base`); err != nil {
 		return fmt.Errorf("refresh library_stats_rollup: %w", err)
+	}
+	return nil
+}
+
+func refreshAlbumSummariesTx(ctx context.Context, tx dbConn) error {
+	if _, err := tx.ExecContext(ctx, `
+		WITH album_agg AS (
+			SELECT
+				CASE
+					WHEN release_mbid IS NOT NULL THEN 'rel:' || release_mbid::text
+					ELSE 'dir:' || (CASE WHEN strpos(path, '/') > 0 THEN left(path, length(path) - strpos(reverse(path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(album_title, ''), 'Unknown Album'))
+				END AS album_key,
+				MIN(id) AS first_track_id,
+				MIN(path) AS first_track_path,
+				COALESCE(MAX(release_mbid::text), '') AS release_mbid,
+				COALESCE(MAX(release_group_mbid), '') AS release_group_mbid,
+				COALESCE(NULLIF(MAX(NULLIF(album_artist, '')), ''), NULLIF(MAX(artist_credit), ''), 'Unknown Artist') AS album_artist,
+				COALESCE(NULLIF(MAX(album_title), ''), 'Unknown Album') AS title,
+				COALESCE(MAX(year), 0) AS year,
+				COUNT(*)::int AS track_count,
+				GREATEST(1, COUNT(DISTINCT NULLIF(disc_number, 0)))::int AS disc_count,
+				BOOL_AND(read_only) AS read_only,
+				COALESCE(MAX(bitrate_kbps), 0) AS bitrate_kbps,
+				COALESCE(MAX(bit_depth), 0) AS bit_depth,
+				COALESCE(MAX(sample_rate), 0) AS sample_rate,
+				MAX(created_at) AS created_at,
+				MAX(ctime) AS ctime
+			FROM _lib_summary_base
+			GROUP BY 1
+		)
+		INSERT INTO library_album_summaries (
+			album_key, first_track_id, first_track_path, release_mbid, release_group_mbid,
+			album_artist, title, year, track_count, disc_count, read_only,
+			bitrate_kbps, bit_depth, sample_rate, created_at, ctime, has_cover
+		)
+		SELECT
+			a.album_key, a.first_track_id, a.first_track_path, a.release_mbid, a.release_group_mbid,
+			a.album_artist, a.title, a.year, a.track_count, a.disc_count, a.read_only,
+			a.bitrate_kbps, a.bit_depth, a.sample_rate, a.created_at, a.ctime,
+			EXISTS (SELECT 1 FROM _covered_album_keys c WHERE c.album_key = a.album_key)
+		FROM album_agg a
+		ON CONFLICT (album_key) DO UPDATE SET
+			first_track_id = EXCLUDED.first_track_id,
+			first_track_path = EXCLUDED.first_track_path,
+			release_mbid = EXCLUDED.release_mbid,
+			release_group_mbid = EXCLUDED.release_group_mbid,
+			album_artist = EXCLUDED.album_artist,
+			title = EXCLUDED.title,
+			year = EXCLUDED.year,
+			track_count = EXCLUDED.track_count,
+			disc_count = EXCLUDED.disc_count,
+			read_only = EXCLUDED.read_only,
+			bitrate_kbps = EXCLUDED.bitrate_kbps,
+			bit_depth = EXCLUDED.bit_depth,
+			sample_rate = EXCLUDED.sample_rate,
+			created_at = EXCLUDED.created_at,
+			ctime = EXCLUDED.ctime,
+			has_cover = EXCLUDED.has_cover`); err != nil {
+		return fmt.Errorf("refresh library_album_summaries: %w", err)
 	}
 	return nil
 }

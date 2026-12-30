@@ -530,10 +530,11 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	dec := ClassifyAcquireError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, time.Now().UTC())
 	if dec.Action == AcquireActionDefer {
 		deferAt := dec.DeferUntil
-		if dec.Reason == "musicbrainz_breaker" {
+		switch dec.Reason {
+		case "musicbrainz_breaker":
 			w.recordMBBreakerCooldown(deferAt)
 			deferAt = addBreakerDeferJitter(deferAt)
-		} else if dec.Reason == "slskd_unavailable" {
+		case "slskd_unavailable":
 			deferAt = addBreakerDeferJitter(deferAt)
 		}
 		w.deferOrFailJob(failCtx, job, deferAt, dispatchErr)
