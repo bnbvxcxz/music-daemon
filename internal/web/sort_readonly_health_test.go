@@ -14,11 +14,18 @@ import (
 
 type healthViewBackend struct {
 	*fakeWebBackend
-	hv LibraryHealthView
+	hv           LibraryHealthView
+	resetCleared int
+	resetCalls   int
 }
 
 func (b *healthViewBackend) GetLibraryHealth(context.Context, string, int, int) (LibraryHealthView, error) {
 	return b.hv, nil
+}
+
+func (b *healthViewBackend) ResetMetadataMatchCooldowns(context.Context) (int, error) {
+	b.resetCalls++
+	return b.resetCleared, nil
 }
 
 func TestTabAwareDefaultSortAndStatsAlias(t *testing.T) {
@@ -133,5 +140,88 @@ func TestHealthRowBounds(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "Page 12 of 12 (600 items)") || !strings.Contains(rec.Body.String(), "Track 600") {
 		t.Fatalf("expected page 12 of 12 with Track 600 (no 500-row cap)")
+	}
+}
+
+func TestHealthMissingMBIDsStatusStripAndResetCooldowns(t *testing.T) {
+	guard := tagger.NewPathGuard([]string{t.TempDir(), t.TempDir()}, nil)
+	be := &healthViewBackend{
+		fakeWebBackend: &fakeWebBackend{guard: guard},
+		resetCleared:   3,
+		hv: LibraryHealthView{
+			MissingMBIDsTotal: 2,
+			MetadataMatchStatus: app.MetadataMatchStatusView{
+				QueueState:        "deferred",
+				QueueRunAt:        "2026-12-30 16:00 UTC",
+				QueueError:        "musicbrainz breaker",
+				HasLastSummary:    true,
+				LastRunAt:         "2026-12-30 15:00 UTC",
+				LastMatched:       4,
+				LastLowConfidence: 2,
+				LastIgnored:       1,
+				LastDeferred:      1,
+				LastTagFailures:   0,
+				ActiveCooldowns:   3,
+			},
+			MissingMBIDAlbums: []app.MissingMBIDAlbumGroup{
+				{
+					ArtistName:       "Artist A",
+					AlbumTitle:       "Cooled Album",
+					FirstTrackID:     1,
+					TrackCount:       1,
+					TrackIDs:         []int64{1},
+					CooldownActive:   true,
+					CooldownAttempts: 2,
+					CooldownUntil:    "2027-01-05",
+				},
+				{
+					ArtistName:   "Artist B",
+					AlbumTitle:   "Ready Album",
+					FirstTrackID: 2,
+					TrackCount:   1,
+					TrackIDs:     []int64{2},
+				},
+			},
+		},
+	}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /maintenance/health?tab=missing_mbids status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Auto-Match: deferred",
+		"2026-12-30 16:00 UTC",
+		"3 on cooldown",
+		"4 matched",
+		"2 low confidence",
+		"1 ignored",
+		"1 deferred",
+		"0 tag errors",
+		"Cooldown (attempt 2 · until 2027-01-05)",
+		"Queued/Ready",
+		`action="/maintenance/auto-match/reset-cooldowns"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in missing_mbids page body", want)
+		}
+	}
+
+	reqR := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/maintenance/auto-match/reset-cooldowns", strings.NewReader("redirect=%2Fmaintenance%2Fhealth%3Ftab%3Dmissing_mbids"))
+	reqR.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recR := httptest.NewRecorder()
+	h.ServeHTTP(recR, reqR)
+	if recR.Code != http.StatusSeeOther || be.resetCalls != 1 {
+		t.Fatalf("POST /maintenance/auto-match/reset-cooldowns = (%d, calls=%d)", recR.Code, be.resetCalls)
+	}
+	if loc := recR.Header().Get("Location"); !strings.Contains(loc, "Cleared+3+auto-match+cooldown") {
+		t.Fatalf("expected cleared count flash in redirect Location, got %q", loc)
 	}
 }

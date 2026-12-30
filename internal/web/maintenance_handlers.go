@@ -812,6 +812,23 @@ func (s *Server) handleEnqueueMetadataMatch(w http.ResponseWriter, r *http.Reque
 	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=missing_mbids"), msg)
 }
 
+func (s *Server) handleResetMetadataMatchCooldowns(w http.ResponseWriter, r *http.Request) {
+	cleared, err := s.backend.ResetMetadataMatchCooldowns(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	msg := "No active auto-match cooldowns to clear"
+	if cleared > 0 {
+		msg = fmt.Sprintf("Cleared %d auto-match cooldown(s)", cleared)
+	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]any{"cleared": cleared, "message": msg})
+		return
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=missing_mbids"), msg)
+}
+
 func (s *Server) handleQuarantinePage(w http.ResponseWriter, r *http.Request) {
 	target := "/review?tab=quarantine"
 	if msg := strings.TrimSpace(r.URL.Query().Get("msg")); msg != "" {

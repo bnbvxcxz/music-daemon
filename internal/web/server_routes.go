@@ -299,6 +299,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /quarantine/force-import", s.requireWritable(s.handleForceImportQuarantine))
 	mux.HandleFunc("POST /stats/queue-upgrades", s.requireWritable(s.handleQueueUpgrades))
 	mux.HandleFunc("POST /maintenance/auto-match", s.handleEnqueueMetadataMatch)
+	mux.HandleFunc("POST /maintenance/auto-match/reset-cooldowns", s.handleResetMetadataMatchCooldowns)
 	mux.HandleFunc("GET /logs", s.handleLogsPage)
 	mux.HandleFunc("GET /logs/rows", s.handleLogsRows)
 	mux.HandleFunc("GET /logs/stream", s.handleLogsStream)
