@@ -840,6 +840,7 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 		mapped := mapStoreTracksToWeb(ctx, rows, prof)
 		out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(mapped)
 		out.MissingMBIDs = mapped
+		b.populateMetadataMatchStatus(qCtx, out, mapped)
 	case "missing_covers":
 		albRows, err := b.st.Tracks().ListAlbumsMissingCoverPage(qCtx, limit, offset)
 		if err != nil {
@@ -848,6 +849,77 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 		out.MissingCovers = b.buildMissingCoverRows(ctx, albRows)
 	}
 	return nil
+}
+
+func (b *StoreBackend) populateMetadataMatchStatus(ctx context.Context, out *LibraryHealthView, mapped []LibraryTrackRow) {
+	status := MetadataMatchStatusView{QueueState: "idle"}
+	if b.st == nil || !b.st.HasDB() {
+		out.MetadataMatchStatus = status
+		return
+	}
+	now := time.Now().UTC()
+	if job, found, err := b.st.Jobs().GetLatestByKind(ctx, worker.JobKindMetadataMatch); err == nil && found {
+		switch job.Status {
+		case "running":
+			status.QueueState = "running"
+		case "pending":
+			if job.RunAt.After(now.Add(5 * time.Second)) {
+				status.QueueState = "deferred"
+				status.QueueRunAt = job.RunAt.UTC().Format("2006-01-02 15:04 UTC")
+				status.QueueError = strings.TrimSpace(job.LastError)
+			} else {
+				status.QueueState = "pending"
+				if !job.RunAt.IsZero() {
+					status.QueueRunAt = job.RunAt.UTC().Format("2006-01-02 15:04 UTC")
+				}
+			}
+		case "failed":
+			status.QueueState = "idle"
+			status.QueueError = strings.TrimSpace(job.LastError)
+		}
+	}
+
+	var last worker.MetadataMatchLastSummary
+	if ok, err := b.st.State().GetJSON(ctx, worker.MetadataMatchLastSummaryStateKey, &last); err == nil && ok && !last.FinishedAt.IsZero() {
+		status.HasLastSummary = true
+		status.LastRunAt = last.FinishedAt.UTC().Format("2006-01-02 15:04 UTC")
+		status.LastMatched = last.Matched
+		status.LastLowConfidence = last.SkippedLowConfidence
+		status.LastIgnored = last.SkippedIgnored
+		status.LastDeferred = last.DeferredMBOutage
+		status.LastTagFailures = last.TagWriteFailures
+	}
+
+	cooldowns := make(map[string]worker.MetadataMatchCooldownEntry)
+	if ok, err := b.st.State().GetJSON(ctx, worker.MetadataMatchCooldownsStateKey, &cooldowns); err == nil && ok && len(cooldowns) > 0 {
+		for _, ent := range cooldowns {
+			if ent.CooldownUntil.After(now) {
+				status.ActiveCooldowns++
+			}
+		}
+		trackByID := make(map[int64]LibraryTrackRow, len(mapped))
+		for _, tr := range mapped {
+			trackByID[tr.ID] = tr
+		}
+		for i := range out.MissingMBIDAlbums {
+			grp := &out.MissingMBIDAlbums[i]
+			for _, tid := range grp.TrackIDs {
+				tr, ok := trackByID[tid]
+				if !ok || tr.Path == "" {
+					continue
+				}
+				key := worker.MetadataMatchAlbumKey(tr.Path, domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle))
+				if ent, exists := cooldowns[key]; exists && ent.CooldownUntil.After(now) {
+					grp.CooldownActive = true
+					grp.CooldownAttempts = ent.Attempts
+					grp.CooldownUntil = ent.CooldownUntil.UTC().Format("2006-01-02")
+					break
+				}
+			}
+		}
+	}
+
+	out.MetadataMatchStatus = status
 }
 
 func (b *StoreBackend) populateHealthJobsPage(ctx context.Context, out *LibraryHealthView, limit, offset int) {

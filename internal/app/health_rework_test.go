@@ -2,14 +2,19 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
 func TestDeleteAllCorruptTracks(t *testing.T) {
@@ -120,5 +125,152 @@ func TestGroupMissingMBIDTracksByAlbum(t *testing.T) {
 	}
 	if groups[0].AlbumTitle != "Alb 1" || groups[0].TrackCount != 2 || len(groups[0].TrackIDs) != 2 {
 		t.Fatalf("unexpected first missing-MBID group: %+v", groups[0])
+	}
+}
+
+type mmStateDriver struct {
+	state   map[string]string
+	jobRow  *store.JobRow
+	execLog []string
+}
+
+func (d *mmStateDriver) Open(string) (driver.Conn, error) { return &mmStateConn{d: d}, nil }
+
+type mmStateConnector struct{ d *mmStateDriver }
+
+func (c *mmStateConnector) Connect(context.Context) (driver.Conn, error) {
+	return &mmStateConn{d: c.d}, nil
+}
+func (c *mmStateConnector) Driver() driver.Driver { return c.d }
+
+type mmStateConn struct{ d *mmStateDriver }
+
+func (c *mmStateConn) Prepare(string) (driver.Stmt, error) { return nil, io.EOF }
+func (c *mmStateConn) Close() error                        { return nil }
+func (c *mmStateConn) Begin() (driver.Tx, error)           { return nil, io.EOF }
+
+func (c *mmStateConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.d.execLog = append(c.d.execLog, query)
+	if strings.Contains(query, "daemon_state") && len(args) >= 2 {
+		k, _ := args[0].Value.(string)
+		v, _ := args[1].Value.(string)
+		c.d.state[k] = v
+	}
+	return driver.RowsAffected(1), nil
+}
+
+func (c *mmStateConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM jobs") && c.d.jobRow != nil {
+		j := c.d.jobRow
+		return &mmRows{
+			cols: []string{"id", "kind", "status", "attempts", "max_attempts", "run_at", "lease_expires_at", "last_error", "updated_at"},
+			rows: [][]driver.Value{{j.ID, j.Kind, j.Status, int64(j.Attempts), int64(j.MaxAttempts), j.RunAt, nil, j.LastError, j.UpdatedAt}},
+		}, nil
+	}
+	if strings.Contains(query, "FROM daemon_state") && len(args) >= 1 {
+		k, _ := args[0].Value.(string)
+		v, ok := c.d.state[k]
+		if !ok {
+			return &mmRows{cols: []string{"value", "updated_at"}}, nil
+		}
+		return &mmRows{
+			cols: []string{"value", "updated_at"},
+			rows: [][]driver.Value{{v, time.Now().UTC()}},
+		}, nil
+	}
+	return &mmRows{cols: []string{"ok"}}, nil
+}
+
+type mmRows struct {
+	cols []string
+	rows [][]driver.Value
+	idx  int
+}
+
+func (r *mmRows) Columns() []string { return r.cols }
+func (r *mmRows) Close() error      { return nil }
+func (r *mmRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+func TestPopulateMetadataMatchStatusAndResetCooldowns(t *testing.T) {
+	now := time.Now().UTC()
+	until := now.Add(5 * 24 * time.Hour)
+	key := worker.MetadataMatchAlbumKey("/music/Artist/CoolAlbum/01.flac", "CoolAlbum")
+	cdJSON, _ := json.Marshal(map[string]worker.MetadataMatchCooldownEntry{
+		key: {Attempts: 2, CooldownUntil: until, UpdatedAt: now},
+	})
+	sumJSON, _ := json.Marshal(worker.MetadataMatchLastSummary{
+		FinishedAt:           now.Add(-time.Hour),
+		Matched:              3,
+		SkippedLowConfidence: 2,
+		SkippedIgnored:       1,
+		DeferredMBOutage:     0,
+		TagWriteFailures:     1,
+	})
+	drv := &mmStateDriver{
+		state: map[string]string{
+			worker.MetadataMatchCooldownsStateKey:   string(cdJSON),
+			worker.MetadataMatchLastSummaryStateKey: string(sumJSON),
+		},
+		jobRow: &store.JobRow{
+			ID:        42,
+			Kind:      worker.JobKindMetadataMatch,
+			Status:    "pending",
+			RunAt:     now.Add(10 * time.Minute),
+			LastError: "musicbrainz breaker",
+			UpdatedAt: now,
+		},
+	}
+	db := sql.OpenDB(&mmStateConnector{d: drv})
+	t.Cleanup(func() { _ = db.Close() })
+	be := &StoreBackend{st: store.New(db)}
+
+	mapped := []LibraryTrackRow{
+		{TrackRow: TrackRow{ID: 1, Path: "/music/Artist/CoolAlbum/01.flac", ArtistCredit: "Artist", AlbumTitle: "CoolAlbum"}, AlbumArtist: "Artist"},
+		{TrackRow: TrackRow{ID: 2, Path: "/music/Artist/ReadyAlbum/01.flac", ArtistCredit: "Artist", AlbumTitle: "ReadyAlbum"}, AlbumArtist: "Artist"},
+	}
+	hv := LibraryHealthView{MissingMBIDAlbums: GroupMissingMBIDTracksByAlbum(mapped)}
+	be.populateMetadataMatchStatus(context.Background(), &hv, mapped)
+
+	if hv.MetadataMatchStatus.QueueState != "deferred" || hv.MetadataMatchStatus.QueueError != "musicbrainz breaker" {
+		t.Fatalf("unexpected queue status: %+v", hv.MetadataMatchStatus)
+	}
+	if !hv.MetadataMatchStatus.HasLastSummary || hv.MetadataMatchStatus.LastMatched != 3 || hv.MetadataMatchStatus.LastLowConfidence != 2 || hv.MetadataMatchStatus.LastTagFailures != 1 {
+		t.Fatalf("unexpected last summary: %+v", hv.MetadataMatchStatus)
+	}
+	if hv.MetadataMatchStatus.ActiveCooldowns != 1 {
+		t.Fatalf("ActiveCooldowns = %d, want 1", hv.MetadataMatchStatus.ActiveCooldowns)
+	}
+
+	var sawCool, sawReady bool
+	for _, g := range hv.MissingMBIDAlbums {
+		if g.AlbumTitle == "CoolAlbum" && g.CooldownActive && g.CooldownAttempts == 2 && g.CooldownUntil == until.UTC().Format("2006-01-02") {
+			sawCool = true
+		}
+		if g.AlbumTitle == "ReadyAlbum" && !g.CooldownActive {
+			sawReady = true
+		}
+	}
+	if !sawCool || !sawReady {
+		t.Fatalf("expected CoolAlbum on cooldown and ReadyAlbum ready, got %+v", hv.MissingMBIDAlbums)
+	}
+
+	cleared, err := be.ResetMetadataMatchCooldowns(context.Background())
+	if err != nil || cleared != 1 {
+		t.Fatalf("ResetMetadataMatchCooldowns = (%d, %v), want (1, nil)", cleared, err)
+	}
+	if drv.state[worker.MetadataMatchCooldownsStateKey] != "{}" {
+		t.Fatalf("expected cleared cooldown map '{}', got %q", drv.state[worker.MetadataMatchCooldownsStateKey])
+	}
+	for _, q := range drv.execLog {
+		if strings.Contains(q, "ignore_mb_matching") {
+			t.Fatalf("ResetMetadataMatchCooldowns must not touch ignore_mb_matching, got query: %s", q)
+		}
 	}
 }

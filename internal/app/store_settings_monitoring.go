@@ -380,6 +380,25 @@ func (b *StoreBackend) EnqueueMetadataMatch(ctx context.Context) (int64, error) 
 	}, "source", "manual", time.Now().UTC())
 }
 
+// ResetMetadataMatchCooldowns clears per-album metadata_match retry backoff timers without touching ignore_mb_matching.
+func (b *StoreBackend) ResetMetadataMatchCooldowns(ctx context.Context) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, nil
+	}
+	cooldowns := make(map[string]worker.MetadataMatchCooldownEntry)
+	if _, err := b.st.State().GetJSON(ctx, worker.MetadataMatchCooldownsStateKey, &cooldowns); err != nil {
+		return 0, err
+	}
+	cleared := len(cooldowns)
+	if cleared == 0 {
+		return 0, nil
+	}
+	if err := b.st.State().SetJSON(ctx, worker.MetadataMatchCooldownsStateKey, map[string]worker.MetadataMatchCooldownEntry{}); err != nil {
+		return 0, err
+	}
+	return cleared, nil
+}
+
 func (b *StoreBackend) loadUpgradeCandidateTracks(ctx context.Context, pol UpgradePolicy, defProf judge.QualityProfile) ([]TrackRow, error) {
 	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
 	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)

@@ -489,33 +489,52 @@ type HealthJobRow struct {
 	IsStale        bool
 }
 
+// MetadataMatchStatusView summarizes background metadata_match queue state, last run, and cooldowns.
+type MetadataMatchStatusView struct {
+	QueueState        string // idle | pending | running | deferred
+	QueueRunAt        string
+	QueueError        string
+	HasLastSummary    bool
+	LastRunAt         string
+	LastMatched       int
+	LastLowConfidence int
+	LastIgnored       int
+	LastDeferred      int
+	LastTagFailures   int
+	ActiveCooldowns   int
+}
+
 // MissingMBIDAlbumGroup groups tracks missing a Release MBID by album.
 type MissingMBIDAlbumGroup struct {
-	Key          string
-	ArtistName   string
-	AlbumTitle   string
-	FirstTrackID int64
-	TrackCount   int
-	ReadOnly     bool
-	TrackIDs     []int64
+	Key              string
+	ArtistName       string
+	AlbumTitle       string
+	FirstTrackID     int64
+	TrackCount       int
+	ReadOnly         bool
+	TrackIDs         []int64
+	CooldownActive   bool
+	CooldownAttempts int
+	CooldownUntil    string
 }
 
 // LibraryHealthView represents LibraryHealthView data.
 type LibraryHealthView struct {
-	CorruptTracks      []LibraryTrackRow
-	MissingTags        []LibraryTrackRow
-	MissingMBIDs       []LibraryTrackRow
-	MissingMBIDAlbums  []MissingMBIDAlbumGroup
-	MissingMBIDView    string // albums | tracks
-	MissingCovers      []LibraryAlbumRow
-	CoverFilter        string // "" | embedded_only
-	CorruptTotal       int
-	MissingTagsTotal   int
-	MissingMBIDsTotal  int
-	MissingCoversTotal int
-	JobsTotal          int
-	Jobs               []HealthJobRow
-	Diagnostics        HealthDiagnostics
+	CorruptTracks       []LibraryTrackRow
+	MissingTags         []LibraryTrackRow
+	MissingMBIDs        []LibraryTrackRow
+	MissingMBIDAlbums   []MissingMBIDAlbumGroup
+	MissingMBIDView     string // albums | tracks
+	MetadataMatchStatus MetadataMatchStatusView
+	MissingCovers       []LibraryAlbumRow
+	CoverFilter         string // "" | embedded_only
+	CorruptTotal        int
+	MissingTagsTotal    int
+	MissingMBIDsTotal   int
+	MissingCoversTotal  int
+	JobsTotal           int
+	Jobs                []HealthJobRow
+	Diagnostics         HealthDiagnostics
 }
 
 // TrackAssignment represents TrackAssignment data.
