@@ -17,22 +17,25 @@ import (
 )
 
 const (
-	metadataMatchStateKey        = "metadata_match_cooldowns"
-	metadataMatchPageSize        = 500
-	defaultMetadataMatchLimit    = 12
-	maxMetadataMatchLimit        = 25
-	metadataMatchBaseCooldown    = 7 * 24 * time.Hour
-	metadataMatchMaxCooldown     = 30 * 24 * time.Hour
-	metadataMatchPruneAfter      = 90 * 24 * time.Hour
-	metadataMatchMinArtistSim    = 0.85
-	metadataMatchMinAlbumSim     = 0.85
-	metadataMatchMinScore        = 60
-	metadataMatchAmbiguityMargin = 10
-	metadataMatchMinAcoustID     = 0.85
-	metadataMatchMaxCandidates   = 3
-	metadataMatchDurationTolMS   = 3000
-	metadataMatchSevereDurDiffMS = 10000
-	metadataMatchMinDurAlignPct  = 0.80
+	// MetadataMatchCooldownsStateKey stores per-album backoff timers in daemon_state.
+	MetadataMatchCooldownsStateKey = "metadata_match_cooldowns"
+	// MetadataMatchLastSummaryStateKey stores the most recent RunMetadataMatch batch summary in daemon_state.
+	MetadataMatchLastSummaryStateKey = "metadata_match_last_summary"
+	metadataMatchPageSize            = 500
+	defaultMetadataMatchLimit        = 12
+	maxMetadataMatchLimit            = 25
+	metadataMatchBaseCooldown        = 7 * 24 * time.Hour
+	metadataMatchMaxCooldown         = 30 * 24 * time.Hour
+	metadataMatchPruneAfter          = 90 * 24 * time.Hour
+	metadataMatchMinArtistSim        = 0.85
+	metadataMatchMinAlbumSim         = 0.85
+	metadataMatchMinScore            = 60
+	metadataMatchAmbiguityMargin     = 10
+	metadataMatchMinAcoustID         = 0.85
+	metadataMatchMaxCandidates       = 3
+	metadataMatchDurationTolMS       = 3000
+	metadataMatchSevereDurDiffMS     = 10000
+	metadataMatchMinDurAlignPct      = 0.80
 )
 
 // MetadataMatchPayload configures a background MBID auto-matching batch run.
@@ -50,10 +53,26 @@ type MetadataMatchSummary struct {
 	TagWriteFailures     int
 }
 
-type metadataMatchCooldownEntry struct {
+// MetadataMatchLastSummary persists the outcome of the most recent metadata_match batch run.
+type MetadataMatchLastSummary struct {
+	FinishedAt           time.Time `json:"finished_at"`
+	Matched              int       `json:"matched"`
+	SkippedLowConfidence int       `json:"skipped_low_confidence"`
+	SkippedIgnored       int       `json:"skipped_ignored"`
+	DeferredMBOutage     int       `json:"deferred_mb_outage"`
+	TagWriteFailures     int       `json:"tag_write_failures"`
+}
+
+// MetadataMatchCooldownEntry records retry backoff state for an unmatched album.
+type MetadataMatchCooldownEntry struct {
 	Attempts      int       `json:"attempts"`
 	CooldownUntil time.Time `json:"cooldown_until"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// MetadataMatchAlbumKey returns the canonical cooldown map key for a track's album directory and title.
+func MetadataMatchAlbumKey(trackPath, albumTitle string) string {
+	return filepath.Dir(trackPath) + "|" + strings.ToLower(strings.TrimSpace(albumTitle))
 }
 
 type localAlbumGroup struct {
@@ -94,7 +113,7 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 	now := time.Now().UTC()
 	if until := w.mbBreakerOpenUntil(now); until.After(now) {
 		sum.DeferredMBOutage = 1
-		w.logMetadataMatchSummary(sum)
+		w.recordMetadataMatchSummary(ctx, sum, now)
 		return sum, &httpclient.CircuitOpenError{Host: "musicbrainz.org", Until: until}
 	}
 
@@ -204,7 +223,7 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 	}
 
 	if !seenAny {
-		w.logMetadataMatchSummary(sum)
+		w.recordMetadataMatchSummary(ctx, sum, time.Now().UTC())
 		return sum, nil
 	}
 
@@ -216,11 +235,11 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 			log.Printf("WARN metadata_match: refresh library summaries: %v", err)
 		}
 	}
-	w.logMetadataMatchSummary(sum)
+	w.recordMetadataMatchSummary(ctx, sum, time.Now().UTC())
 	return sum, breakerErr
 }
 
-func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGroup, cooldowns map[string]metadataMatchCooldownEntry, now time.Time, sum *MetadataMatchSummary) (matched, cooldownDirty bool, breakerErr error) {
+func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGroup, cooldowns map[string]MetadataMatchCooldownEntry, now time.Time, sum *MetadataMatchSummary) (matched, cooldownDirty bool, breakerErr error) {
 	cand, ok, matchErr := w.findConfidentAlbumMatch(ctx, grp)
 	if matchErr != nil {
 		if _, isBreaker := musicBrainzBreakerDeferUntil(matchErr, time.Now().UTC()); isBreaker {
@@ -252,7 +271,20 @@ func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGr
 	return true, true, nil
 }
 
-func (w *Worker) logMetadataMatchSummary(sum MetadataMatchSummary) {
+func (w *Worker) recordMetadataMatchSummary(ctx context.Context, sum MetadataMatchSummary, finishedAt time.Time) {
+	if w.st != nil && w.st.HasDB() {
+		payload := MetadataMatchLastSummary{
+			FinishedAt:           finishedAt.UTC(),
+			Matched:              sum.Matched,
+			SkippedLowConfidence: sum.SkippedLowConfidence,
+			SkippedIgnored:       sum.SkippedIgnored,
+			DeferredMBOutage:     sum.DeferredMBOutage,
+			TagWriteFailures:     sum.TagWriteFailures,
+		}
+		if err := w.st.State().SetJSON(ctx, MetadataMatchLastSummaryStateKey, payload); err != nil {
+			log.Printf("WARN metadata_match: save last summary: %v", err)
+		}
+	}
 	log.Printf("metadata_match batch: matched=%d skipped_low_confidence=%d skipped_ignored=%d deferred_mb_outage=%d",
 		sum.Matched, sum.SkippedLowConfidence, sum.SkippedIgnored, sum.DeferredMBOutage)
 }
@@ -266,7 +298,7 @@ func groupUnmatchedLocalAlbums(rows []store.LibraryTrackRow) []localAlbumGroup {
 		}
 		dir := filepath.Dir(r.Path)
 		title := strings.TrimSpace(r.AlbumTitle)
-		key := dir + "|" + strings.ToLower(title)
+		key := MetadataMatchAlbumKey(r.Path, title)
 		grp, ok := byKey[key]
 		if !ok {
 			grp = &localAlbumGroup{
@@ -708,12 +740,12 @@ func buildMissingMBIDTagPatch(lt store.LibraryTrackRow, existing tagger.AudioTag
 	return patch
 }
 
-func (w *Worker) loadMetadataMatchCooldowns(ctx context.Context, now time.Time) map[string]metadataMatchCooldownEntry {
-	out := make(map[string]metadataMatchCooldownEntry)
+func (w *Worker) loadMetadataMatchCooldowns(ctx context.Context, now time.Time) map[string]MetadataMatchCooldownEntry {
+	out := make(map[string]MetadataMatchCooldownEntry)
 	if w.st == nil || !w.st.HasDB() {
 		return out
 	}
-	_, _ = w.st.State().GetJSON(ctx, metadataMatchStateKey, &out)
+	_, _ = w.st.State().GetJSON(ctx, MetadataMatchCooldownsStateKey, &out)
 	for k, v := range out {
 		if !v.UpdatedAt.IsZero() && now.Sub(v.UpdatedAt) > metadataMatchPruneAfter {
 			delete(out, k)
@@ -722,16 +754,16 @@ func (w *Worker) loadMetadataMatchCooldowns(ctx context.Context, now time.Time) 
 	return out
 }
 
-func (w *Worker) saveMetadataMatchCooldowns(ctx context.Context, m map[string]metadataMatchCooldownEntry) {
+func (w *Worker) saveMetadataMatchCooldowns(ctx context.Context, m map[string]MetadataMatchCooldownEntry) {
 	if w.st == nil || !w.st.HasDB() {
 		return
 	}
-	if err := w.st.State().SetJSON(ctx, metadataMatchStateKey, m); err != nil {
+	if err := w.st.State().SetJSON(ctx, MetadataMatchCooldownsStateKey, m); err != nil {
 		log.Printf("WARN metadata_match: save cooldowns: %v", err)
 	}
 }
 
-func recordMetadataMatchCooldown(m map[string]metadataMatchCooldownEntry, key string, now time.Time) {
+func recordMetadataMatchCooldown(m map[string]MetadataMatchCooldownEntry, key string, now time.Time) {
 	ent := m[key]
 	ent.Attempts++
 	ent.UpdatedAt = now

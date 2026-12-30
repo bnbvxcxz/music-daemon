@@ -132,7 +132,7 @@ func TestBuildMissingMBIDTagPatch_NeverOverwritesExisting(t *testing.T) {
 
 func TestMetadataMatchCooldownExponentialBackoff(t *testing.T) {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	m := make(map[string]metadataMatchCooldownEntry)
+	m := make(map[string]MetadataMatchCooldownEntry)
 
 	recordMetadataMatchCooldown(m, "k", now)
 	if got := m["k"].CooldownUntil.Sub(now); got != 7*24*time.Hour {
@@ -319,11 +319,12 @@ func TestEscapeMBQueryTerm(t *testing.T) {
 }
 
 type pagedMissingDriver struct {
-	mu         sync.Mutex
-	tracks     []store.LibraryTrackRow
-	cooldowns  string
-	pageCalls  int
-	matchedIDs map[int64]string
+	mu          sync.Mutex
+	tracks      []store.LibraryTrackRow
+	cooldowns   string
+	lastSummary string
+	pageCalls   int
+	matchedIDs  map[int64]string
 }
 
 func (d *pagedMissingDriver) Open(string) (driver.Conn, error) { return &pagedMissingConn{d: d}, nil }
@@ -354,8 +355,11 @@ func (c *pagedMissingConn) ExecContext(_ context.Context, query string, args []d
 	if strings.Contains(query, "daemon_state") && len(args) >= 2 {
 		k, _ := args[0].Value.(string)
 		v, _ := args[1].Value.(string)
-		if k == metadataMatchStateKey {
+		switch k {
+		case MetadataMatchCooldownsStateKey:
 			c.d.cooldowns = v
+		case MetadataMatchLastSummaryStateKey:
+			c.d.lastSummary = v
 		}
 	}
 	if strings.Contains(query, "UPDATE library_tracks") && strings.Contains(query, "release_mbid") && len(args) >= 2 {
@@ -489,7 +493,7 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 
 	now := time.Now().UTC()
 	var tracks []store.LibraryTrackRow
-	cooldowns := make(map[string]metadataMatchCooldownEntry)
+	cooldowns := make(map[string]MetadataMatchCooldownEntry)
 
 	// 499 cooled-down tracks (each its own album).
 	for i := 1; i <= 499; i++ {
@@ -504,7 +508,7 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 			DiscNumber:  1,
 			DurationMS:  180000,
 		})
-		cooldowns[dir+"|"+strings.ToLower(title)] = metadataMatchCooldownEntry{
+		cooldowns[dir+"|"+strings.ToLower(title)] = MetadataMatchCooldownEntry{
 			Attempts:      1,
 			CooldownUntil: now.Add(24 * time.Hour),
 			UpdatedAt:     now,
@@ -583,6 +587,34 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 	}
 	if drv.matchedIDs[500] != relSplit || drv.matchedIDs[501] != relSplit || drv.matchedIDs[502] != relSplit {
 		t.Fatalf("expected all split tracks (500, 501, 502) matched to %s, got %v", relSplit, drv.matchedIDs)
+	}
+	var savedSum MetadataMatchLastSummary
+	if err := json.Unmarshal([]byte(drv.lastSummary), &savedSum); err != nil {
+		t.Fatalf("expected persisted last summary JSON, got %q (err=%v)", drv.lastSummary, err)
+	}
+	if savedSum.FinishedAt.IsZero() || savedSum.Matched != 1 {
+		t.Fatalf("unexpected persisted last summary: %+v", savedSum)
+	}
+}
+
+func TestRunMetadataMatch_PersistsSummaryOnBreakerDefer(t *testing.T) {
+	drv := &pagedMissingDriver{}
+	db := sql.OpenDB(&pagedMissingConnector{d: drv})
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := &Worker{st: store.New(db), mb: &matchTestMBClient{}}
+	w.mbCooldownUntilUnix.Store(time.Now().UTC().Add(30 * time.Second).UnixNano())
+
+	sum, err := w.RunMetadataMatch(context.Background(), MetadataMatchPayload{Limit: 12})
+	if err == nil || sum.DeferredMBOutage != 1 {
+		t.Fatalf("expected circuit open defer, got sum=%+v err=%v", sum, err)
+	}
+	var savedSum MetadataMatchLastSummary
+	if uErr := json.Unmarshal([]byte(drv.lastSummary), &savedSum); uErr != nil {
+		t.Fatalf("expected persisted last summary JSON on breaker defer, got %q (err=%v)", drv.lastSummary, uErr)
+	}
+	if savedSum.FinishedAt.IsZero() || savedSum.DeferredMBOutage != 1 {
+		t.Fatalf("unexpected breaker defer summary: %+v", savedSum)
 	}
 }
 
