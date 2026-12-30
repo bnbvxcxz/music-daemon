@@ -720,7 +720,7 @@ func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
 		return now.Add(35 * time.Second), true
 	}
 	var apiErr *mb.APIError
-	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests) {
+	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusServiceUnavailable || apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusInternalServerError) {
 		wait := 35 * time.Second
 		if apiErr.RetryAfter > wait && apiErr.RetryAfter <= 5*time.Minute {
 			wait = apiErr.RetryAfter
@@ -728,7 +728,7 @@ func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
 		return now.Add(wait), true
 	}
 	var statusErr *httpclient.HTTPStatusError
-	if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusServiceUnavailable || statusErr.StatusCode == http.StatusTooManyRequests) {
+	if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusServiceUnavailable || statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusInternalServerError) {
 		return now.Add(35 * time.Second), true
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +217,16 @@ func TestClassifyAcquireError(t *testing.T) {
 			wantAction:        AcquireActionFail,
 			wantReason:        "no_releases_in_group",
 			wantExhaustedFail: true,
+		},
+		{
+			name:        "musicbrainz HTTP 500 defers without consuming attempt",
+			jobKind:     JobKindReleaseAcquire,
+			err:         &mb.APIError{StatusCode: http.StatusInternalServerError, Endpoint: "/release/abc"},
+			attempts:    1,
+			maxAttempts: 3,
+			wantAction:  AcquireActionDefer,
+			wantReason:  "musicbrainz_breaker",
+			wantDeferAt: now.Add(35 * time.Second),
 		},
 	}
 

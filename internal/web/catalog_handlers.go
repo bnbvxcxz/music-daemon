@@ -678,7 +678,11 @@ func (s *Server) handleLocalArtistDetailPage(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) renderLocalArtistByName(w http.ResponseWriter, r *http.Request, name string) {
 	showMB := r.URL.Query().Get("show_mb") == "1" || r.URL.Query().Get("remote") == "1"
-	detail, err := s.backend.GetLocalArtistDetail(r.Context(), name, showMB)
+	ctx := r.Context()
+	if showMB {
+		ctx = httpclient.WithInteractivePriority(app.WithMBMaxBusyRetries(ctx, 0))
+	}
+	detail, err := s.backend.GetLocalArtistDetail(ctx, name, showMB)
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
