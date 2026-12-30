@@ -504,6 +504,12 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 			if !strings.Contains(c.query, "FROM library_track_meta WHERE artist_mbid <> ''") {
 				t.Fatalf("ListLibraryArtistMBIDsNeedingSync missing artist_mbid <> '': %s", c.query)
 			}
+			if strings.Contains(c.query, "FROM library_tracks WHERE artist_mbid") {
+				t.Fatalf("ListLibraryArtistMBIDsNeedingSync references non-existent library_tracks.artist_mbid: %s", c.query)
+			}
+			if !strings.Contains(c.query, "JOIN releases r ON r.mbid = lt.release_mbid") || !strings.Contains(c.query, "JOIN release_groups rg ON rg.mbid = r.release_group_mbid") {
+				t.Fatalf("ListLibraryArtistMBIDsNeedingSync must join releases and release_groups for artist_mbid: %s", c.query)
+			}
 			sawItem3Checks++
 		case strings.Contains(c.query, "m.release_group_mbid") && strings.Contains(c.query, "'rg:' ||"):
 			if strings.Contains(c.query, "m.release_group_mbid IS NOT NULL") {

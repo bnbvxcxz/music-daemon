@@ -243,7 +243,11 @@ func (r *pgArtistRepo) ListLibraryArtistMBIDsNeedingSync(ctx context.Context, tt
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT DISTINCT a.mbid
 		FROM (
-			SELECT artist_mbid::text AS mbid FROM library_tracks WHERE artist_mbid IS NOT NULL
+			SELECT rg.artist_mbid::text AS mbid
+			FROM library_tracks lt
+			JOIN releases r ON r.mbid = lt.release_mbid
+			JOIN release_groups rg ON rg.mbid = r.release_group_mbid
+			WHERE lt.release_mbid IS NOT NULL AND rg.artist_mbid IS NOT NULL
 			UNION
 			SELECT artist_mbid AS mbid FROM library_track_meta WHERE artist_mbid <> ''
 			UNION
