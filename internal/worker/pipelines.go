@@ -239,6 +239,7 @@ type Worker struct {
 	wakeCh              chan struct{}
 	lastBreakerWarnUnix atomic.Int64
 	mbCooldownUntilUnix atomic.Int64
+	mbOutageStreak      atomic.Int64
 }
 
 type probeState struct {
@@ -510,6 +511,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	w.clearDeferCount(job.ID)
+	w.mbOutageStreak.Store(0)
 	log.Printf("worker completed job_id=%d kind=%s dur=%s", job.ID, job.Kind, dur)
 	return true, nil
 }
@@ -532,12 +534,13 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 		deferAt := dec.DeferUntil
 		switch dec.Reason {
 		case "musicbrainz_breaker":
+			deferAt = w.nextMBBreakerDeferAt(deferAt)
 			w.recordMBBreakerCooldown(deferAt)
 			deferAt = addBreakerDeferJitter(deferAt)
 		case "slskd_unavailable":
 			deferAt = addBreakerDeferJitter(deferAt)
 		}
-		w.deferOrFailJob(failCtx, job, deferAt, dispatchErr)
+		w.deferJob(failCtx, job, deferAt, dispatchErr, dec.Reason == "musicbrainz_breaker" || dec.Reason == "slskd_unavailable")
 		switch dec.Reason {
 		case "musicbrainz_breaker":
 			w.logBreakerDeferral(job.ID, job.Kind, deferAt, dispatchErr)
@@ -591,6 +594,10 @@ func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
 }
 
 func (w *Worker) deferLimitStep(jobID int64, now time.Time) (int, bool) {
+	return w.deferLimitStepOpt(jobID, now, false)
+}
+
+func (w *Worker) deferLimitStepOpt(jobID int64, now time.Time, unlimited bool) (int, bool) {
 	w.deferMu.Lock()
 	defer w.deferMu.Unlock()
 	if w.deferCounts == nil {
@@ -609,7 +616,7 @@ func (w *Worker) deferLimitStep(jobID int64, now time.Time) (int, bool) {
 	}
 	tr.count++
 	w.deferCounts[jobID] = tr
-	if tr.count > maxJobDeferrals || (!tr.firstSeen.IsZero() && now.Sub(tr.firstSeen) > maxJobDeferAge) {
+	if !unlimited && (tr.count > maxJobDeferrals || (!tr.firstSeen.IsZero() && now.Sub(tr.firstSeen) > maxJobDeferAge)) {
 		delete(w.deferCounts, jobID)
 		return tr.count, true
 	}
@@ -617,15 +624,19 @@ func (w *Worker) deferLimitStep(jobID int64, now time.Time) (int, bool) {
 }
 
 func (w *Worker) deferOrFailJob(ctx context.Context, job *Job, until time.Time, dispatchErr error) {
+	w.deferJob(ctx, job, until, dispatchErr, false)
+}
+
+func (w *Worker) deferJob(ctx context.Context, job *Job, until time.Time, dispatchErr error, unlimited bool) {
 	now := time.Now().UTC()
-	count, exceeded := w.deferLimitStep(job.ID, now)
+	count, exceeded := w.deferLimitStepOpt(job.ID, now, unlimited)
 	if exceeded {
 		if err := w.queue.Fail(ctx, job.ID, fmt.Errorf("deferral limit exceeded: %w", dispatchErr)); err != nil {
 			log.Printf("WARN worker fail job_id=%d kind=%s: %v", job.ID, job.Kind, err)
 		}
 		return
 	}
-	if count > 1 {
+	if !unlimited && count > 1 {
 		extra := min(time.Duration(1<<min(count-2, 5))*15*time.Second, 10*time.Minute)
 		if minRunAt := now.Add(extra); until.Before(minRunAt) {
 			until = minRunAt
@@ -776,6 +787,32 @@ func (w *Worker) mbBreakerOpenUntil(now time.Time) time.Time {
 		}
 	}
 	return best
+}
+
+func (w *Worker) nextMBBreakerDeferAt(base time.Time) time.Time {
+	now := time.Now().UTC()
+	if cur := w.mbCooldownUntilUnix.Load(); cur > 0 {
+		if prev := time.Unix(0, cur).UTC(); prev.After(now) {
+			if base.Before(prev) {
+				return prev
+			}
+			return base
+		}
+	}
+	schedule := [...]time.Duration{
+		35 * time.Second,
+		1 * time.Minute,
+		2 * time.Minute,
+		5 * time.Minute,
+		10 * time.Minute,
+		15 * time.Minute,
+	}
+	streak := int(w.mbOutageStreak.Add(1))
+	idx := min(max(streak-1, 0), len(schedule)-1)
+	if until := now.Add(schedule[idx]); until.After(base) {
+		return until
+	}
+	return base
 }
 
 func (w *Worker) recordMBBreakerCooldown(until time.Time) {

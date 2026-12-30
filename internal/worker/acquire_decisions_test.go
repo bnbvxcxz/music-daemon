@@ -34,64 +34,70 @@ func TestClassifyAcquireError(t *testing.T) {
 		wantDeferAt        time.Time
 	}{
 		{
-			name:        "mb circuit open defers acquire",
-			jobKind:     JobKindReleaseAcquire,
-			err:         &httpclient.CircuitOpenError{Until: circUntil},
-			attempts:    1,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: circUntil.Add(2 * time.Second),
+			name:               "mb circuit open defers acquire",
+			jobKind:            JobKindReleaseAcquire,
+			err:                &httpclient.CircuitOpenError{Until: circUntil},
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        circUntil.Add(2 * time.Second),
+			wantMarkedDeferred: true,
 		},
 		{
-			name:        "mb 503 upstream paused defers artist monitor",
-			jobKind:     JobKindArtistMonitor,
-			err:         mb.ErrUpstreamPaused,
-			attempts:    1,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: now.Add(35 * time.Second),
+			name:               "mb 503 upstream paused defers artist monitor",
+			jobKind:            JobKindArtistMonitor,
+			err:                mb.ErrUpstreamPaused,
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantMarkedDeferred: true,
 		},
 		{
-			name:        "mb raw 503 defers release acquire",
-			jobKind:     JobKindReleaseAcquire,
-			err:         &mb.APIError{StatusCode: 503, Endpoint: "/release/abc"},
-			attempts:    3,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: now.Add(35 * time.Second),
+			name:               "mb raw 503 defers release acquire",
+			jobKind:            JobKindReleaseAcquire,
+			err:                &mb.APIError{StatusCode: 503, Endpoint: "/release/abc"},
+			attempts:           3,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantMarkedDeferred: true,
 		},
 		{
-			name:        "mb dial i/o timeout defers release acquire",
-			jobKind:     JobKindReleaseAcquire,
-			err:         fmt.Errorf("musicbrainz request /release/abc: dial tcp 1.2.3.4:443: i/o timeout"),
-			attempts:    3,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: now.Add(35 * time.Second),
+			name:               "mb dial i/o timeout defers release acquire",
+			jobKind:            JobKindReleaseAcquire,
+			err:                fmt.Errorf("musicbrainz request /release/abc: dial tcp 1.2.3.4:443: i/o timeout"),
+			attempts:           3,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantMarkedDeferred: true,
 		},
 		{
-			name:        "mb tls handshake timeout defers release acquire",
-			jobKind:     JobKindReleaseAcquire,
-			err:         fmt.Errorf("musicbrainz request /release/abc: net/http: TLS handshake timeout"),
-			attempts:    3,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: now.Add(35 * time.Second),
+			name:               "mb tls handshake timeout defers release acquire",
+			jobKind:            JobKindReleaseAcquire,
+			err:                fmt.Errorf("musicbrainz request /release/abc: net/http: TLS handshake timeout"),
+			attempts:           3,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantMarkedDeferred: true,
 		},
 		{
-			name:        "mb context deadline exceeded defers release acquire",
-			jobKind:     JobKindReleaseAcquire,
-			err:         fmt.Errorf("musicbrainz request /release/abc: %w", context.DeadlineExceeded),
-			attempts:    3,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: now.Add(35 * time.Second),
+			name:               "mb context deadline exceeded defers release acquire",
+			jobKind:            JobKindReleaseAcquire,
+			err:                fmt.Errorf("musicbrainz request /release/abc: %w", context.DeadlineExceeded),
+			attempts:           3,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantMarkedDeferred: true,
 		},
 		{
 			name:        "slskd connecting defers recording acquire",
@@ -219,14 +225,15 @@ func TestClassifyAcquireError(t *testing.T) {
 			wantExhaustedFail: true,
 		},
 		{
-			name:        "musicbrainz HTTP 500 defers without consuming attempt",
-			jobKind:     JobKindReleaseAcquire,
-			err:         &mb.APIError{StatusCode: http.StatusInternalServerError, Endpoint: "/release/abc"},
-			attempts:    1,
-			maxAttempts: 3,
-			wantAction:  AcquireActionDefer,
-			wantReason:  "musicbrainz_breaker",
-			wantDeferAt: now.Add(35 * time.Second),
+			name:               "musicbrainz HTTP 500 defers without consuming attempt",
+			jobKind:            JobKindReleaseAcquire,
+			err:                &mb.APIError{StatusCode: http.StatusInternalServerError, Endpoint: "/release/abc"},
+			attempts:           1,
+			maxAttempts:        3,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantMarkedDeferred: true,
 		},
 	}
 
@@ -424,6 +431,17 @@ func TestWorkerAlbumLockRefcountAndDeferCapAndNilGuard(t *testing.T) {
 	}
 	if q.deferCalls != maxJobDeferrals || q.failCalls != 1 {
 		t.Fatalf("deferCalls=%d failCalls=%d, want %d and 1", q.deferCalls, q.failCalls, maxJobDeferrals)
+	}
+
+	// 2b. Upstream breaker deferrals keep deferring past maxJobDeferrals.
+	qBreaker := &deferSpyQueue{}
+	wBreaker := &Worker{queue: qBreaker}
+	breakerJob := &Job{ID: 78, Kind: JobKindReleaseAcquire, Attempts: 1, MaxAttempts: 3}
+	for i := 0; i < maxJobDeferrals+5; i++ {
+		wBreaker.deferJob(context.Background(), breakerJob, time.Now().Add(time.Minute), mb.ErrUpstreamPaused, true)
+	}
+	if qBreaker.deferCalls != maxJobDeferrals+5 || qBreaker.failCalls != 0 {
+		t.Fatalf("breaker deferCalls=%d failCalls=%d, want %d and 0", qBreaker.deferCalls, qBreaker.failCalls, maxJobDeferrals+5)
 	}
 
 	// 3. applyFFmpegMetadata rejects nil PathGuard.

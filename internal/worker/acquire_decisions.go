@@ -46,9 +46,10 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire, JobKindMetadataMatch:
 		if runAt, ok := musicBrainzBreakerDeferUntil(err, now); ok {
 			return AcquireErrorDecision{
-				Action:     AcquireActionDefer,
-				DeferUntil: runAt,
-				Reason:     "musicbrainz_breaker",
+				Action:             AcquireActionDefer,
+				DeferUntil:         runAt,
+				MarkWantedDeferred: true,
+				Reason:             "musicbrainz_breaker",
 			}
 		}
 	}
