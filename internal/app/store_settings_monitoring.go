@@ -86,7 +86,7 @@ func (b *StoreBackend) ResetLegacyCustomArtistsToDefault(ctx context.Context, al
 	if err != nil {
 		return 0, err
 	}
-	updated := 0
+	var targets []string
 	for mbid, a := range assignments {
 		isCustom := strings.EqualFold(strings.TrimSpace(string(a.Mode)), string(domain.RuleModeCustom))
 		isScopeAll := strings.EqualFold(strings.TrimSpace(string(a.Rule.Scope)), string(domain.ScopeAll)) && !strings.EqualFold(strings.TrimSpace(string(a.Mode)), string(domain.RuleModeDefault))
@@ -97,13 +97,41 @@ func (b *StoreBackend) ResetLegacyCustomArtistsToDefault(ctx context.Context, al
 		} else if !isCustom && !isScopeAll {
 			continue
 		}
-		if err := b.UpdateArtistRuleAssignment(ctx, mbid, domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}); err != nil {
-			return updated, err
-		}
-		updated++
+		targets = append(targets, domain.NormalizeMBID(mbid))
 	}
+	if len(targets) == 0 {
+		return 0, nil
+	}
+	defaultAssignment := domain.ArtistRuleAssignment{Mode: domain.RuleModeDefault}
+	effRule, _, _, _ := resolveFromAssignment(defaultAssignment, b.getDefaultRule(ctx))
+	monitored := !strings.EqualFold(string(effRule.Scope), string(domain.ScopeNone)) && !strings.EqualFold(string(effRule.Scope), string(domain.ScopeUnmonitored))
+
+	if err := b.st.InTx(ctx, "reset legacy artist rules", func(tx *store.Store) error {
+		for _, norm := range targets {
+			if err := tx.Artists().UpsertArtistRuleAssignment(ctx, norm, defaultAssignment); err != nil {
+				return err
+			}
+			if err := tx.Artists().SetArtistMonitored(ctx, norm, monitored); err != nil {
+				return err
+			}
+			if !monitored {
+				if err := tx.Artists().CancelUnstartedForArtist(ctx, norm); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+
+	b.mu.Lock()
+	for _, norm := range targets {
+		b.artistAssignments[norm] = defaultAssignment
+	}
+	b.mu.Unlock()
 	b.invalidateSettingsCache()
-	return updated, nil
+	return len(targets), nil
 }
 
 // PreviewOrganize implements PreviewOrganize.
