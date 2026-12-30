@@ -68,12 +68,16 @@ func (w *Worker) lookupMonitoringRule(ctx context.Context, artistMBID string) (d
 	return domain.ResolveArtistRule(normArtist, directRule, rules, defRule), true
 }
 
-func (w *Worker) shouldMonitorRG(ctx context.Context, artistMBID string, rg domain.ReleaseGroup) bool {
-	r, found := w.lookupMonitoringRule(ctx, artistMBID)
+func shouldMonitorRGWithRule(r domain.MonitoringRule, found bool, rg domain.ReleaseGroup) bool {
 	if !found {
 		return IsDefaultMonitoredReleaseGroup(rg)
 	}
 	return domain.ShouldMonitorReleaseGroup(r, rg, time.Now().UTC())
+}
+
+func (w *Worker) shouldMonitorRG(ctx context.Context, artistMBID string, rg domain.ReleaseGroup) bool {
+	r, found := w.lookupMonitoringRule(ctx, artistMBID)
+	return shouldMonitorRGWithRule(r, found, rg)
 }
 
 func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload) error {
@@ -90,12 +94,13 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 
 	domain.Debugf("artist_monitor: mbid=%s artist=%q release_groups=%d", p.ArtistMBID, p.ArtistName, len(rgs))
 	ownedRGs, ownedTitles := w.loadOwnedRGAndTitles(ctx, p.ArtistName)
+	rule, hasRule := w.lookupMonitoringRule(ctx, p.ArtistMBID)
 
 	for _, rg := range rgs {
 		if rg.ArtistMBID == "" {
 			rg.ArtistMBID = domain.NormalizeMBID(p.ArtistMBID)
 		}
-		if !w.shouldMonitorRG(ctx, p.ArtistMBID, rg) {
+		if !shouldMonitorRGWithRule(rule, hasRule, rg) {
 			continue
 		}
 		if w.st.HasDB() {

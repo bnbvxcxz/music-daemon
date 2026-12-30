@@ -3,6 +3,9 @@ package worker
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"io"
 	"log"
 	"strings"
 	"testing"
@@ -11,6 +14,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -134,5 +138,63 @@ func TestArtistMonitorDefersOnOpenBreaker(t *testing.T) {
 	wLog.logBreakerDeferral(99, JobKindReleaseAcquire, time.Now().UTC().Add(30*time.Second), mb.ErrUpstreamPaused)
 	if !strings.Contains(logBuf.String(), "release_acquire deferred until") {
 		t.Fatalf("expected log to mention release_acquire, got %q", logBuf.String())
+	}
+}
+
+type ruleCountConnector struct{ d *ruleCountDriver }
+
+func (c *ruleCountConnector) Connect(context.Context) (driver.Conn, error) {
+	return &ruleCountConn{d: c.d}, nil
+}
+func (c *ruleCountConnector) Driver() driver.Driver { return c.d }
+
+type ruleCountDriver struct {
+	ruleQueries int
+}
+
+func (d *ruleCountDriver) Open(string) (driver.Conn, error) { return &ruleCountConn{d: d}, nil }
+
+type ruleCountConn struct{ d *ruleCountDriver }
+
+func (c *ruleCountConn) Prepare(string) (driver.Stmt, error) { return nil, io.EOF }
+func (c *ruleCountConn) Close() error                        { return nil }
+func (c *ruleCountConn) Begin() (driver.Tx, error)           { return &pagedMissingTx{}, nil }
+
+func (c *ruleCountConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.RowsAffected(1), nil
+}
+
+func (c *ruleCountConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM artist_monitoring_rules amr") {
+		c.d.ruleQueries++
+	}
+	return &pagedRows{cols: []string{"ok"}}, nil
+}
+
+func TestHandleArtistMonitorLooksUpRuleOnce(t *testing.T) {
+	const artistMBID = "11111111-1111-4111-8111-111111111111"
+	drv := &ruleCountDriver{}
+	db := sql.OpenDB(&ruleCountConnector{d: drv})
+	t.Cleanup(func() { _ = db.Close() })
+
+	mbCli := &countingCacheMBClient{
+		artistRGs: []domain.ReleaseGroup{
+			{MBID: "22222222-2222-4222-8222-222222222221", ArtistMBID: artistMBID, Title: "Single 1", PrimaryType: "Single"},
+			{MBID: "22222222-2222-4222-8222-222222222222", ArtistMBID: artistMBID, Title: "Single 2", PrimaryType: "Single"},
+			{MBID: "22222222-2222-4222-8222-222222222223", ArtistMBID: artistMBID, Title: "Single 3", PrimaryType: "Single"},
+			{MBID: "22222222-2222-4222-8222-222222222224", ArtistMBID: artistMBID, Title: "Single 4", PrimaryType: "Single"},
+		},
+	}
+	guard := tagger.NewPathGuard([]string{t.TempDir(), t.TempDir()}, nil)
+	w := NewWorker(Config{}, store.New(db), &deferSpyQueue{}, mbCli, nil, nil, nil, guard, nil, nil, nil)
+
+	if err := w.handleArtistMonitor(context.Background(), ArtistMonitorPayload{
+		ArtistMBID: artistMBID,
+		ArtistName: "Test Artist",
+	}); err != nil {
+		t.Fatalf("handleArtistMonitor error: %v", err)
+	}
+	if drv.ruleQueries != 1 {
+		t.Fatalf("expected monitoring rule to be queried once for 4 release groups, got %d", drv.ruleQueries)
 	}
 }
