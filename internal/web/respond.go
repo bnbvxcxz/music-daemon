@@ -136,11 +136,20 @@ func redirectWithError(w http.ResponseWriter, r *http.Request, target, errMsg st
 func redirectWithQueryParam(w http.ResponseWriter, r *http.Request, target, key, val string) {
 	dest := target
 	if val != "" {
-		sep := "?"
-		if strings.Contains(dest, "?") {
-			sep = "&"
+		if u, err := url.Parse(target); err == nil {
+			q := u.Query()
+			q.Del("msg")
+			q.Del("err")
+			q.Set(key, val)
+			u.RawQuery = q.Encode()
+			dest = u.String()
+		} else {
+			sep := "?"
+			if strings.Contains(dest, "?") {
+				sep = "&"
+			}
+			dest += sep + key + "=" + url.QueryEscape(val)
 		}
-		dest += sep + key + "=" + url.QueryEscape(val)
 	}
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
 		w.Header().Set("HX-Redirect", dest)

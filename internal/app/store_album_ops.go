@@ -693,6 +693,7 @@ func (b *StoreBackend) MergeAlbums(ctx context.Context, albums []domain.AlbumRef
 		return 0, err
 	}
 	if len(merged) > 0 {
+		b.InvalidateCatalogCaches()
 		b.triggerSubsonicScan(ctx)
 	}
 	b.recordAudit(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks into %s", len(merged), targetTitle))
@@ -754,32 +755,55 @@ func (b *StoreBackend) BatchAlbumAction(ctx context.Context, albums []domain.Alb
 		return 0, fmt.Errorf("select at least one album")
 	}
 	mbids, paths := b.collectBatchAlbumTargets(ctx, albums)
-	count := 0
+	count, failed := 0, 0
+	var firstErr error
+	recordErr := func(err error) {
+		failed++
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 	switch action {
 	case "sync":
 		for _, m := range mbids {
-			if err := b.RefreshReleaseDetail(ctx, m); err == nil {
+			if err := b.RefreshReleaseDetail(ctx, m); err != nil {
+				recordErr(err)
+			} else {
 				count++
 			}
 		}
 	case "lyrics", "backfill_lyrics":
 		for _, m := range mbids {
-			if err := b.BackfillReleaseLyrics(ctx, m); err == nil {
+			if err := b.BackfillReleaseLyrics(ctx, m); err != nil {
+				recordErr(err)
+			} else {
 				count++
 			}
 		}
 	case "organize":
-		return b.OrganizePaths(ctx, paths)
+		n, err := b.OrganizePaths(ctx, paths)
+		if n > 0 {
+			b.InvalidateCatalogCaches()
+		}
+		return n, err
 	case "delete":
 		for _, p := range paths {
-			if tid, err := b.st.Tracks().GetTrackIDByPath(ctx, p); err == nil {
-				if err := b.DeleteTrack(ctx, tid); err == nil {
-					count++
-				}
+			tid, err := b.st.Tracks().GetTrackIDByPath(ctx, p)
+			if err != nil {
+				recordErr(err)
+				continue
 			}
+			if err := b.DeleteTrack(ctx, tid); err != nil {
+				recordErr(err)
+				continue
+			}
+			count++
+		}
+		if count > 0 {
+			b.InvalidateCatalogCaches()
 		}
 	}
-	return count, nil
+	return count, summarizeBatchFailure(action, count, failed, firstErr)
 }
 
 // MergePreview implements MergePreview.
@@ -975,12 +999,10 @@ func (b *StoreBackend) mergeAlbumsAutoDiscs(ctx context.Context, albums []domain
 				continue
 			}
 			seenPath[p] = true
-			if ro, _ := b.guard.IsReadOnlyPath(p); ro {
-				continue
-			}
+			ro, _ := b.guard.IsReadOnlyPath(p)
 			var prev tagger.AudioTags
 			hasDiff := false
-			if b.tagBackend != nil {
+			if !ro && b.tagBackend != nil {
 				patch := buildMergePatch(targetTitle, targetAlbumArtist, targetMBID)
 				patch.DiscNumber = &discNum
 				prev, _ = b.tagBackend.ReadTags(ctx, p)
@@ -997,6 +1019,7 @@ func (b *StoreBackend) mergeAlbumsAutoDiscs(ctx context.Context, albums []domain
 		return 0, err
 	}
 	if len(merged) > 0 {
+		b.InvalidateCatalogCaches()
 		b.triggerSubsonicScan(ctx)
 	}
 	b.recordAudit(ctx, "merge_albums", targetTitle, fmt.Sprintf("merged %d tracks (auto-discs) into %s", len(merged), targetTitle))

@@ -1022,7 +1022,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof applyAlbumTint === "function") applyAlbumTint();
     if (typeof refreshUploadStatusPill === "function") refreshUploadStatusPill();
     if (targetEl && targetEl.id === "main-content") {
-      for (const m of document.querySelectorAll(".modal-backdrop.open")) m.classList.remove("open");
+      for (const m of document.querySelectorAll(".modal-backdrop.open")) {
+        if (window.OverlayManager) window.OverlayManager.closeElement(m);
+        else m.classList.remove("open");
+      }
       if (typeof window.openAlbumTagsIfHash === "function") window.openAlbumTagsIfHash();
     }
     if (!window.__mdRuleScopeWired) {
