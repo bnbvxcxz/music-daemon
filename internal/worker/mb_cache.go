@@ -1,0 +1,117 @@
+package worker
+
+import (
+	"context"
+	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
+)
+
+const (
+	artistReleaseGroupsCacheTTL = 7 * 24 * time.Hour
+	releaseGroupCacheTTL        = 7 * 24 * time.Hour
+	releaseCacheTTL             = 30 * 24 * time.Hour
+)
+
+type cachedArtistRGs struct {
+	MBID          string                `json:"mbid"`
+	ReleaseGroups []domain.ReleaseGroup `json:"release_groups"`
+}
+
+type cachedReleasePayload struct {
+	Release   domain.Release   `json:"release"`
+	Editions  []domain.Release `json:"editions,omitempty"`
+	CheckedAt time.Time        `json:"checked_at"`
+}
+
+func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID string, maxAge time.Duration) ([]domain.ReleaseGroup, error) {
+	norm := domain.NormalizeMBID(artistMBID)
+	var cached cachedArtistRGs
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, "artist", norm, maxAge, &cached)
+	hasUsable := found && len(cached.ReleaseGroups) > 0
+	if hasUsable && !stale {
+		return cached.ReleaseGroups, nil
+	}
+	if w.mb == nil {
+		if hasUsable {
+			return cached.ReleaseGroups, nil
+		}
+		return nil, nil
+	}
+	rgs, err := w.mb.ListArtistReleaseGroups(ctx, norm)
+	if err != nil {
+		if hasUsable {
+			domain.Debugf("mb_cache: fallback to stale artist release groups mbid=%s err=%v", norm, err)
+			return cached.ReleaseGroups, nil
+		}
+		return nil, err
+	}
+	if w.st != nil && w.st.HasDB() && len(rgs) > 0 {
+		_ = store.PutEntityCacheJSON(ctx, w.st, "artist", norm, cachedArtistRGs{
+			MBID:          norm,
+			ReleaseGroups: rgs,
+		})
+	}
+	return rgs, nil
+}
+
+func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister ReleaseGroupLister, rgMBID string, maxAge time.Duration) ([]domain.Release, error) {
+	norm := domain.NormalizeMBID(rgMBID)
+	var cached []domain.Release
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, "release_group", norm, maxAge, &cached)
+	hasUsable := found && len(cached) > 0
+	if hasUsable && !stale {
+		return cached, nil
+	}
+	if lister == nil {
+		if hasUsable {
+			return cached, nil
+		}
+		return nil, nil
+	}
+	rels, err := lister.GetReleaseGroupReleases(ctx, norm)
+	if err != nil {
+		if hasUsable {
+			domain.Debugf("mb_cache: fallback to stale release_group mbid=%s err=%v", norm, err)
+			return cached, nil
+		}
+		return nil, err
+	}
+	if w.st != nil && w.st.HasDB() && len(rels) > 0 {
+		_ = store.PutEntityCacheJSON(ctx, w.st, "release_group", norm, rels)
+	}
+	return rels, nil
+}
+
+func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAge time.Duration) (domain.Release, error) {
+	norm := domain.NormalizeMBID(releaseMBID)
+	var cached cachedReleasePayload
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, "release", norm, maxAge, &cached)
+	hasUsable := found && cached.Release.MBID != "" && len(cached.Release.Tracks) > 0
+	if hasUsable && !stale {
+		return cached.Release, nil
+	}
+	if w.mb == nil {
+		if hasUsable {
+			return cached.Release, nil
+		}
+		return domain.Release{}, nil
+	}
+	rel, err := w.mb.GetRelease(ctx, norm)
+	if err != nil {
+		if hasUsable {
+			domain.Debugf("mb_cache: fallback to stale release mbid=%s err=%v", norm, err)
+			return cached.Release, nil
+		}
+		return domain.Release{}, err
+	}
+	if w.st != nil && w.st.HasDB() && rel.MBID != "" && len(rel.Tracks) > 0 {
+		_ = store.PutEntityCacheJSON(ctx, w.st, "release", norm, cachedReleasePayload{
+			Release:   rel,
+			Editions:  cached.Editions,
+			CheckedAt: time.Now().UTC(),
+		})
+	}
+	return rel, nil
+}

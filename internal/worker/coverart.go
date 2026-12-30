@@ -36,7 +36,7 @@ func (w *Worker) buildCoverCandidates(ctx context.Context, baseURL string, rel d
 	seenRel := make(map[string]bool)
 	if lister, ok := w.mb.(ReleaseGroupLister); ok && lister != nil && domain.IsValidMBID(rel.ReleaseGroupMBID) {
 		rgCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		rels, err := lister.GetReleaseGroupReleases(rgCtx, rel.ReleaseGroupMBID)
+		rels, err := w.cachedGetReleaseGroupReleases(rgCtx, lister, rel.ReleaseGroupMBID, releaseGroupCacheTTL)
 		cancel()
 		if err == nil {
 			for _, r := range mb.SortReleasesForCoverArt(rels) {

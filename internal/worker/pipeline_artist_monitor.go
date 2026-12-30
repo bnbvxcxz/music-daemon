@@ -83,7 +83,7 @@ func (w *Worker) handleArtistMonitor(ctx context.Context, p ArtistMonitorPayload
 	if w.mb == nil {
 		return fmt.Errorf("musicbrainz client is nil")
 	}
-	rgs, err := w.mb.ListArtistReleaseGroups(ctx, p.ArtistMBID)
+	rgs, err := w.cachedListArtistReleaseGroups(ctx, p.ArtistMBID, artistReleaseGroupsCacheTTL)
 	if err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func (w *Worker) handleArtistSync(ctx context.Context, p ArtistSyncPayload) erro
 			case <-t.C:
 			}
 		}
-		rgs, err := w.mb.ListArtistReleaseGroups(ctx, mbid)
+		rgs, err := w.cachedListArtistReleaseGroups(ctx, mbid, ArtistSyncTTL)
 		if err != nil {
 			if _, isBreaker := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); isBreaker {
 				return err
@@ -208,10 +208,6 @@ func (w *Worker) handleArtistSync(ctx context.Context, p ArtistSyncPayload) erro
 			domain.Debugf("artist_sync: mbid=%s err=%v", mbid, err)
 			continue
 		}
-		_ = store.PutEntityCacheJSON(ctx, w.st, "artist", mbid, map[string]any{
-			"mbid":           mbid,
-			"release_groups": rgs,
-		})
 		domain.Debugf("artist_sync: cached mbid=%s release_groups=%d", mbid, len(rgs))
 	}
 	return nil

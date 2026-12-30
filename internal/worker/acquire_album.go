@@ -265,7 +265,7 @@ func (w *Worker) tryFallbackEditions(
 	if !ok {
 		return domain.Release{}, nil, false, "", nil
 	}
-	candidates, gErr := lister.GetReleaseGroupReleases(ctx, rel.ReleaseGroupMBID)
+	candidates, gErr := w.cachedGetReleaseGroupReleases(ctx, lister, rel.ReleaseGroupMBID, releaseGroupCacheTTL)
 	if gErr != nil {
 		candidates = nil
 	}
@@ -284,7 +284,7 @@ func (w *Worker) tryFallbackEditions(
 		if tried > maxFallbackEditions {
 			break
 		}
-		altRel, rErr := w.mb.GetRelease(ctx, cand.MBID)
+		altRel, rErr := w.cachedGetRelease(ctx, cand.MBID, releaseCacheTTL)
 		if rErr != nil || len(altRel.Tracks) == 0 {
 			continue
 		}
@@ -575,7 +575,7 @@ func (w *Worker) loadAlternatePressingsForJudge(ctx context.Context, rel domain.
 	if !ok || lister == nil {
 		return nil, nil
 	}
-	candidates, err := lister.GetReleaseGroupReleases(ctx, rel.ReleaseGroupMBID)
+	candidates, err := w.cachedGetReleaseGroupReleases(ctx, lister, rel.ReleaseGroupMBID, releaseGroupCacheTTL)
 	if err != nil || len(candidates) == 0 {
 		return nil, nil
 	}
@@ -586,7 +586,7 @@ func (w *Worker) loadAlternatePressingsForJudge(ctx context.Context, rel domain.
 		if cand.MBID == "" || cand.MBID == rel.MBID || !strings.EqualFold(strings.TrimSpace(cand.Status), "Official") {
 			continue
 		}
-		hydrated, rErr := w.mb.GetRelease(ctx, cand.MBID)
+		hydrated, rErr := w.cachedGetRelease(ctx, cand.MBID, releaseCacheTTL)
 		if rErr != nil || len(hydrated.Tracks) == 0 {
 			continue
 		}

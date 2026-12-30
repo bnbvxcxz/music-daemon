@@ -268,7 +268,7 @@ func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGrou
 	// Strategy (a): existing valid release_group_mbid -> score editions.
 	if domain.IsValidMBID(grp.rgMBID) {
 		if lister, ok := w.mb.(ReleaseGroupLister); ok {
-			editions, err := lister.GetReleaseGroupReleases(ctx, grp.rgMBID)
+			editions, err := w.cachedGetReleaseGroupReleases(ctx, lister, grp.rgMBID, releaseGroupCacheTTL)
 			if err != nil {
 				return metadataMatchCandidate{}, false, err
 			}
@@ -306,7 +306,7 @@ func (w *Worker) findMatchViaTextSearch(ctx context.Context, grp localAlbumGroup
 		if len(full) >= metadataMatchMaxCandidates || !isPlausibleReleaseHit(grp, h) {
 			continue
 		}
-		rel, rErr := w.mb.GetRelease(ctx, h.MBID)
+		rel, rErr := w.cachedGetRelease(ctx, h.MBID, releaseCacheTTL)
 		if rErr != nil {
 			if _, isBreaker := musicBrainzBreakerDeferUntil(rErr, time.Now().UTC()); isBreaker {
 				return metadataMatchCandidate{}, false, rErr
