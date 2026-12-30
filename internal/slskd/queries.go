@@ -328,6 +328,7 @@ type resolvedSearchCtx struct {
 	albumName     string
 	coreAlbumName string
 	splitAlbum    string
+	foldedAlbum   string
 	albumVariant  string
 	alias         string
 	releaseYear   string
@@ -358,6 +359,10 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 	var splitAlbum string
 	if sp := SoulseekQueryText(splitAlbumTitle(rawAlbum)); sp != "" && !strings.EqualFold(sp, albumName) && !strings.EqualFold(sp, core) {
 		splitAlbum = sp
+	}
+	var foldedAlbum string
+	if f := domain.FoldSearchText(rawAlbum); f != "" && !strings.EqualFold(f, albumName) && !strings.EqualFold(f, core) && !strings.EqualFold(f, splitAlbum) {
+		foldedAlbum = f
 	}
 	variant := SoulseekQueryText(volumeVariant(coreAlbumTitle(rawAlbum)))
 	if strings.EqualFold(variant, albumName) {
@@ -404,6 +409,7 @@ func resolveSearchCtx(ctx TrackSearchContext) resolvedSearchCtx {
 		albumName:     albumName,
 		coreAlbumName: core,
 		splitAlbum:    splitAlbum,
+		foldedAlbum:   foldedAlbum,
 		albumVariant:  variant,
 		alias:         alias,
 		releaseYear:   year,
@@ -467,6 +473,16 @@ func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
 			splitQueries = []string{r.splitAlbum}
 		}
 	}
+	var foldedQueries []string
+	if r.foldedAlbum != "" {
+		if lead := domain.FirstNonEmpty(r.primaryArtist, r.artistName); lead != "" {
+			if fLead := domain.FoldSearchText(lead); fLead != "" {
+				foldedQueries = []string{joinParts(fLead, r.foldedAlbum)}
+			}
+		} else {
+			foldedQueries = []string{r.foldedAlbum}
+		}
+	}
 	var volQueries []string
 	if r.albumVariant != "" {
 		volQueries = []string{joinParts(r.artistName, r.albumVariant)}
@@ -482,6 +498,7 @@ func releaseFallbackTiers(r resolvedSearchCtx) []SearchTier {
 		{Name: "primary_artist_album", Queries: primaryQueries},
 		{Name: "core_album", Queries: coreQueries},
 		{Name: "split_album", Queries: splitQueries},
+		{Name: "folded_album", Queries: foldedQueries},
 		{Name: "volume_variant", Queries: volQueries},
 		{Name: "album_alias", Queries: albumAliasQueries},
 		{Name: "alias_album", Queries: []string{artistAlbumQuery(r, r.alias, true)}},

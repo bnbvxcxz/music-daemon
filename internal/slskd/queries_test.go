@@ -140,6 +140,24 @@ func TestBuildAlbumSearchTiers_CompoundAndCJKReleases(t *testing.T) {
 			album:     "にちようびのヨーグルト",
 			wantAnyOf: []string{"Joker にちようびのヨーグルト", "にちようびのヨーグルト"},
 		},
+		{
+			name:      "tilde subtitle wrapper stripped in core_album",
+			artist:    "IOSYS",
+			album:     "Anime House Project ~神曲ぶちage↑mix Zero~",
+			wantAnyOf: []string{"IOSYS Anime House Project"},
+		},
+		{
+			name:      "diacritic folded fallback",
+			artist:    "James Ferraro",
+			album:     "WĒNQUÁN",
+			wantAnyOf: []string{"James Ferraro WĒNQUÁN", "james ferraro wenquan"},
+		},
+		{
+			name:      "trailing periods stripped",
+			artist:    "tipToe.",
+			album:     "fancyBranch.",
+			wantAnyOf: []string{"tipToe fancyBranch"},
+		},
 	}
 
 	for _, tc := range cases {
