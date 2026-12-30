@@ -326,10 +326,10 @@
   </div>
 </div>
 <div class="actions" style="gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.75rem;font-size:0.86rem;">
-  <span class="badge{{if eq $mm.QueueState "running"}} badge-ok{{else if eq $mm.QueueState "deferred"}} badge-warn{{else if eq $mm.QueueState "pending"}} badge-ok{{end}}">
+  <span class="badge{{if $mm.QueueBadgeClass}} {{$mm.QueueBadgeClass}}{{end}}">
     Auto-Match: {{if $mm.QueueState}}{{$mm.QueueState}}{{else}}idle{{end}}
   </span>
-  {{if and (eq $mm.QueueState "deferred") $mm.QueueRunAt}}<span class="muted">until {{$mm.QueueRunAt}}</span>{{end}}
+  {{if and $mm.IsDeferred $mm.QueueRunAt}}<span class="muted">until {{$mm.QueueRunAt}}</span>{{end}}
   {{if $mm.QueueError}}<span class="muted" title="{{$mm.QueueError}}">({{$mm.QueueError}})</span>{{end}}
   <span class="badge{{if gt $mm.ActiveCooldowns 0}} badge-warn{{end}}">{{$mm.ActiveCooldowns}} on cooldown</span>
   {{if $mm.HasLastSummary}}

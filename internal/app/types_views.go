@@ -504,6 +504,23 @@ type MetadataMatchStatusView struct {
 	ActiveCooldowns   int
 }
 
+// QueueBadgeClass returns the CSS badge modifier class for the current queue state.
+func (s MetadataMatchStatusView) QueueBadgeClass() string {
+	switch s.QueueState {
+	case "running", "pending":
+		return "badge-ok"
+	case "deferred":
+		return "badge-warn"
+	default:
+		return ""
+	}
+}
+
+// IsDeferred reports whether the auto-match job is currently deferred.
+func (s MetadataMatchStatusView) IsDeferred() bool {
+	return s.QueueState == "deferred"
+}
+
 // MissingMBIDAlbumGroup groups tracks missing a Release MBID by album.
 type MissingMBIDAlbumGroup struct {
 	Key              string
