@@ -434,6 +434,9 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 	if _, err := w.st.Jobs().PruneCompleted(ctx, 14*24*time.Hour); err != nil {
 		log.Printf("WARN prune completed jobs: %v", err)
 	}
+	if _, err := w.st.Wanted().DeletePrunedHistory(ctx); err != nil {
+		log.Printf("WARN delete pruned wanted history: %v", err)
+	}
 	if _, err := w.st.Wanted().PruneCompletedHistory(ctx, 90*24*time.Hour, 500); err != nil {
 		log.Printf("WARN prune wanted history: %v", err)
 	}

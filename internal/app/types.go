@@ -114,14 +114,8 @@ func (w WantedRow) HomeStatusBadgeClass() string {
 // WantedRetryDecision returns whether the retry action should be shown and its button label.
 func WantedRetryDecision(status domain.WantedStatus, slskdUsername string) (show bool, label string) {
 	hasPeer := strings.TrimSpace(slskdUsername) != ""
-	if status.IsTerminal() {
-		if status != domain.WantedStatusFailed {
-			return false, ""
-		}
-		if hasPeer {
-			return true, "Blacklist Peer & Retry"
-		}
-		return true, "Retry"
+	if status == domain.WantedStatusImported {
+		return false, ""
 	}
 	if hasPeer {
 		return true, "Blacklist Peer & Retry"

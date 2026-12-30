@@ -104,8 +104,7 @@
     <h3 style="margin-top:0;">Default Monitoring</h3>
     <div class="muted" style="margin-bottom:0.65rem;">Applies to all artists in <code>Default</code> mode.</div>
     {{template "monitoring_rule_editor" (dict "Rule" .Settings.DefaultRule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
-    <div class="actions" style="margin-top:0.75rem;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-      <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items after saving</label>
+    <div class="actions" style="margin-top:0.75rem;justify-content:flex-end;">
       <button type="submit">Save Default Monitoring</button>
     </div>
   </form>
@@ -134,10 +133,6 @@
         <button type="submit">Switch All Custom / Scope-All Artists to Default</button>
       </form>
       {{end}}
-      <form method="post" action="/activity/prune-disallowed" class="inline">
-        <input type="hidden" name="redirect" value="/settings?tab=roots">
-        <button type="submit">Prune Disallowed Queued Items</button>
-      </form>
     </div>
   </div>
 </div>
@@ -164,12 +159,9 @@
         <input type="text" name="preset_name" value="{{.Name}}" required style="min-width:220px;">
       </div>
       {{template "monitoring_rule_editor" (dict "Rule" .Rule "PrimaryTypes" $.PrimaryTypes "SecondaryTypes" $.SecondaryTypes)}}
-      <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-        <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items</label>
-        <div class="actions">
-          <button type="submit">Save Preset</button>
-          <button type="submit" formaction="/settings/presets/{{.ID}}/delete" formmethod="post" data-confirm="Delete preset {{.Name}}? Assigned artists will revert to Default.">Delete</button>
-        </div>
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="submit">Save Preset</button>
+        <button type="submit" formaction="/settings/presets/{{.ID}}/delete" formmethod="post" data-confirm="Delete preset {{.Name}}? Assigned artists will revert to Default.">Delete</button>
       </div>
     </form>
   </details>

@@ -186,7 +186,6 @@
       <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
         {{template "monitoring_rule_editor" (dict "Rule" .Detail.Artist.Rule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
       </div>
-      <label class="muted"><input type="checkbox" name="prune_disallowed" value="1"> Prune disallowed queued items</label>
       <button type="submit">Save Rules</button>
     </form>
   </details>

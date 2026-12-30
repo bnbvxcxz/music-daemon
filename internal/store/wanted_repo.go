@@ -145,6 +145,8 @@ type WantedRepo interface {
 	ListPrunableAutoWanted(ctx context.Context) ([]WantedPruneRow, error)
 	CancelWantedWithReason(ctx context.Context, id int64, reason string) error
 	CancelWantedBatch(ctx context.Context, ids []int64, reason string) error
+	DeleteWantedBatch(ctx context.Context, ids []int64) error
+	DeletePrunedHistory(ctx context.Context) (int64, error)
 	ResetWantedFailedToPending(ctx context.Context, id int64) error
 	HasNonFailedWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error)
 	HasAnyWantedForRecording(ctx context.Context, recMBID, artist, title string) (bool, error)
@@ -202,7 +204,7 @@ func (r *pgWantedRepo) queryWanted(ctx context.Context, op, tail string, args ..
 
 func (r *pgWantedRepo) ListWanted(ctx context.Context, statusFilter string) ([]WantedRow, error) {
 	sf := strings.TrimSpace(statusFilter)
-	return r.queryWanted(ctx, "ListWanted", `WHERE ($1 = '' OR status = $1) ORDER BY id DESC LIMIT 200`, sf)
+	return r.queryWanted(ctx, "ListWanted", `WHERE ($1 = '' OR status = $1) ORDER BY id DESC`, sf)
 }
 
 func (r *pgWantedRepo) ListAllWanted(ctx context.Context) ([]WantedRow, error) {

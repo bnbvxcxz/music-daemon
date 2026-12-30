@@ -229,13 +229,7 @@ func (s *Server) handleSavePathRules(w http.ResponseWriter, r *http.Request) {
 		s.renderSettingsPage(w, r, "roots", view)
 		return
 	}
-	msg := "Settings saved"
-	if r.FormValue("prune_disallowed") == "1" {
-		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
-			msg = fmt.Sprintf("Settings saved · Pruned %d disallowed queued item(s)", n)
-		}
-	}
-	redirectWithFlash(w, r, "/settings?tab=roots", msg)
+	redirectWithFlash(w, r, "/settings?tab=roots", "Settings saved")
 }
 
 func (s *Server) handleSaveMonitoringPreset(w http.ResponseWriter, r *http.Request) {
@@ -261,22 +255,7 @@ func (s *Server) handleSaveMonitoringPreset(w http.ResponseWriter, r *http.Reque
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	msg := "Saved monitoring preset " + name
-	if r.FormValue("prune_disallowed") == "1" {
-		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
-			msg = fmt.Sprintf("%s · Pruned %d disallowed queued item(s)", msg, n)
-		}
-	}
-	redirectWithFlash(w, r, "/settings?tab=roots", msg)
-}
-
-func (s *Server) handlePruneDisallowedWanted(w http.ResponseWriter, r *http.Request) {
-	n, err := s.backend.PruneDisallowedWanted(r.Context())
-	if err != nil {
-		writeUserError(w, http.StatusInternalServerError, err)
-		return
-	}
-	redirectWithFlash(w, r, redirectTarget(r, "/activity?tab=queue"), fmt.Sprintf("Pruned %d disallowed queued item(s)", n))
+	redirectWithFlash(w, r, "/settings?tab=roots", "Saved monitoring preset "+name)
 }
 
 func (s *Server) handleResetLegacyMonitoringRules(w http.ResponseWriter, r *http.Request) {

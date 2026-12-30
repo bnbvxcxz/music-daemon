@@ -659,15 +659,17 @@ func (b *StoreBackend) recoverQuarantineFile(ctx context.Context, resolved, rele
 	return nil
 }
 
-// PruneDisallowedWanted cancels pending/queued auto-added wanted items whose release groups
-// no longer match their artist's current effective monitoring rule.
+// PruneDisallowedWanted deletes pending/queued auto-added wanted items whose release groups
+// no longer match their artist's current effective monitoring rule, and drops any legacy
+// pruned rows from wanted history.
 func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, nil
 	}
+	droppedLegacy, _ := b.st.Wanted().DeletePrunedHistory(ctx)
 	rows, err := b.st.Wanted().ListPrunableAutoWanted(ctx)
 	if err != nil {
-		return 0, err
+		return int(droppedLegacy), err
 	}
 	now := time.Now().UTC()
 	var rgIDs []string
@@ -683,15 +685,14 @@ func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 	if len(rgIDs) > 0 {
 		rgRows, err := b.st.Artists().ListReleaseGroupsByMBIDs(ctx, rgIDs)
 		if err != nil {
-			return 0, err
+			return int(droppedLegacy), err
 		}
 		for _, r := range rgRows {
 			rgMap[domain.NormalizeMBID(r.MBID)] = r
 		}
 	}
 	ruleCache := make(map[string]domain.MonitoringRule)
-	cancelByReason := make(map[string][]int64)
-	pruned := 0
+	var dropIDs []int64
 	for _, row := range rows {
 		rgMBID := domain.NormalizeMBID(row.ReleaseGroupMBID)
 		rgRow, ok := rgMap[rgMBID]
@@ -715,16 +716,14 @@ func (b *StoreBackend) PruneDisallowedWanted(ctx context.Context) (int, error) {
 		if ShouldMonitorReleaseGroup(rule, rg, now) {
 			continue
 		}
-		reason := fmt.Sprintf("pruned: disallowed by monitoring rule (%s)", domain.FirstNonEmpty(rg.PrimaryType, "unknown"))
-		cancelByReason[reason] = append(cancelByReason[reason], row.ID)
+		dropIDs = append(dropIDs, row.ID)
 	}
-	for reason, ids := range cancelByReason {
-		if err := b.st.Wanted().CancelWantedBatch(ctx, ids, reason); err != nil {
-			return pruned, err
+	if len(dropIDs) > 0 {
+		if err := b.st.Wanted().DeleteWantedBatch(ctx, dropIDs); err != nil {
+			return int(droppedLegacy), err
 		}
-		pruned += len(ids)
 	}
-	return pruned, nil
+	return len(dropIDs) + int(droppedLegacy), nil
 }
 
 func wantedRowsFromStore(rows []store.WantedRow) []WantedRow {

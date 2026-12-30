@@ -893,19 +893,25 @@ func (b *StoreBackend) UpdateArtistRuleAssignment(ctx context.Context, mbid stri
 	b.artistAssignments[norm] = assignment
 	b.mu.Unlock()
 
-	if b.st.HasDB() {
-		if err := b.st.Artists().UpsertArtistRuleAssignment(ctx, norm, assignment); err != nil {
+	if !b.st.HasDB() {
+		return nil
+	}
+	if err := b.st.Artists().UpsertArtistRuleAssignment(ctx, norm, assignment); err != nil {
+		return err
+	}
+	monitored := !strings.EqualFold(string(effRule.Scope), string(domain.ScopeNone)) && !strings.EqualFold(string(effRule.Scope), string(domain.ScopeUnmonitored))
+	if err := b.st.Artists().SetArtistMonitored(ctx, norm, monitored); err != nil {
+		return err
+	}
+	if !monitored {
+		if err := b.st.Artists().CancelUnstartedForArtist(ctx, norm); err != nil {
 			return err
 		}
-		monitored := !strings.EqualFold(string(effRule.Scope), string(domain.ScopeNone)) && !strings.EqualFold(string(effRule.Scope), string(domain.ScopeUnmonitored))
-		if err := b.st.Artists().SetArtistMonitored(ctx, norm, monitored); err != nil {
-			return err
-		}
-		if !monitored {
-			if err := b.st.Artists().CancelUnstartedForArtist(ctx, norm); err != nil {
-				return err
-			}
-		}
+	}
+	if pruned, pErr := b.PruneDisallowedWanted(ctx); pErr != nil {
+		log.Printf("WARN auto-prune disallowed wanted after UpdateArtistRuleAssignment(%s): %v", norm, pErr)
+	} else if pruned > 0 {
+		log.Printf("auto-pruned %d disallowed wanted item(s) after UpdateArtistRuleAssignment(%s)", pruned, norm)
 	}
 	return nil
 }
@@ -941,6 +947,11 @@ func (b *StoreBackend) SaveMonitoringPreset(ctx context.Context, preset domain.M
 	b.artistAssignments = make(map[string]domain.ArtistRuleAssignment)
 	b.mu.Unlock()
 	b.invalidateSettingsCache()
+	if pruned, pErr := b.PruneDisallowedWanted(ctx); pErr != nil {
+		log.Printf("WARN auto-prune disallowed wanted after SaveMonitoringPreset: %v", pErr)
+	} else if pruned > 0 {
+		log.Printf("auto-pruned %d disallowed wanted item(s) after SaveMonitoringPreset", pruned)
+	}
 	return saved, nil
 }
 
@@ -956,6 +967,11 @@ func (b *StoreBackend) DeleteMonitoringPreset(ctx context.Context, id int64) err
 	b.artistAssignments = make(map[string]domain.ArtistRuleAssignment)
 	b.mu.Unlock()
 	b.invalidateSettingsCache()
+	if pruned, pErr := b.PruneDisallowedWanted(ctx); pErr != nil {
+		log.Printf("WARN auto-prune disallowed wanted after DeleteMonitoringPreset: %v", pErr)
+	} else if pruned > 0 {
+		log.Printf("auto-pruned %d disallowed wanted item(s) after DeleteMonitoringPreset", pruned)
+	}
 	return nil
 }
 

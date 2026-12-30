@@ -876,12 +876,6 @@ func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) 
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if r.FormValue("prune_disallowed") == "1" {
-		if n, pErr := s.backend.PruneDisallowedWanted(r.Context()); pErr == nil && n > 0 {
-			redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), fmt.Sprintf("Saved monitoring rules · Pruned %d disallowed queued item(s)", n))
-			return
-		}
-	}
 	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "Saved monitoring rules")
 }
 

@@ -54,11 +54,12 @@ func (r *pgWantedRepo) CountWantedActivity(ctx context.Context, filter string) (
 	}
 	term := pq.Array(domain.WantedStatusStrings(domain.WantedTerminalStatuses))
 	fl := strings.ToLower(strings.TrimSpace(filter))
+	notPruned := `NOT (status = 'canceled' AND COALESCE(last_error, '') LIKE 'pruned:%')`
 	if fl == "" {
 		err = r.db.QueryRowContext(ctx, `
 			SELECT
 				COUNT(*) FILTER (WHERE NOT (status = ANY($1))),
-				COUNT(*) FILTER (WHERE status = ANY($1))
+				COUNT(*) FILTER (WHERE status = ANY($1) AND `+notPruned+`)
 			FROM wanted_items`, term).Scan(&queueCount, &historyCount)
 	} else {
 		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -66,7 +67,7 @@ func (r *pgWantedRepo) CountWantedActivity(ctx context.Context, filter string) (
 		err = r.db.QueryRowContext(ctx, `
 			SELECT
 				COUNT(*) FILTER (WHERE NOT (status = ANY($2))),
-				COUNT(*) FILTER (WHERE status = ANY($2))
+				COUNT(*) FILTER (WHERE status = ANY($2) AND `+notPruned+`)
 			FROM wanted_items
 			WHERE LOWER(COALESCE(artist_name, '')) LIKE $1 ESCAPE '\'
 			   OR LOWER(COALESCE(title, '')) LIKE $1 ESCAPE '\'
@@ -86,7 +87,7 @@ func (r *pgWantedRepo) ListWantedActivity(ctx context.Context, history bool, fil
 	term := pq.Array(domain.WantedStatusStrings(domain.WantedTerminalStatuses))
 	statusCond := `NOT (status = ANY($1))`
 	if history {
-		statusCond = `status = ANY($1)`
+		statusCond = `status = ANY($1) AND NOT (status = 'canceled' AND COALESCE(last_error, '') LIKE 'pruned:%')`
 	}
 	fl := strings.ToLower(strings.TrimSpace(filter))
 	if fl == "" {
@@ -512,6 +513,40 @@ func (r *pgWantedRepo) CancelWantedBatch(ctx context.Context, ids []int64, reaso
 		return fmt.Errorf("CancelWantedBatch jobs: %w", err)
 	}
 	return nil
+}
+
+func (r *pgWantedRepo) DeleteWantedBatch(ctx context.Context, ids []int64) error {
+	if r.db == nil || len(ids) == 0 {
+		return nil
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		DELETE FROM jobs
+		WHERE status = 'pending'
+		  AND payload ? 'wanted_id'
+		  AND (payload->>'wanted_id') ~ '^[0-9]+$'
+		  AND (payload->>'wanted_id')::bigint = ANY($1)`, pq.Array(ids)); err != nil {
+		return fmt.Errorf("DeleteWantedBatch jobs: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		DELETE FROM wanted_items
+		WHERE id = ANY($1) AND status IN ('pending', 'searching')`, pq.Array(ids)); err != nil {
+		return fmt.Errorf("DeleteWantedBatch wanted: %w", err)
+	}
+	return nil
+}
+
+func (r *pgWantedRepo) DeletePrunedHistory(ctx context.Context) (int64, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM wanted_items
+		WHERE status = 'canceled' AND COALESCE(last_error, '') LIKE 'pruned:%'`)
+	if err != nil {
+		return 0, fmt.Errorf("DeletePrunedHistory: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (r *pgWantedRepo) PruneOldSlskdTransferHistory(ctx context.Context, maxAge time.Duration) (int64, error) {

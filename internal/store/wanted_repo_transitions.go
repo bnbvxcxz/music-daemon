@@ -98,10 +98,16 @@ func (r *pgWantedRepo) DeleteWanted(ctx context.Context, id int64) error {
 }
 
 func (r *pgWantedRepo) ClearWantedByStatuses(ctx context.Context, statuses []string) (int64, error) {
-	if r.db == nil || len(statuses) == 0 {
+	if r.db == nil {
 		return 0, nil
 	}
-	res, err := r.db.ExecContext(ctx, `DELETE FROM wanted_items WHERE status = ANY($1)`, pq.Array(statuses))
+	var res sql.Result
+	var err error
+	if len(statuses) == 0 {
+		res, err = r.db.ExecContext(ctx, `DELETE FROM wanted_items`)
+	} else {
+		res, err = r.db.ExecContext(ctx, `DELETE FROM wanted_items WHERE status = ANY($1)`, pq.Array(statuses))
+	}
 	if err != nil {
 		return 0, fmt.Errorf("ClearWantedByStatuses: %w", err)
 	}

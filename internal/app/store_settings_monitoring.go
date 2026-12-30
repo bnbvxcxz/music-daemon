@@ -37,6 +37,11 @@ func (b *StoreBackend) SavePathRules(ctx context.Context, rules tagger.PathRules
 	}
 	b.recordAudit(ctx, "settings_update", "path_rules", "updated path rules and default monitoring rule")
 	log.Printf("settings updated: path_rules (actor=%s)", domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	if pruned, pErr := b.PruneDisallowedWanted(ctx); pErr != nil {
+		log.Printf("WARN auto-prune disallowed wanted after SavePathRules: %v", pErr)
+	} else if pruned > 0 {
+		log.Printf("auto-pruned %d disallowed wanted item(s) after SavePathRules", pruned)
+	}
 	return nil
 }
 

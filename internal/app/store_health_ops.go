@@ -1019,23 +1019,36 @@ func (b *StoreBackend) RetryAllCorruptTracks(ctx context.Context) (int, int, err
 	if b.tagBackend == nil {
 		return 0, 0, fmt.Errorf("tagger unavailable")
 	}
-	rows, err := b.st.Tracks().ListTracksWithZeroDurationPage(ctx, 500, 0)
-	if err != nil {
-		return 0, 0, err
-	}
+	const pageSize = 500
 	checked, fixed := 0, 0
-	for _, tr := range rows {
-		if ctx.Err() != nil {
+	offset := 0
+	for {
+		rows, err := b.st.Tracks().ListTracksWithZeroDurationPage(ctx, pageSize, offset)
+		if err != nil {
+			return checked, fixed, err
+		}
+		if len(rows) == 0 {
 			break
 		}
-		checked++
-		tags, rErr := b.tagBackend.ReadTags(ctx, tr.Path)
-		if rErr != nil || tags.DurationMS <= 0 {
-			continue
+		fixedInPage := 0
+		for _, tr := range rows {
+			if ctx.Err() != nil {
+				break
+			}
+			checked++
+			tags, rErr := b.tagBackend.ReadTags(ctx, tr.Path)
+			if rErr != nil || tags.DurationMS <= 0 {
+				continue
+			}
+			if uErr := b.st.Tracks().UpdateTrackDuration(ctx, tr.ID, tags.DurationMS); uErr == nil {
+				fixed++
+				fixedInPage++
+			}
 		}
-		if uErr := b.st.Tracks().UpdateTrackDuration(ctx, tr.ID, tags.DurationMS); uErr == nil {
-			fixed++
+		if ctx.Err() != nil || len(rows) < pageSize {
+			break
 		}
+		offset += len(rows) - fixedInPage
 	}
 	if fixed > 0 {
 		b.InvalidateLibraryCache()
