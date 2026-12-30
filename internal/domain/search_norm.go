@@ -19,11 +19,12 @@ func FoldSearchText(s string) string {
 	b.Grow(len(decomposed))
 	lastSpace := true
 	for _, r := range decomposed {
-		if unicode.Is(unicode.Mn, r) {
+		// Preserve Japanese kana voicing marks (dakuten U+3099 / handakuten U+309A).
+		if unicode.Is(unicode.Mn, r) && r != '\u3099' && r != '\u309A' {
 			continue
 		}
 		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\u3099' || r == '\u309A':
 			b.WriteRune(r)
 			lastSpace = false
 		case r == '\'' || r == '’' || r == '.':
@@ -36,5 +37,5 @@ func FoldSearchText(s string) string {
 			}
 		}
 	}
-	return strings.TrimSpace(b.String())
+	return norm.NFC.String(strings.TrimSpace(b.String()))
 }
