@@ -40,6 +40,7 @@ type JobRepo interface {
 	CountFailed(ctx context.Context) (int, error)
 	CountStale(ctx context.Context) (int, error)
 	CountJobHealth(ctx context.Context) (active, failed, stale int, err error)
+	GetLatestByKind(ctx context.Context, kind string) (JobRow, bool, error)
 	ListRecent(ctx context.Context, limit int) ([]JobRow, error)
 	ListFailedOrStale(ctx context.Context, limit int) ([]JobRow, error)
 	CountFailedOrStale(ctx context.Context) (int, error)
@@ -375,6 +376,31 @@ func (r *pgJobRepo) CountFailed(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("count failed jobs: %w", err)
 	}
 	return n, nil
+}
+
+func (r *pgJobRepo) GetLatestByKind(ctx context.Context, kind string) (JobRow, bool, error) {
+	if r.db == nil || kind == "" {
+		return JobRow{}, false, nil
+	}
+	var j JobRow
+	var lease sql.NullTime
+	err := r.db.QueryRowContext(ctx, `
+		SELECT id, kind, status, attempts, max_attempts, run_at, lease_expires_at, COALESCE(last_error, ''), updated_at
+		FROM jobs
+		WHERE kind = $1
+		ORDER BY CASE WHEN status = 'running' THEN 0 WHEN status = 'pending' THEN 1 ELSE 2 END, id DESC
+		LIMIT 1`, kind).Scan(&j.ID, &j.Kind, &j.Status, &j.Attempts, &j.MaxAttempts, &j.RunAt, &lease, &j.LastError, &j.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return JobRow{}, false, nil
+	}
+	if err != nil {
+		return JobRow{}, false, fmt.Errorf("get latest job %s: %w", kind, err)
+	}
+	if lease.Valid {
+		t := lease.Time
+		j.LeaseExpiresAt = &t
+	}
+	return j, true, nil
 }
 
 func (r *pgJobRepo) ListRecent(ctx context.Context, limit int) ([]JobRow, error) {
