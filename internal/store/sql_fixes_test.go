@@ -261,3 +261,37 @@ func TestSummarySchedulerMaxDelayCeiling(t *testing.T) {
 		t.Fatal("expected summaryScheduler to fire despite continuous reschedules")
 	}
 }
+
+func TestRefreshLibrarySummariesSerializedUpsert(t *testing.T) {
+	var mu sync.Mutex
+	var execQueries []string
+	drv := &fnDriver{
+		execFn: func(q string, _ []driver.NamedValue) (driver.Result, error) {
+			mu.Lock()
+			execQueries = append(execQueries, q)
+			mu.Unlock()
+			return driver.RowsAffected(1), nil
+		},
+	}
+	sqlDB := sql.OpenDB(&fnConnector{d: drv})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	st := New(sqlDB)
+
+	if err := st.Tracks().RefreshLibrarySummaries(context.Background()); err != nil {
+		t.Fatalf("RefreshLibrarySummaries: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(execQueries) == 0 || !strings.Contains(execQueries[0], "pg_advisory_xact_lock") {
+		t.Fatalf("expected first statement to acquire pg_advisory_xact_lock, got %v", execQueries)
+	}
+	var sawUpsert bool
+	for _, q := range execQueries {
+		if strings.Contains(q, "INSERT INTO library_album_summaries") && strings.Contains(q, "ON CONFLICT (album_key) DO UPDATE") {
+			sawUpsert = true
+		}
+	}
+	if !sawUpsert {
+		t.Fatalf("expected library_album_summaries insert to use ON CONFLICT (album_key) DO UPDATE")
+	}
+}

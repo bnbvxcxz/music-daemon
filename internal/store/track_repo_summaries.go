@@ -267,7 +267,14 @@ func (r *pgTrackRepo) refreshSummariesIfStandalone(ctx context.Context) error {
 	return r.RefreshLibrarySummaries(ctx)
 }
 
+// summaryRefreshAdvisoryLockKey serializes concurrent summary rollups so two
+// READ COMMITTED transactions cannot race on DELETE + INSERT (23505).
+const summaryRefreshAdvisoryLockKey int64 = 7249182734
+
 func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, summaryRefreshAdvisoryLockKey); err != nil {
+		return fmt.Errorf("lock library summary refresh: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 		CREATE TEMP TABLE _covered_album_keys ON COMMIT DROP AS
 		SELECT album_key FROM library_album_summaries WHERE has_cover = TRUE`); err != nil {
@@ -339,7 +346,24 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 			a.album_artist, a.title, a.year, a.track_count, a.disc_count, a.read_only,
 			a.bitrate_kbps, a.bit_depth, a.sample_rate, a.created_at, a.ctime,
 			EXISTS (SELECT 1 FROM _covered_album_keys c WHERE c.album_key = a.album_key)
-		FROM album_agg a`); err != nil {
+		FROM album_agg a
+		ON CONFLICT (album_key) DO UPDATE SET
+			first_track_id = EXCLUDED.first_track_id,
+			first_track_path = EXCLUDED.first_track_path,
+			release_mbid = EXCLUDED.release_mbid,
+			release_group_mbid = EXCLUDED.release_group_mbid,
+			album_artist = EXCLUDED.album_artist,
+			title = EXCLUDED.title,
+			year = EXCLUDED.year,
+			track_count = EXCLUDED.track_count,
+			disc_count = EXCLUDED.disc_count,
+			read_only = EXCLUDED.read_only,
+			bitrate_kbps = EXCLUDED.bitrate_kbps,
+			bit_depth = EXCLUDED.bit_depth,
+			sample_rate = EXCLUDED.sample_rate,
+			created_at = EXCLUDED.created_at,
+			ctime = EXCLUDED.ctime,
+			has_cover = EXCLUDED.has_cover`); err != nil {
 		return fmt.Errorf("refresh library_album_summaries: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
