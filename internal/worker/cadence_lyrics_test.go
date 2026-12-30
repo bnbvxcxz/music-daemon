@@ -153,8 +153,8 @@ func TestRunPeriodicCadenceGatesHeavyJobsOnSleepScheduler(t *testing.T) {
 	cfg.ManualSleep = true
 	sched.UpdateConfig(cfg)
 	w.runPeriodicCadence(context.Background(), t1, &st)
-	if len(q.enqueued) != 2 || q.enqueued[1] != JobKindLyricsBackfill {
-		t.Fatalf("expected lyrics_backfill in sleep mode, got %+v", q.enqueued)
+	if len(q.enqueued) != 3 || q.enqueued[1] != JobKindLyricsBackfill || q.enqueued[2] != JobKindMetadataMatch {
+		t.Fatalf("expected lyrics_backfill and metadata_match in sleep mode, got %+v", q.enqueued)
 	}
 	if q.sweeps != 1 {
 		t.Fatalf("expected 1 sweep in sleep mode, got %d", q.sweeps)
