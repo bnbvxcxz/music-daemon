@@ -536,6 +536,7 @@ func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.Sc
 	}
 	_, _ = b.st.EntityCache().Prune(finCtx, map[string]time.Duration{
 		"artist":        artistEntityCacheTTL,
+		"artist_rgs":    artistEntityCacheTTL,
 		"release_group": rgEntityCacheTTL,
 		"release":       releaseEntityCacheTTL,
 	}, artistEntityCacheTTL)

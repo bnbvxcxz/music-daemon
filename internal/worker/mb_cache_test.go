@@ -220,10 +220,10 @@ func TestWorkerMetadataCacheHitMissAnd503NoPoison(t *testing.T) {
 
 	// 2. Stale entry falls back on MB 503 without overwriting cache.
 	staleAt := time.Now().UTC().Add(-10 * 24 * time.Hour)
-	artistPayload, _ := drv.getPayload("artist", artistMBID)
+	artistPayload, _ := drv.getPayload("artist_rgs", artistMBID)
 	rgPayload, _ := drv.getPayload("release_group", rgMBID)
 	relPayload, _ := drv.getPayload("release", relMBID)
-	drv.seed("artist", artistMBID, artistPayload, staleAt)
+	drv.seed("artist_rgs", artistMBID, artistPayload, staleAt)
 	drv.seed("release_group", rgMBID, rgPayload, staleAt)
 	drv.seed("release", relMBID, relPayload, time.Now().UTC().Add(-40*24*time.Hour))
 
@@ -251,7 +251,41 @@ func TestWorkerMetadataCacheHitMissAnd503NoPoison(t *testing.T) {
 	if _, err := w.cachedListArtistReleaseGroups(ctx, missingArtist, artistReleaseGroupsCacheTTL); err == nil {
 		t.Fatal("expected error for uncached artist on MB 503")
 	}
-	if _, ok := drv.getPayload("artist", missingArtist); ok {
+	if _, ok := drv.getPayload("artist_rgs", missingArtist); ok {
 		t.Fatal("uncached MB 503 must not write to cache")
+	}
+}
+
+func TestWorkerArtistRGsCacheDoesNotCollideWithArtistDetailView(t *testing.T) {
+	const (
+		artistMBID = "11111111-1111-4111-8111-111111111111"
+		rgMBID     = "22222222-2222-4222-8222-222222222222"
+	)
+	ctx := context.Background()
+	st, drv := newMemEntityCacheStore(t)
+
+	// Simulate web app writing an ArtistDetailView payload under kind="artist".
+	artistDetailJSON := `{"status":"ready","profile":{"mbid":"` + artistMBID + `","name":"Perfume"}}`
+	if err := st.EntityCache().Put(ctx, "artist", artistMBID, artistDetailJSON); err != nil {
+		t.Fatalf("seed artist detail: %v", err)
+	}
+
+	mbCli := &countingCacheMBClient{
+		artistRGs: []domain.ReleaseGroup{{MBID: rgMBID, ArtistMBID: artistMBID, Title: "GAME", PrimaryType: "Album"}},
+	}
+	w := &Worker{st: st, mb: mbCli}
+
+	rgs, err := w.cachedListArtistReleaseGroups(ctx, artistMBID, artistReleaseGroupsCacheTTL)
+	if err != nil || len(rgs) != 1 || mbCli.artistCalls != 1 {
+		t.Fatalf("cachedListArtistReleaseGroups = (%v, %v, calls=%d)", rgs, err, mbCli.artistCalls)
+	}
+
+	// "artist" entry must remain untouched, and "artist_rgs" must hold the release groups.
+	gotDetail, ok := drv.getPayload("artist", artistMBID)
+	if !ok || gotDetail != artistDetailJSON {
+		t.Fatalf("artist detail cache entry was overwritten: ok=%v payload=%q", ok, gotDetail)
+	}
+	if _, ok := drv.getPayload("artist_rgs", artistMBID); !ok {
+		t.Fatal("expected artist_rgs cache entry to be populated")
 	}
 }

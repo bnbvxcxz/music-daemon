@@ -28,7 +28,7 @@ type cachedReleasePayload struct {
 func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID string, maxAge time.Duration) ([]domain.ReleaseGroup, error) {
 	norm := domain.NormalizeMBID(artistMBID)
 	var cached cachedArtistRGs
-	found, stale := store.GetEntityCacheJSON(ctx, w.st, "artist", norm, maxAge, &cached)
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, "artist_rgs", norm, maxAge, &cached)
 	hasUsable := found && len(cached.ReleaseGroups) > 0
 	if hasUsable && !stale {
 		return cached.ReleaseGroups, nil
@@ -48,7 +48,7 @@ func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID s
 		return nil, err
 	}
 	if w.st != nil && w.st.HasDB() && len(rgs) > 0 {
-		_ = store.PutEntityCacheJSON(ctx, w.st, "artist", norm, cachedArtistRGs{
+		_ = store.PutEntityCacheJSON(ctx, w.st, "artist_rgs", norm, cachedArtistRGs{
 			MBID:          norm,
 			ReleaseGroups: rgs,
 		})
