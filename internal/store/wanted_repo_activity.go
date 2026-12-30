@@ -534,7 +534,7 @@ func (r *pgWantedRepo) PruneExpiredMetadataRefreshLeases(ctx context.Context, no
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	res, err := r.db.ExecContext(ctx, `DELETE FROM metadata_refresh_leases WHERE lease_until <= $1`, now)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM metadata_refresh_leases WHERE expires_at <= $1`, now)
 	if err != nil {
 		return 0, fmt.Errorf("PruneExpiredMetadataRefreshLeases: %w", err)
 	}

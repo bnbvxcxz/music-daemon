@@ -481,7 +481,10 @@ func TestStoreSQLFixesAndNilGuards(t *testing.T) {
 			sawItem16Checks++
 		case strings.Contains(c.query, "DELETE FROM slskd_transfer_history WHERE created_at"):
 			sawItem16Checks++
-		case strings.Contains(c.query, "DELETE FROM metadata_refresh_leases WHERE lease_until"):
+		case strings.Contains(c.query, "DELETE FROM metadata_refresh_leases WHERE"):
+			if strings.Contains(c.query, "lease_until") || !strings.Contains(c.query, "expires_at") {
+				t.Fatalf("PruneExpiredMetadataRefreshLeases query wrong (expected expires_at): %s", c.query)
+			}
 			sawItem16Checks++
 		case strings.Contains(c.query, "DISTINCT ON (rg_id)"):
 			sawItem16Checks++
