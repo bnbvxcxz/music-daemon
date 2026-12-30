@@ -8,20 +8,20 @@ import (
 )
 
 type cadenceTracker struct {
-	LastScanAt       time.Time `json:"last_scan_at"`
-	LastMissingAt    time.Time `json:"last_missing_at"`
-	LastCleanupAt    time.Time `json:"last_cleanup_at"`
-	LastBackupAt     time.Time `json:"last_backup_at"`
-	LastImportSyncAt time.Time `json:"last_import_sync_at"`
-	LastUpgradeAt    time.Time `json:"last_upgrade_at"`
-	lastScanAt       time.Time
-	lastMissingAt    time.Time
-	lastCleanupAt    time.Time
-	lastCleanupErrAt time.Time
-	lastBackupAt     time.Time
-	lastBackupErrAt  time.Time
-	lastImportSyncAt time.Time
-	lastUpgradeAt    time.Time
+	LastScanAt          time.Time `json:"last_scan_at"`
+	LastMissingAt       time.Time `json:"last_missing_at"`
+	LastCleanupAt       time.Time `json:"last_cleanup_at"`
+	LastBackupAt        time.Time `json:"last_backup_at"`
+	LastImportSyncAt    time.Time `json:"last_import_sync_at"`
+	LastUpgradeAt       time.Time `json:"last_upgrade_at"`
+	lastScanAt          time.Time
+	lastMissingAt       time.Time
+	lastCleanupAt       time.Time
+	lastCleanupErrAt    time.Time
+	lastBackupAt        time.Time
+	lastBackupErrAt     time.Time
+	lastImportSyncAt    time.Time
+	lastUpgradeAt       time.Time
 	lastArtistSyncAt    time.Time
 	LastArtistSyncAt    time.Time `json:"last_artist_sync_at"`
 	lastMetadataMatchAt time.Time
