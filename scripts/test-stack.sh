@@ -82,7 +82,7 @@ mkdir -p "${WORK_TMP}/music" "${WORK_TMP}/staging"
 cd "${ROOT_DIR}"
 
 UNIT_PKGS=("./...")
-PG_PKGS=("./internal/store/...")
+PG_PKGS=("./internal/store/..." "./internal/app/..." "./internal/worker/...")
 if [[ ${#PKGS[@]} -gt 0 ]]; then
   UNIT_PKGS=("${PKGS[@]}")
   PG_PKGS=("${PKGS[@]}")

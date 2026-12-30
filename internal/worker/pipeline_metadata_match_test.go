@@ -2,16 +2,11 @@ package worker
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -318,150 +313,6 @@ func TestEscapeMBQueryTerm(t *testing.T) {
 	}
 }
 
-type pagedMissingDriver struct {
-	mu          sync.Mutex
-	tracks      []store.LibraryTrackRow
-	cooldowns   string
-	lastSummary string
-	pageCalls   int
-	matchedIDs  map[int64]string
-}
-
-func (d *pagedMissingDriver) Open(string) (driver.Conn, error) { return &pagedMissingConn{d: d}, nil }
-
-type pagedMissingConnector struct{ d *pagedMissingDriver }
-
-func (c *pagedMissingConnector) Connect(context.Context) (driver.Conn, error) {
-	return &pagedMissingConn{d: c.d}, nil
-}
-func (c *pagedMissingConnector) Driver() driver.Driver { return c.d }
-
-type pagedMissingConn struct{ d *pagedMissingDriver }
-
-func (c *pagedMissingConn) Prepare(string) (driver.Stmt, error) {
-	return nil, os.ErrInvalid
-}
-func (c *pagedMissingConn) Close() error              { return nil }
-func (c *pagedMissingConn) Begin() (driver.Tx, error) { return &pagedMissingTx{}, nil }
-
-type pagedMissingTx struct{}
-
-func (pagedMissingTx) Commit() error   { return nil }
-func (pagedMissingTx) Rollback() error { return nil }
-
-func (c *pagedMissingConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	c.d.mu.Lock()
-	defer c.d.mu.Unlock()
-	if strings.Contains(query, "daemon_state") && len(args) >= 2 {
-		k, _ := args[0].Value.(string)
-		v, _ := args[1].Value.(string)
-		switch k {
-		case MetadataMatchCooldownsStateKey:
-			c.d.cooldowns = v
-		case MetadataMatchLastSummaryStateKey:
-			c.d.lastSummary = v
-		}
-	}
-	if strings.Contains(query, "UPDATE library_tracks") && strings.Contains(query, "release_mbid") && len(args) >= 2 {
-		relMBID, _ := args[0].Value.(string)
-		pathArg, _ := args[1].Value.(string)
-		for i := range c.d.tracks {
-			if c.d.tracks[i].Path == pathArg {
-				c.d.tracks[i].ReleaseMBID = relMBID
-				if c.d.matchedIDs != nil {
-					c.d.matchedIDs[c.d.tracks[i].ID] = relMBID
-				}
-			}
-		}
-	}
-	return driver.RowsAffected(1), nil
-}
-
-func (c *pagedMissingConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	c.d.mu.Lock()
-	defer c.d.mu.Unlock()
-	if strings.Contains(query, "FROM daemon_state") {
-		if c.d.cooldowns == "" {
-			return &pagedRows{cols: []string{"value", "updated_at"}}, nil
-		}
-		return &pagedRows{
-			cols: []string{"value", "updated_at"},
-			rows: [][]driver.Value{{c.d.cooldowns, time.Now().UTC()}},
-		}, nil
-	}
-	if strings.Contains(query, "FROM library_tracks") {
-		c.d.pageCalls++
-		limit, offset := 500, 0
-		if len(args) >= 2 {
-			if v, ok := args[0].Value.(int64); ok {
-				limit = int(v)
-			}
-			if v, ok := args[1].Value.(int64); ok {
-				offset = int(v)
-			}
-		}
-		var filtered []store.LibraryTrackRow
-		for _, tr := range c.d.tracks {
-			if tr.ReleaseMBID == "" && !tr.IgnoreMBMatching {
-				filtered = append(filtered, tr)
-			}
-		}
-		if offset >= len(filtered) {
-			return &pagedRows{cols: trackQueryCols}, nil
-		}
-		end := offset + limit
-		if end > len(filtered) {
-			end = len(filtered)
-		}
-		slice := filtered[offset:end]
-		data := make([][]driver.Value, len(slice))
-		for i, tr := range slice {
-			data[i] = []driver.Value{
-				tr.ID, tr.Path, tr.ReleaseMBID, tr.RecordingMBID,
-				tr.ArtistCredit, tr.AlbumTitle, tr.TrackTitle,
-				tr.DiscNumber, tr.TrackNumber, tr.DurationMS,
-				tr.ReadOnly, tr.IgnoreCutoff, tr.Starred, tr.LyricStatus, nil,
-				tr.SearchNorm, tr.CreatedAt,
-				tr.Format, tr.BitrateKbps, tr.BitDepth,
-				tr.SampleRate, tr.SizeBytes, tr.Genres,
-				tr.ReleaseGroupMBID, tr.ReleaseTrackMBID,
-				tr.AlbumArtist, tr.Year, tr.Ctime, tr.IgnoreMBMatching,
-			}
-		}
-		return &pagedRows{cols: trackQueryCols, rows: data}, nil
-	}
-	return &pagedRows{cols: []string{"ok"}}, nil
-}
-
-var trackQueryCols = []string{
-	"id", "path", "release_mbid", "recording_mbid",
-	"artist_credit", "album_title", "track_title",
-	"disc_number", "track_number", "duration_ms",
-	"read_only", "ignore_cutoff", "starred", "lyric_status", "lyric_checked_at",
-	"search_norm", "created_at",
-	"format", "bitrate_kbps", "bit_depth",
-	"sample_rate", "size_bytes", "genres",
-	"release_group_mbid", "release_track_mbid",
-	"album_artist", "year", "ctime", "ignore_mb_matching",
-}
-
-type pagedRows struct {
-	cols []string
-	rows [][]driver.Value
-	idx  int
-}
-
-func (r *pagedRows) Columns() []string { return r.cols }
-func (r *pagedRows) Close() error      { return nil }
-func (r *pagedRows) Next(dest []driver.Value) error {
-	if r.idx >= len(r.rows) {
-		return io.EOF
-	}
-	copy(dest, r.rows[r.idx])
-	r.idx++
-	return nil
-}
-
 type matchTestMBClient struct {
 	rgReleases map[string][]domain.Release
 	releases   map[string]domain.Release
@@ -471,13 +322,16 @@ type matchTestMBClient struct {
 func (m *matchTestMBClient) ListArtistReleaseGroups(context.Context, string) ([]domain.ReleaseGroup, error) {
 	return nil, nil
 }
+
 func (m *matchTestMBClient) GetRelease(_ context.Context, mbid string) (domain.Release, error) {
 	m.getCalls++
 	return m.releases[mbid], nil
 }
+
 func (m *matchTestMBClient) ResolveBestRelease(context.Context, string) (domain.Release, error) {
 	return domain.Release{}, nil
 }
+
 func (m *matchTestMBClient) GetReleaseGroupReleases(_ context.Context, rgMBID string) ([]domain.Release, error) {
 	return m.rgReleases[rgMBID], nil
 }
@@ -491,23 +345,19 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 		rec3     = "33333333-3333-4333-8333-333333333333"
 	)
 
+	ctx := context.Background()
+	st := openTestPostgres(t)
 	now := time.Now().UTC()
-	var tracks []store.LibraryTrackRow
 	cooldowns := make(map[string]MetadataMatchCooldownEntry)
 
 	// 499 cooled-down tracks (each its own album).
 	for i := 1; i <= 499; i++ {
 		dir := filepath.Join("/music", fmt.Sprintf("Cool%03d", i))
 		title := fmt.Sprintf("Cool Album %03d", i)
-		tracks = append(tracks, store.LibraryTrackRow{
-			ID:          int64(i),
-			Path:        filepath.Join(dir, "01.flac"),
-			AlbumTitle:  title,
-			AlbumArtist: "Cool Artist",
-			TrackNumber: 1,
-			DiscNumber:  1,
-			DurationMS:  180000,
-		})
+		p := filepath.Join(dir, "01.flac")
+		if _, err := st.DB().ExecContext(ctx, `INSERT INTO library_tracks (path, artist_credit, album_title, track_title, disc_number, track_number, duration_ms) VALUES ($1, $2, $3, $4, 1, 1, 180000)`, p, "Cool Artist", title, "Track 1"); err != nil {
+			t.Fatalf("seed cool track %d: %v", i, err)
+		}
 		cooldowns[dir+"|"+strings.ToLower(title)] = MetadataMatchCooldownEntry{
 			Attempts:      1,
 			CooldownUntil: now.Add(24 * time.Hour),
@@ -517,47 +367,27 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 
 	// Album spanning page boundary: track 1 is row 500, tracks 2-3 are rows 501-502.
 	splitDir := "/music/SplitAlbum"
-	tracks = append(tracks,
-		store.LibraryTrackRow{
-			ID:               500,
-			Path:             filepath.Join(splitDir, "01.flac"),
-			AlbumTitle:       "Split Album",
-			AlbumArtist:      "Split Artist",
-			ReleaseGroupMBID: rgSplit,
-			TrackNumber:      1,
-			DiscNumber:       1,
-			DurationMS:       180000,
-		},
-		store.LibraryTrackRow{
-			ID:               501,
-			Path:             filepath.Join(splitDir, "02.flac"),
-			AlbumTitle:       "Split Album",
-			AlbumArtist:      "Split Artist",
-			ReleaseGroupMBID: rgSplit,
-			TrackNumber:      2,
-			DiscNumber:       1,
-			DurationMS:       210000,
-		},
-		store.LibraryTrackRow{
-			ID:               502,
-			Path:             filepath.Join(splitDir, "03.flac"),
-			AlbumTitle:       "Split Album",
-			AlbumArtist:      "Split Artist",
-			ReleaseGroupMBID: rgSplit,
-			TrackNumber:      3,
-			DiscNumber:       1,
-			DurationMS:       240000,
-		},
-	)
-
-	cdJSON, _ := json.Marshal(cooldowns)
-	drv := &pagedMissingDriver{
-		tracks:     tracks,
-		cooldowns:  string(cdJSON),
-		matchedIDs: make(map[int64]string),
+	splitPaths := []string{
+		filepath.Join(splitDir, "01.flac"),
+		filepath.Join(splitDir, "02.flac"),
+		filepath.Join(splitDir, "03.flac"),
 	}
-	db := sql.OpenDB(&pagedMissingConnector{d: drv})
-	t.Cleanup(func() { _ = db.Close() })
+	for idx, p := range splitPaths {
+		if _, err := st.DB().ExecContext(ctx, `INSERT INTO library_tracks (path, artist_credit, album_title, track_title, disc_number, track_number, duration_ms) VALUES ($1, $2, $3, $4, 1, $5, $6)`, p, "Split Artist", "Split Album", fmt.Sprintf("Track %d", idx+1), idx+1, (180+idx*30)*1000); err != nil {
+			t.Fatalf("seed split track %d: %v", idx+1, err)
+		}
+		if err := st.Tracks().UpsertTrackMeta(ctx, store.TrackMetaRow{
+			Path:             p,
+			AlbumArtist:      "Split Artist",
+			ReleaseGroupMBID: rgSplit,
+		}); err != nil {
+			t.Fatalf("seed split track meta %d: %v", idx+1, err)
+		}
+	}
+
+	if err := st.State().SetJSON(ctx, MetadataMatchCooldownsStateKey, cooldowns); err != nil {
+		t.Fatalf("seed cooldowns: %v", err)
+	}
 
 	mbCli := &matchTestMBClient{
 		rgReleases: map[string][]domain.Release{
@@ -577,20 +407,27 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 		},
 	}
 
-	w := &Worker{st: store.New(db), mb: mbCli}
-	sum, err := w.RunMetadataMatch(context.Background(), MetadataMatchPayload{Limit: 12})
+	w := &Worker{st: st, mb: mbCli}
+	sum, err := w.RunMetadataMatch(ctx, MetadataMatchPayload{Limit: 12})
 	if err != nil {
 		t.Fatalf("RunMetadataMatch error: %v", err)
 	}
 	if sum.Matched != 1 {
-		t.Fatalf("expected 1 matched album past cooldown & split across page boundary, got sum=%+v (pageCalls=%d)", sum, drv.pageCalls)
+		t.Fatalf("expected 1 matched album past cooldown & split across page boundary, got sum=%+v", sum)
 	}
-	if drv.matchedIDs[500] != relSplit || drv.matchedIDs[501] != relSplit || drv.matchedIDs[502] != relSplit {
-		t.Fatalf("expected all split tracks (500, 501, 502) matched to %s, got %v", relSplit, drv.matchedIDs)
+	for _, p := range splitPaths {
+		var relMBID string
+		if err := st.DB().QueryRowContext(ctx, `SELECT release_mbid FROM library_tracks WHERE path = $1`, p).Scan(&relMBID); err != nil {
+			t.Fatalf("query %s: %v", p, err)
+		}
+		if relMBID != relSplit {
+			t.Fatalf("expected %s matched to %s, got %q", p, relSplit, relMBID)
+		}
 	}
 	var savedSum MetadataMatchLastSummary
-	if err := json.Unmarshal([]byte(drv.lastSummary), &savedSum); err != nil {
-		t.Fatalf("expected persisted last summary JSON, got %q (err=%v)", drv.lastSummary, err)
+	ok, err := st.State().GetJSON(ctx, MetadataMatchLastSummaryStateKey, &savedSum)
+	if err != nil || !ok {
+		t.Fatalf("expected persisted last summary JSON, got ok=%v err=%v", ok, err)
 	}
 	if savedSum.FinishedAt.IsZero() || savedSum.Matched != 1 {
 		t.Fatalf("unexpected persisted last summary: %+v", savedSum)
@@ -598,20 +435,20 @@ func TestRunMetadataMatch_PaginatesPastCooldownAndMergesBoundaryAlbum(t *testing
 }
 
 func TestRunMetadataMatch_PersistsSummaryOnBreakerDefer(t *testing.T) {
-	drv := &pagedMissingDriver{}
-	db := sql.OpenDB(&pagedMissingConnector{d: drv})
-	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	st := openTestPostgres(t)
 
-	w := &Worker{st: store.New(db), mb: &matchTestMBClient{}}
+	w := &Worker{st: st, mb: &matchTestMBClient{}}
 	w.mbCooldownUntilUnix.Store(time.Now().UTC().Add(30 * time.Second).UnixNano())
 
-	sum, err := w.RunMetadataMatch(context.Background(), MetadataMatchPayload{Limit: 12})
+	sum, err := w.RunMetadataMatch(ctx, MetadataMatchPayload{Limit: 12})
 	if err == nil || sum.DeferredMBOutage != 1 {
 		t.Fatalf("expected circuit open defer, got sum=%+v err=%v", sum, err)
 	}
 	var savedSum MetadataMatchLastSummary
-	if uErr := json.Unmarshal([]byte(drv.lastSummary), &savedSum); uErr != nil {
-		t.Fatalf("expected persisted last summary JSON on breaker defer, got %q (err=%v)", drv.lastSummary, uErr)
+	ok, uErr := st.State().GetJSON(ctx, MetadataMatchLastSummaryStateKey, &savedSum)
+	if uErr != nil || !ok {
+		t.Fatalf("expected persisted last summary JSON on breaker defer, got ok=%v err=%v", ok, uErr)
 	}
 	if savedSum.FinishedAt.IsZero() || savedSum.DeferredMBOutage != 1 {
 		t.Fatalf("unexpected breaker defer summary: %+v", savedSum)
@@ -624,7 +461,7 @@ func TestResolveReleaseForAcquireUsesCachedGetRelease(t *testing.T) {
 		rgMBID  = "22222222-2222-4222-8222-222222222222"
 	)
 	ctx := context.Background()
-	st, _ := newMemEntityCacheStore(t)
+	st := openTestPostgres(t)
 	mbCli := &countingCacheMBClient{
 		rel: domain.Release{
 			MBID:             relMBID,
