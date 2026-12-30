@@ -32,11 +32,12 @@ const cadenceStateKey = "cadence_tracker"
 
 func (w *Worker) loadCadenceTracker(ctx context.Context, now time.Time) cadenceTracker {
 	st := cadenceTracker{
-		lastScanAt:       now,
-		lastMissingAt:    now,
-		lastCleanupAt:    now,
-		lastImportSyncAt: now,
-		lastArtistSyncAt: now,
+		lastScanAt:          now,
+		lastMissingAt:       now,
+		lastCleanupAt:       now,
+		lastImportSyncAt:    now,
+		lastArtistSyncAt:    now,
+		lastMetadataMatchAt: now,
 	}
 	if w.st == nil || !w.st.HasDB() {
 		return st

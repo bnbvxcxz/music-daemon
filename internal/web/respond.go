@@ -136,20 +136,23 @@ func redirectWithError(w http.ResponseWriter, r *http.Request, target, errMsg st
 func redirectWithQueryParam(w http.ResponseWriter, r *http.Request, target, key, val string) {
 	dest := target
 	if val != "" {
-		if u, err := url.Parse(target); err == nil {
-			q := u.Query()
-			q.Del("msg")
-			q.Del("err")
-			q.Set(key, val)
-			u.RawQuery = q.Encode()
-			dest = u.String()
-		} else {
-			sep := "?"
-			if strings.Contains(dest, "?") {
-				sep = "&"
+		// Preserve existing query param order while removing stale msg/err params.
+		base, rawQuery, hasQuery := strings.Cut(target, "?")
+		var kept []string
+		if hasQuery && rawQuery != "" {
+			for _, part := range strings.Split(rawQuery, "&") {
+				if part == "" {
+					continue
+				}
+				k, _, _ := strings.Cut(part, "=")
+				if k == "msg" || k == "err" {
+					continue
+				}
+				kept = append(kept, part)
 			}
-			dest += sep + key + "=" + url.QueryEscape(val)
 		}
+		kept = append(kept, key+"="+url.QueryEscape(val))
+		dest = base + "?" + strings.Join(kept, "&")
 	}
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
 		w.Header().Set("HX-Redirect", dest)
