@@ -1437,9 +1437,21 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   setTimeout(() => measureFooterPing(false), 1500);
 
+  function isHTMXConfirmTarget(el) {
+    if (!el || !el.hasAttribute) return false;
+    if (el.hasAttribute("hx-post") || el.hasAttribute("hx-delete") || el.hasAttribute("hx-put") || el.hasAttribute("hx-patch") || el.hasAttribute("hx-get")) {
+      return true;
+    }
+    if ((el.tagName === "FORM" || el.tagName === "A") && el.getAttribute("hx-boost") !== "false" && el.closest && el.closest('[hx-boost="true"]')) {
+      return true;
+    }
+    return false;
+  }
+
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
     if (!form || form.tagName !== "FORM") return;
+    if (isHTMXConfirmTarget(form)) return;
     if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
@@ -1551,7 +1563,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   document.addEventListener("click", (ev) => {
     const confirmEl = ev.target.closest("[data-confirm]");
-    if (confirmEl && confirmEl.tagName !== "FORM") {
+    if (confirmEl && confirmEl.tagName !== "FORM" && !isHTMXConfirmTarget(confirmEl)) {
       if (!window.confirm(confirmEl.dataset.confirm)) {
         ev.preventDefault();
         ev.stopImmediatePropagation();

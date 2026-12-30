@@ -118,7 +118,7 @@
     <div class="modal-box modal-shell">
       <div class="modal-header">
         <strong id="cover-modal-title">Change Artwork</strong>
-        <button type="button" data-ui-action="close-cover-modal">✕</button>
+        <button type="button" data-ui-action="close-cover-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <form id="cover-modal-form" method="post" enctype="multipart/form-data" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;">
         <div class="modal-body">
@@ -173,7 +173,7 @@
           <strong id="cover-lightbox-title">Cover Art</strong>
           <span id="cover-lightbox-meta" class="badge"></span>
         </div>
-        <button type="button" data-ui-action="close-cover-lightbox">✕</button>
+        <button type="button" data-ui-action="close-cover-lightbox" aria-label="Close" title="Close">✕</button>
       </div>
       <img id="cover-lightbox-img" src="" alt="" style="max-width:100%;max-height:76vh;object-fit:contain;border-radius:var(--radius);border:1px solid var(--border);background:var(--input-bg);">
     </div>
@@ -217,7 +217,7 @@
     <div class="modal-box" style="width:min(780px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Merge Selected Albums</strong>
-        <button type="button" data-modal-close="merge-modal">✕</button>
+        <button type="button" data-modal-close="merge-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div id="merge-preview-box" style="margin-bottom:0.85rem;"><span class="muted">Loading merge preview...</span></div>
       <form id="merge-modal-form" method="post" action="/library/merge" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
@@ -249,7 +249,7 @@
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Split Selected Tracks to New Album</strong>
-        <button type="button" data-modal-close="split-modal">✕</button>
+        <button type="button" data-modal-close="split-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div id="split-modal-tracks-preview" style="margin-bottom:0.75rem;"></div>
       <div class="banner-warn" style="padding:0.45rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.75rem;font-size:0.82rem;">
@@ -274,7 +274,7 @@
     <div class="modal-box modal-shell">
       <div class="modal-header">
         <strong id="inspect-modal-title">Inspect File</strong>
-        <button type="button" data-modal-close="inspect-modal">✕</button>
+        <button type="button" data-modal-close="inspect-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div class="modal-body">
         <div id="inspect-modal-body" class="muted">Loading file details...</div>
@@ -290,7 +290,7 @@
     <div class="modal-box modal-shell">
       <div class="modal-header">
         <strong id="edit-track-modal-title">Edit Track Tags / Match</strong>
-        <button type="button" data-modal-close="edit-track-modal">✕</button>
+        <button type="button" data-modal-close="edit-track-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <form id="edit-track-form" method="post" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;">
         <div class="modal-body">
@@ -359,7 +359,7 @@
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Batch Edit Selected Tracks</strong>
-        <button type="button" data-modal-close="batch-track-modal">✕</button>
+        <button type="button" data-modal-close="batch-track-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <form id="batch-track-form" method="post" action="/library/tracks/batch" hx-boost="true" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
         <div id="batch-track-ids"></div>
@@ -388,7 +388,7 @@
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="transcode-modal-title">Transcode / Spectrogram Check</strong>
-        <button type="button" data-modal-close="transcode-modal">✕</button>
+        <button type="button" data-modal-close="transcode-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div id="transcode-modal-body" class="muted">Analyzing...</div>
     </div>
@@ -398,7 +398,7 @@
     <div class="modal-box">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="replace-track-heading">Replace Track File</strong>
-        <button type="button" data-modal-close="replace-track-modal">✕</button>
+        <button type="button" data-modal-close="replace-track-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div style="margin-bottom:0.85rem;">
         <button type="button" id="replace-search-btn" hx-get="" hx-target="#replace-candidates-list" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML" hx-disabled-elt="this" hx-indicator="#replace-search-loading">Search Soulseek / yt-dlp Candidates</button>
@@ -430,7 +430,7 @@
     <div class="modal-box" style="width:min(700px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="replace-album-heading">Replace / Upgrade Album</strong>
-        <button type="button" data-modal-close="replace-album-modal">✕</button>
+        <button type="button" data-modal-close="replace-album-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div style="margin-bottom:0.85rem;">
         <div class="actions" style="margin-bottom:0.5rem;">
@@ -456,7 +456,7 @@
     <div class="modal-box" style="width:min(620px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong id="edit-album-heading">Edit Album Tags</strong>
-        <button type="button" data-ui-action="close-top-modal">✕</button>
+        <button type="button" data-ui-action="close-top-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <form id="edit-album-form" method="post" action="">
         <input type="hidden" id="edit-album-redirect" name="redirect" value="">
@@ -490,7 +490,7 @@
     <div class="modal-box" style="width:min(600px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Merge Artists</strong>
-        <button type="button" data-ui-action="close-top-modal">✕</button>
+        <button type="button" data-ui-action="close-top-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <form id="artist-merge-form" method="post" action="/artists/merge">
         <input type="hidden" id="artist-merge-redirect" name="redirect" value="">
@@ -516,7 +516,7 @@
     <div class="modal-box" style="width:min(600px, 100%);">
       <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
         <strong>Match Local Artist to MusicBrainz</strong>
-        <button type="button" data-ui-action="close-top-modal">✕</button>
+        <button type="button" data-ui-action="close-top-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <form id="match-artist-form" method="post" action="/artists/local/match">
         <input type="hidden" id="match-artist-current" name="current_name" value="">
@@ -577,7 +577,7 @@
     <div class="modal-box modal-shell">
       <div class="modal-header">
         <strong>Pick MusicBrainz Release</strong>
-        <button type="button" data-modal-close="pick-release-modal">✕</button>
+        <button type="button" data-modal-close="pick-release-modal" aria-label="Close" title="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="actions" style="margin-bottom:0.65rem;">

@@ -104,7 +104,7 @@
         <div>{{if .IsStale}}<span class="badge badge-warn">Stale</span>{{else}}<span class="badge badge-err">{{.Status}}</span>{{end}}</div>
       </td>
       <td class="muted">{{if .Summary}}{{.Summary}}{{else}}—{{end}}</td>
-      <td class="badge-err" style="min-width:14rem;max-width:28rem;word-break:break-word;">{{if .Error}}{{.Error}}{{else}}—{{end}}</td>
+      <td class="muted" style="min-width:14rem;max-width:28rem;word-break:break-word;">{{if .Error}}<span class="badge badge-err" style="white-space:normal;text-align:left;">{{.Error}}</span>{{else}}—{{end}}</td>
       <td style="white-space:nowrap;">{{.Attempts}} / {{.MaxAttempts}}</td>
       <td class="muted" style="white-space:nowrap;">
         <div>Upd: {{.UpdatedAt}}</div>

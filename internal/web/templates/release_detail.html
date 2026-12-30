@@ -243,7 +243,7 @@
   <div class="modal-box" style="width:min(520px,100%);">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong id="switch-edition-modal-title">Switch Release Edition</strong>
-      <button type="button" data-modal-close="switch-edition-modal">✕</button>
+      <button type="button" data-modal-close="switch-edition-modal" aria-label="Close" title="Close">✕</button>
     </div>
     <p class="muted" style="margin:0 0 0.55rem 0;">Review the edition change before retagging owned tracks on disk.</p>
     <div id="switch-edition-summary" style="padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:0.75rem;">
@@ -269,7 +269,7 @@
   <div class="modal-box modal-shell">
     <div class="modal-header">
       <strong>Match Album to MusicBrainz Release</strong>
-      <button type="button" data-modal-close="match-album-modal">✕</button>
+      <button type="button" data-modal-close="match-album-modal" aria-label="Close" title="Close">✕</button>
     </div>
     <div class="modal-body">
       <div style="margin-bottom:0.75rem;">
@@ -524,7 +524,7 @@
   <div class="modal-box" style="max-width:780px;width:95%;">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
       <strong>Reassign Track Files</strong>
-      <button type="button" data-modal-close="reassign-tracks-modal">✕</button>
+      <button type="button" data-modal-close="reassign-tracks-modal" aria-label="Close" title="Close">✕</button>
     </div>
     <form id="reassign-tracks-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/reassign">
       <div id="reassign-collision-warn" class="banner-warn" style="display:none;padding:0.45rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.5rem;font-size:0.82rem;"></div>
