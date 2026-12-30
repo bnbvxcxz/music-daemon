@@ -1962,3 +1962,93 @@ func TestPostgresIntegrationAuditAndSection6Contracts(t *testing.T) {
 		t.Fatalf("StateKeyDefaultRule = %q, want default_monitoring_rule", StateKeyDefaultRule)
 	}
 }
+
+func TestPostgresManualMetadataMatchPriority(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	now := time.Now().UTC()
+	relID, err := st.Jobs().Enqueue(ctx, "release_acquire", []byte(`{"wanted_id":1}`), now.Add(-10*time.Minute))
+	if err != nil {
+		t.Fatalf("Enqueue release_acquire: %v", err)
+	}
+	monID, err := st.Jobs().Enqueue(ctx, "artist_monitor", []byte(`{"artist_mbid":"11111111-1111-4111-8111-111111111111"}`), now.Add(-5*time.Minute))
+	if err != nil {
+		t.Fatalf("Enqueue artist_monitor: %v", err)
+	}
+	schedMatchID, err := st.Jobs().Enqueue(ctx, "metadata_match", []byte(`{"limit":12,"source":"scheduled"}`), now.Add(-2*time.Minute))
+	if err != nil {
+		t.Fatalf("Enqueue scheduled metadata_match: %v", err)
+	}
+	manualID, err := st.Jobs().Enqueue(ctx, "metadata_match", []byte(`{"limit":12,"source":"manual"}`), now.Add(-10*time.Second))
+	if err != nil {
+		t.Fatalf("Enqueue manual metadata_match: %v", err)
+	}
+
+	wantOrder := []int64{manualID, relID, monID, schedMatchID}
+	for i, wantID := range wantOrder {
+		job, ok, err := st.Jobs().ClaimNext(ctx, now, time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("ClaimNext #%d = (%+v, %v, %v)", i+1, job, ok, err)
+		}
+		if job.ID != wantID {
+			t.Fatalf("ClaimNext #%d got id=%d kind=%s, want id=%d", i+1, job.ID, job.Kind, wantID)
+		}
+	}
+}
+
+func TestPostgresArtistSyncAndLeasePrune(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	const artistMBID = "11111111-2222-4333-8444-555555555555"
+	const rgMBID = "22222222-2222-4333-8444-555555555555"
+	const relMBID = "33333333-2222-4333-8444-555555555555"
+	if err := st.Artists().UpsertArtist(ctx, artistMBID, "Test Artist", true); err != nil {
+		t.Fatalf("UpsertArtist: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO release_groups (mbid, artist_mbid, title, primary_type)
+		VALUES ($1::uuid, $2::uuid, 'Test Album', 'Album')`, rgMBID, artistMBID); err != nil {
+		t.Fatalf("insert release_group: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO releases (mbid, release_group_mbid, title, artist_credit)
+		VALUES ($1::uuid, $2::uuid, 'Test Album', 'Test Artist')`, relMBID, rgMBID); err != nil {
+		t.Fatalf("insert release: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO library_tracks (path, release_mbid, artist_credit, album_title, track_title)
+		VALUES ('/music/test/01.flac', $1::uuid, 'Test Artist', 'Test Album', 'Track 1')`, relMBID); err != nil {
+		t.Fatalf("insert library_track: %v", err)
+	}
+
+	mbids, err := st.Artists().ListLibraryArtistMBIDsNeedingSync(ctx, 24*time.Hour, 10)
+	if err != nil {
+		t.Fatalf("ListLibraryArtistMBIDsNeedingSync: %v", err)
+	}
+	if len(mbids) != 1 || mbids[0] != artistMBID {
+		t.Fatalf("ListLibraryArtistMBIDsNeedingSync = %v, want [%s]", mbids, artistMBID)
+	}
+
+	now := time.Now().UTC()
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO metadata_refresh_leases (lease_key, owner_id, expires_at, updated_at)
+		VALUES ('expired', 'w1', $1, NOW()), ('active', 'w1', $2, NOW())`,
+		now.Add(-time.Minute), now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("insert metadata_refresh_leases: %v", err)
+	}
+	pruned, err := st.Wanted().PruneExpiredMetadataRefreshLeases(ctx, now)
+	if err != nil {
+		t.Fatalf("PruneExpiredMetadataRefreshLeases: %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("PruneExpiredMetadataRefreshLeases pruned=%d, want 1", pruned)
+	}
+}
