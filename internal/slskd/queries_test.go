@@ -68,6 +68,78 @@ func TestBuildAlbumSearchTiers_CompoundAndCJKReleases(t *testing.T) {
 			album:     "Brainfreeze - EP",
 			wantAnyOf: []string{"DJ Shadow Brainfreeze", "Brainfreeze"},
 		},
+		{
+			name:      "lowercase x six-artist collab",
+			artist:    "moto x Tacxin x Facy x Tek lintowe x Ant x Zero",
+			album:     "Wii",
+			wantAnyOf: []string{"moto Wii"},
+		},
+		{
+			name:      "uppercase X collab",
+			artist:    "Lamianaga X Yabujin",
+			album:     "PANDEMONIUM EXODUS",
+			wantAnyOf: []string{"Lamianaga PANDEMONIUM EXODUS", "PANDEMONIUM EXODUS"},
+		},
+		{
+			name:      "CJK multiply sign and slash album",
+			artist:    "暁Records×Liz Triangle",
+			album:     "First Memory/Next Memory",
+			wantAnyOf: []string{"暁Records First Memory", "First Memory Next Memory"},
+		},
+		{
+			name:      "CJK full-width plus",
+			artist:    "ツジコノリコ＋竹村延和",
+			album:     "EAST FACING BALCONY",
+			wantAnyOf: []string{"ツジコノリコ EAST FACING BALCONY", "EAST FACING BALCONY"},
+		},
+		{
+			name:      "w/ connector with quoted album",
+			artist:    "Deer park w/ Tek lintowe",
+			album:     `"encroachment"`,
+			wantAnyOf: []string{"Deer park encroachment", "encroachment"},
+		},
+		{
+			name:      "w/ connector lowercase",
+			artist:    "feardorian w/ tek lintowe",
+			album:     "like ayumu did it",
+			wantAnyOf: []string{"feardorian like ayumu did it", "like ayumu did it"},
+		},
+		{
+			name:      "vs. with CJK EP suffix",
+			artist:    "DJ SHARPNEL vs. M-Project",
+			album:     "猛虎EP",
+			wantAnyOf: []string{"DJ SHARPNEL 猛虎"},
+		},
+		{
+			name:      "meets connector",
+			artist:    "Busdriver meets Daedelus",
+			album:     "Live Airplane Food",
+			wantAnyOf: []string{"Busdriver Live Airplane Food", "Live Airplane Food"},
+		},
+		{
+			name:      "loves connector CJK",
+			artist:    "デP loves 初音ミク",
+			album:     "股関節脱臼",
+			wantAnyOf: []string{"デP 股関節脱臼", "股関節脱臼"},
+		},
+		{
+			name:      "feat dot no space before CJK",
+			artist:    "Nem feat.初音ミク、鏡音リン、鏡音レン、GUMI、MAYU",
+			album:     "ボクとキミとの時間旅行",
+			wantAnyOf: []string{"Nem ボクとキミとの時間旅行", "ボクとキミとの時間旅行"},
+		},
+		{
+			name:      "smart quotes CJK album",
+			artist:    "メルクマールメルマール",
+			album:     "”キャッコいい” from TOKYO",
+			wantAnyOf: []string{"メルクマールメルマール キャッコいい from TOKYO", "キャッコいい from TOKYO"},
+		},
+		{
+			name:      "middle dot comma feat CJK",
+			artist:    "Joker・Weidinger, Reiche feat. 初音ミク, 鏡音レン, 鏡音リン",
+			album:     "にちようびのヨーグルト",
+			wantAnyOf: []string{"Joker にちようびのヨーグルト", "にちようびのヨーグルト"},
+		},
 	}
 
 	for _, tc := range cases {

@@ -16,11 +16,11 @@ import (
 var (
 	parenRe             = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
 	decorativeBracketRe = regexp.MustCompile(`「[^」]*」|『[^』]*』|~[^~]*~`)
-	relSuffixRe         = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$`)
+	relSuffixRe         = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$|(?:[^\x00-\x7F])(?:ep|EP)$`)
 	versionSufRe        = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$`)
-	featTokenRe         = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?)\b`)
-	artistFeatTokenRe   = regexp.MustCompile(`(?i)\b(?:featuring|feat\.?|ft\.?|with|pres\.?|presents)\b`)
-	artistSplitRe       = regexp.MustCompile(`(?i)\s*(?:,|;|/|、|&|\+|×|\band\b|\bvs\.?\b)\s*`)
+	featTokenRe         = regexp.MustCompile(`(?i)(?:\b(?:featuring|ft\.?)\b|\bfeat\.?(?:\b|\s|[^\x00-\x7F]))`)
+	artistFeatTokenRe   = regexp.MustCompile(`(?i)(?:\b(?:featuring|ft\.?|with|pres\.?|presents|meets|loves)\b|\bw/|\bfeat\.(?:\b|\s|[^\x00-\x7F])|\bfeat\b)`)
+	artistSplitRe       = regexp.MustCompile(`(?i)\s*(?:,|;|/|、|&|\+|＋|×|・|\band\b|\bvs\.?\b)\s*|\s+x\s+`)
 	multiSpaceRe        = regexp.MustCompile(`\s+`)
 	volumeRe            = regexp.MustCompile(`(?i)\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b`)
 	yearPrefixRe        = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
@@ -558,6 +558,16 @@ func stripReleaseTypeSuffix(s string) string {
 	if t == "" {
 		return ""
 	}
+	if m := relSuffixRe.FindStringIndex(t); m != nil {
+		// When the match is a non-ASCII char followed directly by EP, keep the non-ASCII char.
+		matched := t[m[0]:m[1]]
+		if strings.HasSuffix(strings.ToUpper(matched), "EP") && len(matched) > 2 && matched[0] >= 0x80 {
+			stripped := strings.TrimSpace(t[:m[1]-2])
+			if stripped != "" {
+				return stripped
+			}
+		}
+	}
 	stripped := strings.TrimSpace(multiSpaceRe.ReplaceAllString(relSuffixRe.ReplaceAllString(t, ""), " "))
 	if stripped == "" {
 		return t
@@ -733,10 +743,11 @@ func coreAlbumTitle(s string) string {
 }
 
 func splitAlbumTitle(s string) string {
-	for _, sep := range []string{" / ", " + "} {
+	for _, sep := range []string{" / ", " + ", "/"} {
 		if idx := strings.Index(s, sep); idx > 0 {
 			first := coreAlbumTitle(s[:idx])
-			if len([]rune(first)) >= 4 {
+			rest := coreAlbumTitle(s[idx+len(sep):])
+			if len([]rune(first)) >= 4 && (sep != "/" || len([]rune(rest)) >= 4) {
 				return first
 			}
 		}
