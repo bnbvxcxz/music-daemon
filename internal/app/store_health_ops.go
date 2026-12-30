@@ -858,27 +858,38 @@ func (b *StoreBackend) populateMetadataMatchStatus(ctx context.Context, out *Lib
 		return
 	}
 	now := time.Now().UTC()
-	if job, found, err := b.st.Jobs().GetLatestByKind(ctx, worker.JobKindMetadataMatch); err == nil && found {
-		switch job.Status {
-		case "running":
-			status.QueueState = "running"
-		case "pending":
-			if job.RunAt.After(now.Add(5 * time.Second)) {
-				status.QueueState = "deferred"
-				status.QueueRunAt = job.RunAt.UTC().Format("2006-01-02 15:04 UTC")
-				status.QueueError = strings.TrimSpace(job.LastError)
-			} else {
-				status.QueueState = "pending"
-				if !job.RunAt.IsZero() {
-					status.QueueRunAt = job.RunAt.UTC().Format("2006-01-02 15:04 UTC")
-				}
-			}
-		case "failed":
-			status.QueueState = "idle"
-			status.QueueError = strings.TrimSpace(job.LastError)
-		}
-	}
+	b.populateMetadataMatchQueue(ctx, now, &status)
+	b.populateMetadataMatchLastSummary(ctx, &status)
+	b.populateMetadataMatchCooldowns(ctx, now, out, mapped, &status)
+	out.MetadataMatchStatus = status
+}
 
+func (b *StoreBackend) populateMetadataMatchQueue(ctx context.Context, now time.Time, status *MetadataMatchStatusView) {
+	job, found, err := b.st.Jobs().GetLatestByKind(ctx, worker.JobKindMetadataMatch)
+	if err != nil || !found {
+		return
+	}
+	switch job.Status {
+	case "running":
+		status.QueueState = "running"
+	case "pending":
+		if job.RunAt.After(now.Add(5 * time.Second)) {
+			status.QueueState = "deferred"
+			status.QueueRunAt = job.RunAt.UTC().Format("2006-01-02 15:04 UTC")
+			status.QueueError = strings.TrimSpace(job.LastError)
+		} else {
+			status.QueueState = "pending"
+			if !job.RunAt.IsZero() {
+				status.QueueRunAt = job.RunAt.UTC().Format("2006-01-02 15:04 UTC")
+			}
+		}
+	case "failed":
+		status.QueueState = "idle"
+		status.QueueError = strings.TrimSpace(job.LastError)
+	}
+}
+
+func (b *StoreBackend) populateMetadataMatchLastSummary(ctx context.Context, status *MetadataMatchStatusView) {
 	var last worker.MetadataMatchLastSummary
 	if ok, err := b.st.State().GetJSON(ctx, worker.MetadataMatchLastSummaryStateKey, &last); err == nil && ok && !last.FinishedAt.IsZero() {
 		status.HasLastSummary = true
@@ -889,37 +900,41 @@ func (b *StoreBackend) populateMetadataMatchStatus(ctx context.Context, out *Lib
 		status.LastDeferred = last.DeferredMBOutage
 		status.LastTagFailures = last.TagWriteFailures
 	}
+}
 
+func (b *StoreBackend) populateMetadataMatchCooldowns(ctx context.Context, now time.Time, out *LibraryHealthView, mapped []LibraryTrackRow, status *MetadataMatchStatusView) {
 	cooldowns := make(map[string]worker.MetadataMatchCooldownEntry)
-	if ok, err := b.st.State().GetJSON(ctx, worker.MetadataMatchCooldownsStateKey, &cooldowns); err == nil && ok && len(cooldowns) > 0 {
-		for _, ent := range cooldowns {
-			if ent.CooldownUntil.After(now) {
-				status.ActiveCooldowns++
-			}
-		}
-		trackByID := make(map[int64]LibraryTrackRow, len(mapped))
-		for _, tr := range mapped {
-			trackByID[tr.ID] = tr
-		}
-		for i := range out.MissingMBIDAlbums {
-			grp := &out.MissingMBIDAlbums[i]
-			for _, tid := range grp.TrackIDs {
-				tr, ok := trackByID[tid]
-				if !ok || tr.Path == "" {
-					continue
-				}
-				key := worker.MetadataMatchAlbumKey(tr.Path, domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle))
-				if ent, exists := cooldowns[key]; exists && ent.CooldownUntil.After(now) {
-					grp.CooldownActive = true
-					grp.CooldownAttempts = ent.Attempts
-					grp.CooldownUntil = ent.CooldownUntil.UTC().Format("2006-01-02")
-					break
-				}
-			}
+	if ok, err := b.st.State().GetJSON(ctx, worker.MetadataMatchCooldownsStateKey, &cooldowns); err != nil || !ok || len(cooldowns) == 0 {
+		return
+	}
+	for _, ent := range cooldowns {
+		if ent.CooldownUntil.After(now) {
+			status.ActiveCooldowns++
 		}
 	}
+	trackByID := make(map[int64]LibraryTrackRow, len(mapped))
+	for _, tr := range mapped {
+		trackByID[tr.ID] = tr
+	}
+	for i := range out.MissingMBIDAlbums {
+		applyAlbumCooldown(&out.MissingMBIDAlbums[i], trackByID, cooldowns, now)
+	}
+}
 
-	out.MetadataMatchStatus = status
+func applyAlbumCooldown(grp *MissingMBIDAlbumGroup, trackByID map[int64]LibraryTrackRow, cooldowns map[string]worker.MetadataMatchCooldownEntry, now time.Time) {
+	for _, tid := range grp.TrackIDs {
+		tr, ok := trackByID[tid]
+		if !ok || tr.Path == "" {
+			continue
+		}
+		key := worker.MetadataMatchAlbumKey(tr.Path, domain.FirstNonEmpty(tr.AlbumTitle, tr.TrackRow.AlbumTitle))
+		if ent, exists := cooldowns[key]; exists && ent.CooldownUntil.After(now) {
+			grp.CooldownActive = true
+			grp.CooldownAttempts = ent.Attempts
+			grp.CooldownUntil = ent.CooldownUntil.UTC().Format("2006-01-02")
+			return
+		}
+	}
 }
 
 func (b *StoreBackend) populateHealthJobsPage(ctx context.Context, out *LibraryHealthView, limit, offset int) {

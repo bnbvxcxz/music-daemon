@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	// MetadataMatchCooldownsStateKey stores per-album backoff timers in daemon_state.
+	// MetadataMatchCooldownsStateKey stores per-album backoff timers via StateRepo.
 	MetadataMatchCooldownsStateKey = "metadata_match_cooldowns"
-	// MetadataMatchLastSummaryStateKey stores the most recent RunMetadataMatch batch summary in daemon_state.
+	// MetadataMatchLastSummaryStateKey stores the most recent RunMetadataMatch batch summary via StateRepo.
 	MetadataMatchLastSummaryStateKey = "metadata_match_last_summary"
 	metadataMatchPageSize            = 500
 	defaultMetadataMatchLimit        = 12
@@ -97,11 +97,100 @@ func (w *Worker) handleMetadataMatch(ctx context.Context, p MetadataMatchPayload
 	return err
 }
 
+type metadataMatchBatch struct {
+	limit         int
+	now           time.Time
+	cooldowns     map[string]MetadataMatchCooldownEntry
+	cooldownDirty bool
+	processed     int
+	anyMatched    bool
+	offset        int
+	carry         localAlbumGroup
+	hasCarry      bool
+	sum           MetadataMatchSummary
+	breakerErr    error
+}
+
+func (b *metadataMatchBatch) evalGroup(ctx context.Context, w *Worker, grp localAlbumGroup) bool {
+	if ctx.Err() != nil || b.processed >= b.limit {
+		return false
+	}
+	if grp.allIgnored {
+		b.sum.SkippedIgnored++
+		return true
+	}
+	if isAlbumAlreadyFullyMatched(grp.tracks) {
+		return true
+	}
+	if ent, ok := b.cooldowns[grp.key]; ok && ent.CooldownUntil.After(b.now) {
+		return true
+	}
+	b.processed++
+
+	matched, dirty, bErr := w.processMetadataMatchGroup(ctx, grp, b.cooldowns, b.now, &b.sum)
+	if dirty {
+		b.cooldownDirty = true
+	}
+	if matched {
+		b.anyMatched = true
+		for _, tr := range grp.tracks {
+			if !domain.IsValidMBID(tr.ReleaseMBID) && b.offset > 0 {
+				b.offset--
+			}
+		}
+	}
+	if bErr != nil {
+		b.breakerErr = bErr
+		return false
+	}
+	return b.processed < b.limit
+}
+
+func (b *metadataMatchBatch) drainPage(pageGroups []localAlbumGroup, eof bool) []localAlbumGroup {
+	var ready []localAlbumGroup
+	if b.hasCarry {
+		mergedIdx := -1
+		for i := range pageGroups {
+			if pageGroups[i].key == b.carry.key {
+				pageGroups[i] = mergeLocalAlbumGroups(b.carry, pageGroups[i])
+				mergedIdx = i
+				break
+			}
+		}
+		if mergedIdx == -1 {
+			ready = append(ready, b.carry)
+		}
+		b.hasCarry = false
+	}
+	if !eof && len(pageGroups) > 0 {
+		b.carry = pageGroups[len(pageGroups)-1]
+		b.hasCarry = true
+		pageGroups = pageGroups[:len(pageGroups)-1]
+	}
+	return append(ready, pageGroups...)
+}
+
+func (w *Worker) finishMetadataMatchBatch(ctx context.Context, b *metadataMatchBatch, seenAny bool) (MetadataMatchSummary, error) {
+	if !seenAny {
+		w.recordMetadataMatchSummary(ctx, b.sum, time.Now().UTC())
+		return b.sum, nil
+	}
+	if b.cooldownDirty {
+		w.saveMetadataMatchCooldowns(ctx, b.cooldowns)
+	}
+	if b.anyMatched {
+		if err := w.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
+			log.Printf("WARN metadata_match: refresh library summaries: %v", err)
+		}
+	}
+	w.recordMetadataMatchSummary(ctx, b.sum, time.Now().UTC())
+	return b.sum, b.breakerErr
+}
+
 // RunMetadataMatch executes one conservative background MBID auto-matching batch.
 func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (MetadataMatchSummary, error) {
-	var sum MetadataMatchSummary
 	if w.st == nil || !w.st.HasDB() || w.mb == nil {
-		return sum, nil
+		return MetadataMatchSummary{}, nil
 	}
 	limit := p.Limit
 	if limit <= 0 {
@@ -112,104 +201,44 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 	}
 	now := time.Now().UTC()
 	if until := w.mbBreakerOpenUntil(now); until.After(now) {
-		sum.DeferredMBOutage = 1
+		sum := MetadataMatchSummary{DeferredMBOutage: 1}
 		w.recordMetadataMatchSummary(ctx, sum, now)
 		return sum, &httpclient.CircuitOpenError{Host: "musicbrainz.org", Until: until}
 	}
 
-	cooldowns := w.loadMetadataMatchCooldowns(ctx, now)
-	cooldownDirty := false
-	processed := 0
-	anyMatched := false
-	var breakerErr error
-	var carry localAlbumGroup
-	hasCarry := false
-	offset := 0
-
-	evalGroup := func(grp localAlbumGroup) bool {
-		if ctx.Err() != nil || processed >= limit {
-			return false
-		}
-		if grp.allIgnored {
-			sum.SkippedIgnored++
-			return true
-		}
-		if isAlbumAlreadyFullyMatched(grp.tracks) {
-			return true
-		}
-		if ent, ok := cooldowns[grp.key]; ok && ent.CooldownUntil.After(now) {
-			return true
-		}
-		processed++
-
-		matched, dirty, bErr := w.processMetadataMatchGroup(ctx, grp, cooldowns, now, &sum)
-		if dirty {
-			cooldownDirty = true
-		}
-		if matched {
-			anyMatched = true
-			for _, tr := range grp.tracks {
-				if !domain.IsValidMBID(tr.ReleaseMBID) && offset > 0 {
-					offset--
-				}
-			}
-		}
-		if bErr != nil {
-			breakerErr = bErr
-			return false
-		}
-		return processed < limit
+	b := &metadataMatchBatch{
+		limit:     limit,
+		now:       now,
+		cooldowns: w.loadMetadataMatchCooldowns(ctx, now),
 	}
 
 	seenAny := false
-	for processed < limit && ctx.Err() == nil && breakerErr == nil {
-		rows, err := w.st.Tracks().ListTracksMissingReleaseMBIDPage(ctx, metadataMatchPageSize, offset)
+	for b.processed < b.limit && ctx.Err() == nil && b.breakerErr == nil {
+		rows, err := w.st.Tracks().ListTracksMissingReleaseMBIDPage(ctx, metadataMatchPageSize, b.offset)
 		if err != nil {
-			if cooldownDirty {
-				w.saveMetadataMatchCooldowns(ctx, cooldowns)
+			if b.cooldownDirty {
+				w.saveMetadataMatchCooldowns(ctx, b.cooldowns)
 			}
-			if anyMatched {
+			if b.anyMatched {
 				_ = w.st.Tracks().RefreshLibrarySummaries(ctx)
 			}
-			return sum, fmt.Errorf("metadata_match list missing: %w", err)
+			return b.sum, fmt.Errorf("metadata_match list missing: %w", err)
 		}
 		if len(rows) == 0 {
-			if hasCarry {
-				evalGroup(carry)
-				hasCarry = false
+			if b.hasCarry {
+				b.evalGroup(ctx, w, b.carry)
+				b.hasCarry = false
 			}
 			break
 		}
 		seenAny = true
-		offset += len(rows)
+		b.offset += len(rows)
 		eof := len(rows) < metadataMatchPageSize
-		pageGroups := groupUnmatchedLocalAlbums(rows)
-
-		var ready []localAlbumGroup
-		if hasCarry {
-			mergedIdx := -1
-			for i := range pageGroups {
-				if pageGroups[i].key == carry.key {
-					pageGroups[i] = mergeLocalAlbumGroups(carry, pageGroups[i])
-					mergedIdx = i
-					break
-				}
-			}
-			if mergedIdx == -1 {
-				ready = append(ready, carry)
-			}
-			hasCarry = false
-		}
-		if !eof && len(pageGroups) > 0 {
-			carry = pageGroups[len(pageGroups)-1]
-			hasCarry = true
-			pageGroups = pageGroups[:len(pageGroups)-1]
-		}
-		ready = append(ready, pageGroups...)
+		ready := b.drainPage(groupUnmatchedLocalAlbums(rows), eof)
 
 		keepGoing := true
 		for _, grp := range ready {
-			if !evalGroup(grp) {
+			if !b.evalGroup(ctx, w, grp) {
 				keepGoing = false
 				break
 			}
@@ -218,25 +247,10 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 			break
 		}
 	}
-	if hasCarry && processed < limit && ctx.Err() == nil && breakerErr == nil {
-		evalGroup(carry)
+	if b.hasCarry && b.processed < b.limit && ctx.Err() == nil && b.breakerErr == nil {
+		b.evalGroup(ctx, w, b.carry)
 	}
-
-	if !seenAny {
-		w.recordMetadataMatchSummary(ctx, sum, time.Now().UTC())
-		return sum, nil
-	}
-
-	if cooldownDirty {
-		w.saveMetadataMatchCooldowns(ctx, cooldowns)
-	}
-	if anyMatched {
-		if err := w.st.Tracks().RefreshLibrarySummaries(ctx); err != nil {
-			log.Printf("WARN metadata_match: refresh library summaries: %v", err)
-		}
-	}
-	w.recordMetadataMatchSummary(ctx, sum, time.Now().UTC())
-	return sum, breakerErr
+	return w.finishMetadataMatchBatch(ctx, b, seenAny)
 }
 
 func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGroup, cooldowns map[string]MetadataMatchCooldownEntry, now time.Time, sum *MetadataMatchSummary) (matched, cooldownDirty bool, breakerErr error) {
