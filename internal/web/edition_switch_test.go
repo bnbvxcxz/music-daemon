@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -327,10 +328,13 @@ func TestMatchAlbumModalPreservesRGViewRedirect(t *testing.T) {
 	for _, want := range []string{
 		`id="reassign-collision-warn"`,
 		`flex-wrap:wrap`,
-		`checkReassignCollisions`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected reassign modal to include %q", want)
 		}
+	}
+	jsBytes, err := os.ReadFile("static/release_detail.js")
+	if err != nil || !strings.Contains(string(jsBytes), "checkReassignCollisions") {
+		t.Fatalf("expected static/release_detail.js to include checkReassignCollisions (err=%v)", err)
 	}
 }

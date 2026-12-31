@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -319,11 +320,19 @@ func TestMatchAlbumModalSeparatesResultsAndSkipsAutoSearch(t *testing.T) {
 			t.Fatalf("expected %q in match-album-modal", want)
 		}
 	}
-	idx := strings.Index(html, "function openMatchAlbumModal()")
-	if idx < 0 {
-		t.Fatal("openMatchAlbumModal missing")
+	if strings.Contains(html, "<script") {
+		t.Fatal("release_detail.html must not contain inline <script> tags")
 	}
-	snippet := html[idx:min(idx+500, len(html))]
+	jsBytes, err := os.ReadFile("static/release_detail.js")
+	if err != nil {
+		t.Fatalf("read static/release_detail.js: %v", err)
+	}
+	js := string(jsBytes)
+	idx := strings.Index(js, "function openMatchAlbumModal()")
+	if idx < 0 {
+		t.Fatal("openMatchAlbumModal missing in static/release_detail.js")
+	}
+	snippet := js[idx:min(idx+500, len(js))]
 	if strings.Contains(snippet, "runMatchAlbumSearch()") {
 		t.Fatalf("openMatchAlbumModal must not auto-search on open: %s", snippet)
 	}
