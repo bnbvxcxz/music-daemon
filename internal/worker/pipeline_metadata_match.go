@@ -273,7 +273,7 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGroup, cooldowns map[string]MetadataMatchCooldownEntry, now time.Time, sum *MetadataMatchSummary) (matched, cooldownDirty bool, breakerErr error) {
 	cand, ok, skipReason, matchErr := w.findConfidentAlbumMatch(ctx, grp)
 	if matchErr != nil {
-		if _, isBreaker := musicBrainzBreakerDeferUntil(matchErr, time.Now().UTC()); isBreaker {
+		if isUpstreamBreakerErr(JobKindMetadataMatch, matchErr) {
 			sum.DeferredMBOutage++
 			return false, false, matchErr
 		}
@@ -541,7 +541,7 @@ func (w *Worker) searchAndScoreReleases(ctx context.Context, searcher ReleaseSea
 		}
 		rel, rErr := w.cachedGetRelease(ctx, h.MBID, releaseCacheTTL)
 		if rErr != nil {
-			if _, isBreaker := musicBrainzBreakerDeferUntil(rErr, time.Now().UTC()); isBreaker {
+			if isUpstreamBreakerErr(JobKindMetadataMatch, rErr) {
 				return metadataMatchCandidate{}, false, plausible, skipReasonLookupError, rErr
 			}
 			continue
@@ -663,7 +663,7 @@ func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) 
 		}
 		rel, err := w.cachedGetRelease(ctx, ranked[i].mbid, releaseCacheTTL)
 		if err != nil {
-			if _, isBreaker := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); isBreaker {
+			if isUpstreamBreakerErr(JobKindMetadataMatch, err) {
 				return metadataMatchCandidate{}, false, skipReasonLookupError, err
 			}
 			continue

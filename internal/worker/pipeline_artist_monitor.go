@@ -207,7 +207,7 @@ func (w *Worker) handleArtistSync(ctx context.Context, p ArtistSyncPayload) erro
 		}
 		rgs, err := w.cachedListArtistReleaseGroups(ctx, mbid, ArtistSyncTTL)
 		if err != nil {
-			if _, isBreaker := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); isBreaker {
+			if isUpstreamBreakerErr(JobKindArtistSync, err) {
 				return err
 			}
 			domain.Debugf("artist_sync: mbid=%s err=%v", mbid, err)

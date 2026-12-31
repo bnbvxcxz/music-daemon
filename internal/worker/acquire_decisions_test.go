@@ -484,3 +484,251 @@ func TestIsTransientSlskdTransferTimeout(t *testing.T) {
 		t.Fatalf("expected non-timeout HTTP 500 not to be transient: %v", other500)
 	}
 }
+
+func TestClassifyJobErrorPolicyAndBackoff(t *testing.T) {
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name               string
+		jobKind            string
+		err                error
+		attempts           int
+		maxAttempts        int
+		deferCount         int
+		manual             bool
+		wantClass          JobErrorClass
+		wantAction         AcquireErrorAction
+		wantReason         string
+		wantDeferAt        time.Time
+		wantPermanent      bool
+		wantUnlimitedDefer bool
+		wantYieldPriority  bool
+		wantExhaustedFail  bool
+		wantMarkedDeferred bool
+	}{
+		{
+			name:              "permanent empty release MBID on attempt 1",
+			jobKind:           JobKindReleaseAcquire,
+			err:               ErrMissingReleaseMBID,
+			attempts:          1,
+			maxAttempts:       5,
+			wantClass:         JobErrorClassPermanent,
+			wantAction:        AcquireActionFail,
+			wantReason:        "missing_release_mbid",
+			wantPermanent:     true,
+			wantExhaustedFail: true,
+		},
+		{
+			name:              "permanent no releases in group",
+			jobKind:           JobKindReleaseAcquire,
+			err:               errors.New("no releases found for release group rg-123"),
+			attempts:          1,
+			maxAttempts:       3,
+			wantClass:         JobErrorClassPermanent,
+			wantAction:        AcquireActionFail,
+			wantReason:        "no_releases_in_group",
+			wantPermanent:     true,
+			wantExhaustedFail: true,
+		},
+		{
+			name:               "upstream breaker mb 429 on artist_sync",
+			jobKind:            JobKindArtistSync,
+			err:                &mb.APIError{StatusCode: http.StatusTooManyRequests, Endpoint: "/artist/abc"},
+			attempts:           1,
+			maxAttempts:        3,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(35 * time.Second),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "upstream breaker mb 503 retry-after honored",
+			jobKind:            JobKindArtistMonitor,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable, RetryAfter: 2 * time.Minute},
+			attempts:           1,
+			maxAttempts:        3,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(2 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "upstream breaker slskd 409 search conflict",
+			jobKind:            JobKindReleaseAcquire,
+			err:                slskd.ErrSearchConflict,
+			attempts:           1,
+			maxAttempts:        3,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "slskd_unavailable",
+			wantDeferAt:        now.Add(20 * time.Second),
+			wantUnlimitedDefer: true,
+		},
+		{
+			name:               "upstream breaker ytdlp rate limited",
+			jobKind:            JobKindRecordingAcquire,
+			err:                ytdlp.ErrRateLimited,
+			attempts:           1,
+			maxAttempts:        3,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "ytdlp_cooldown",
+			wantDeferAt:        now.Add(15 * time.Minute),
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "metadata_match mb 503 defer 1 backs off 1m",
+			jobKind:            JobKindMetadataMatch,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable},
+			deferCount:         0,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(1 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "metadata_match mb 503 defer 2 backs off 2m",
+			jobKind:            JobKindMetadataMatch,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable},
+			deferCount:         1,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(2 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "metadata_match mb 503 defer 3 backs off 5m",
+			jobKind:            JobKindMetadataMatch,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable},
+			deferCount:         2,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(5 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "metadata_match mb 503 defer 4 backs off 15m",
+			jobKind:            JobKindMetadataMatch,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable},
+			deferCount:         3,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(15 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "metadata_match mb 503 defer 5+ caps at 30m",
+			jobKind:            JobKindMetadataMatch,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable},
+			deferCount:         6,
+			wantClass:          JobErrorClassUpstreamBreaker,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(30 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:               "manual metadata_match mb 503 yields queue priority",
+			jobKind:            JobKindMetadataMatch,
+			err:                &mb.APIError{StatusCode: http.StatusServiceUnavailable},
+			deferCount:         1,
+			manual:             true,
+			wantClass:          JobErrorClassManualPriorityYield,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "musicbrainz_breaker",
+			wantDeferAt:        now.Add(2 * time.Minute),
+			wantUnlimitedDefer: true,
+			wantYieldPriority:  true,
+			wantMarkedDeferred: true,
+		},
+		{
+			name:        "transient generic error retries",
+			jobKind:     JobKindReleaseAcquire,
+			err:         errors.New("socket reset"),
+			attempts:    1,
+			maxAttempts: 3,
+			wantClass:   JobErrorClassTransientRetry,
+			wantAction:  AcquireActionFail,
+			wantReason:  "failed",
+		},
+		{
+			name:               "transient no downloader configured defers",
+			jobKind:            JobKindReleaseAcquire,
+			err:                ErrNoDownloaderConfigured,
+			attempts:           1,
+			maxAttempts:        3,
+			wantClass:          JobErrorClassTransientRetry,
+			wantAction:         AcquireActionDefer,
+			wantReason:         "no_downloader_configured",
+			wantDeferAt:        now.Add(5 * time.Minute),
+			wantMarkedDeferred: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClassifyJobError(tc.jobKind, tc.err, tc.attempts, tc.maxAttempts, tc.deferCount, tc.manual, now)
+			if got.Class != tc.wantClass {
+				t.Fatalf("Class = %q, want %q", got.Class, tc.wantClass)
+			}
+			if got.Action != tc.wantAction {
+				t.Fatalf("Action = %q, want %q", got.Action, tc.wantAction)
+			}
+			if got.Reason != tc.wantReason {
+				t.Fatalf("Reason = %q, want %q", got.Reason, tc.wantReason)
+			}
+			if got.Permanent != tc.wantPermanent {
+				t.Fatalf("Permanent = %v, want %v", got.Permanent, tc.wantPermanent)
+			}
+			if got.UnlimitedDefer != tc.wantUnlimitedDefer {
+				t.Fatalf("UnlimitedDefer = %v, want %v", got.UnlimitedDefer, tc.wantUnlimitedDefer)
+			}
+			if got.YieldPriority != tc.wantYieldPriority {
+				t.Fatalf("YieldPriority = %v, want %v", got.YieldPriority, tc.wantYieldPriority)
+			}
+			if got.MarkExhaustedFail != tc.wantExhaustedFail {
+				t.Fatalf("MarkExhaustedFail = %v, want %v", got.MarkExhaustedFail, tc.wantExhaustedFail)
+			}
+			if got.MarkWantedDeferred != tc.wantMarkedDeferred {
+				t.Fatalf("MarkWantedDeferred = %v, want %v", got.MarkWantedDeferred, tc.wantMarkedDeferred)
+			}
+			if !tc.wantDeferAt.IsZero() && !got.DeferUntil.Equal(tc.wantDeferAt) {
+				t.Fatalf("DeferUntil = %v, want %v", got.DeferUntil, tc.wantDeferAt)
+			}
+		})
+	}
+}
+
+func TestJobIsManual(t *testing.T) {
+	if !jobIsManual(&Job{Payload: []byte(`{"source":"manual"}`)}) {
+		t.Fatal("expected source=manual to be manual")
+	}
+	if !jobIsManual(&Job{Payload: []byte(`{"origin":"manual"}`)}) {
+		t.Fatal("expected origin=manual to be manual")
+	}
+	if !jobIsManual(&Job{Payload: []byte(`{"manual":true}`)}) {
+		t.Fatal("expected manual=true to be manual")
+	}
+	if jobIsManual(&Job{Payload: []byte(`{"source":"auto"}`)}) {
+		t.Fatal("expected source=auto not to be manual")
+	}
+	if jobIsManual(&Job{Payload: []byte(`{invalid`)}) {
+		t.Fatal("expected invalid JSON not to be manual")
+	}
+	if jobIsManual(nil) {
+		t.Fatal("expected nil job not to be manual")
+	}
+}

@@ -1,14 +1,31 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
+)
+
+// JobErrorClass categorizes worker dispatch errors into one explicit policy class.
+type JobErrorClass string
+
+const (
+	// JobErrorClassPermanent marks errors that will not succeed on retry and fail immediately.
+	JobErrorClassPermanent JobErrorClass = "permanent"
+	// JobErrorClassTransientRetry marks retryable or deferred errors that are not upstream circuit breakers.
+	JobErrorClassTransientRetry JobErrorClass = "transient_retry"
+	// JobErrorClassUpstreamBreaker marks upstream outage/rate-limit/breaker errors that defer without consuming attempts.
+	JobErrorClassUpstreamBreaker JobErrorClass = "upstream_breaker"
+	// JobErrorClassManualPriorityYield marks deferred manual jobs that must yield initial queue priority.
+	JobErrorClassManualPriorityYield JobErrorClass = "manual_priority_yield"
 )
 
 // AcquireErrorAction classifies how the worker should handle a failed acquisition/sync dispatch.
@@ -23,15 +40,107 @@ const (
 
 // AcquireErrorDecision describes the pure error-classification outcome for a worker job.
 type AcquireErrorDecision struct {
+	Class              JobErrorClass
 	Action             AcquireErrorAction
 	DeferUntil         time.Time
 	MarkWantedDeferred bool
 	MarkExhaustedFail  bool
 	Permanent          bool
+	UnlimitedDefer     bool
+	YieldPriority      bool
 	Reason             string
 }
 
 const noMatchRetryBackoff = 6 * time.Hour
+
+func isMBBreakerJobKind(jobKind string) bool {
+	switch jobKind {
+	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire, JobKindMetadataMatch:
+		return true
+	default:
+		return false
+	}
+}
+
+func isAcquireJobKind(jobKind string) bool {
+	return jobKind == JobKindReleaseAcquire || jobKind == JobKindRecordingAcquire
+}
+
+func isUpstreamBreakerErr(jobKind string, err error) bool {
+	if !isMBBreakerJobKind(jobKind) {
+		return false
+	}
+	_, ok := musicBrainzBreakerDeferUntil(err, time.Now().UTC())
+	return ok
+}
+
+func isDeferrableDispatchErr(jobKind string, err error) bool {
+	return isUpstreamBreakerErr(jobKind, err) || isTransientSlskdErr(err)
+}
+
+func isTransientSlskdErr(err error) bool {
+	if errors.Is(err, slskd.ErrTransientOutage) ||
+		errors.Is(err, slskd.ErrRateLimited) ||
+		errors.Is(err, slskd.ErrSearchConflict) ||
+		slskd.IsConnectingError(err) ||
+		slskd.IsBanOrLogoutError(err) {
+		return true
+	}
+	if err != nil {
+		var apiErr *slskd.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusInternalServerError &&
+			strings.Contains(apiErr.Endpoint, "/api/v0/transfers/downloads/") &&
+			strings.Contains(strings.ToLower(apiErr.Body), "the wait timed out") {
+			return true
+		}
+	}
+	return false
+}
+
+func slskdUnavailableDeferUntil(err error, now time.Time) (time.Time, bool) {
+	if err == nil {
+		return time.Time{}, false
+	}
+	if slskd.IsConnectingError(err) || errors.Is(err, slskd.ErrSearchConflict) {
+		return now.Add(20 * time.Second), true
+	}
+	if errors.Is(err, ErrSlskdUnavailable) || errors.Is(err, slskd.ErrTransientOutage) {
+		return now.Add(30 * time.Second), true
+	}
+	return time.Time{}, false
+}
+
+func metadataMatchMBDeferBackoff(count int) time.Duration {
+	switch {
+	case count <= 1:
+		return 1 * time.Minute
+	case count == 2:
+		return 2 * time.Minute
+	case count == 3:
+		return 5 * time.Minute
+	case count == 4:
+		return 15 * time.Minute
+	default:
+		return 30 * time.Minute
+	}
+}
+
+func jobIsManual(job *Job) bool {
+	if job == nil || len(job.Payload) == 0 {
+		return false
+	}
+	var meta struct {
+		Source string `json:"source"`
+		Origin string `json:"origin"`
+		Manual bool   `json:"manual"`
+	}
+	if err := json.Unmarshal(job.Payload, &meta); err != nil {
+		return false
+	}
+	return meta.Manual ||
+		strings.EqualFold(strings.TrimSpace(meta.Source), "manual") ||
+		strings.EqualFold(strings.TrimSpace(meta.Origin), "manual")
+}
 
 func isNoReleasesForGroupErr(err error) bool {
 	if err == nil {
@@ -42,27 +151,52 @@ func isNoReleasesForGroupErr(err error) bool {
 
 // ClassifyAcquireError maps a dispatch error and job metadata to a deterministic retry/defer/pause/fail decision.
 func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, now time.Time) AcquireErrorDecision {
-	switch jobKind {
-	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire, JobKindMetadataMatch:
-		if runAt, ok := musicBrainzBreakerDeferUntil(err, now); ok {
-			return AcquireErrorDecision{
-				Action:             AcquireActionDefer,
-				DeferUntil:         runAt,
-				MarkWantedDeferred: true,
-				Reason:             "musicbrainz_breaker",
-			}
+	return ClassifyJobError(jobKind, err, attempts, maxAttempts, 0, false, now)
+}
+
+func classifyMBBreakerDecision(jobKind string, runAt time.Time, deferCount int, manual bool, now time.Time) AcquireErrorDecision {
+	class := JobErrorClassUpstreamBreaker
+	yield := false
+	if jobKind == JobKindMetadataMatch {
+		if backoffAt := now.Add(metadataMatchMBDeferBackoff(deferCount + 1)); backoffAt.After(runAt) {
+			runAt = backoffAt
+		}
+		if manual {
+			class = JobErrorClassManualPriorityYield
+			yield = true
 		}
 	}
-	if jobKind == JobKindReleaseAcquire || jobKind == JobKindRecordingAcquire {
+	return AcquireErrorDecision{
+		Class:              class,
+		Action:             AcquireActionDefer,
+		DeferUntil:         runAt,
+		MarkWantedDeferred: true,
+		UnlimitedDefer:     true,
+		YieldPriority:      yield,
+		Reason:             "musicbrainz_breaker",
+	}
+}
+
+// ClassifyJobError applies the unified table-driven worker error classification and backoff policy.
+func ClassifyJobError(jobKind string, err error, attempts, maxAttempts, deferCount int, manual bool, now time.Time) AcquireErrorDecision {
+	if isMBBreakerJobKind(jobKind) {
+		if runAt, ok := musicBrainzBreakerDeferUntil(err, now); ok {
+			return classifyMBBreakerDecision(jobKind, runAt, deferCount, manual, now)
+		}
+	}
+	if isAcquireJobKind(jobKind) {
 		if runAt, ok := slskdUnavailableDeferUntil(err, now); ok {
 			return AcquireErrorDecision{
-				Action:     AcquireActionDefer,
-				DeferUntil: runAt,
-				Reason:     "slskd_unavailable",
+				Class:          JobErrorClassUpstreamBreaker,
+				Action:         AcquireActionDefer,
+				DeferUntil:     runAt,
+				UnlimitedDefer: true,
+				Reason:         "slskd_unavailable",
 			}
 		}
 		if errors.Is(err, ErrMissingReleaseMBID) {
 			return AcquireErrorDecision{
+				Class:             JobErrorClassPermanent,
 				Action:            AcquireActionFail,
 				MarkExhaustedFail: true,
 				Permanent:         true,
@@ -71,6 +205,7 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 		}
 		if isNoReleasesForGroupErr(err) {
 			return AcquireErrorDecision{
+				Class:             JobErrorClassPermanent,
 				Action:            AcquireActionFail,
 				MarkExhaustedFail: true,
 				Permanent:         true,
@@ -80,6 +215,7 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 		if errors.Is(err, ErrNoMatchingRelease) || strings.Contains(strings.ToLower(err.Error()), "no matching release found on slskd") {
 			exhausted := maxAttempts > 0 && attempts >= maxAttempts
 			return AcquireErrorDecision{
+				Class:             JobErrorClassTransientRetry,
 				Action:            AcquireActionFail,
 				DeferUntil:        now.Add(noMatchRetryBackoff),
 				MarkExhaustedFail: exhausted,
@@ -89,6 +225,7 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 	}
 	if jobKind == JobKindRecordingAcquire && isYtdlpCooldownErr(err) {
 		return AcquireErrorDecision{
+			Class:              JobErrorClassUpstreamBreaker,
 			Action:             AcquireActionDefer,
 			DeferUntil:         now.Add(15 * time.Minute),
 			MarkWantedDeferred: true,
@@ -97,6 +234,7 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 	}
 	if errors.Is(err, ErrNoDownloaderConfigured) {
 		return AcquireErrorDecision{
+			Class:              JobErrorClassTransientRetry,
 			Action:             AcquireActionDefer,
 			DeferUntil:         now.Add(5 * time.Minute),
 			MarkWantedDeferred: true,
@@ -106,6 +244,7 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 	if errors.Is(err, tagger.ErrInsufficientDiskSpace) {
 		exhausted := maxAttempts > 0 && attempts >= maxAttempts
 		return AcquireErrorDecision{
+			Class:              JobErrorClassTransientRetry,
 			Action:             AcquireActionFail,
 			DeferUntil:         now.Add(5 * time.Minute),
 			MarkWantedDeferred: !exhausted,
@@ -115,12 +254,14 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 	}
 	if errors.Is(err, ErrRootsNotWritable) {
 		return AcquireErrorDecision{
+			Class:              JobErrorClassTransientRetry,
 			Action:             AcquireActionFail,
 			MarkWantedDeferred: true,
 			Reason:             "roots_not_writable",
 		}
 	}
 	return AcquireErrorDecision{
+		Class:             JobErrorClassTransientRetry,
 		Action:            AcquireActionFail,
 		MarkExhaustedFail: maxAttempts > 0 && attempts >= maxAttempts,
 		Reason:            "failed",

@@ -50,7 +50,7 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 
 	rel, officialTitle, err := w.resolveReleaseForAcquire(ctx, p)
 	if err != nil {
-		if _, deferMB := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); deferMB || isTransientSlskdErr(err) {
+		if isDeferrableDispatchErr(JobKindReleaseAcquire, err) {
 			return err
 		}
 		w.markWantedFailed(ctx, p.WantedID, "", err)
@@ -460,25 +460,6 @@ func (w *Worker) sweepSlskdStageDir(slskdStageDir string, cutoff time.Time, acti
 		}
 	}
 	return removed
-}
-
-func isTransientSlskdErr(err error) bool {
-	if errors.Is(err, slskd.ErrTransientOutage) ||
-		errors.Is(err, slskd.ErrRateLimited) ||
-		errors.Is(err, slskd.ErrSearchConflict) ||
-		slskd.IsConnectingError(err) ||
-		slskd.IsBanOrLogoutError(err) {
-		return true
-	}
-	if err != nil {
-		var apiErr *slskd.APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusInternalServerError &&
-			strings.Contains(apiErr.Endpoint, "/api/v0/transfers/downloads/") &&
-			strings.Contains(strings.ToLower(apiErr.Body), "the wait timed out") {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *Worker) isAutoQueuedAcquire(ctx context.Context, p ReleaseAcquirePayload) bool {

@@ -529,26 +529,23 @@ func (w *Worker) dispatchSafe(ctx context.Context, job *Job) (err error) {
 func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Duration, dispatchErr error) {
 	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	dec := ClassifyAcquireError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, time.Now().UTC())
+	now := time.Now().UTC()
+	dec := ClassifyJobError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, w.peekDeferCount(job.ID), jobIsManual(job), now)
 	if dec.Action == AcquireActionDefer {
-		now := time.Now().UTC()
 		deferAt := dec.DeferUntil
 		switch dec.Reason {
 		case "musicbrainz_breaker":
-			globalAt := w.nextMBBreakerDeferAt(deferAt)
+			baseAt, _ := musicBrainzBreakerDeferUntil(dispatchErr, now)
+			globalAt := w.nextMBBreakerDeferAt(baseAt)
 			w.recordMBBreakerCooldown(globalAt)
-			deferAt = globalAt
-			if job.Kind == JobKindMetadataMatch {
-				nextCount := w.peekDeferCount(job.ID) + 1
-				if jobBackoffAt := now.Add(metadataMatchMBDeferBackoff(nextCount)); jobBackoffAt.After(deferAt) {
-					deferAt = jobBackoffAt
-				}
+			if globalAt.After(deferAt) {
+				deferAt = globalAt
 			}
 			deferAt = addBreakerDeferJitter(deferAt)
 		case "slskd_unavailable":
 			deferAt = addBreakerDeferJitter(deferAt)
 		}
-		w.deferJob(failCtx, job, deferAt, dispatchErr, dec.Reason == "musicbrainz_breaker" || dec.Reason == "slskd_unavailable")
+		w.deferJob(failCtx, job, deferAt, dispatchErr, dec.UnlimitedDefer)
 		switch dec.Reason {
 		case "musicbrainz_breaker":
 			w.logBreakerDeferral(job.ID, job.Kind, deferAt, dispatchErr)
@@ -606,21 +603,6 @@ func (w *Worker) peekDeferCount(jobID int64) int {
 		return 0
 	}
 	return w.deferCounts[jobID].count
-}
-
-func metadataMatchMBDeferBackoff(count int) time.Duration {
-	switch {
-	case count <= 1:
-		return 1 * time.Minute
-	case count == 2:
-		return 2 * time.Minute
-	case count == 3:
-		return 5 * time.Minute
-	case count == 4:
-		return 15 * time.Minute
-	default:
-		return 30 * time.Minute
-	}
 }
 
 func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
@@ -729,19 +711,6 @@ var ErrNoDownloaderConfigured = errors.New("no downloader configured")
 
 // ErrSlskdUnavailable indicates slskd is offline, connecting, or disconnected and acquire jobs should defer.
 var ErrSlskdUnavailable = errors.New("slskd unavailable")
-
-func slskdUnavailableDeferUntil(err error, now time.Time) (time.Time, bool) {
-	if err == nil {
-		return time.Time{}, false
-	}
-	if slskd.IsConnectingError(err) || errors.Is(err, slskd.ErrSearchConflict) {
-		return now.Add(20 * time.Second), true
-	}
-	if errors.Is(err, ErrSlskdUnavailable) || errors.Is(err, slskd.ErrTransientOutage) {
-		return now.Add(30 * time.Second), true
-	}
-	return time.Time{}, false
-}
 
 func (w *Worker) slskdUnavailableForAcquire() error {
 	reg := w.HealthRegistry()
