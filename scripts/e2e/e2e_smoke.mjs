@@ -199,7 +199,7 @@ async function runForBrowser(browserName) {
       failures.push(`[${browserName}] /covers/{mbid} returned HTTP ${coverRes.status()}`);
     }
 
-    // Local <-> Remote toggle on artist page stays local by default and switches cleanly without reload
+    // Unmatched local artist page renders unified header without dead Remote MBZ View split toggle
     await page.goto(`${BASE_URL}/artists/local?name=E2EArtist`, { waitUntil: "networkidle" });
     await assertLayoutClean("local artist view");
     await page.evaluate(() => { window.__e2eSessionMarker = "alive"; });
@@ -207,28 +207,13 @@ async function runForBrowser(browserName) {
     if (!localViewText.includes("Local Artist Profile")) {
       failures.push(`[${browserName}] /artists/local expected 'Local Artist Profile'`);
     }
-    const remoteBtn = page.locator('a[href*="/artists/local"][href*="show_mb=1"].btn, a[href^="/artists/mbz/"].btn').first();
-    await remoteBtn.waitFor({ state: "visible", timeout: 10000 });
-    await Promise.all([
-      page.waitForLoadState("networkidle").catch(() => {}),
-      remoteBtn.click(),
-    ]);
-    await page.waitForTimeout(200);
-    await assertLayoutClean("artist remote toggle");
-    if (!page.url().includes("show_mb=1") && !page.url().includes("/artists/mbz/")) {
-      failures.push(`[${browserName}] expected remote toggle URL, got ${page.url()}`);
+    if (localViewText.includes("Remote MBZ View") || localViewText.includes("MBZ View")) {
+      failures.push(`[${browserName}] /artists/local must not render deprecated Remote MBZ View / MBZ View split buttons`);
     }
-    const localBtn = page.locator('a[href^="/artists/local?name=E2EArtist"].btn').first();
-    await localBtn.waitFor({ state: "visible", timeout: 10000 });
-    await Promise.all([
-      page.waitForLoadState("networkidle").catch(() => {}),
-      localBtn.click(),
-    ]);
-    await page.waitForTimeout(200);
-    await assertLayoutClean("artist local toggle back");
-    const backLocalText = await page.locator("#main-content").innerText();
-    if (!page.url().includes("/artists/local") || !backLocalText.includes("Local Artist Profile")) {
-      failures.push(`[${browserName}] expected return to Local Artist Profile, got url=${page.url()}`);
+    for (const label of ["Match to MB", "Merge Artists", "Change Artwork"]) {
+      if (!localViewText.includes(label)) {
+        failures.push(`[${browserName}] /artists/local missing unified header button '${label}'`);
+      }
     }
 
     const hasOpenModal = await page.evaluate(() => typeof window.OverlayManager?.openModal === "function");
@@ -431,10 +416,6 @@ async function runForBrowser(browserName) {
 
     // Modal OverlayManager Esc & backdrop close on artist page
     await page.goto(`${BASE_URL}/artists/local?name=E2EArtist`, { waitUntil: "networkidle" });
-    const moreArtistMenu = page.locator('.page-header-actions details.menu summary').first();
-    if ((await moreArtistMenu.count()) === 1) {
-      await moreArtistMenu.click();
-    }
     const mergeModalBtn = page.locator('[data-ui-action="artist-merge"]').first();
     if ((await mergeModalBtn.count()) === 1) {
       await mergeModalBtn.click();
@@ -451,8 +432,8 @@ async function runForBrowser(browserName) {
       }
     }
 
-    // Aborted in-flight poll on rapid navigation (must not overwrite new page)
-    await page.goto(`${BASE_URL}/artists/local?name=E2EArtist&show_mb=1`, { waitUntil: "domcontentloaded" });
+    // Rapid navigation away from artist page (must not overwrite new page)
+    await page.goto(`${BASE_URL}/artists/local?name=E2EArtist`, { waitUntil: "domcontentloaded" });
     await clickSidebarAndCheck("/library");
     if (!page.url().includes("/library")) {
       failures.push(`[${browserName}] rapid navigation away from polling page failed (url=${page.url()})`);
