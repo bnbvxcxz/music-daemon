@@ -420,3 +420,59 @@ func TestClient503SmallRetryAfterSurvives3RetriesWithJitter(t *testing.T) {
 		t.Fatalf("calls = %d, want 4", callsFast.Load())
 	}
 }
+
+func TestSearchCatalogCachesPartialResultsAndSearchArtistsIsSingleCall(t *testing.T) {
+	var artistHits, rgHits, recHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/artist":
+			artistHits.Add(1)
+			_, _ = w.Write([]byte(`{"artists":[{"id":"11111111-1111-4111-8111-111111111111","name":"Test Artist","score":100}]}`))
+		case "/release-group":
+			rgHits.Add(1)
+			_, _ = w.Write([]byte(`{"release-groups":[{"id":"22222222-2222-4222-8222-222222222222","title":"Test Album","primary-type":"Album","score":95}]}`))
+		case "/recording":
+			recHits.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cli := NewClient(
+		WithBaseURL(srv.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+		WithBusyBackoff(time.Millisecond),
+	)
+
+	res1, err := cli.SearchCatalog(context.Background(), "Test Artist")
+	if err != nil {
+		t.Fatalf("SearchCatalog partial err: %v", err)
+	}
+	if len(res1.Artists) != 1 || len(res1.Albums) != 1 {
+		t.Fatalf("expected artist and album hits, got %+v", res1)
+	}
+	if recHits.Load() != 1 {
+		t.Fatalf("expected 0 retries on /recording in SearchCatalog, got %d hits", recHits.Load())
+	}
+
+	// Second call should hit partial cache without re-querying MB.
+	res2, err := cli.SearchCatalog(context.Background(), "Test Artist")
+	if err != nil || len(res2.Artists) != 1 {
+		t.Fatalf("cached partial SearchCatalog failed: res=%+v err=%v", res2, err)
+	}
+	if artistHits.Load() != 1 || rgHits.Load() != 1 || recHits.Load() != 1 {
+		t.Fatalf("expected partial cache hit, got artist=%d rg=%d rec=%d", artistHits.Load(), rgHits.Load(), recHits.Load())
+	}
+
+	// SearchArtists should query only /artist.
+	hits, err := cli.SearchArtists(context.Background(), "Another Artist", 8)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("SearchArtists failed: hits=%+v err=%v", hits, err)
+	}
+	if rgHits.Load() != 1 || recHits.Load() != 1 {
+		t.Fatalf("SearchArtists should not hit release-group or recording, got rg=%d rec=%d", rgHits.Load(), recHits.Load())
+	}
+}

@@ -122,12 +122,13 @@ type Client struct {
 	failures            int
 	pausedUntil         time.Time
 
-	artistNameCache    *Cache[string, string]
-	tagArtistsCache    *Cache[string, domain.TagArtistSearchResult]
-	trackRGCache       *Cache[string, string]
-	trackRGNegCache    *Cache[string, struct{}]
-	catalogSearchCache *Cache[string, CatalogSearchResult]
-	artistProfileCache *Cache[string, ArtistProfile]
+	artistNameCache           *Cache[string, string]
+	tagArtistsCache           *Cache[string, domain.TagArtistSearchResult]
+	trackRGCache              *Cache[string, string]
+	trackRGNegCache           *Cache[string, struct{}]
+	catalogSearchCache        *Cache[string, CatalogSearchResult]
+	catalogSearchPartialCache *Cache[string, CatalogSearchResult]
+	artistProfileCache        *Cache[string, ArtistProfile]
 }
 
 // Option configures a Client instance.
@@ -246,6 +247,7 @@ func NewClient(opts ...Option) *Client {
 	c.trackRGCache = NewCache[string, string](6*time.Hour, 500, c.now)
 	c.trackRGNegCache = NewCache[string, struct{}](10*time.Minute, 500, c.now)
 	c.catalogSearchCache = NewCache[string, CatalogSearchResult](15*time.Minute, 128, c.now)
+	c.catalogSearchPartialCache = NewCache[string, CatalogSearchResult](2*time.Minute, 64, c.now)
 	c.artistProfileCache = NewCache[string, ArtistProfile](30*time.Minute, 128, c.now)
 	return c
 }
@@ -271,8 +273,43 @@ func (c *Client) getJSON(ctx context.Context, path string, params url.Values, ds
 	return fmt.Errorf("musicbrainz request: canceled")
 }
 
+func (c *Client) doBytesWithRetry(sfCtx context.Context, path string, params url.Values, wg *sfWaiterGroup, maxRetries int, sfTimeout time.Duration) ([]byte, error) {
+	body, reqErr := c.doBytes(sfCtx, path, params)
+	for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
+		if wg.hasInteractive.Load() {
+			// Interactive callers cap retries at 1 instead of blocking behind background retry loops.
+			if attempt > 1 {
+				break
+			}
+		} else if !httpclient.IsInteractivePriority(sfCtx) {
+			if waitErr := c.priorityGate.WaitBackground(sfCtx); waitErr != nil {
+				return nil, waitErr
+			}
+			if outErr := c.checkOutage(); outErr != nil {
+				return nil, outErr
+			}
+		}
+		backoff := c.computeBusyBackoff(sfCtx, attempt, reqErr, sfTimeout)
+		if backoff < 0 {
+			c.recordFailure(reqErr)
+			return nil, reqErr
+		}
+		if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
+			c.recordFailure(sleepErr)
+			return nil, sleepErr
+		}
+		body, reqErr = c.doBytes(sfCtx, path, params)
+	}
+	if reqErr != nil {
+		c.recordFailure(reqErr)
+		return nil, reqErr
+	}
+	c.recordSuccess()
+	return body, nil
+}
+
 func (c *Client) runSingleflightGet(ctx context.Context, path string, params url.Values, sfKey string, maxRetries int, dst any, allowCancelRetry bool) (bool, error) {
-	wg := c.acquireSFWaiter(sfKey)
+	wg := c.acquireSFWaiter(sfKey, httpclient.IsInteractivePriority(ctx))
 	ch := c.sf.DoChan(sfKey, func() (any, error) {
 		sfTimeout := defaultTimeout * 3
 		if c.httpClient != nil && c.httpClient.Timeout > 0 {
@@ -284,34 +321,7 @@ func (c *Client) runSingleflightGet(ctx context.Context, path string, params url
 			cancel()
 			c.clearSFWaiter(sfKey, wg)
 		}()
-
-		body, reqErr := c.doBytes(sfCtx, path, params)
-		for attempt := 1; attempt <= maxRetries && isRetryableStatus(reqErr); attempt++ {
-			if !httpclient.IsInteractivePriority(sfCtx) {
-				if waitErr := c.priorityGate.WaitBackground(sfCtx); waitErr != nil {
-					return nil, waitErr
-				}
-				if outErr := c.checkOutage(); outErr != nil {
-					return nil, outErr
-				}
-			}
-			backoff := c.computeBusyBackoff(sfCtx, attempt, reqErr, sfTimeout)
-			if backoff < 0 {
-				c.recordFailure(reqErr)
-				return nil, reqErr
-			}
-			if sleepErr := sleepWithContext(sfCtx, backoff); sleepErr != nil {
-				c.recordFailure(sleepErr)
-				return nil, sleepErr
-			}
-			body, reqErr = c.doBytes(sfCtx, path, params)
-		}
-		if reqErr != nil {
-			c.recordFailure(reqErr)
-			return nil, reqErr
-		}
-		c.recordSuccess()
-		return body, nil
+		return c.doBytesWithRetry(sfCtx, path, params, wg, maxRetries, sfTimeout)
 	})
 	select {
 	case <-ctx.Done():
@@ -334,11 +344,12 @@ func (c *Client) runSingleflightGet(ctx context.Context, path string, params url
 }
 
 type sfWaiterGroup struct {
-	waiters int
-	cancel  context.CancelFunc
+	waiters        int
+	cancel         context.CancelFunc
+	hasInteractive atomic.Bool
 }
 
-func (c *Client) acquireSFWaiter(key string) *sfWaiterGroup {
+func (c *Client) acquireSFWaiter(key string, interactive bool) *sfWaiterGroup {
 	c.sfMu.Lock()
 	defer c.sfMu.Unlock()
 	if c.sfWaiters == nil {
@@ -350,6 +361,9 @@ func (c *Client) acquireSFWaiter(key string) *sfWaiterGroup {
 		c.sfWaiters[key] = wg
 	}
 	wg.waiters++
+	if interactive {
+		wg.hasInteractive.Store(true)
+	}
 	return wg
 }
 
@@ -438,8 +452,10 @@ func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([
 			}
 		}
 	}
-	if err := c.limiter.Wait(ctx); err != nil {
-		return nil, fmt.Errorf("musicbrainz rate limiter: %w", err)
+	if c.budget == nil {
+		if err := c.limiter.Wait(ctx); err != nil {
+			return nil, fmt.Errorf("musicbrainz rate limiter: %w", err)
+		}
 	}
 
 	q := url.Values{}

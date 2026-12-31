@@ -343,6 +343,56 @@ func ClassifyReleaseGroup(rg domain.ReleaseGroup) string {
 	}
 }
 
+// SearchArtists queries MusicBrainz artists with bounded retries and an unfielded fallback on zero hits.
+func (c *Client) SearchArtists(ctx context.Context, query string, limit int) ([]ArtistSearchHit, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 25 {
+		limit = 8
+	}
+	limitStr := strconv.Itoa(limit)
+	var artistResp struct {
+		Artists []struct {
+			ID             string `json:"id"`
+			Name           string `json:"name"`
+			Type           string `json:"type"`
+			Disambiguation string `json:"disambiguation"`
+			Country        string `json:"country"`
+			Score          int    `json:"score"`
+		} `json:"artists"`
+	}
+	artistQuery := BuildArtistSearchQuery(trimmed)
+	primaryCtx, primaryCancel := context.WithTimeout(WithMaxBusyRetries(ctx, min(maxBusyRetriesFromContext(ctx, 1), 1)), 10*time.Second)
+	err := c.getJSON(primaryCtx, "/artist", url.Values{"query": {artistQuery}, "limit": {limitStr}}, &artistResp)
+	primaryCancel()
+	if err != nil {
+		return nil, err
+	}
+	if len(artistResp.Artists) == 0 {
+		// Fall back to an unfielded query so MusicBrainz can match across alternate
+		// indexed fields or tokenization when the fielded query returns zero hits.
+		if fallbackQuery := quoteMBFreeQuery(trimmed); fallbackQuery != "" && fallbackQuery != artistQuery {
+			fbCtx, fbCancel := context.WithTimeout(WithMaxBusyRetries(ctx, 0), 8*time.Second)
+			_ = c.getJSON(fbCtx, "/artist", url.Values{"query": {fallbackQuery}, "limit": {limitStr}}, &artistResp)
+			fbCancel()
+		}
+	}
+	out := make([]ArtistSearchHit, 0, len(artistResp.Artists))
+	for _, a := range artistResp.Artists {
+		out = append(out, ArtistSearchHit{
+			MBID:           domain.NormalizeMBID(a.ID),
+			Name:           strings.TrimSpace(a.Name),
+			Type:           strings.TrimSpace(a.Type),
+			Disambiguation: strings.TrimSpace(a.Disambiguation),
+			Country:        strings.TrimSpace(a.Country),
+			Score:          a.Score,
+		})
+	}
+	return out, nil
+}
+
 // SearchCatalog searches artists, release groups, and recordings for /search.
 func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearchResult, error) {
 	trimmed := strings.TrimSpace(query)
@@ -355,42 +405,20 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 			return cached, nil
 		}
 	}
-
-	out := CatalogSearchResult{Query: trimmed}
-
-	var artistResp struct {
-		Artists []struct {
-			ID             string `json:"id"`
-			Name           string `json:"name"`
-			Type           string `json:"type"`
-			Disambiguation string `json:"disambiguation"`
-			Country        string `json:"country"`
-			Score          int    `json:"score"`
-		} `json:"artists"`
-	}
-	artistQuery := BuildArtistSearchQuery(trimmed)
-	var searchErrs []error
-	err := c.getJSON(ctx, "/artist", url.Values{"query": {artistQuery}, "limit": {"8"}}, &artistResp)
-	if err != nil {
-		searchErrs = append(searchErrs, err)
-	} else if len(artistResp.Artists) == 0 {
-		// Fall back to an unfielded query so MusicBrainz can match across alternate
-		// indexed fields or tokenization when the fielded query returns zero hits.
-		if fallbackQuery := quoteMBFreeQuery(trimmed); fallbackQuery != "" && fallbackQuery != artistQuery {
-			if fbErr := c.getJSON(ctx, "/artist", url.Values{"query": {fallbackQuery}, "limit": {"8"}}, &artistResp); fbErr != nil {
-				searchErrs = append(searchErrs, fbErr)
-			}
+	if c.catalogSearchPartialCache != nil {
+		if cached, ok := c.catalogSearchPartialCache.Get(key); ok {
+			return cached, nil
 		}
 	}
-	for _, a := range artistResp.Artists {
-		out.Artists = append(out.Artists, ArtistSearchHit{
-			MBID:           domain.NormalizeMBID(a.ID),
-			Name:           strings.TrimSpace(a.Name),
-			Type:           strings.TrimSpace(a.Type),
-			Disambiguation: strings.TrimSpace(a.Disambiguation),
-			Country:        strings.TrimSpace(a.Country),
-			Score:          a.Score,
-		})
+
+	out := CatalogSearchResult{Query: trimmed}
+	var searchErrs []error
+
+	artists, err := c.SearchArtists(ctx, trimmed, 8)
+	if err != nil {
+		searchErrs = append(searchErrs, err)
+	} else {
+		out.Artists = artists
 	}
 
 	var rgResp struct {
@@ -406,9 +434,11 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 		} `json:"release-groups"`
 	}
 	rgQuery := quoteMBFreeQuery(trimmed)
-	if err := c.getJSON(ctx, "/release-group", url.Values{"query": {rgQuery}, "limit": {"12"}}, &rgResp); err != nil {
+	rgCtx, rgCancel := context.WithTimeout(WithMaxBusyRetries(ctx, min(maxBusyRetriesFromContext(ctx, 1), 1)), 10*time.Second)
+	if err := c.getJSON(rgCtx, "/release-group", url.Values{"query": {rgQuery}, "limit": {"12"}}, &rgResp); err != nil {
 		searchErrs = append(searchErrs, err)
 	}
+	rgCancel()
 	for _, rg := range rgResp.ReleaseGroups {
 		artistName, artistIDs := parseArtistCredit(rg.ArtistCredit)
 		var artistMBID string
@@ -433,7 +463,9 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 		}
 	}
 
-	recs, err := c.SearchRecordings(ctx, trimmed, 10)
+	recCtx, recCancel := context.WithTimeout(WithMaxBusyRetries(ctx, 0), 8*time.Second)
+	recs, err := c.SearchRecordings(recCtx, trimmed, 10)
+	recCancel()
 	if err != nil {
 		searchErrs = append(searchErrs, err)
 	} else {
@@ -446,8 +478,16 @@ func (c *Client) SearchCatalog(ctx context.Context, query string) (CatalogSearch
 	out.TopResult = pickTopCatalogResult(normalizeForMatch(trimmed), out)
 
 	domain.Debugf("musicbrainz: search_catalog query=%q artists=%d albums=%d recordings=%d errs=%d", trimmed, len(out.Artists), len(out.Albums), len(out.Recordings), len(searchErrs))
-	if c.catalogSearchCache != nil && len(searchErrs) == 0 {
-		c.catalogSearchCache.Set(key, out)
+	if len(searchErrs) == 0 {
+		if c.catalogSearchCache != nil {
+			c.catalogSearchCache.Set(key, out)
+		}
+		if c.catalogSearchPartialCache != nil {
+			c.catalogSearchPartialCache.Delete(key)
+		}
+	} else if c.catalogSearchPartialCache != nil {
+		// Cache partial hits briefly so follow-up reloads do not re-fire all 3-4 sub-queries.
+		c.catalogSearchPartialCache.Set(key, out)
 	}
 	return out, nil
 }
