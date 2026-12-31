@@ -255,9 +255,9 @@ func (r *pgArtistRepo) ListLibraryArtistMBIDsNeedingSync(ctx context.Context, tt
 		) a
 		WHERE NOT EXISTS (
 			SELECT 1 FROM mb_entity_cache c
-			WHERE c.kind = 'artist' AND c.mbid = a.mbid AND c.cached_at > $1
+			WHERE c.kind = $3 AND c.mbid = a.mbid AND c.cached_at > $1
 		)
-		LIMIT $2`, cutoff, limit)
+		LIMIT $2`, cutoff, limit, string(EntityCacheKindArtist))
 	if err != nil {
 		return nil, fmt.Errorf("list library artist mbids needing sync: %w", err)
 	}

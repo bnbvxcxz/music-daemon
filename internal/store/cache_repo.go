@@ -12,9 +12,33 @@ import (
 	"github.com/lib/pq"
 )
 
+// EntityCacheKind identifies the typed payload schema stored in mb_entity_cache.
+type EntityCacheKind string
+
+const (
+	// EntityCacheKindArtist stores web ArtistDetailView payloads.
+	EntityCacheKindArtist EntityCacheKind = "artist"
+	// EntityCacheKindArtistRGs stores worker cached artist release-group lists.
+	EntityCacheKindArtistRGs EntityCacheKind = "artist_rgs"
+	// EntityCacheKindReleaseGroup stores release-group edition lists ([]domain.Release).
+	EntityCacheKindReleaseGroup EntityCacheKind = "release_group"
+	// EntityCacheKindRelease stores detailed release payloads with editions and checked timestamp.
+	EntityCacheKindRelease EntityCacheKind = "release"
+)
+
+// AllEntityCacheKinds returns every defined EntityCacheKind value.
+func AllEntityCacheKinds() []EntityCacheKind {
+	return []EntityCacheKind{
+		EntityCacheKindArtist,
+		EntityCacheKindArtistRGs,
+		EntityCacheKindReleaseGroup,
+		EntityCacheKindRelease,
+	}
+}
+
 // EntityCacheEntry stores a persisted MusicBrainz payload and hit/freshness metadata.
 type EntityCacheEntry struct {
-	Kind           string
+	Kind           EntityCacheKind
 	MBID           string
 	PayloadJSON    string
 	CachedAt       time.Time
@@ -23,27 +47,27 @@ type EntityCacheEntry struct {
 	Stale          bool
 }
 
-// EntityCacheRepo manages typed mb_entity_cache entries (artist | release_group | release).
+// EntityCacheRepo manages typed mb_entity_cache entries.
 type EntityCacheRepo interface {
-	Get(ctx context.Context, kind, mbid string, maxAge time.Duration) (EntityCacheEntry, bool, error)
-	GetBatch(ctx context.Context, kind string, mbids []string, maxAge time.Duration) (map[string]EntityCacheEntry, error)
-	Put(ctx context.Context, kind, mbid, payloadJSON string) error
-	Prune(ctx context.Context, cutoffs map[string]time.Duration, lowFreqAge time.Duration) (int64, error)
+	Get(ctx context.Context, kind EntityCacheKind, mbid string, maxAge time.Duration) (EntityCacheEntry, bool, error)
+	GetBatch(ctx context.Context, kind EntityCacheKind, mbids []string, maxAge time.Duration) (map[string]EntityCacheEntry, error)
+	Put(ctx context.Context, kind EntityCacheKind, mbid, payloadJSON string) error
+	Prune(ctx context.Context, cutoffs map[EntityCacheKind]time.Duration, lowFreqAge time.Duration) (int64, error)
 }
 
 type pgEntityCacheRepo struct{ db dbConn }
 
-func (r *pgEntityCacheRepo) Get(ctx context.Context, kind, mbid string, maxAge time.Duration) (EntityCacheEntry, bool, error) {
+func (r *pgEntityCacheRepo) Get(ctx context.Context, kind EntityCacheKind, mbid string, maxAge time.Duration) (EntityCacheEntry, bool, error) {
 	if r == nil || r.db == nil {
 		return EntityCacheEntry{}, false, nil
 	}
-	k := strings.ToLower(strings.TrimSpace(kind))
+	k := strings.ToLower(strings.TrimSpace(string(kind)))
 	id := strings.ToLower(strings.TrimSpace(mbid))
 	if k == "" || id == "" {
 		return EntityCacheEntry{}, false, nil
 	}
 	var out EntityCacheEntry
-	out.Kind = k
+	out.Kind = EntityCacheKind(k)
 	out.MBID = id
 	err := r.db.QueryRowContext(ctx, `
 		SELECT payload_json, cached_at, last_accessed_at, hit_count
@@ -71,12 +95,12 @@ func (r *pgEntityCacheRepo) Get(ctx context.Context, kind, mbid string, maxAge t
 	return out, true, nil
 }
 
-func (r *pgEntityCacheRepo) GetBatch(ctx context.Context, kind string, mbids []string, maxAge time.Duration) (map[string]EntityCacheEntry, error) {
+func (r *pgEntityCacheRepo) GetBatch(ctx context.Context, kind EntityCacheKind, mbids []string, maxAge time.Duration) (map[string]EntityCacheEntry, error) {
 	out := make(map[string]EntityCacheEntry)
 	if r == nil || r.db == nil || len(mbids) == 0 {
 		return out, nil
 	}
-	k := strings.ToLower(strings.TrimSpace(kind))
+	k := strings.ToLower(strings.TrimSpace(string(kind)))
 	if k == "" {
 		return out, nil
 	}
@@ -104,7 +128,7 @@ func (r *pgEntityCacheRepo) GetBatch(ctx context.Context, kind string, mbids []s
 	defer rows.Close()
 	for rows.Next() {
 		var ent EntityCacheEntry
-		ent.Kind = k
+		ent.Kind = EntityCacheKind(k)
 		if err := rows.Scan(&ent.MBID, &ent.PayloadJSON, &ent.CachedAt, &ent.LastAccessedAt, &ent.HitCount); err != nil {
 			return out, fmt.Errorf("mb_entity_cache scan batch %s: %w", k, err)
 		}
@@ -119,11 +143,11 @@ func (r *pgEntityCacheRepo) GetBatch(ctx context.Context, kind string, mbids []s
 	return out, nil
 }
 
-func (r *pgEntityCacheRepo) Put(ctx context.Context, kind, mbid, payloadJSON string) error {
+func (r *pgEntityCacheRepo) Put(ctx context.Context, kind EntityCacheKind, mbid, payloadJSON string) error {
 	if r == nil || r.db == nil {
 		return nil
 	}
-	k := strings.ToLower(strings.TrimSpace(kind))
+	k := strings.ToLower(strings.TrimSpace(string(kind)))
 	id := strings.ToLower(strings.TrimSpace(mbid))
 	if k == "" || id == "" || strings.TrimSpace(payloadJSON) == "" {
 		return nil
@@ -144,7 +168,7 @@ func (r *pgEntityCacheRepo) Put(ctx context.Context, kind, mbid, payloadJSON str
 	return nil
 }
 
-func (r *pgEntityCacheRepo) Prune(ctx context.Context, cutoffs map[string]time.Duration, lowFreqAge time.Duration) (int64, error) {
+func (r *pgEntityCacheRepo) Prune(ctx context.Context, cutoffs map[EntityCacheKind]time.Duration, lowFreqAge time.Duration) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, nil
 	}
@@ -157,7 +181,7 @@ func (r *pgEntityCacheRepo) Prune(ctx context.Context, cutoffs map[string]time.D
 		res, err := r.db.ExecContext(ctx, `
 			DELETE FROM mb_entity_cache
 			WHERE kind = $1 AND cached_at < $2`,
-			strings.ToLower(strings.TrimSpace(k)), now.Add(-maxAge),
+			strings.ToLower(strings.TrimSpace(string(k))), now.Add(-maxAge),
 		)
 		if err != nil {
 			return deleted, fmt.Errorf("mb_entity_cache prune %s: %w", k, err)
@@ -197,7 +221,7 @@ func (r *pgEntityCacheRepo) Prune(ctx context.Context, cutoffs map[string]time.D
 }
 
 // GetEntityCacheJSON fetches and unmarshals a cached MusicBrainz entity if present.
-func GetEntityCacheJSON(ctx context.Context, st *Store, kind, mbid string, maxAge time.Duration, dst any) (found bool, stale bool) {
+func GetEntityCacheJSON(ctx context.Context, st *Store, kind EntityCacheKind, mbid string, maxAge time.Duration, dst any) (found bool, stale bool) {
 	if st == nil || !st.HasDB() {
 		return false, false
 	}
@@ -212,7 +236,7 @@ func GetEntityCacheJSON(ctx context.Context, st *Store, kind, mbid string, maxAg
 }
 
 // PutEntityCacheJSON marshals and persists a MusicBrainz entity payload in mb_entity_cache.
-func PutEntityCacheJSON(ctx context.Context, st *Store, kind, mbid string, val any) error {
+func PutEntityCacheJSON(ctx context.Context, st *Store, kind EntityCacheKind, mbid string, val any) error {
 	if st == nil || !st.HasDB() {
 		return nil
 	}

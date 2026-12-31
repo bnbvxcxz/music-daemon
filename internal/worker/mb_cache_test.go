@@ -8,6 +8,7 @@ import (
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
 type countingCacheMBClient struct {
@@ -130,7 +131,7 @@ func TestWorkerMetadataCacheHitMissAnd503NoPoison(t *testing.T) {
 	if _, err := w.cachedListArtistReleaseGroups(ctx, missingArtist, artistReleaseGroupsCacheTTL); err == nil {
 		t.Fatal("expected error for uncached artist on MB 503")
 	}
-	if entry, ok, err := st.EntityCache().Get(ctx, "artist_rgs", missingArtist, artistReleaseGroupsCacheTTL); err != nil || ok || entry.PayloadJSON != "" {
+	if entry, ok, err := st.EntityCache().Get(ctx, store.EntityCacheKindArtistRGs, missingArtist, artistReleaseGroupsCacheTTL); err != nil || ok || entry.PayloadJSON != "" {
 		t.Fatalf("uncached MB 503 must not write to cache: ok=%v err=%v", ok, err)
 	}
 }
@@ -145,7 +146,7 @@ func TestWorkerArtistRGsCacheDoesNotCollideWithArtistDetailView(t *testing.T) {
 
 	// Simulate web app writing an ArtistDetailView payload under kind="artist".
 	artistDetailJSON := `{"status":"ready","profile":{"mbid":"` + artistMBID + `","name":"Perfume"}}`
-	if err := st.EntityCache().Put(ctx, "artist", artistMBID, artistDetailJSON); err != nil {
+	if err := st.EntityCache().Put(ctx, store.EntityCacheKindArtist, artistMBID, artistDetailJSON); err != nil {
 		t.Fatalf("seed artist detail: %v", err)
 	}
 
@@ -160,11 +161,32 @@ func TestWorkerArtistRGsCacheDoesNotCollideWithArtistDetailView(t *testing.T) {
 	}
 
 	// "artist" entry must remain untouched, and "artist_rgs" must hold the release groups.
-	gotDetail, ok, err := st.EntityCache().Get(ctx, "artist", artistMBID, artistReleaseGroupsCacheTTL)
+	gotDetail, ok, err := st.EntityCache().Get(ctx, store.EntityCacheKindArtist, artistMBID, artistReleaseGroupsCacheTTL)
 	if err != nil || !ok || gotDetail.PayloadJSON != artistDetailJSON {
 		t.Fatalf("artist detail cache entry was overwritten: ok=%v err=%v payload=%q", ok, err, gotDetail.PayloadJSON)
 	}
-	if _, ok, err := st.EntityCache().Get(ctx, "artist_rgs", artistMBID, artistReleaseGroupsCacheTTL); err != nil || !ok {
+	if _, ok, err := st.EntityCache().Get(ctx, store.EntityCacheKindArtistRGs, artistMBID, artistReleaseGroupsCacheTTL); err != nil || !ok {
 		t.Fatalf("expected artist_rgs cache entry to be populated: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestEntityCacheKindsRoundTripWithoutCollision(t *testing.T) {
+	const sharedMBID = "55555555-5555-4555-8555-555555555555"
+	ctx := context.Background()
+	st := openTestPostgres(t)
+
+	kinds := store.AllEntityCacheKinds()
+	for _, k := range kinds {
+		payload := map[string]string{"kind": string(k)}
+		if err := store.PutEntityCacheJSON(ctx, st, k, sharedMBID, payload); err != nil {
+			t.Fatalf("PutEntityCacheJSON(%q): %v", k, err)
+		}
+	}
+	for _, k := range kinds {
+		var got map[string]string
+		found, stale := store.GetEntityCacheJSON(ctx, st, k, sharedMBID, time.Hour, &got)
+		if !found || stale || got["kind"] != string(k) {
+			t.Fatalf("GetEntityCacheJSON(%q) = (found=%v, stale=%v, got=%v), want kind=%q", k, found, stale, got, k)
+		}
 	}
 }

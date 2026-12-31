@@ -63,7 +63,7 @@ func (b *StoreBackend) GetArtistDetail(ctx context.Context, mbid string) (Artist
 	}
 
 	var persisted ArtistDetailView
-	if found, stale := store.GetEntityCacheJSON(ctx, b.st, "artist", mbid, artistEntityCacheTTL, &persisted); found && persisted.Status == "ready" {
+	if found, stale := store.GetEntityCacheJSON(ctx, b.st, store.EntityCacheKindArtist, mbid, artistEntityCacheTTL, &persisted); found && persisted.Status == "ready" {
 		b.cat.artists.Set(mbid, persisted)
 		if stale {
 			_ = b.RefreshArtistDetail(ctx, mbid)
@@ -349,10 +349,10 @@ func (b *StoreBackend) resolveArtistMBIDFromLocalTracks(ctx context.Context, nam
 	var relEntities, rgEntities map[string]store.EntityCacheEntry
 	if b.st != nil && b.st.HasDB() {
 		if len(relIDs) > 0 {
-			relEntities, _ = b.st.EntityCache().GetBatch(ctx, "release", relIDs, releaseEntityCacheTTL)
+			relEntities, _ = b.st.EntityCache().GetBatch(ctx, store.EntityCacheKindRelease, relIDs, releaseEntityCacheTTL)
 		}
 		if len(rgIDs) > 0 {
-			rgEntities, _ = b.st.EntityCache().GetBatch(ctx, "release_group", rgIDs, rgEntityCacheTTL)
+			rgEntities, _ = b.st.EntityCache().GetBatch(ctx, store.EntityCacheKindReleaseGroup, rgIDs, rgEntityCacheTTL)
 		}
 	}
 	checkedRel := make(map[string]bool, len(relIDs))
@@ -987,10 +987,10 @@ func (b *StoreBackend) batchLoadAlbumEntityCaches(ctx context.Context, albums []
 		}
 	}
 	if len(unresolvedRelIDs) > 0 {
-		relEntities, _ = b.st.EntityCache().GetBatch(ctx, "release", unresolvedRelIDs, releaseEntityCacheTTL)
+		relEntities, _ = b.st.EntityCache().GetBatch(ctx, store.EntityCacheKindRelease, unresolvedRelIDs, releaseEntityCacheTTL)
 	}
 	if len(candidateRGIDs) > 0 {
-		rgEntities, _ = b.st.EntityCache().GetBatch(ctx, "release_group", candidateRGIDs, rgEntityCacheTTL)
+		rgEntities, _ = b.st.EntityCache().GetBatch(ctx, store.EntityCacheKindReleaseGroup, candidateRGIDs, rgEntityCacheTTL)
 	}
 	return relEntities, rgEntities
 }
@@ -1255,7 +1255,7 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 			stale := prev
 			if stale.Profile.Name == "" && len(stale.Profile.Albums) == 0 && b.st != nil && b.st.HasDB() {
 				var cached ArtistDetailView
-				if ok, _ := store.GetEntityCacheJSON(bgCtx, b.st, "artist", mbid, 0, &cached); ok && (cached.Profile.Name != "" || len(cached.Profile.Albums) > 0) {
+				if ok, _ := store.GetEntityCacheJSON(bgCtx, b.st, store.EntityCacheKindArtist, mbid, 0, &cached); ok && (cached.Profile.Name != "" || len(cached.Profile.Albums) > 0) {
 					stale = cached
 				}
 			}
@@ -1285,7 +1285,7 @@ func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) err
 		b.cat.artists.Set(mbid, view)
 
 		_ = stateSet(bgCtx, b, "mb_artist_cache:"+mbid, view)
-		_ = store.PutEntityCacheJSON(bgCtx, b.st, "artist", mbid, view)
+		_ = store.PutEntityCacheJSON(bgCtx, b.st, store.EntityCacheKindArtist, mbid, view)
 		b.maybePruneEntityCache(bgCtx)
 	})
 	return nil

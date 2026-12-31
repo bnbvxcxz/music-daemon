@@ -29,7 +29,7 @@ type cachedReleasePayload struct {
 func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID string, maxAge time.Duration) ([]domain.ReleaseGroup, error) {
 	norm := domain.NormalizeMBID(artistMBID)
 	var cached cachedArtistRGs
-	found, stale := store.GetEntityCacheJSON(ctx, w.st, "artist_rgs", norm, maxAge, &cached)
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, store.EntityCacheKindArtistRGs, norm, maxAge, &cached)
 	hasUsable := found && len(cached.ReleaseGroups) > 0
 	if hasUsable && !stale {
 		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "artist_rgs/" + norm, Outcome: "cache_hit"})
@@ -52,7 +52,7 @@ func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID s
 		return nil, err
 	}
 	if w.st != nil && w.st.HasDB() && len(rgs) > 0 {
-		_ = store.PutEntityCacheJSON(ctx, w.st, "artist_rgs", norm, cachedArtistRGs{
+		_ = store.PutEntityCacheJSON(ctx, w.st, store.EntityCacheKindArtistRGs, norm, cachedArtistRGs{
 			MBID:          norm,
 			ReleaseGroups: rgs,
 		})
@@ -63,7 +63,7 @@ func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID s
 func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister ReleaseGroupLister, rgMBID string, maxAge time.Duration) ([]domain.Release, error) {
 	norm := domain.NormalizeMBID(rgMBID)
 	var cached []domain.Release
-	found, stale := store.GetEntityCacheJSON(ctx, w.st, "release_group", norm, maxAge, &cached)
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, store.EntityCacheKindReleaseGroup, norm, maxAge, &cached)
 	hasUsable := found && len(cached) > 0
 	if hasUsable && !stale {
 		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release_group/" + norm, Outcome: "cache_hit"})
@@ -86,7 +86,7 @@ func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister Relea
 		return nil, err
 	}
 	if w.st != nil && w.st.HasDB() && len(rels) > 0 {
-		_ = store.PutEntityCacheJSON(ctx, w.st, "release_group", norm, rels)
+		_ = store.PutEntityCacheJSON(ctx, w.st, store.EntityCacheKindReleaseGroup, norm, rels)
 	}
 	return rels, nil
 }
@@ -94,7 +94,7 @@ func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister Relea
 func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAge time.Duration) (domain.Release, error) {
 	norm := domain.NormalizeMBID(releaseMBID)
 	var cached cachedReleasePayload
-	found, stale := store.GetEntityCacheJSON(ctx, w.st, "release", norm, maxAge, &cached)
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, store.EntityCacheKindRelease, norm, maxAge, &cached)
 	hasUsable := found && cached.Release.MBID != "" && len(cached.Release.Tracks) > 0
 	if hasUsable && !stale {
 		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release/" + norm, Outcome: "cache_hit"})
@@ -117,7 +117,7 @@ func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAg
 		return domain.Release{}, err
 	}
 	if w.st != nil && w.st.HasDB() && rel.MBID != "" && len(rel.Tracks) > 0 {
-		_ = store.PutEntityCacheJSON(ctx, w.st, "release", norm, cachedReleasePayload{
+		_ = store.PutEntityCacheJSON(ctx, w.st, store.EntityCacheKindRelease, norm, cachedReleasePayload{
 			Release:   rel,
 			Editions:  cached.Editions,
 			CheckedAt: time.Now().UTC(),

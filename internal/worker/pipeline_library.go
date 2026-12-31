@@ -452,11 +452,11 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 	if _, err := w.st.Wanted().PruneExpiredMetadataRefreshLeases(ctx, now); err != nil {
 		log.Printf("WARN prune metadata_refresh_leases: %v", err)
 	}
-	if _, err := w.st.EntityCache().Prune(ctx, map[string]time.Duration{
-		"artist":        7 * 24 * time.Hour,
-		"artist_rgs":    artistReleaseGroupsCacheTTL,
-		"release_group": 7 * 24 * time.Hour,
-		"release":       30 * 24 * time.Hour,
+	if _, err := w.st.EntityCache().Prune(ctx, map[store.EntityCacheKind]time.Duration{
+		store.EntityCacheKindArtist:       7 * 24 * time.Hour,
+		store.EntityCacheKindArtistRGs:    artistReleaseGroupsCacheTTL,
+		store.EntityCacheKindReleaseGroup: 7 * 24 * time.Hour,
+		store.EntityCacheKindRelease:      30 * 24 * time.Hour,
 	}, 48*time.Hour); err != nil {
 		log.Printf("WARN prune mb_entity_cache: %v", err)
 	}

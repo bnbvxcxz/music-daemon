@@ -45,14 +45,14 @@ func TestEntityCacheRepoAndUnmonitorArtistCancelsIncompleteTasks(t *testing.T) {
 	cacheSt := New(sqlDB)
 	ctx := context.Background()
 
-	if err := cacheSt.EntityCache().Put(ctx, "artist", "11111111-1111-4111-8111-111111111111", `{"name":"Perfume"}`); err != nil {
+	if err := cacheSt.EntityCache().Put(ctx, EntityCacheKindArtist, "11111111-1111-4111-8111-111111111111", `{"name":"Perfume"}`); err != nil {
 		t.Fatalf("EntityCache Put error: %v", err)
 	}
-	entry, ok, err := cacheSt.EntityCache().Get(ctx, "artist", "11111111-1111-4111-8111-111111111111", 7*24*time.Hour)
+	entry, ok, err := cacheSt.EntityCache().Get(ctx, EntityCacheKindArtist, "11111111-1111-4111-8111-111111111111", 7*24*time.Hour)
 	if err != nil || !ok || entry.HitCount != 3 || entry.Stale {
 		t.Fatalf("EntityCache Get = (%+v, ok=%v, err=%v)", entry, ok, err)
 	}
-	if _, err := cacheSt.EntityCache().Prune(ctx, map[string]time.Duration{"artist": 7 * 24 * time.Hour}, 7*24*time.Hour); err != nil {
+	if _, err := cacheSt.EntityCache().Prune(ctx, map[EntityCacheKind]time.Duration{EntityCacheKindArtist: 7 * 24 * time.Hour}, 7*24*time.Hour); err != nil {
 		t.Fatalf("EntityCache Prune error: %v", err)
 	}
 
@@ -72,5 +72,26 @@ func TestEntityCacheRepoAndUnmonitorArtistCancelsIncompleteTasks(t *testing.T) {
 	}
 	if !strings.Contains(joined, "status IN ('pending', 'running')") {
 		t.Fatalf("expected unmonitor to cancel pending/running jobs, got:\n%s", joined)
+	}
+}
+
+func TestEntityCacheKindsDistinctAndRoundTrip(t *testing.T) {
+	kinds := AllEntityCacheKinds()
+	if len(kinds) < 4 {
+		t.Fatalf("expected at least 4 EntityCacheKind constants, got %d", len(kinds))
+	}
+	seen := make(map[EntityCacheKind]bool, len(kinds))
+	for _, k := range kinds {
+		norm := strings.ToLower(strings.TrimSpace(string(k)))
+		if norm == "" {
+			t.Fatalf("EntityCacheKind must not be empty")
+		}
+		if string(k) != norm {
+			t.Fatalf("EntityCacheKind %q must be lowercase and trimmed", k)
+		}
+		if seen[k] {
+			t.Fatalf("duplicate EntityCacheKind %q", k)
+		}
+		seen[k] = true
 	}
 }

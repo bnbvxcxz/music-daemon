@@ -371,13 +371,13 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 	}
 
 	// 7. EntityCacheRepo roundtrip & transient empty-key safety.
-	if err := st.EntityCache().Put(ctx, "artist", artistMBID, `{"name":"Björk"}`); err != nil {
+	if err := st.EntityCache().Put(ctx, EntityCacheKindArtist, artistMBID, `{"name":"Björk"}`); err != nil {
 		t.Fatalf("EntityCache.Put: %v", err)
 	}
-	if ent, ok, err := st.EntityCache().Get(ctx, "artist", artistMBID, time.Hour); err != nil || !ok || !strings.Contains(ent.PayloadJSON, "Björk") {
+	if ent, ok, err := st.EntityCache().Get(ctx, EntityCacheKindArtist, artistMBID, time.Hour); err != nil || !ok || !strings.Contains(ent.PayloadJSON, "Björk") {
 		t.Fatalf("EntityCache.Get = (%+v, %v, %v)", ent, ok, err)
 	}
-	if err := st.EntityCache().Put(ctx, "", artistMBID, `{}`); err != nil {
+	if err := st.EntityCache().Put(ctx, EntityCacheKind(""), artistMBID, `{}`); err != nil {
 		t.Fatalf("EntityCache.Put empty kind should be no-op, got: %v", err)
 	}
 
@@ -988,21 +988,21 @@ func TestPostgres500kScaleAndIndexBudgets(t *testing.T) {
 		return err
 	})
 	checkTimed("EntityCache.Get", indexedBudget, func() error {
-		_, ok, err := st.EntityCache().Get(ctx, "release", "0000002a-1111-4111-8111-111111111111", 24*time.Hour)
+		_, ok, err := st.EntityCache().Get(ctx, EntityCacheKindRelease, "0000002a-1111-4111-8111-111111111111", 24*time.Hour)
 		if err != nil || !ok {
 			return fmt.Errorf("ok=%v: %w", ok, err)
 		}
 		return nil
 	})
 	checkTimed("EntityCache.GetBatch", indexedBudget, func() error {
-		got, err := st.EntityCache().GetBatch(ctx, "release", []string{"0000002a-1111-4111-8111-111111111111", "0000002b-1111-4111-8111-111111111111"}, 24*time.Hour)
+		got, err := st.EntityCache().GetBatch(ctx, EntityCacheKindRelease, []string{"0000002a-1111-4111-8111-111111111111", "0000002b-1111-4111-8111-111111111111"}, 24*time.Hour)
 		if err != nil || len(got) != 2 {
 			return fmt.Errorf("len=%d: %w", len(got), err)
 		}
 		return nil
 	})
 	checkTimed("EntityCache.Prune", indexedBudget, func() error {
-		_, err := st.EntityCache().Prune(ctx, map[string]time.Duration{"release": 7 * 24 * time.Hour}, 48*time.Hour)
+		_, err := st.EntityCache().Prune(ctx, map[EntityCacheKind]time.Duration{EntityCacheKindRelease: 7 * 24 * time.Hour}, 48*time.Hour)
 		return err
 	})
 }

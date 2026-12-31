@@ -534,11 +534,11 @@ func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.Sc
 	if dirtyCount > 100 {
 		_ = b.st.Tracks().AnalyzeLibraryTables(finCtx)
 	}
-	_, _ = b.st.EntityCache().Prune(finCtx, map[string]time.Duration{
-		"artist":        artistEntityCacheTTL,
-		"artist_rgs":    artistEntityCacheTTL,
-		"release_group": rgEntityCacheTTL,
-		"release":       releaseEntityCacheTTL,
+	_, _ = b.st.EntityCache().Prune(finCtx, map[store.EntityCacheKind]time.Duration{
+		store.EntityCacheKindArtist:       artistEntityCacheTTL,
+		store.EntityCacheKindArtistRGs:    artistEntityCacheTTL,
+		store.EntityCacheKindReleaseGroup: rgEntityCacheTTL,
+		store.EntityCacheKindRelease:      releaseEntityCacheTTL,
 	}, artistEntityCacheTTL)
 	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(finCtx)
 	if len(res.Tracks) > 0 {

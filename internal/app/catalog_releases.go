@@ -43,11 +43,11 @@ func (b *StoreBackend) maybePruneEntityCache(ctx context.Context) {
 	b.cat.relSyncChecked["entity_cache_prune"] = time.Now()
 	b.cat.mu.Unlock()
 
-	_, _ = b.st.EntityCache().Prune(ctx, map[string]time.Duration{
-		"artist":        artistEntityCacheTTL,
-		"artist_rgs":    artistEntityCacheTTL,
-		"release_group": rgEntityCacheTTL,
-		"release":       releaseEntityCacheTTL,
+	_, _ = b.st.EntityCache().Prune(ctx, map[store.EntityCacheKind]time.Duration{
+		store.EntityCacheKindArtist:       artistEntityCacheTTL,
+		store.EntityCacheKindArtistRGs:    artistEntityCacheTTL,
+		store.EntityCacheKindReleaseGroup: rgEntityCacheTTL,
+		store.EntityCacheKindRelease:      releaseEntityCacheTTL,
 	}, artistEntityCacheTTL)
 }
 
@@ -98,7 +98,7 @@ func (b *StoreBackend) GetReleaseGroupDetail(ctx context.Context, rgMBID, select
 func (b *StoreBackend) loadReleaseGroupEditions(ctx context.Context, rgMBID string) ([]domain.Release, bool) {
 	var editions []domain.Release
 	var stale bool
-	if found, s := store.GetEntityCacheJSON(ctx, b.st, "release_group", rgMBID, rgEntityCacheTTL, &editions); found && len(editions) > 0 {
+	if found, s := store.GetEntityCacheJSON(ctx, b.st, store.EntityCacheKindReleaseGroup, rgMBID, rgEntityCacheTTL, &editions); found && len(editions) > 0 {
 		stale = s
 	} else {
 		_, _ = b.getStateJSON(ctx, "mb_rg_editions:"+rgMBID, &editions)
@@ -278,7 +278,7 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 		}
 		eds = mb.SortReleasesByPriority(eds)
 		_ = stateSet(ctx, b, "mb_rg_editions:"+rgMBID, eds)
-		_ = store.PutEntityCacheJSON(ctx, b.st, "release_group", rgMBID, eds)
+		_ = store.PutEntityCacheJSON(ctx, b.st, store.EntityCacheKindReleaseGroup, rgMBID, eds)
 		if best, ok := mb.SelectBestRelease(eds); ok {
 			if rel, rErr := b.catalog.GetRelease(ctx, best.MBID); rErr == nil && rel.MBID != "" {
 				meta := cachedReleaseMeta{Release: rel, Editions: eds, CheckedAt: time.Now().UTC()}
@@ -286,7 +286,7 @@ func (b *StoreBackend) triggerReleaseGroupSyncAsync(ctx context.Context, rgMBID 
 				b.cat.putRelCacheLocked(best.MBID, meta, time.Now())
 				b.cat.mu.Unlock()
 				_ = stateSet(ctx, b, "mb_release_cache:"+best.MBID, meta)
-				_ = store.PutEntityCacheJSON(ctx, b.st, "release", best.MBID, meta)
+				_ = store.PutEntityCacheJSON(ctx, b.st, store.EntityCacheKindRelease, best.MBID, meta)
 			}
 		}
 	})
@@ -357,7 +357,7 @@ func (b *StoreBackend) loadCachedReleaseMeta(ctx context.Context, mbid string, d
 	b.cat.mu.RUnlock()
 	stale := false
 	if !ok {
-		if found, s := store.GetEntityCacheJSON(ctx, b.st, "release", mbid, releaseEntityCacheTTL, &cached); found {
+		if found, s := store.GetEntityCacheJSON(ctx, b.st, store.EntityCacheKindRelease, mbid, releaseEntityCacheTTL, &cached); found {
 			ok = true
 			stale = s
 		} else if foundLegacy, _ := b.getStateJSON(ctx, "mb_release_cache:"+mbid, &cached); foundLegacy {
@@ -799,13 +799,13 @@ func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 	b.cat.putRelCacheLocked(mbid, meta, time.Now())
 	b.cat.mu.Unlock()
 	_ = stateSet(ctx, b, "mb_release_cache:"+mbid, meta)
-	_ = store.PutEntityCacheJSON(ctx, b.st, "release", mbid, meta)
+	_ = store.PutEntityCacheJSON(ctx, b.st, store.EntityCacheKindRelease, mbid, meta)
 	if b.st != nil && b.st.HasDB() && domain.IsValidMBID(rel.ReleaseGroupMBID) {
 		_ = b.st.Artists().UpsertRelease(ctx, rel, rel.ReleaseGroupMBID)
 	}
 	if domain.IsValidMBID(rel.ReleaseGroupMBID) && len(eds) > 0 {
 		_ = stateSet(ctx, b, "mb_rg_editions:"+rel.ReleaseGroupMBID, eds)
-		_ = store.PutEntityCacheJSON(ctx, b.st, "release_group", rel.ReleaseGroupMBID, eds)
+		_ = store.PutEntityCacheJSON(ctx, b.st, store.EntityCacheKindReleaseGroup, rel.ReleaseGroupMBID, eds)
 	}
 	return true
 }
