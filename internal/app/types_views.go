@@ -215,6 +215,52 @@ type CutoffAlbumGroup struct {
 	TrackIDs         []int64
 }
 
+// MBZRequestRow represents one entry in the live remote MusicBrainz request log.
+type MBZRequestRow struct {
+	Timestamp  string
+	Method     string
+	Path       string
+	StatusCode int
+	Outcome    string
+	DurationMS int64
+	RetryAfter string
+	Error      string
+}
+
+// OutcomeBadgeClass returns a CSS badge class for the MusicBrainz request outcome.
+func (r MBZRequestRow) OutcomeBadgeClass() string {
+	switch r.Outcome {
+	case "ok":
+		return "badge-ok"
+	case "cache_hit":
+		return ""
+	case "stale_fallback", "429":
+		return "badge-warn"
+	case "503", "404", "error":
+		return "badge-err"
+	default:
+		return ""
+	}
+}
+
+// MBZRequestSummary aggregates counts and breaker state for the MBZ Activity strip.
+type MBZRequestSummary struct {
+	Total          int
+	OK             int
+	Status503      int
+	Status429      int
+	Status404      int
+	Errors         int
+	CacheHits      int
+	StaleFallbacks int
+	CacheHitRate   int
+	BreakerOpen    bool
+	BreakerUntil   string
+}
+
+// ClearFailedScope returns the form scope value for clearing failed wanted items.
+func (v ActivityView) ClearFailedScope() string { return "failed" }
+
 // ActivityView represents ActivityView data.
 type ActivityView struct {
 	Tab          string // queue | history | missing | cutoff | mbz_sync
@@ -231,6 +277,8 @@ type ActivityView struct {
 	CutoffUnmet  []LibraryTrackRow
 	CutoffAlbums []CutoffAlbumGroup
 	MBZSync      []MBZSyncRow
+	MBZRequests  []MBZRequestRow
+	MBZSummary   MBZRequestSummary
 }
 
 // DuplicatesView represents DuplicatesView data.

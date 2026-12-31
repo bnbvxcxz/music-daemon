@@ -419,21 +419,55 @@ func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([
 		Provider: "musicbrainz",
 		Spacing:  time.Second,
 	})
+	dur := time.Since(started)
+	logPath := formatLogPath(path, params)
 	if err != nil {
-		domain.Debugf("musicbrainz: GET %s dur=%s err=%v", path, time.Since(started).Round(time.Millisecond), err)
+		domain.Debugf("musicbrainz: GET %s dur=%s err=%v", path, dur.Round(time.Millisecond), err)
 		var se *httpclient.HTTPStatusError
 		if errors.As(err, &se) {
 			ra, _ := se.RetryAfter()
-			return nil, &APIError{
+			raStr := ""
+			if ra > 0 {
+				raStr = ra.Round(time.Second).String()
+			}
+			apiErr := &APIError{
 				StatusCode: se.StatusCode,
 				Endpoint:   path,
 				Body:       strings.TrimSpace(string(se.Body)),
 				RetryAfter: ra,
 				Cause:      se,
 			}
+			RecordRequestLog(RequestLogEntry{
+				Timestamp:  started.UTC(),
+				Method:     http.MethodGet,
+				Path:       logPath,
+				StatusCode: se.StatusCode,
+				Outcome:    classifyRequestOutcome(se.StatusCode, apiErr),
+				DurationMS: dur.Milliseconds(),
+				RetryAfter: raStr,
+				Error:      http.StatusText(se.StatusCode),
+			})
+			return nil, apiErr
 		}
+		RecordRequestLog(RequestLogEntry{
+			Timestamp:  started.UTC(),
+			Method:     http.MethodGet,
+			Path:       logPath,
+			StatusCode: 0,
+			Outcome:    "error",
+			DurationMS: dur.Milliseconds(),
+			Error:      err.Error(),
+		})
 		return nil, fmt.Errorf("musicbrainz request %s: %w", path, err)
 	}
+	RecordRequestLog(RequestLogEntry{
+		Timestamp:  started.UTC(),
+		Method:     http.MethodGet,
+		Path:       logPath,
+		StatusCode: http.StatusOK,
+		Outcome:    "ok",
+		DurationMS: dur.Milliseconds(),
+	})
 	return body, nil
 }
 

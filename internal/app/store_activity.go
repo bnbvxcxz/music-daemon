@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
@@ -43,24 +45,12 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 	if tab != "missing" {
 		missing = nil
 	}
-	var cutoffUnmet []LibraryTrackRow
-	var cutoffAlbums []CutoffAlbumGroup
-	cutoffCount := 0
-	if tab == "cutoff" {
-		cutoffUnmet = b.loadActivityCutoffUnmet(ctx, fl)
-		cutoffAlbums = b.groupCutoffTracksByAlbum(cutoffUnmet)
-		if fl == "" {
-			cutoffCount = b.cachedBelowCutoffCount(ctx)
-			if cutoffCount == 0 && len(cutoffUnmet) > 0 {
-				cutoffCount = len(cutoffUnmet)
-			}
-		} else {
-			cutoffCount = len(cutoffUnmet)
-		}
-	} else {
-		cutoffCount = b.cachedBelowCutoffCount(ctx)
+	cutoffUnmet, cutoffAlbums, cutoffCount := b.loadActivityCutoffSection(ctx, tab, fl)
+	var mbzSync []MBZSyncRow
+	mbzReqs, mbzSummary := LoadMBZRequestLog(ctx, fl)
+	if tab == "mbz_sync" {
+		mbzSync = b.loadActivityMBZSync(ctx, fl)
 	}
-	mbzSync := b.loadActivityMBZSync(ctx, fl)
 
 	view := ActivityView{
 		Tab:          tab,
@@ -70,11 +60,13 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		HistoryCount: historyCount,
 		MissingCount: missingCount,
 		CutoffCount:  cutoffCount,
-		MBZSyncCount: len(mbzSync),
+		MBZSyncCount: mbzSummary.Total,
 		Missing:      missing,
 		CutoffUnmet:  cutoffUnmet,
 		CutoffAlbums: cutoffAlbums,
 		MBZSync:      mbzSync,
+		MBZRequests:  mbzReqs,
+		MBZSummary:   mbzSummary,
 	}
 	if tab == "history" {
 		view.Items = historyItems
@@ -82,6 +74,34 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		view.Items = queueItems
 	}
 	return view, nil
+}
+
+func (b *StoreBackend) loadActivityCutoffSection(ctx context.Context, tab, fl string) ([]LibraryTrackRow, []CutoffAlbumGroup, int) {
+	if tab != "cutoff" {
+		return nil, nil, b.cachedBelowCutoffCount(ctx)
+	}
+	if b.st != nil && b.st.HasDB() && b.peekLibrarySnapshot() == nil {
+		grps, _, totalTracks, gErr := b.GetCutoffAlbumsPage(ctx, fl, 1, 50)
+		if gErr != nil {
+			grps = nil
+			totalTracks = 0
+		}
+		return nil, grps, b.resolveCutoffCount(ctx, fl, totalTracks)
+	}
+	tracks := b.loadActivityCutoffUnmet(ctx, fl)
+	albums := b.groupCutoffTracksByAlbum(tracks)
+	return tracks, albums, b.resolveCutoffCount(ctx, fl, len(tracks))
+}
+
+func (b *StoreBackend) resolveCutoffCount(ctx context.Context, fl string, fallback int) int {
+	if fl != "" {
+		return fallback
+	}
+	c := b.cachedBelowCutoffCount(ctx)
+	if c == 0 && fallback > 0 {
+		return fallback
+	}
+	return c
 }
 
 func (b *StoreBackend) loadActivityWantedTab(ctx context.Context, tab, fl string) (queueItems, historyItems []WantedRow, queueCount, historyCount int, err error) {
@@ -209,12 +229,61 @@ func (b *StoreBackend) loadActivityMissingItems(ctx context.Context, fl string) 
 	return missing
 }
 
+// LoadMBZRequestLog returns recent sanitized MusicBrainz request/cache log entries and summary counts.
+func LoadMBZRequestLog(ctx context.Context, fl string) ([]MBZRequestRow, MBZRequestSummary) {
+	raw := mb.RecentRequestLogs(250)
+	fl = strings.ToLower(strings.TrimSpace(fl))
+	filtered := make([]mb.RequestLogEntry, 0, len(raw))
+	rows := make([]MBZRequestRow, 0, len(raw))
+	for _, e := range raw {
+		if fl != "" &&
+			!strings.Contains(strings.ToLower(e.Path), fl) &&
+			!strings.Contains(strings.ToLower(e.Outcome), fl) &&
+			!strings.Contains(strings.ToLower(e.Error), fl) &&
+			!strings.Contains(strings.ToLower(e.Method), fl) {
+			continue
+		}
+		filtered = append(filtered, e)
+		rows = append(rows, MBZRequestRow{
+			Timestamp:  FormatTimeInCtx(ctx, e.Timestamp, "15:04:05"),
+			Method:     e.Method,
+			Path:       e.Path,
+			StatusCode: e.StatusCode,
+			Outcome:    e.Outcome,
+			DurationMS: e.DurationMS,
+			RetryAfter: e.RetryAfter,
+			Error:      e.Error,
+		})
+	}
+	s := mb.SummarizeRequestLogs(filtered)
+	sum := MBZRequestSummary{
+		Total:          s.Total,
+		OK:             s.OK,
+		Status503:      s.Status503,
+		Status429:      s.Status429,
+		Status404:      s.Status404,
+		Errors:         s.Errors,
+		CacheHits:      s.CacheHits,
+		StaleFallbacks: s.StaleFallbacks,
+		CacheHitRate:   s.CacheHitRate,
+	}
+	now := time.Now().UTC()
+	for _, cs := range httpclient.OpenCircuits() {
+		if cs.State == "open" && strings.Contains(strings.ToLower(cs.Host), "musicbrainz") && cs.OpenUntil.After(now) {
+			sum.BreakerOpen = true
+			sum.BreakerUntil = FormatTimeInCtx(ctx, cs.OpenUntil, "15:04:05")
+			break
+		}
+	}
+	return rows, sum
+}
+
 func (b *StoreBackend) loadActivityMBZSync(ctx context.Context, fl string) []MBZSyncRow {
 	var rows []MBZSyncRow
 	if b.st != nil && b.st.HasDB() {
-		if jobs, err := b.st.Jobs().ListRecent(ctx, 100); err == nil {
+		if jobs, err := b.st.Jobs().ListRecent(ctx, 50); err == nil {
 			for _, j := range jobs {
-				if j.Kind != "artist_monitor" && j.Kind != "artist_sync" && !strings.Contains(strings.ToLower(j.Kind), "mb") {
+				if j.Kind != "metadata_match" && j.Kind != "artist_monitor" && j.Kind != "artist_sync" && !strings.Contains(strings.ToLower(j.Kind), "mb") {
 					continue
 				}
 				row := MBZSyncRow{
@@ -310,7 +379,9 @@ func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) [
 		defRule := b.defaultRule
 		b.mu.RUnlock()
 		prof := QualityProfileForRule(defRule)
-		excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, prof) && MeetsQualityCutoff(judge.TierOtherLossless, prof)
+		excludeLossless := MeetsQualityCutoff(judge.TierFLACHiRes, prof) &&
+			MeetsQualityCutoff(judge.TierFLACStandard, prof) &&
+			MeetsQualityCutoff(judge.TierOtherLossless, prof)
 		qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if dbRows, err := b.st.Tracks().ListTracksCandidateCutoffPage(qCtx, fl, excludeLossless, 0, 0); err == nil {
@@ -328,6 +399,178 @@ func (b *StoreBackend) loadActivityCutoffUnmet(ctx context.Context, fl string) [
 		cutoffUnmet = append(cutoffUnmet, tr)
 	}
 	return cutoffUnmet
+}
+
+// GetCutoffTracksPage returns one paginated page of Cutoff Unmet tracks.
+func (b *StoreBackend) GetCutoffTracksPage(ctx context.Context, filter string, page, limit int) ([]LibraryTrackRow, int, error) {
+	fl := strings.ToLower(strings.TrimSpace(filter))
+	if limit <= 0 {
+		limit = 50
+	}
+	if page <= 0 {
+		page = 1
+	}
+	offset := (page - 1) * limit
+	if b.st == nil || !b.st.HasDB() || b.peekLibrarySnapshot() != nil {
+		all := b.loadActivityCutoffUnmet(ctx, fl)
+		if offset >= len(all) {
+			return nil, len(all), nil
+		}
+		end := min(offset+limit, len(all))
+		return all[offset:end], len(all), nil
+	}
+	b.mu.RLock()
+	defRule := b.defaultRule
+	b.mu.RUnlock()
+	prof := QualityProfileForRule(defRule)
+	excludeLossless := MeetsQualityCutoff(judge.TierFLACHiRes, prof) &&
+		MeetsQualityCutoff(judge.TierFLACStandard, prof) &&
+		MeetsQualityCutoff(judge.TierOtherLossless, prof)
+	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _, totalTracks, err := b.st.Tracks().ListCutoffAlbumGroupsPage(qCtx, fl, excludeLossless, 1, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	dbRows, err := b.st.Tracks().ListTracksCandidateCutoffPage(qCtx, fl, excludeLossless, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	tracks := mapStoreTracksToWeb(ctx, dbRows, prof)
+	out := make([]LibraryTrackRow, 0, len(tracks))
+	for _, tr := range tracks {
+		if tr.NeedsUpgrade {
+			out = append(out, tr)
+		}
+	}
+	return out, totalTracks, nil
+}
+
+// GetCutoffAlbumsPage returns one SQL-paginated page of Cutoff Unmet album groups.
+func (b *StoreBackend) GetCutoffAlbumsPage(ctx context.Context, filter string, page, limit int) ([]CutoffAlbumGroup, int, int, error) {
+	fl := strings.ToLower(strings.TrimSpace(filter))
+	if limit <= 0 {
+		limit = 50
+	}
+	if page <= 0 {
+		page = 1
+	}
+	offset := (page - 1) * limit
+	if b.st == nil || !b.st.HasDB() {
+		all := b.groupCutoffTracksByAlbum(b.loadActivityCutoffUnmet(ctx, fl))
+		totalAlbums := len(all)
+		totalTracks := 0
+		for _, g := range all {
+			totalTracks += g.TrackCount
+		}
+		if offset >= len(all) {
+			return nil, totalAlbums, totalTracks, nil
+		}
+		end := min(offset+limit, len(all))
+		return all[offset:end], totalAlbums, totalTracks, nil
+	}
+
+	b.mu.RLock()
+	defRule := b.defaultRule
+	b.mu.RUnlock()
+	prof := QualityProfileForRule(defRule)
+	excludeLossless := MeetsQualityCutoff(judge.TierFLACHiRes, prof) &&
+		MeetsQualityCutoff(judge.TierFLACStandard, prof) &&
+		MeetsQualityCutoff(judge.TierOtherLossless, prof)
+
+	qCtx, cancel := store.WithStatementTimeout(ctx, 5*time.Second)
+	defer cancel()
+	sqlGroups, totalAlbums, totalTracks, err := b.st.Tracks().ListCutoffAlbumGroupsPage(qCtx, fl, excludeLossless, limit, offset)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if len(sqlGroups) == 0 {
+		return nil, totalAlbums, totalTracks, nil
+	}
+
+	// Fetch track metadata only for the album groups on the current page.
+	var pageTrackIDs []int64
+	for _, g := range sqlGroups {
+		pageTrackIDs = append(pageTrackIDs, g.TrackIDs...)
+	}
+	byID := make(map[int64]LibraryTrackRow, len(pageTrackIDs))
+	if dbTracks, tErr := b.st.Tracks().ListTracksByIDs(qCtx, pageTrackIDs); tErr == nil {
+		for _, tr := range mapStoreTracksToWeb(ctx, dbTracks, prof) {
+			byID[tr.ID] = tr
+		}
+	}
+
+	groups := make([]CutoffAlbumGroup, 0, len(sqlGroups))
+	for _, sg := range sqlGroups {
+		var tracks []LibraryTrackRow
+		var ids []int64
+		lowestRank := -1
+		lowestQuality := "Unknown"
+		for _, tid := range sg.TrackIDs {
+			tr, ok := byID[tid]
+			if !ok {
+				continue
+			}
+			// Filter out tracks that actually meet cutoff (e.g. mixed lossy/lossless albums when not excluded in SQL).
+			if !tr.NeedsUpgrade {
+				continue
+			}
+			tracks = append(tracks, tr)
+			ids = append(ids, tid)
+			tier := cutoffTrackTier(tr)
+			rank := cutoffTierRank(tier, prof)
+			qLabel := domain.FirstNonEmpty(tr.QualityLabel, string(tier), "Unknown")
+			if rank > lowestRank {
+				lowestRank = rank
+				lowestQuality = qLabel
+			}
+		}
+		if len(tracks) == 0 {
+			continue
+		}
+		detailURL := ""
+		if sg.FirstTrackID > 0 {
+			detailURL = localAlbumURL(sg.FirstTrackID)
+		} else if sg.ReleaseMBID != "" {
+			detailURL = CanonicalAlbumURL("", sg.ReleaseMBID, 0)
+		}
+		groups = append(groups, CutoffAlbumGroup{
+			Key:              sg.AlbumKey,
+			ArtistName:       sg.ArtistName,
+			AlbumTitle:       sg.AlbumTitle,
+			ReleaseMBID:      domain.NormalizeMBID(sg.ReleaseMBID),
+			ReleaseGroupMBID: domain.NormalizeMBID(sg.ReleaseGroupMBID),
+			FirstTrackID:     sg.FirstTrackID,
+			DetailURL:        detailURL,
+			TrackCount:       len(tracks),
+			LowestQuality:    lowestQuality,
+			LowestRank:       lowestRank,
+			Tracks:           tracks,
+			TrackIDs:         ids,
+		})
+	}
+	return groups, totalAlbums, totalTracks, nil
+}
+
+func cutoffTrackTier(tr LibraryTrackRow) judge.QualityTier {
+	label := strings.TrimSpace(tr.QualityLabel)
+	if label != "" {
+		if t := judge.QualityTier(label); defaultTierOrderRank(t) != int(^uint(0)>>1) {
+			return t
+		}
+		if t := judge.ClassifyAdvertisedQuality(label, 0, 0, 0); t != judge.TierUnknown {
+			return t
+		}
+	}
+	return judge.ClassifyAdvertisedQuality(tr.Path, 0, 0, 0)
+}
+
+func cutoffTierRank(tier judge.QualityTier, prof judge.QualityProfile) int {
+	rank := judge.RankTier(tier, prof)
+	if rank == int(^uint(0)>>1) {
+		return defaultTierOrderRank(tier)
+	}
+	return rank
 }
 
 func (b *StoreBackend) groupCutoffTracksByAlbum(tracks []LibraryTrackRow) []CutoffAlbumGroup {
@@ -349,8 +592,8 @@ func (b *StoreBackend) groupCutoffTracksByAlbum(tracks []LibraryTrackRow) []Cuto
 		if key == "" {
 			key = strings.ToLower(strings.TrimSpace(artist)) + "||" + strings.ToLower(strings.TrimSpace(album))
 		}
-		tier := judge.ClassifyAdvertisedQuality(tr.Path+" "+tr.QualityLabel, 0, 0, 0)
-		rank := judge.RankTier(tier, prof)
+		tier := cutoffTrackTier(tr)
+		rank := cutoffTierRank(tier, prof)
 		qLabel := domain.FirstNonEmpty(tr.QualityLabel, string(tier), "Unknown")
 
 		idx, exists := byKey[key]

@@ -21,7 +21,7 @@
   <a href="/activity?tab=history&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "history"}}class="active"{{end}}>History ({{.Activity.HistoryCount}})</a>
   <a href="/activity?tab=missing&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "missing"}}class="active"{{end}}>Missing ({{.Activity.MissingCount}})</a>
   <a href="/activity?tab=cutoff&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "cutoff"}}class="active"{{end}}>Cutoff Unmet ({{.Activity.CutoffCount}})</a>
-  <a href="/activity?tab=mbz_sync&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "mbz_sync"}}class="active"{{end}}>MBZ Sync ({{.Activity.MBZSyncCount}})</a>
+  <a href="/activity?tab=mbz_sync&filter={{.Activity.Filter | urlquery}}" {{if eq .Activity.Tab "mbz_sync"}}class="active"{{end}}>MBZ Activity ({{.Activity.MBZSyncCount}})</a>
 </div>
 
 <div class="card">
@@ -40,6 +40,18 @@
       <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
       <input type="hidden" name="scope" value="{{.Activity.Tab}}">
       <button type="submit">Clear Completed</button>
+    </form>
+    {{if eq .Activity.Tab "history"}}
+    <form method="post" action="/queue/clear" class="inline" data-confirm="Clear all failed items from history?">
+      <input type="hidden" name="redirect" value="/activity?tab=history">
+      <input type="hidden" name="scope" value="{{.Activity.ClearFailedScope}}">
+      <button type="submit">Clear Failed</button>
+    </form>
+    {{end}}
+    <form method="post" action="/queue/clear" class="inline" data-confirm="Clear ALL pending, active, failed, and completed items? Active transfers will be canceled.">
+      <input type="hidden" name="redirect" value="/activity?tab={{.Activity.Tab}}">
+      <input type="hidden" name="scope" value="all">
+      <button type="submit" class="btn-danger">Clear All</button>
     </form>
   </div>
   {{end}}
@@ -81,7 +93,7 @@
 <div class="card">
   <div class="muted">Monitored release groups not yet complete in your library.</div>
   <div class="actions">
-    <form method="post" action="/activity/missing/grab-all" class="inline">
+    <form method="post" action="/activity/missing/grab-all" class="inline" hx-post="/activity/missing/grab-all" hx-disabled-elt="find button">
       <input type="hidden" name="redirect" value="/activity?tab=queue">
       <button type="submit" class="btn-primary" {{if or $.RootsReadOnlyMode (eq (len .Activity.Missing) 0)}}disabled{{end}}>Grab All Missing</button>
     </form>
@@ -120,22 +132,26 @@
     Indexed tracks below the configured quality cutoff ({{.Activity.CutoffCount}} total{{if .Activity.Filter}} matching filter{{end}}).
     “Queue All Upgrades” enqueues all eligible monitored releases (respecting cooldowns).
   </div>
-  <div class="actions" style="justify-content:space-between;flex-wrap:wrap;">
-    <div class="actions">
+  <div class="actions" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-top:0.5rem;">
+    <div class="actions" role="group" aria-label="Cutoff view toggle">
       <a href="/activity?tab=cutoff&view=albums{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}" class="btn{{if ne .Activity.CutoffView "tracks"}} btn-primary{{end}}">Albums</a>
       <a href="/activity?tab=cutoff&view=tracks{{if .Activity.Filter}}&filter={{urlquery .Activity.Filter}}{{end}}" class="btn{{if eq .Activity.CutoffView "tracks"}} btn-primary{{end}}">Tracks</a>
     </div>
-    <div class="actions">
-      <a class="btn" href="/stats?smart=below_cutoff">Inspect in Stats</a>
-      <a class="btn" hx-boost="false" href="/export/playlist.m3u?view=below_cutoff">Export M3U</a>
-      <form method="post" action="/maintenance/auto-match" class="inline">
-        <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
-        <button type="submit">Run Auto-Match</button>
-      </form>
-      <form method="post" action="/stats/queue-upgrades" class="inline">
-        <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
-        <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>
-      </form>
+    <div class="actions" style="flex-wrap:wrap;gap:0.75rem;">
+      <div class="actions" role="group" aria-label="Cutoff actions">
+        <form method="post" action="/maintenance/auto-match" class="inline">
+          <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
+          <button type="submit">Run Auto-Match</button>
+        </form>
+        <form method="post" action="/stats/queue-upgrades" class="inline">
+          <input type="hidden" name="redirect" value="{{.PaginationBaseURL}}">
+          <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue All Upgrades</button>
+        </form>
+      </div>
+      <div class="actions" role="group" aria-label="Cutoff utilities">
+        <a class="btn" href="/stats?smart=below_cutoff">Inspect in Stats</a>
+        <a class="btn" hx-boost="false" href="/export/playlist.m3u?view=below_cutoff">Export M3U</a>
+      </div>
     </div>
   </div>
 </div>
@@ -189,7 +205,9 @@
       <td class="col-actions">
         <div class="actions">
           {{if .ReleaseMBID}}
-          <button type="button" hx-post="/wanted" hx-vals='{"kind":"release","mbid":"{{.ReleaseMBID}}","artist_name":{{printf "%q" .ArtistName}},"title":{{printf "%q" .AlbumTitle}},"mode":"grab_now","redirect":"{{$.PaginationBaseURL}}"}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue Upgrade</button>
+          <button type="button" hx-post="/wanted" hx-vals='{"kind":"release","mbid":"{{.ReleaseMBID}}","artist_name":{{printf "%q" .ArtistName}},"title":{{printf "%q" .AlbumTitle}},"mode":"upgrade","redirect":"{{$.PaginationBaseURL}}"}' {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Queue Upgrade</button>
+          {{else}}
+          <a class="btn" href="/albums/local/{{.FirstTrackID}}" title="Match this album to a MusicBrainz release to enable Queue Upgrade" style="opacity:0.75;">Match MBID</a>
           {{end}}
           <form method="post" action="/library/tracks/batch" class="inline">
             {{range .TrackIDs}}<input type="hidden" name="track_ids" value="{{.}}">{{end}}
@@ -209,29 +227,49 @@
 
 {{else if eq .Activity.Tab "mbz_sync"}}
 <div class="card">
-  <div class="muted">Queued, active, and recent background MusicBrainz matching &amp; enrichment jobs.</div>
+  <div class="actions" style="flex-wrap:wrap;gap:0.5rem;align-items:center;">
+    <span class="badge">Recent: {{.Activity.MBZSummary.Total}}</span>
+    <span class="badge badge-ok">200: {{.Activity.MBZSummary.OK}}</span>
+    <span class="badge{{if gt .Activity.MBZSummary.Status503 0}} badge-err{{end}}">503: {{.Activity.MBZSummary.Status503}}</span>
+    <span class="badge{{if gt .Activity.MBZSummary.Status429 0}} badge-warn{{end}}">429: {{.Activity.MBZSummary.Status429}}</span>
+    <span class="badge">Cache hit: {{.Activity.MBZSummary.CacheHits}} ({{.Activity.MBZSummary.CacheHitRate}}%)</span>
+    {{if gt .Activity.MBZSummary.StaleFallbacks 0}}<span class="badge badge-warn">Stale fallback: {{.Activity.MBZSummary.StaleFallbacks}}</span>{{end}}
+    {{if .Activity.MBZSummary.BreakerOpen}}<span class="badge badge-err">Breaker open until {{.Activity.MBZSummary.BreakerUntil}}</span>{{end}}
+  </div>
 </div>
 <div class="table-wrap"><table class="activity-mbz-table">
   <thead>
-    <tr><th>Kind</th><th>Target</th><th>Status</th><th>Details / Error</th><th>Updated</th></tr>
+    <tr><th>Time</th><th>Method</th><th>Path / Query</th><th>Status</th><th>Duration</th><th>Details</th></tr>
   </thead>
-  <tbody>
-    {{range .Activity.MBZSync}}
-    <tr>
-      <td style="white-space:nowrap;"><code>{{.Kind}}</code></td>
-      <td>{{if .DetailURL}}<a href="{{.DetailURL}}"><strong>{{.Target}}</strong></a>{{else}}<strong>{{.Target}}</strong>{{end}}</td>
-      <td>
-        <span class="badge {{.StatusBadgeClass}}">{{.Status}}</span>
-        {{if gt .Attempts 0}}<span class="muted">({{.Attempts}} attempts)</span>{{end}}
-      </td>
-      <td class="muted">{{if .Error}}<span class="badge badge-err">{{.Error}}</span>{{else}}—{{end}}</td>
-      <td class="muted">{{if .UpdatedAt}}{{.UpdatedAt}}{{else}}—{{end}}</td>
-    </tr>
-    {{else}}
-    <tr><td colspan="5" class="muted">No background MusicBrainz matching or enrichment jobs recorded.</td></tr>
-    {{end}}
+  <tbody id="mbz-rows" hx-get="/activity/mbz/rows?filter={{.Activity.Filter | urlquery}}" hx-trigger="every 3s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disinherit="hx-select hx-target hx-swap">
+    {{template "mbz_rows" .Activity.MBZRequests}}
   </tbody>
 </table></div>
+
+<details class="card" style="margin-top:0.75rem;" open>
+  <summary style="cursor:pointer;font-weight:600;">Recent Background MusicBrainz Jobs ({{len .Activity.MBZSync}})</summary>
+  <div class="table-wrap" style="margin-top:0.5rem;"><table class="activity-mbz-table">
+    <thead>
+      <tr><th>Kind</th><th>Target</th><th>Status</th><th>Details / Error</th><th>Updated</th></tr>
+    </thead>
+    <tbody>
+      {{range .Activity.MBZSync}}
+      <tr>
+        <td style="white-space:nowrap;"><code>{{.Kind}}</code></td>
+        <td>{{if .DetailURL}}<a href="{{.DetailURL}}"><strong>{{.Target}}</strong></a>{{else}}<strong>{{.Target}}</strong>{{end}}</td>
+        <td>
+          <span class="badge {{.StatusBadgeClass}}">{{.Status}}</span>
+          {{if gt .Attempts 0}}<span class="muted">({{.Attempts}} attempts)</span>{{end}}
+        </td>
+        <td class="muted">{{if .Error}}<span class="badge badge-err">{{.Error}}</span>{{else}}—{{end}}</td>
+        <td class="muted">{{if .UpdatedAt}}{{.UpdatedAt}}{{else}}—{{end}}</td>
+      </tr>
+      {{else}}
+      <tr><td colspan="5" class="muted">No background MusicBrainz matching or enrichment jobs recorded.</td></tr>
+      {{end}}
+    </tbody>
+  </table></div>
+</details>
 {{end}}
 {{template "pagination" (dict "Pagination" .Pagination "BaseURL" .PaginationBaseURL "Label" .PaginationLabel)}}
 </div>

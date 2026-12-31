@@ -31,20 +31,10 @@ func (s *Server) handleQueuePage(w http.ResponseWriter, r *http.Request) {
 	case "missing":
 		act.Missing, pg = PaginateSlice(act.Missing, page, limit, 50)
 	case "cutoff":
-		view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
-		if view != "tracks" {
-			view = "albums"
-		}
-		act.CutoffView = view
-		if view == "tracks" {
-			act.CutoffUnmet, pg = PaginateSlice(act.CutoffUnmet, page, limit, 50)
-			pgLabel = "tracks"
-		} else {
-			act.CutoffAlbums, pg = PaginateSlice(act.CutoffAlbums, page, limit, 50)
-			pgLabel = "albums"
-		}
+		pg, pgLabel = s.paginateCutoffActivity(r, &act, page, limit)
 	case "mbz_sync":
-		act.MBZSync, pg = PaginateSlice(act.MBZSync, page, limit, 50)
+		act.MBZRequests, pg = PaginateSlice(act.MBZRequests, page, limit, 50)
+		pgLabel = "requests"
 	default:
 		act.Items, pg = PaginateSlice(act.Items, page, limit, 50)
 	}
@@ -67,6 +57,41 @@ func (s *Server) handleQueuePage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) paginateCutoffActivity(r *http.Request, act *app.ActivityView, page, limit int) (PageMeta, string) {
+	view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+	if view != "tracks" {
+		view = "albums"
+	}
+	act.CutoffView = view
+	if view == "tracks" {
+		if pager, ok := s.backend.(interface {
+			GetCutoffTracksPage(context.Context, string, int, int) ([]app.LibraryTrackRow, int, error)
+		}); ok {
+			if rows, total, err := pager.GetCutoffTracksPage(r.Context(), act.Filter, page, limit); err == nil {
+				act.CutoffUnmet = rows
+				return app.BuildPageMeta(page, limit, total), "tracks"
+			}
+		}
+		var pg PageMeta
+		act.CutoffUnmet, pg = PaginateSlice(act.CutoffUnmet, page, limit, 50)
+		return pg, "tracks"
+	}
+	if pager, ok := s.backend.(interface {
+		GetCutoffAlbumsPage(context.Context, string, int, int) ([]app.CutoffAlbumGroup, int, int, error)
+	}); ok {
+		if rows, totalAlbums, totalTracks, err := pager.GetCutoffAlbumsPage(r.Context(), act.Filter, page, limit); err == nil {
+			act.CutoffAlbums = rows
+			if act.Filter != "" && totalTracks > 0 {
+				act.CutoffCount = totalTracks
+			}
+			return app.BuildPageMeta(page, limit, totalAlbums), "albums"
+		}
+	}
+	var pg PageMeta
+	act.CutoffAlbums, pg = PaginateSlice(act.CutoffAlbums, page, limit, 50)
+	return pg, "albums"
+}
+
 func (s *Server) handleQueueRows(w http.ResponseWriter, r *http.Request) {
 	act, err := s.backend.GetActivity(r.Context(), "queue", r.URL.Query().Get("filter"))
 	if err != nil {
@@ -76,6 +101,11 @@ func (s *Server) handleQueueRows(w http.ResponseWriter, r *http.Request) {
 	page, limit := parsePageParams(r, 50)
 	items, _ := PaginateSlice(act.Items, page, limit, 50)
 	renderPartialTemplate(w, s.rowsTmpl, "queue_rows", items)
+}
+
+func (s *Server) handleMBZRows(w http.ResponseWriter, r *http.Request) {
+	rows, _ := app.LoadMBZRequestLog(r.Context(), r.URL.Query().Get("filter"))
+	renderPartialTemplate(w, s.mbzRowsTmpl, "mbz_rows", rows)
 }
 
 func (s *Server) handlePauseQueue(w http.ResponseWriter, r *http.Request) {

@@ -271,11 +271,11 @@ func TestMBZSyncTabAndSaturationFooterAndEscBulkBar(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// 1. /activity?tab=mbz_sync renders MBZ Sync tab.
+	// 1. /activity?tab=mbz_sync renders MBZ Activity tab.
 	recAct := httptest.NewRecorder()
 	h.ServeHTTP(recAct, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/activity?tab=mbz_sync", nil))
-	if recAct.Code != http.StatusOK || !strings.Contains(recAct.Body.String(), "MBZ Sync") {
-		t.Fatalf("GET /activity?tab=mbz_sync = %d, missing MBZ Sync tab", recAct.Code)
+	if recAct.Code != http.StatusOK || !strings.Contains(recAct.Body.String(), "MBZ Activity") {
+		t.Fatalf("GET /activity?tab=mbz_sync = %d, missing MBZ Activity tab", recAct.Code)
 	}
 
 	// 2. Slow HTTP request recording surfaces saturation pill in #status-footer.

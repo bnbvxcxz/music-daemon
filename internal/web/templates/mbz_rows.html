@@ -1,0 +1,17 @@
+{{define "mbz_rows"}}
+{{range .}}
+<tr>
+  <td class="muted" style="white-space:nowrap;">{{.Timestamp}}</td>
+  <td style="white-space:nowrap;"><code>{{.Method}}</code></td>
+  <td style="word-break:break-all;"><code>{{.Path}}</code></td>
+  <td style="white-space:nowrap;">
+    <span class="badge {{.OutcomeBadgeClass}}">{{if gt .StatusCode 0}}{{.StatusCode}}{{else}}{{.Outcome}}{{end}}</span>
+    {{if and (gt .StatusCode 0) (ne .Outcome "ok")}}<span class="muted" style="font-size:0.8rem;">{{.Outcome}}</span>{{end}}
+  </td>
+  <td class="muted" style="white-space:nowrap;">{{if gt .DurationMS 0}}{{.DurationMS}}ms{{else}}—{{end}}</td>
+  <td class="muted">{{if .RetryAfter}}retry-after: {{.RetryAfter}} {{end}}{{if .Error}}{{.Error}}{{else if not .RetryAfter}}—{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="muted">No remote MusicBrainz requests or cache events recorded yet.</td></tr>
+{{end}}
+{{end}}

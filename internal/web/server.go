@@ -44,6 +44,7 @@ type Server struct {
 	guard               *tagger.PathGuard
 	templates           map[string]*template.Template
 	rowsTmpl            *template.Template
+	mbzRowsTmpl         *template.Template
 	logRowsTmpl         *template.Template
 	importSessionsTmpl  *template.Template
 	logBuf              *LogBuffer
@@ -332,7 +333,7 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		files := []string{"templates/layout.html", "templates/_partials.html", file}
 		switch name {
 		case "queue":
-			files = append(files, "templates/queue_rows.html")
+			files = append(files, "templates/queue_rows.html", "templates/mbz_rows.html")
 		case "logs":
 			files = append(files, "templates/log_rows.html")
 		case "import":
@@ -349,6 +350,10 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 	rowsTmpl, err := template.New("queue_rows").Funcs(funcs).ParseFS(templateFS, "templates/_partials.html", "templates/queue_rows.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse queue_rows template: %w", err)
+	}
+	mbzRowsTmpl, err := template.New("mbz_rows").Funcs(funcs).ParseFS(templateFS, "templates/mbz_rows.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse mbz_rows template: %w", err)
 	}
 	logRowsTmpl, err := template.New("log_rows").Funcs(funcs).ParseFS(templateFS, "templates/log_rows.html")
 	if err != nil {
@@ -370,6 +375,7 @@ func NewServer(backend Backend, guard *tagger.PathGuard) (*Server, error) {
 		guard:              guard,
 		templates:          parsed,
 		rowsTmpl:           rowsTmpl,
+		mbzRowsTmpl:        mbzRowsTmpl,
 		logRowsTmpl:        logRowsTmpl,
 		importSessionsTmpl: importSessionsTmpl,
 		logBuf:             DefaultLogBuffer(),

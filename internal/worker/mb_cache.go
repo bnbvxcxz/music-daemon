@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
@@ -31,10 +32,12 @@ func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID s
 	found, stale := store.GetEntityCacheJSON(ctx, w.st, "artist_rgs", norm, maxAge, &cached)
 	hasUsable := found && len(cached.ReleaseGroups) > 0
 	if hasUsable && !stale {
+		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "artist_rgs/" + norm, Outcome: "cache_hit"})
 		return cached.ReleaseGroups, nil
 	}
 	if w.mb == nil {
 		if hasUsable {
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "artist_rgs/" + norm, Outcome: "stale_fallback"})
 			return cached.ReleaseGroups, nil
 		}
 		return nil, nil
@@ -43,6 +46,7 @@ func (w *Worker) cachedListArtistReleaseGroups(ctx context.Context, artistMBID s
 	if err != nil {
 		if hasUsable {
 			domain.Debugf("mb_cache: fallback to stale artist release groups mbid=%s err=%v", norm, err)
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "artist_rgs/" + norm, Outcome: "stale_fallback", Error: err.Error()})
 			return cached.ReleaseGroups, nil
 		}
 		return nil, err
@@ -62,10 +66,12 @@ func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister Relea
 	found, stale := store.GetEntityCacheJSON(ctx, w.st, "release_group", norm, maxAge, &cached)
 	hasUsable := found && len(cached) > 0
 	if hasUsable && !stale {
+		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release_group/" + norm, Outcome: "cache_hit"})
 		return cached, nil
 	}
 	if lister == nil {
 		if hasUsable {
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release_group/" + norm, Outcome: "stale_fallback"})
 			return cached, nil
 		}
 		return nil, nil
@@ -74,6 +80,7 @@ func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister Relea
 	if err != nil {
 		if hasUsable {
 			domain.Debugf("mb_cache: fallback to stale release_group mbid=%s err=%v", norm, err)
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release_group/" + norm, Outcome: "stale_fallback", Error: err.Error()})
 			return cached, nil
 		}
 		return nil, err
@@ -90,10 +97,12 @@ func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAg
 	found, stale := store.GetEntityCacheJSON(ctx, w.st, "release", norm, maxAge, &cached)
 	hasUsable := found && cached.Release.MBID != "" && len(cached.Release.Tracks) > 0
 	if hasUsable && !stale {
+		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release/" + norm, Outcome: "cache_hit"})
 		return cached.Release, nil
 	}
 	if w.mb == nil {
 		if hasUsable {
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release/" + norm, Outcome: "stale_fallback"})
 			return cached.Release, nil
 		}
 		return domain.Release{}, nil
@@ -102,6 +111,7 @@ func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAg
 	if err != nil {
 		if hasUsable {
 			domain.Debugf("mb_cache: fallback to stale release mbid=%s err=%v", norm, err)
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "release/" + norm, Outcome: "stale_fallback", Error: err.Error()})
 			return cached.Release, nil
 		}
 		return domain.Release{}, err

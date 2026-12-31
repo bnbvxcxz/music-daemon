@@ -97,6 +97,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /activity", s.handleQueuePage)
 	mux.HandleFunc("GET /queue", s.handleQueuePage)
 	mux.HandleFunc("GET /queue/rows", s.handleQueueRows)
+	mux.HandleFunc("GET /activity/mbz/rows", s.handleMBZRows)
 	mux.HandleFunc("POST /queue/pause", s.handlePauseQueue)
 	mux.HandleFunc("POST /queue/resume", s.handleResumeQueue)
 	mux.HandleFunc("POST /queue/{id}/delete", s.handleDeleteWanted)
