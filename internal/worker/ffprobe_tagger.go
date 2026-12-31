@@ -89,31 +89,34 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 
 func (b *boundedBuffer) String() string { return b.buf.String() }
 
+func describeEmptyFFprobeStderr(path string, err error, stdout string) string {
+	out := strings.TrimSpace(stdout)
+	if out != "" {
+		if len(out) > 200 {
+			out = out[:200] + "..."
+		}
+		return "no stderr; stdout=" + out
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == "" {
+		ext = "(none)"
+	}
+	exitPart := ""
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		exitPart = fmt.Sprintf("exit_code=%d; ", exitErr.ExitCode())
+	}
+	info, statErr := os.Stat(path)
+	if statErr == nil {
+		return fmt.Sprintf("no stderr; %sext=%s; size=%dB", exitPart, ext, info.Size())
+	}
+	return fmt.Sprintf("no stderr; %sext=%s; stat_err=%v", exitPart, ext, statErr)
+}
+
 func formatFFprobeError(path string, err error, stderr, stdout string) error {
 	detail := strings.TrimSpace(stderr)
 	if detail == "" {
-		out := strings.TrimSpace(stdout)
-		if out != "" {
-			if len(out) > 200 {
-				out = out[:200] + "..."
-			}
-			detail = "no stderr; stdout=" + out
-		} else {
-			ext := strings.ToLower(filepath.Ext(path))
-			if ext == "" {
-				ext = "(none)"
-			}
-			exitPart := ""
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				exitPart = fmt.Sprintf("exit_code=%d; ", exitErr.ExitCode())
-			}
-			if info, statErr := os.Stat(path); statErr == nil {
-				detail = fmt.Sprintf("no stderr; %sext=%s; size=%dB", exitPart, ext, info.Size())
-			} else {
-				detail = fmt.Sprintf("no stderr; %sext=%s; stat_err=%v", exitPart, ext, statErr)
-			}
-		}
+		detail = describeEmptyFFprobeStderr(path, err, stdout)
 	}
 	return fmt.Errorf("ffprobe %s: %w (%s)", path, err, detail)
 }

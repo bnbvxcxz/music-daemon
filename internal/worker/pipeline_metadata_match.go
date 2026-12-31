@@ -411,23 +411,44 @@ func isAlbumAlreadyFullyMatched(tracks []store.LibraryTrackRow) bool {
 	return true
 }
 
+func appendSkipReason(base, next string) string {
+	if next == "" {
+		return base
+	}
+	if base == "" || base == skipReasonNoMBHits {
+		return next
+	}
+	return base + "," + next
+}
+
+func (w *Worker) findMatchViaExistingRG(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
+	if !domain.IsValidMBID(grp.rgMBID) {
+		return metadataMatchCandidate{}, false, "", nil
+	}
+	lister, ok := w.mb.(ReleaseGroupLister)
+	if !ok {
+		return metadataMatchCandidate{}, false, "", nil
+	}
+	editions, err := w.cachedGetReleaseGroupReleases(ctx, lister, grp.rgMBID, releaseGroupCacheTTL)
+	if err != nil {
+		return metadataMatchCandidate{}, false, skipReasonLookupError, err
+	}
+	best, ok, reason := selectStrictBestCandidateWithReason(grp, editions, false, 0)
+	return best, ok, reason, nil
+}
+
 func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
 	skipReason := ""
 	// Strategy (a): existing valid release_group_mbid -> score editions.
-	if domain.IsValidMBID(grp.rgMBID) {
-		if lister, ok := w.mb.(ReleaseGroupLister); ok {
-			editions, err := w.cachedGetReleaseGroupReleases(ctx, lister, grp.rgMBID, releaseGroupCacheTTL)
-			if err != nil {
-				return metadataMatchCandidate{}, false, skipReasonLookupError, err
-			}
-			best, ok, reason := selectStrictBestCandidateWithReason(grp, editions, false, 0)
-			if ok {
-				return best, true, "", nil
-			}
-			if reason != "" {
-				skipReason = reason
-			}
-		}
+	best, ok, rgReason, err := w.findMatchViaExistingRG(ctx, grp)
+	if err != nil {
+		return metadataMatchCandidate{}, false, skipReasonLookupError, err
+	}
+	if ok {
+		return best, true, "", nil
+	}
+	if rgReason != "" {
+		skipReason = rgReason
 	}
 
 	// Strategy (b): text search MusicBrainz for candidate releases, fetch full tracklists for top 3.
@@ -444,10 +465,7 @@ func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGrou
 
 	// Strategy (c): optional AcoustID fallback when configured (sample up to 3 tracks).
 	if w.acoustid == nil || strings.TrimSpace(w.acoustid.APIKey) == "" {
-		if skipReason == "" || skipReason == skipReasonNoMBHits {
-			return metadataMatchCandidate{}, false, skipReasonAcoustIDUnconfigured, nil
-		}
-		return metadataMatchCandidate{}, false, skipReason + "," + skipReasonAcoustIDUnconfigured, nil
+		return metadataMatchCandidate{}, false, appendSkipReason(skipReason, skipReasonAcoustIDUnconfigured), nil
 	}
 	if len(grp.tracks) > 0 {
 		aBest, aOK, aReason, aErr := w.findMatchViaAcoustID(ctx, grp)
@@ -457,13 +475,7 @@ func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGrou
 		if aOK {
 			return aBest, true, "", nil
 		}
-		if aReason != "" {
-			if skipReason == "" || skipReason == skipReasonNoMBHits {
-				skipReason = aReason
-			} else {
-				skipReason = skipReason + "," + aReason
-			}
-		}
+		skipReason = appendSkipReason(skipReason, aReason)
 	}
 
 	if skipReason == "" {
@@ -725,11 +737,6 @@ func selectStrictBestCandidateWithReason(grp localAlbumGroup, candidates []domai
 		}
 	}
 	return best, true, ""
-}
-
-func scoreStrictReleaseMatch(grp localAlbumGroup, rel domain.Release, viaAcoustID bool, acoustScore float64) (int, bool) {
-	sc, ok, _ := scoreStrictReleaseMatchWithReason(grp, rel, viaAcoustID, acoustScore)
-	return sc, ok
 }
 
 func scoreStrictReleaseMatchWithReason(grp localAlbumGroup, rel domain.Release, viaAcoustID bool, acoustScore float64) (int, bool, string) {
