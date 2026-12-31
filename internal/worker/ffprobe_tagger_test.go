@@ -281,3 +281,30 @@ func TestBoundedBufferAndSubprocessTimeouts(t *testing.T) {
 		t.Fatalf("unexpected ffmpegCallTimeout: %v", ffmpegCallTimeout)
 	}
 }
+
+func TestReadTagsFFprobeEmptyStderrIncludesDetails(t *testing.T) {
+	dir := t.TempDir()
+	fakeBin := filepath.Join(dir, "fake-ffprobe.sh")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatalf("write fake ffprobe: %v", err)
+	}
+	audioPath := filepath.Join(dir, "broken.m4a")
+	if err := os.WriteFile(audioPath, []byte("not-a-real-m4a"), 0o600); err != nil {
+		t.Fatalf("write fake m4a: %v", err)
+	}
+
+	backend := &FFmpegTagBackend{FFprobeBin: fakeBin}
+	_, err := backend.ReadTags(context.Background(), audioPath)
+	if err == nil {
+		t.Fatal("expected error from failing ffprobe")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "()") {
+		t.Fatalf("expected non-empty error details instead of empty parens, got: %s", msg)
+	}
+	for _, want := range []string{"exit_code=1", "ext=.m4a", "size=14B", "no stderr"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("expected %q in error message, got: %s", want, msg)
+		}
+	}
+}

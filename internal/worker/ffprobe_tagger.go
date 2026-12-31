@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -88,6 +89,35 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 
 func (b *boundedBuffer) String() string { return b.buf.String() }
 
+func formatFFprobeError(path string, err error, stderr, stdout string) error {
+	detail := strings.TrimSpace(stderr)
+	if detail == "" {
+		out := strings.TrimSpace(stdout)
+		if out != "" {
+			if len(out) > 200 {
+				out = out[:200] + "..."
+			}
+			detail = "no stderr; stdout=" + out
+		} else {
+			ext := strings.ToLower(filepath.Ext(path))
+			if ext == "" {
+				ext = "(none)"
+			}
+			exitPart := ""
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				exitPart = fmt.Sprintf("exit_code=%d; ", exitErr.ExitCode())
+			}
+			if info, statErr := os.Stat(path); statErr == nil {
+				detail = fmt.Sprintf("no stderr; %sext=%s; size=%dB", exitPart, ext, info.Size())
+			} else {
+				detail = fmt.Sprintf("no stderr; %sext=%s; stat_err=%v", exitPart, ext, statErr)
+			}
+		}
+	}
+	return fmt.Errorf("ffprobe %s: %w (%s)", path, err, detail)
+}
+
 // ReadTags implements tagger.TagBackend.ReadTags.
 func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.AudioTags, error) {
 	if fastTags, _, complete, err := tagger.ReadTagsFast(path); err == nil && complete {
@@ -100,7 +130,7 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 	callCtx, cancel := context.WithTimeout(ctx, ffprobeCallTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(callCtx, bin,
-		"-v", "quiet",
+		"-v", "error",
 		"-probesize", "32768",
 		"-analyzeduration", "100000",
 		"-print_format", "json",
@@ -113,7 +143,7 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return tagger.AudioTags{}, fmt.Errorf("ffprobe %s: %w (%s)", path, err, strings.TrimSpace(stderr.String()))
+		return tagger.AudioTags{}, formatFFprobeError(path, err, stderr.String(), stdout.String())
 	}
 
 	var parsed ffprobeOutput
