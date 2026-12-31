@@ -213,6 +213,7 @@ func (s *Server) registerArtistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /artists/mbz/{mbid}/delete", s.handleDeleteArtist)
 	mux.HandleFunc("GET /artists/mbz/{mbid}/discography", s.handleArtistDetailDiscography)
 	mux.HandleFunc("POST /artists/mbz/{mbid}/refresh", s.handleArtistRefresh)
+	mux.HandleFunc("POST /artists/mbz/{mbid}/auto-match-mismatched", s.requireWritable(s.handleAutoMatchArtistMismatched))
 	mux.HandleFunc("POST /artists/mbz/{mbid}/monitoring", s.handleArtistMonitoring)
 	mux.HandleFunc("POST /artists/mbz/{mbid}/toggle", s.handleToggleArtist)
 	mux.HandleFunc("POST /artists/mbz/{mbid}/check", s.requireWritable(s.handleCheckArtist))

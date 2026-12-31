@@ -1226,6 +1226,154 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 	return out
 }
 
+// ArtistAutoMatchSummary reports the result of auto-matching an artist's mismatched albums.
+type ArtistAutoMatchSummary struct {
+	Matched int `json:"matched"`
+	Skipped int `json:"skipped"`
+	Failed  int `json:"failed"`
+}
+
+func extractMBIDFromHint(hint string) string {
+	idx := strings.LastIndex(hint, "(")
+	end := strings.LastIndex(hint, ")")
+	if idx >= 0 && end > idx+1 {
+		if norm := domain.NormalizeMBID(hint[idx+1 : end]); domain.IsValidMBID(norm) {
+			return norm
+		}
+	}
+	if norm := domain.NormalizeMBID(hint); domain.IsValidMBID(norm) {
+		return norm
+	}
+	return ""
+}
+
+// AutoMatchArtistMismatchedAlbums matches writable mismatched local albums against
+// their expected release group from the artist's MusicBrainz discography.
+func (b *StoreBackend) AutoMatchArtistMismatchedAlbums(ctx context.Context, artistMBID string) (ArtistAutoMatchSummary, error) {
+	normArtist := domain.NormalizeMBID(artistMBID)
+	if !domain.IsValidMBID(normArtist) {
+		return ArtistAutoMatchSummary{}, fmt.Errorf("invalid artist MBID")
+	}
+	ctx = WithMBMaxBusyRetries(httpclient.WithInteractivePriority(ctx), 1)
+	detail, err := b.GetArtistDetail(ctx, normArtist)
+	if err != nil {
+		return ArtistAutoMatchSummary{}, err
+	}
+	var sum ArtistAutoMatchSummary
+	if len(detail.MismatchedAlbums) == 0 {
+		return sum, nil
+	}
+
+	b.mu.RLock()
+	fetcher := b.catalog
+	b.mu.RUnlock()
+
+	rgByTitle := make(map[string]domain.ReleaseGroup)
+	register := func(cards []DiscographyCard) {
+		for _, c := range cards {
+			id := domain.NormalizeMBID(c.ReleaseGroup.MBID)
+			if !domain.IsValidMBID(id) {
+				continue
+			}
+			if nt := matcher.NormalizeText(c.ReleaseGroup.Title); nt != "" {
+				if _, exists := rgByTitle[nt]; !exists {
+					rgByTitle[nt] = c.ReleaseGroup
+				}
+			}
+		}
+	}
+	register(detail.Albums)
+	register(detail.SinglesEPs)
+	register(detail.Compilations)
+	register(detail.LiveBootlegs)
+	register(detail.AppearsOn)
+
+	for _, item := range detail.MismatchedAlbums {
+		if item.Album.ReadOnly {
+			sum.Skipped++
+			continue
+		}
+		targetRG := extractMBIDFromHint(item.ExpectedRG)
+		if targetRG == "" {
+			if rg, ok := rgByTitle[matcher.NormalizeText(item.Album.Title)]; ok {
+				targetRG = domain.NormalizeMBID(rg.MBID)
+			}
+		}
+		if !domain.IsValidMBID(targetRG) {
+			sum.Skipped++
+			continue
+		}
+		bestReleaseMBID, ok := b.pickBestEditionForAlbum(ctx, fetcher, item.Album, targetRG)
+		if !ok || strings.EqualFold(bestReleaseMBID, domain.NormalizeMBID(item.Album.ReleaseMBID)) {
+			sum.Skipped++
+			continue
+		}
+		ref := domain.AlbumRef{
+			ReleaseMBID: item.Album.ReleaseMBID,
+			TrackID:     item.Album.FirstTrackID,
+		}
+		paths, pErr := b.albumRefPaths(ctx, ref)
+		if pErr != nil || len(paths) == 0 {
+			sum.Failed++
+			continue
+		}
+		if mErr := b.matchAlbumPathsToRelease(ctx, paths, bestReleaseMBID); mErr != nil {
+			sum.Failed++
+			continue
+		}
+		sum.Matched++
+	}
+	return sum, nil
+}
+
+func (b *StoreBackend) pickBestEditionForAlbum(ctx context.Context, fetcher CatalogFetcher, alb LibraryAlbumRow, rgMBID string) (string, bool) {
+	editions, _ := b.loadReleaseGroupEditions(ctx, rgMBID)
+	if len(editions) == 0 && fetcher != nil {
+		if fetched, err := fetcher.GetReleaseGroupReleases(ctx, rgMBID); err == nil && len(fetched) > 0 {
+			editions = fetched
+		}
+	}
+	if len(editions) == 0 {
+		return "", false
+	}
+	ref := domain.AlbumRef{
+		ReleaseMBID: alb.ReleaseMBID,
+		TrackID:     alb.FirstTrackID,
+	}
+	paths, err := b.albumRefPaths(ctx, ref)
+	if err != nil || len(paths) == 0 {
+		return "", false
+	}
+	rows, err := b.st.Tracks().ListTracksByPaths(ctx, paths)
+	if err != nil || len(rows) == 0 {
+		return "", false
+	}
+	tracks := make([]TrackRow, 0, len(rows))
+	for _, r := range rows {
+		tracks = append(tracks, TrackRow{
+			ID:          r.ID,
+			Path:        r.Path,
+			Title:       r.TrackTitle,
+			DiscNumber:  r.DiscNumber,
+			TrackNumber: r.TrackNumber,
+			DurationMS:  r.DurationMS,
+			Owned:       true,
+		})
+	}
+	var best domain.Release
+	bestScore := 0
+	for _, ed := range editions {
+		if sc := ScoreReleaseTracklistMatch(tracks, ed); sc > bestScore {
+			bestScore = sc
+			best = ed
+		}
+	}
+	if bestScore < 40 || !domain.IsValidMBID(best.MBID) {
+		return "", false
+	}
+	return domain.NormalizeMBID(best.MBID), true
+}
+
 // RefreshArtistDetail implements RefreshArtistDetail.
 func (b *StoreBackend) RefreshArtistDetail(ctx context.Context, mbid string) error {
 	b.mu.RLock()

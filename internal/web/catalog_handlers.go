@@ -917,6 +917,39 @@ func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Re
 	})
 }
 
+type artistMismatchedAutoMatcher interface {
+	AutoMatchArtistMismatchedAlbums(ctx context.Context, artistMBID string) (app.ArtistAutoMatchSummary, error)
+}
+
+func (s *Server) handleAutoMatchArtistMismatched(w http.ResponseWriter, r *http.Request) {
+	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
+	if !ok {
+		return
+	}
+	matcherSvc, ok := s.backend.(artistMismatchedAutoMatcher)
+	if !ok {
+		redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), "Auto-match is unavailable")
+		return
+	}
+	sum, err := matcherSvc.AutoMatchArtistMismatchedAlbums(httpclient.WithInteractivePriority(r.Context()), mbid)
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	var msg string
+	switch {
+	case sum.Matched > 0 && sum.Failed == 0 && sum.Skipped == 0:
+		msg = fmt.Sprintf("Auto-matched %d album(s)", sum.Matched)
+	case sum.Matched > 0:
+		msg = fmt.Sprintf("Auto-matched %d album(s); %d skipped, %d failed", sum.Matched, sum.Skipped, sum.Failed)
+	case sum.Failed > 0:
+		msg = fmt.Sprintf("Auto-match completed with %d failed and %d skipped", sum.Failed, sum.Skipped)
+	default:
+		msg = fmt.Sprintf("No mismatched albums had a confident release-group match (%d skipped)", sum.Skipped)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), msg)
+}
+
 func (s *Server) handleArtistRefresh(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {

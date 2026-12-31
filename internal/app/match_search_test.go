@@ -163,3 +163,18 @@ func TestResolveSearchMBIDRemoteStopsOnUpstreamError(t *testing.T) {
 		t.Fatalf("expected probe to continue after 404, got rg=%d rl=%d", fetcher.rgCalls, fetcher.rlCalls)
 	}
 }
+
+func TestExtractMBIDFromHint(t *testing.T) {
+	const id = "f6340436-6e21-4c91-9504-7d6639dd9349"
+	cases := map[string]string{
+		"Drift Episode 2 (" + id + ")": id,
+		id:                             id,
+		"Review release MBID":          "",
+		"":                             "",
+	}
+	for in, want := range cases {
+		if got := extractMBIDFromHint(in); got != want {
+			t.Fatalf("extractMBIDFromHint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
