@@ -123,7 +123,7 @@
           </a>
           <div style="min-width:0;flex:1;">
             <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><a href="{{.DetailURL}}" title="{{.Title}}">{{.Title}}</a></div>
-            <div class="muted" style="font-size:0.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID "LocalOnly" (eq $.Scope "local"))}}</div>
+            <div class="muted" style="font-size:0.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}}</div>
             <div class="actions" style="margin-top:0.3rem;gap:0.25rem;flex-wrap:wrap;">
               <span class="badge {{if eq $status "In Library"}}badge-ok{{else if or (eq $status "Partial") (eq $status "Queued")}}badge-warn{{end}}">{{$status}}</span>
               {{if .PrimaryType}}<span class="badge">{{.PrimaryType}}</span>{{end}}
@@ -170,7 +170,7 @@
     <tbody>
       {{range .UnifiedTracks}}
       {{$href := ""}}{{if eq $.Scope "local"}}{{if gt .ID 0}}{{$href = printf "/albums/local/%d" .ID}}{{end}}{{else if and .ReleaseGroupMBID .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroupMBID .ReleaseMBID}}{{else if .ReleaseMBID}}{{$href = printf "/releases/mbz/%s" .ReleaseMBID}}{{else if gt .ID 0}}{{$href = printf "/albums/local/%d" .ID}}{{end}}
-      {{template "track_row" (dict "Mode" "search" "ID" .ID "Title" .Title "Artist" .ArtistName "Album" .AlbumTitle "AlbumHref" $href "ReleaseMBID" .ReleaseMBID "RecordingMBID" .MBID "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .InLibrary "ReadOnly" .ReadOnly "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" (eq $.Scope "local"))}}
+      {{template "track_row" (dict "Mode" "search" "ID" .ID "Title" .Title "Artist" .ArtistName "Album" .AlbumTitle "AlbumHref" $href "ReleaseMBID" .ReleaseMBID "RecordingMBID" .MBID "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .InLibrary "ReadOnly" .ReadOnly "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
       {{end}}
     </tbody>
   </table></div>

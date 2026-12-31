@@ -74,7 +74,7 @@
   {{if .Home.RecentAlbums}}
   <div class="grid" style="margin-top:0.5rem;">
     {{range .Home.RecentAlbums}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroupMBID "ArtistMBID" .ArtistMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroupMBID "ArtistMBID" .ArtistMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "TrackCount" .TrackCount "Quality" .Quality)}}
     {{end}}
   </div>
   {{else}}

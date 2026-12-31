@@ -235,7 +235,7 @@
     {{$singleArtist := isSingleArtistAlbum .Detail.Release.ArtistCredit .Detail.Tracks}}
     {{range .Detail.Tracks}}
     {{if .ShowDiscHeader}}<tr class="disc-header-row"><td colspan="7"><strong>Disc {{.DiscNumber}}</strong></td></tr>{{end}}
-    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "IgnoreMB" .IgnoreMBMatching "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "LocalOnly" $.Detail.LocalAlbum "AlbumHref" $curURL)}}
+    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "IgnoreMB" .IgnoreMBMatching "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "AlbumHref" $curURL)}}
     {{else}}
     <tr><td colspan="7" class="muted">No tracks indexed for this release yet.</td></tr>
     {{end}}

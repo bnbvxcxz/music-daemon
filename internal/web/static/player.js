@@ -206,10 +206,12 @@ function syncPlayerMetaUI(item) {
   }
   if (art) {
     const aName = (item.artist || "").trim();
+    const aMbid = (item.artistMbid || "").trim();
     art.textContent = aName;
     art.dataset.artist = aName;
-    art.href = aName ? ("/artists/local?name=" + encodeURIComponent(aName)) : "#";
-    art.style.display = aName ? "inline" : "none";
+    art.dataset.mbid = aMbid;
+    art.href = aMbid ? ("/artists/mbz/" + encodeURIComponent(aMbid)) : (aName ? ("/artists/local?name=" + encodeURIComponent(aName)) : "#");
+    art.style.display = (aName || aMbid) ? "inline" : "none";
   }
   if (alb && albSep) {
     const albTitle = (item.album || "").trim();

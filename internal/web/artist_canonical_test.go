@@ -20,6 +20,9 @@ type canonicalArtistTestBackend struct {
 	localDetails map[string]ArtistDetailView
 	artistDetail ArtistDetailView
 	libView      app.LibraryView
+	homeView     app.HomeView
+	searchView   app.SearchView
+	releaseView  app.ReleaseDetailView
 }
 
 func (b *canonicalArtistTestBackend) GetLocalArtistDetail(_ context.Context, name string, triggerRemote bool) (ArtistDetailView, error) {
@@ -48,6 +51,20 @@ func (b *canonicalArtistTestBackend) GetLibrary(_ context.Context, q app.Library
 	v := b.libView
 	v.Query = q
 	return v, nil
+}
+
+func (b *canonicalArtistTestBackend) GetHome(_ context.Context) (app.HomeView, error) {
+	return b.homeView, nil
+}
+
+func (b *canonicalArtistTestBackend) GetSearch(_ context.Context, q string) (app.SearchView, error) {
+	v := b.searchView
+	v.Query = q
+	return v, nil
+}
+
+func (b *canonicalArtistTestBackend) GetLocalAlbumDetail(_ context.Context, _ domain.AlbumRef) (app.ReleaseDetailView, error) {
+	return b.releaseView, nil
 }
 
 func (b *canonicalArtistTestBackend) MatchLocalArtist(_ context.Context, _, _, _ string) error {
@@ -245,6 +262,30 @@ func TestUnifiedArtistHeaderTabsAndLinks(t *testing.T) {
 				{TrackRow: TrackRow{ID: 1, Title: "Yukiko", ArtistCredit: "Midori"}, AlbumArtist: "Midori", ArtistMBID: "", AlbumTitle: "Local LP"},
 			},
 		},
+		homeView: app.HomeView{
+			RecentAlbums: []LibraryAlbumRow{
+				{Title: "GAME", AlbumArtist: "Perfume", ArtistMBID: matchedMBID, FirstTrackID: 10, DetailURL: "/albums/local/10"},
+			},
+		},
+		searchView: app.SearchView{
+			Status: "ready",
+			LocalAlbums: []LibraryAlbumRow{
+				{Title: "GAME", AlbumArtist: "Perfume", ArtistMBID: matchedMBID, FirstTrackID: 10, DetailURL: "/albums/local/10"},
+			},
+		},
+		releaseView: app.ReleaseDetailView{
+			LocalAlbum:   true,
+			FirstTrackID: 10,
+			Release: domain.Release{
+				Title:        "GAME",
+				ArtistCredit: "Perfume",
+				ArtistMBIDs:  []string{matchedMBID},
+			},
+			Tracks: []TrackRow{
+				{ID: 10, DiscNumber: 1, TrackNumber: 1, Title: "Polyrhythm", ArtistCredit: "Perfume", Owned: true},
+				{ID: 11, DiscNumber: 1, TrackNumber: 2, Title: "Edge", ArtistCredit: "Perfume feat. Guest", Owned: true},
+			},
+		},
 	}
 	srv, err := NewServer(b, nil)
 	if err != nil {
@@ -311,6 +352,29 @@ func TestUnifiedArtistHeaderTabsAndLinks(t *testing.T) {
 		}
 		if !strings.Contains(libBody, `href="/artists/local?name=Midori"`) {
 			t.Errorf("library?tab=%s missing local link for unmatched artist Midori", tab)
+		}
+	}
+
+	// 5. Home, local search, and local release_detail link matched artists directly to /artists/mbz/{mbid}
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"home", "/"},
+		{"search_local", "/search?scope=local&q=Perfume"},
+		{"release_detail_local", "/albums/local/10"},
+	} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", tc.path, rec.Code)
+		}
+		pageBody := rec.Body.String()
+		if !strings.Contains(pageBody, `href="/artists/mbz/`+matchedMBID+`"`) {
+			t.Errorf("%s (%s) missing canonical MBZ link for matched artist", tc.name, tc.path)
+		}
+		if strings.Contains(pageBody, `href="/artists/local?name=Perfume"`) {
+			t.Errorf("%s (%s) must not link matched artist Perfume to /artists/local", tc.name, tc.path)
 		}
 	}
 }

@@ -200,7 +200,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (localOnly) {
       const localAlbumTarget = localHref || href || (trackId ? ("/albums/local/" + encodeURIComponent(trackId)) : "");
       if (localAlbumTarget) addCtxLink(ctxMenu, "Open Album", localAlbumTarget);
-      if (artist) {
+      if (artistMbid) {
+        addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
+      } else if (artist) {
         const primaryArtist = artist.split(/\s*(?:,|;|\/|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*/i)[0].trim() || artist;
         addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(primaryArtist));
       }
@@ -304,7 +306,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const explicitAlbumUrl = (row.dataset.albumUrl || "").trim();
     if (localOnly && tid) {
       addCtxLink(ctxMenu, "Open Album", explicitAlbumUrl || ("/albums/local/" + encodeURIComponent(tid)));
-      if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
+      if (artistMbid) addCtxLink(ctxMenu, "Open Artist", "/artists/mbz/" + encodeURIComponent(artistMbid));
+      else if (artist) addCtxLink(ctxMenu, "Open Artist", "/artists/local?name=" + encodeURIComponent(artist));
     } else {
       if (rgMbid && mbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid) + "?release=" + encodeURIComponent(mbid));
       else if (rgMbid) addCtxLink(ctxMenu, "Open Album", "/release-groups/mbz/" + encodeURIComponent(rgMbid));
@@ -344,10 +347,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const openArtistCtx = (el, x, y) => {
     if (!ctxMenu || !el) return;
-    const localOnly = isLocalPageView(el);
     const name = el.dataset.ctxArtist || el.dataset.artist || el.dataset.title || "Artist";
     const mbid = el.dataset.ctxArtistMbid || el.dataset.artistMbid || el.dataset.mbid || "";
-    const href = el.dataset.href || (localOnly || !mbid ? ("/artists/local?name=" + encodeURIComponent(name)) : ("/artists/mbz/" + encodeURIComponent(mbid)));
+    const href = el.dataset.href || (mbid ? ("/artists/mbz/" + encodeURIComponent(mbid)) : ("/artists/local?name=" + encodeURIComponent(name)));
     const curLoc = window.location.pathname + window.location.search;
     ctxMenu.innerHTML = "";
     const hdr = document.createElement("div");
