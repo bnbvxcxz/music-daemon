@@ -87,7 +87,7 @@
 <div class="card" style="flex-direction:column;align-items:stretch;gap:0.65rem;margin-bottom:0.75rem;">
   <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
     <div>
-      <a href="/artists/local?name={{urlquery .Artist}}"><strong>{{.Artist}}</strong></a> — {{if .SuggestedMBID}}<a href="/releases/mbz/{{.SuggestedMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+      <a href="{{artistURL "" .Artist}}"><strong>{{.Artist}}</strong></a> — {{if .SuggestedMBID}}<a href="/releases/mbz/{{.SuggestedMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
       <span class="badge badge-warn">{{.Reason}}</span>
       <span class="badge">{{.TotalTracks}} tracks{{if gt .TotalDiscs 1}} · {{.TotalDiscs}} discs{{end}}</span>
       {{if .SuggestedMBID}}<span class="badge badge-ok">Target MBID: <code>{{.SuggestedMBID}}</code></span>{{end}}

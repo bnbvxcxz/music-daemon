@@ -1,12 +1,12 @@
 {{define "artist_link"}}
 {{- if .Name -}}
   {{- if and .MBID (not .LocalOnly) -}}
-    <a class="md-artist-link" href="/artists/mbz/{{.MBID}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}">{{.Name}}</a>
+    <a class="md-artist-link" href="{{artistURL .MBID .Name}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}">{{.Name}}</a>
   {{- else -}}
-    <a class="md-artist-link" href="/artists/local?name={{urlquery .Name}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}"{{if .MBID}} data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}"{{end}}{{if .LocalOnly}} data-local-view="1"{{end}} data-artist="{{.Name}}" title="Open artist profile · Alt+Click: MusicBrainz lookup">{{.Name}}</a>
+    <a class="md-artist-link" href="{{artistURL "" .Name}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}"{{if .MBID}} data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}"{{end}}{{if .LocalOnly}} data-local-view="1"{{end}} data-artist="{{.Name}}" title="Open artist profile · Alt+Click: MusicBrainz lookup">{{.Name}}</a>
   {{- end -}}
 {{- else if and .MBID (not .LocalOnly) -}}
-  <a class="md-artist-link" href="/artists/mbz/{{.MBID}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}">{{.MBID}}</a>
+  <a class="md-artist-link" href="{{artistURL .MBID ""}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}">{{.MBID}}</a>
 {{- end -}}
 {{end}}
 

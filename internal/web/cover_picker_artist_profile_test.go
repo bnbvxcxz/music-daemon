@@ -111,14 +111,14 @@ func TestArtistProfileLocalAndMismatchedRGs(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// Local-only artist profile route renders cleanly with single Remote MBZ View toggle.
+	// Local-only artist profile route renders cleanly without dead Remote MBZ View toggle.
 	lw := httptest.NewRecorder()
 	h.ServeHTTP(lw, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/local?name=Midori", nil))
 	if lw.Code != http.StatusOK {
 		t.Fatalf("GET /artists/local = %d", lw.Code)
 	}
-	if !strings.Contains(lw.Body.String(), "Remote MBZ View") || !strings.Contains(lw.Body.String(), "Midori") {
-		t.Fatalf("artist_detail local view missing expected toggle/title")
+	if !strings.Contains(lw.Body.String(), "Match to MB") || !strings.Contains(lw.Body.String(), "Midori") || strings.Contains(lw.Body.String(), "Remote MBZ View") {
+		t.Fatalf("artist_detail local view should show Match to MB without Remote MBZ View toggle")
 	}
 
 	// Mismatch detector flags unmatched and wrong-RG local albums, while ignoring unhydrated stubs.

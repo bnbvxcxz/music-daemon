@@ -12,7 +12,7 @@
       <img id="release-cover-img" class="thumb-sm" src="{{.Detail.CoverURL}}" crossorigin="anonymous" alt="{{.Detail.Release.Title}}" title="Click to inspect full-size cover art" data-cover-lightbox="1" style="width:96px;height:96px;cursor:zoom-in;flex-shrink:0;">
       <div style="min-width:0;flex:1;">
         <h1 style="margin:0;">{{.Detail.Release.Title}}</h1>
-        <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID "LocalOnly" .Detail.LocalAlbum)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
+        <div class="page-sub">{{template "artist_link" (dict "Name" .Detail.Release.ArtistCredit "MBID" $artMBID)}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}</div>
         <div class="muted" style="margin-top:0.2rem;">
           {{if .Detail.Release.Label}}Label: {{if .Detail.Release.LabelMBID}}<a href="/labels/{{.Detail.Release.LabelMBID}}">{{.Detail.Release.Label}}</a>{{else}}{{.Detail.Release.Label}}{{end}} · {{end}}
           {{if .Detail.Release.CatalogNumber}}Cat#: {{.Detail.Release.CatalogNumber}} · {{end}}
@@ -84,10 +84,8 @@
         {{end}}
       </div>
       {{end}}
-      {{- if and $artMBID (not .Detail.LocalAlbum)}}
-      <a class="btn" href="/artists/mbz/{{$artMBID}}">← {{if .Detail.Release.ArtistCredit}}{{.Detail.Release.ArtistCredit}}{{else}}Artist{{end}}</a>
-      {{- else if .Detail.Release.ArtistCredit}}
-      <a class="btn" href="/artists/local?name={{urlquery .Detail.Release.ArtistCredit}}">← {{.Detail.Release.ArtistCredit}}</a>
+      {{- if or $artMBID .Detail.Release.ArtistCredit}}
+      <a class="btn" href="{{artistURL $artMBID .Detail.Release.ArtistCredit}}">← {{if .Detail.Release.ArtistCredit}}{{.Detail.Release.ArtistCredit}}{{else}}Artist{{end}}</a>
       {{- else}}
       <a class="btn" href="/library?tab=albums">← Albums</a>
       {{- end}}

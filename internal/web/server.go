@@ -224,6 +224,7 @@ func templateFuncs() template.FuncMap {
 			return strings.Join(parts, ", ")
 		},
 		"join":                strings.Join,
+		"artistURL":           canonicalArtistURL,
 		"hasPrefix":           strings.HasPrefix,
 		"formatReadableError": formatReadableError,
 		"sub":                 func(a, b int) int { return a - b },

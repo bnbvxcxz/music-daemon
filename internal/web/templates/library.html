@@ -142,7 +142,7 @@
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
     <img class="thumb" src="{{thumbURL $a.CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{$a.DetailURL}}">{{$a.Title}}</a></strong></div>
-    <div class="muted">{{template "artist_link" (dict "Name" $a.AlbumArtist "MBID" $a.ArtistMBID "LocalOnly" true)}}{{if gt $a.Year 0}} · {{$a.Year}}{{end}}</div>
+    <div class="muted">{{template "artist_link" (dict "Name" $a.AlbumArtist "MBID" $a.ArtistMBID)}}{{if gt $a.Year 0}} · {{$a.Year}}{{end}}</div>
     <div class="actions">
       <span class="badge">{{$a.TrackCount}} tracks</span>
       {{if gt $a.DiscCount 1}}<span class="badge">{{$a.DiscCount}} discs</span>{{end}}
@@ -175,7 +175,7 @@
           <strong><a href="{{.DetailURL}}">{{.Title}}</a></strong>
         </div>
       </td>
-      <td class="col-artist" title="{{.AlbumArtist}}">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}</td>
+      <td class="col-artist" title="{{.AlbumArtist}}">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}</td>
       <td class="muted">{{if gt .Year 0}}{{.Year}}{{else}}-{{end}}</td>
       <td>{{.TrackCount}}{{if gt .DiscCount 1}} ({{.DiscCount}}d){{end}}</td>
       <td>{{if .Quality}}<span class="badge">{{.Quality}}</span>{{end}}{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
@@ -194,7 +194,7 @@
     <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
     <img class="thumb" src="{{thumbURL .CoverURL}}" alt="" loading="lazy">
     <div><strong><a href="{{.DetailURL}}">{{.Title}}</a></strong></div>
-    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID "LocalOnly" true)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
+    <div class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}{{if gt .Year 0}} · {{.Year}}{{end}}</div>
     <div class="actions">
       <span class="badge">{{.TrackCount}} tracks</span>
       {{if gt .DiscCount 1}}<span class="badge">{{.DiscCount}} discs</span>{{end}}
@@ -240,11 +240,11 @@
   </tr></thead>
   <tbody>
     {{range .Library.Artists}}
-    <tr class="artist-row" data-local-view="1" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="/artists/local?name={{urlquery .Name}}">
+    <tr class="artist-row" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}" data-href="{{artistURL .MBID .Name}}">
       <td class="col-check"><input type="checkbox" class="artist-lib-select" value="{{.Name}}" data-mbid="{{.MBID}}" data-albums="{{.AlbumCount}}" data-tracks="{{.TrackCount}}" aria-label="Select artist"></td>
-      <td>{{template "artist_link" (dict "Name" .Name "MBID" .MBID "LocalOnly" true)}}</td>
-      <td><a href="/artists/local?name={{urlquery .Name}}">{{.AlbumCount}}</a></td>
-      <td><a href="/artists/local?name={{urlquery .Name}}">{{.TrackCount}}</a></td>
+      <td>{{template "artist_link" (dict "Name" .Name "MBID" .MBID)}}</td>
+      <td><a href="{{artistURL .MBID .Name}}">{{.AlbumCount}}</a></td>
+      <td><a href="{{artistURL .MBID .Name}}">{{.TrackCount}}</a></td>
       <td class="muted">{{.LastAdded}}</td>
       <td class="muted">{{.CTime}}</td>
     </tr>
@@ -273,7 +273,7 @@
       <td class="col-check"><input type="checkbox" class="track-select" value="{{.ID}}" aria-label="Select track"></td>
       <td>{{if gt .DiscNumber 1}}{{.DiscNumber}}-{{end}}{{if gt .TrackNumber 0}}{{.TrackNumber}}{{else}}-{{end}}</td>
       <td>{{if .Starred}}<span title="Starred" style="color:var(--warn);">★</span> {{end}}{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
-      <td class="muted col-artist" title="{{.ArtistCredit}}">{{template "artist_link" (dict "Name" .ArtistCredit "LocalOnly" true)}}{{if ne .AlbumArtist .ArtistCredit}} ({{template "artist_link" (dict "Name" .AlbumArtist "LocalOnly" true)}}){{end}}</td>
+      <td class="muted col-artist" title="{{.ArtistCredit}}">{{template "artist_link" (dict "Name" .ArtistCredit "MBID" .ArtistMBID)}}{{if ne .AlbumArtist .ArtistCredit}} ({{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}){{end}}</td>
       <td class="muted">{{if .AlbumTitle}}{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{else}}{{.AlbumTitle}}{{end}}{{end}}</td>
       <td>{{if gt .Year 0}}{{.Year}}{{else}}-{{end}}</td>
       <td>
@@ -319,7 +319,7 @@
 <div class="card" style="flex-direction:column;align-items:stretch;gap:0.65rem;margin-bottom:0.75rem;">
   <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
     <div>
-      <a href="/artists/local?name={{urlquery .Artist}}"><strong>{{.Artist}}</strong></a> — {{if .SuggestedMBID}}<a href="/releases/mbz/{{.SuggestedMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+      <a href="{{artistURL "" .Artist}}"><strong>{{.Artist}}</strong></a> — {{if .SuggestedMBID}}<a href="/releases/mbz/{{.SuggestedMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}
       <span class="badge badge-warn">{{.Reason}}</span>
       <span class="badge">{{.TotalTracks}} tracks{{if gt .TotalDiscs 1}} · {{.TotalDiscs}} discs{{end}}</span>
       {{if .HasReadOnly}}<span class="badge badge-warn">Contains Read-Only</span>{{end}}

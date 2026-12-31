@@ -1,40 +1,65 @@
 {{define "content"}}
 {{if .Error}}<div class="flash-toast flash-toast-err" role="alert"><span>{{.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 {{if .Message}}<div class="flash-toast" role="status"><span>{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
+{{$artName := or .Detail.Artist.Name .Detail.Profile.Name}}
+{{$mbid := .Detail.Artist.MBID}}
+{{$isMatched := and (not .Detail.IsLocalOnly) $mbid}}
 <div class="page-header page-header-card">
   <div class="page-header-text">
-    <h2>{{if .Detail.Artist.Name}}{{.Detail.Artist.Name}}{{else}}{{.Detail.Profile.Name}}{{end}}</h2>
+    <h2>{{$artName}}</h2>
     <p class="page-subtitle">
-      {{if .Detail.IsLocalOnly}}Local Artist Profile{{else if .Detail.Artist.Monitored}}Monitored MusicBrainz Artist{{else}}MusicBrainz Artist Profile{{end}}
+      {{if not $isMatched}}Local Artist Profile{{else if .Detail.Artist.Monitored}}Monitored MusicBrainz Artist{{else}}MusicBrainz Artist Profile{{end}}
       <span id="artist-header-counts">· {{len .Detail.LocalAlbums}} local album(s) · {{.Detail.TrackCount}} track(s)</span>
       {{if .Detail.Profile.Country}} · {{.Detail.Profile.Country}}{{end}}
     </p>
   </div>
   <div class="actions page-header-actions">
-    {{$artName := or .Detail.Artist.Name .Detail.Profile.Name}}
-    {{$remoteMBID := or .Detail.RemoteArtistMBID .Detail.Artist.MBID}}
-    {{if .Detail.IsLocalOnly}}
+    {{if $isMatched}}
+      {{if .Detail.Artist.Monitored}}
+      <form method="post" action="/artists/mbz/{{$mbid}}/toggle" class="inline" data-confirm="Unmonitor this artist and cancel all pending/retrying tasks? Owned files and profile remain intact.">
+        <input type="hidden" name="redirect" value="{{artistURL $mbid $artName}}">
+        <button type="submit">Unmonitor</button>
+      </form>
+      {{else if .Detail.ArtistTracked}}
+      <form method="post" action="/artists/mbz/{{$mbid}}/toggle" class="inline">
+        <input type="hidden" name="redirect" value="{{artistURL $mbid $artName}}">
+        <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor Artist</button>
+      </form>
+      {{else}}
+      <form method="post" action="/artists" class="inline">
+        <input type="hidden" name="mbid" value="{{$mbid}}">
+        <input type="hidden" name="name" value="{{$artName}}">
+        <input type="hidden" name="scope" value="albums">
+        <input type="hidden" name="redirect" value="{{artistURL $mbid $artName}}">
+        <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor Artist</button>
+      </form>
+      {{end}}
+      <button type="button" class="js-match-artist-btn" data-artist="{{$artName}}" data-mbid="{{$mbid}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Match / Rematch MB</button>
+    {{else}}
       <button type="button" class="js-match-artist-btn" data-artist="{{$artName}}" data-albums="{{range $i, $a := .Detail.LocalAlbums}}{{if $i}}|{{end}}{{$a.Title}}{{end}}">Match to MB</button>
     {{end}}
-    <div class="btn-group view-toggle" role="group" aria-label="View mode">
-      {{if .Detail.IsLocalOnly}}
-        {{if $remoteMBID}}
-          <a class="btn" href="/artists/mbz/{{$remoteMBID}}?view={{or .View "grid"}}&filter={{or .Filter "all"}}">Remote MBZ View</a>
-        {{else if not .Detail.ShowRemoteMB}}
-          <a class="btn" href="/artists/local?name={{urlquery $artName}}&show_mb=1&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Remote MBZ View</a>
-        {{else}}
-          <a class="btn btn-primary" href="/artists/local?name={{urlquery $artName}}&view={{or .View "grid"}}&filter={{or .Filter "all"}}">Local View</a>
-        {{end}}
-      {{else}}
-        <a class="btn{{if eq .Filter "owned"}} btn-primary active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=owned">Local View</a>
-        <a class="btn{{if ne .Filter "owned"}} btn-primary active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=all">MBZ View</a>
-      {{end}}
-    </div>
+    <button type="button" data-ui-action="artist-merge" data-artist="{{$artName}}" data-mbid="{{$mbid}}">Merge Artists</button>
+    <button type="button" data-ui-action="cover-modal" data-action="{{if $isMatched}}/artists/mbz/{{$mbid}}/cover{{else}}/artists/local/cover{{end}}" data-cover="{{.Detail.PhotoURL}}" data-mbid="{{$mbid}}" data-title="{{$artName}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Change Artwork</button>
     <a class="btn" href="/library?tab=artists">← Artists</a>
     <details class="menu" style="display:inline-block;">
       <summary aria-label="More artist actions" title="More artist actions">⋯</summary>
-      <div class="menu-pop" style="min-width:12rem;">
-        <button type="button" data-ui-action="artist-merge" data-artist="{{$artName}}" data-mbid="{{.Detail.Artist.MBID}}">Merge Artists...</button>
+      <div class="menu-pop" style="min-width:13rem;">
+        {{if $isMatched}}
+        <form method="post" action="/artists/mbz/{{$mbid}}/refresh" class="inline">
+          <button type="submit">Refresh Discography</button>
+        </form>
+        <form method="post" action="/artists/mbz/{{$mbid}}/check" class="inline">
+          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Check Now</button>
+        </form>
+        {{if or .Detail.Artist.Monitored .Detail.ArtistTracked}}
+        <form method="post" action="/artists/mbz/{{$mbid}}/delete" class="inline" data-confirm="Delete this artist monitoring record completely? Owned files on disk will not be deleted.">
+          <input type="hidden" name="redirect" value="/artists">
+          <button type="submit" class="btn-danger">Delete Artist</button>
+        </form>
+        {{end}}
+        {{else}}
+        <a class="btn" href="/search?scope=remote&q={{urlquery $artName}}">Search MusicBrainz ↗</a>
+        {{end}}
       </div>
     </details>
   </div>
@@ -42,7 +67,7 @@
 
 <div class="card" style="align-items:flex-start;">
   <div class="actions" style="align-items:flex-start;flex:1 1 380px;">
-    <img class="thumb-sm" src="{{.Detail.PhotoURL}}" alt="{{or .Detail.Artist.Name .Detail.Profile.Name}}" style="width:96px;height:96px;aspect-ratio:1;flex-shrink:0;" onerror="this.style.visibility='hidden'">
+    <img class="thumb-sm" src="{{.Detail.PhotoURL}}" alt="{{$artName}}" style="width:96px;height:96px;aspect-ratio:1;flex-shrink:0;" onerror="this.style.visibility='hidden'">
     <div style="min-width:0;flex:1;">
       <div class="muted">
         {{if .Detail.Profile.Type}}{{.Detail.Profile.Type}}{{end}}
@@ -59,48 +84,69 @@
         {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
       </div>
       <div class="actions" style="margin-top:0.45rem;font-size:0.84rem;">
-        {{if .Detail.Artist.MBID}}
-          <a href="https://musicbrainz.org/artist/{{.Detail.Artist.MBID}}" target="_blank" rel="noopener noreferrer" class="badge">MusicBrainz ↗</a>
-          <a href="https://listenbrainz.org/artist/{{.Detail.Artist.MBID}}" target="_blank" rel="noopener noreferrer" class="badge">ListenBrainz ↗</a>
+        {{if $isMatched}}
+          <a href="https://musicbrainz.org/artist/{{$mbid}}" target="_blank" rel="noopener noreferrer" class="badge">MusicBrainz ↗</a>
+          <a href="https://listenbrainz.org/artist/{{$mbid}}" target="_blank" rel="noopener noreferrer" class="badge">ListenBrainz ↗</a>
         {{end}}
         <span class="muted">· Local Albums: {{len .Detail.LocalAlbums}} · Tracks: {{.Detail.TrackCount}}</span>
       </div>
     </div>
   </div>
-  <div class="actions">
-    <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.Artist.MBID}}/artists/mbz/{{.Detail.Artist.MBID}}/cover{{else}}/artists/local/cover{{end}}" data-cover="{{.Detail.PhotoURL}}" data-mbid="{{.Detail.Artist.MBID}}" data-title="{{or .Detail.Artist.Name .Detail.Profile.Name}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Change Artwork</button>
-    {{if .Detail.Artist.MBID}}
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/refresh" class="inline">
-      <button type="submit">Refresh Discography</button>
-    </form>
-    {{if .Detail.Artist.Monitored}}
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/toggle" class="inline" data-confirm="Unmonitor this artist and cancel all pending/retrying tasks? Owned files and profile remain intact.">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{.Detail.Artist.MBID}}">
-      <button type="submit">Unmonitor</button>
-    </form>
-    {{else if .Detail.ArtistTracked}}
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/toggle" class="inline">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{.Detail.Artist.MBID}}">
-      <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor Artist</button>
-    </form>
-    {{else}}
-    <form method="post" action="/artists" class="inline">
-      <input type="hidden" name="mbid" value="{{.Detail.Artist.MBID}}">
-      <input type="hidden" name="name" value="{{or .Detail.Artist.Name .Detail.Profile.Name}}">
-      <input type="hidden" name="scope" value="albums">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{.Detail.Artist.MBID}}">
-      <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor Artist</button>
-    </form>
-    {{end}}
-    {{if or .Detail.Artist.Monitored .Detail.ArtistTracked}}
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/delete" class="inline" data-confirm="Delete this artist monitoring record completely? Owned files on disk will not be deleted.">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{.Detail.Artist.MBID}}">
-      <button type="submit" class="btn-danger">Delete Artist</button>
-    </form>
-    {{end}}
+</div>
+
+{{if $isMatched}}
+<div class="card" style="flex-direction:column;align-items:stretch;gap:0.65rem;">
+  <div class="actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+    <div class="tabs" style="margin:0;">
+      <a href="/artists/mbz/{{$mbid}}?tab=library&view={{or .View "grid"}}" {{if eq .Tab "library"}}class="active"{{end}}>In Library ({{len .Detail.LocalAlbums}})</a>
+      <a href="/artists/mbz/{{$mbid}}?tab=discography&view={{or .View "grid"}}&filter={{or .Filter "all"}}" {{if eq .Tab "discography"}}class="active"{{end}}>Discography</a>
+    </div>
+    {{if eq .Tab "discography"}}
+    <div class="actions">
+      <a class="btn{{if eq .View "grid"}} active{{end}}" href="/artists/mbz/{{$mbid}}?tab=discography&view=grid&filter={{or .Filter "all"}}">Grid</a>
+      <a class="btn{{if eq .View "list"}} active{{end}}" href="/artists/mbz/{{$mbid}}?tab=discography&view=list&filter={{or .Filter "all"}}">List</a>
+      <a class="btn{{if eq .Filter "all"}} active{{end}}" href="/artists/mbz/{{$mbid}}?tab=discography&view={{or .View "grid"}}&filter=all">All</a>
+      <a class="btn{{if eq .Filter "owned"}} active{{end}}" href="/artists/mbz/{{$mbid}}?tab=discography&view={{or .View "grid"}}&filter=owned">Owned Only</a>
+      <a class="btn{{if eq .Filter "monitored"}} active{{end}}" href="/artists/mbz/{{$mbid}}?tab=discography&view={{or .View "grid"}}&filter=monitored">Monitored</a>
+    </div>
     {{end}}
   </div>
+  {{$mode := .Detail.Artist.RuleMode}}
+  {{$pid := .Detail.Artist.RulePresetID}}
+  <details class="drawer" style="margin-top:0;width:100%;">
+    <summary>
+      Monitoring Rules:
+      {{if eq $mode "preset"}}
+        <span class="badge badge-ok">Preset: {{.Detail.Artist.RulePresetName}}</span>
+      {{else if eq $mode "custom"}}
+        <span class="badge">Custom</span>
+      {{else}}
+        <span class="badge badge-ok">Default</span>
+      {{end}}
+      <span class="muted" style="margin-left:0.35rem;font-size:0.78rem;">Edit rules</span>
+    </summary>
+    <form method="post" action="/artists/mbz/{{$mbid}}/monitoring" class="inline" style="margin-top:0.65rem;">
+      <select name="rule_mode" id="artist-rule-mode" onchange="toggleArtistRuleMode(this.value)">
+        <option value="default" {{if and (ne $mode "preset") (ne $mode "custom")}}selected{{end}}>Default (Follow Global Default)</option>
+        {{range .MonitoringPresets}}
+          <option value="preset:{{.ID}}" {{if and (eq $mode "preset") (eq $pid .ID)}}selected{{end}}>Preset: {{.Name}}</option>
+        {{end}}
+        <option value="custom" {{if eq $mode "custom"}}selected{{end}}>Custom Rule</option>
+      </select>
+      <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
+        {{template "monitoring_rule_editor" (dict "Rule" .Detail.Artist.Rule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
+      </div>
+      <button type="submit">Save Rules</button>
+    </form>
+  </details>
+  <script>
+  function toggleArtistRuleMode(val) {
+    var box = document.getElementById('artist-custom-rule-fields');
+    if (box) { box.style.display = (val === 'custom') ? 'flex' : 'none'; }
+  }
+  </script>
 </div>
+{{end}}
 
 <div id="artist-mismatched-albums">
 {{if .Detail.MismatchedAlbums}}
@@ -123,83 +169,29 @@
 {{end}}
 </div>
 
-{{if .Detail.IsLocalOnly}}
+{{if eq .Tab "library"}}
   <div id="artist-local-albums">
-  {{$artName := or .Detail.Artist.Name .Detail.Profile.Name}}
-  {{template "local_album_section" (dict "Title" "Albums" "Items" .Detail.LocalAlbumsMain "ArtistName" $artName)}}
-  {{template "local_album_section" (dict "Title" "EPs" "Items" .Detail.LocalEPs "ArtistName" $artName)}}
-  {{template "local_album_section" (dict "Title" "Singles" "Items" .Detail.LocalSingles "ArtistName" $artName)}}
-  {{template "local_album_section" (dict "Title" "Compilations" "Items" .Detail.LocalCompilations "ArtistName" $artName)}}
-  {{template "local_album_section" (dict "Title" "Appears On" "Items" .Detail.LocalAppearsOn "ArtistName" $artName)}}
+  {{template "local_album_section" (dict "Title" "Albums" "Items" .Detail.LocalAlbumsMain "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "EPs" "Items" .Detail.LocalEPs "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "Singles" "Items" .Detail.LocalSingles "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "Compilations" "Items" .Detail.LocalCompilations "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "Appears On" "Items" .Detail.LocalAppearsOn "ArtistName" $artName "ArtistMBID" $mbid)}}
   {{if and (not .Detail.LocalAlbumsMain) (not .Detail.LocalEPs) (not .Detail.LocalSingles) (not .Detail.LocalCompilations) (not .Detail.LocalAppearsOn) .Detail.LocalAlbums}}
   <h3>Local Albums ({{len .Detail.LocalAlbums}})</h3>
   <div class="grid">
     {{range .Detail.LocalAlbums}}
     {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $artName) "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $artName) "ArtistMBID" $mbid "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $isMatched))}}
     {{end}}
   </div>
+  {{else if not .Detail.LocalAlbums}}
+  <div class="card"><span class="muted">No local albums found in your library for this artist yet.{{if $isMatched}} <a href="/artists/mbz/{{$mbid}}?tab=discography">Browse Discography →</a>{{end}}</span></div>
   {{end}}
   </div>
-  {{if .Detail.ShowRemoteMB}}
-    {{if eq .Detail.Status "loading"}}
-    <div id="artist-remote-discography" class="card" hx-get="/artists/local?name={{urlquery .Detail.Artist.Name}}&show_mb=1" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#artist-remote-discography" hx-target="this" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap">
-      <span class="badge badge-warn"><span class="md-spinner"></span>Matching artist &amp; loading remote MusicBrainz discography...</span>
-    </div>
-    {{else if .Detail.Error}}
-    <div id="artist-remote-discography" class="card"><span class="badge badge-err">{{.Detail.Error}}</span></div>
-    {{else}}
-    <div id="artist-remote-discography" class="card"><span class="muted">No exact MusicBrainz artist match found automatically. <a href="/search?scope=remote&q={{urlquery .Detail.Artist.Name}}">Search MusicBrainz manually →</a></span></div>
-    {{end}}
-  {{end}}
 {{else}}
-<div class="card">
-  <div class="actions">
-    <a class="btn{{if eq .View "grid"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view=grid&filter={{or .Filter "all"}}">Grid</a>
-    <a class="btn{{if eq .View "list"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view=list&filter={{or .Filter "all"}}">List</a>
-    <a class="btn{{if eq .Filter "all"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=all">All</a>
-    <a class="btn{{if eq .Filter "owned"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=owned">Owned Only</a>
-    <a class="btn{{if eq .Filter "monitored"}} active{{end}}" href="/artists/mbz/{{.Detail.Artist.MBID}}?view={{or .View "grid"}}&filter=monitored">Monitored</a>
-  </div>
-  {{$mode := .Detail.Artist.RuleMode}}
-  {{$pid := .Detail.Artist.RulePresetID}}
-  <details class="drawer" style="margin-top:0;flex:1 1 100%;">
-    <summary>
-      Monitoring Rules:
-      {{if eq $mode "preset"}}
-        <span class="badge badge-ok">Preset: {{.Detail.Artist.RulePresetName}}</span>
-      {{else if eq $mode "custom"}}
-        <span class="badge">Custom</span>
-      {{else}}
-        <span class="badge badge-ok">Default</span>
-      {{end}}
-      <span class="muted" style="margin-left:0.35rem;font-size:0.78rem;">Edit rules</span>
-    </summary>
-    <form method="post" action="/artists/mbz/{{.Detail.Artist.MBID}}/monitoring" class="inline" style="margin-top:0.65rem;">
-      <select name="rule_mode" id="artist-rule-mode" onchange="toggleArtistRuleMode(this.value)">
-        <option value="default" {{if and (ne $mode "preset") (ne $mode "custom")}}selected{{end}}>Default (Follow Global Default)</option>
-        {{range .MonitoringPresets}}
-          <option value="preset:{{.ID}}" {{if and (eq $mode "preset") (eq $pid .ID)}}selected{{end}}>Preset: {{.Name}}</option>
-        {{end}}
-        <option value="custom" {{if eq $mode "custom"}}selected{{end}}>Custom Rule</option>
-      </select>
-      <div id="artist-custom-rule-fields" style="display:{{if eq $mode "custom"}}flex{{else}}none{{end}};flex-wrap:wrap;gap:0.5rem;align-items:center;width:100%;">
-        {{template "monitoring_rule_editor" (dict "Rule" .Detail.Artist.Rule "PrimaryTypes" .PrimaryTypes "SecondaryTypes" .SecondaryTypes)}}
-      </div>
-      <button type="submit">Save Rules</button>
-    </form>
-  </details>
-  <script>
-  function toggleArtistRuleMode(val) {
-    var box = document.getElementById('artist-custom-rule-fields');
-    if (box) { box.style.display = (val === 'custom') ? 'flex' : 'none'; }
-  }
-  </script>
-</div>
-
-{{template "artist_discography" .}}
+  {{template "artist_discography" .}}
 {{end}}
-{{if and .Detail.IsLocalOnly .Detail.Profile.Bio}}
+{{if and (not $isMatched) .Detail.Profile.Bio}}
   <div class="card" style="flex-direction:column;align-items:stretch;margin-top:1rem;">
     <h3 style="margin:0 0 0.45rem 0;">Artist Biography</h3>
     <div style="font-size:0.9rem;line-height:1.5;white-space:pre-wrap;">{{.Detail.Profile.Bio}}</div>
@@ -217,7 +209,7 @@
       <input type="hidden" name="artist_name" value="{{.Card.ReleaseGroup.ArtistCredit}}">
       <input type="hidden" name="title" value="{{.Card.ReleaseGroup.Title}}">
       <input type="hidden" name="mode" value="grab_now">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
+      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?tab=discography&view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab Missing</button>
     </form>
     <form method="post" action="/wanted">
@@ -226,7 +218,7 @@
       <input type="hidden" name="artist_name" value="{{.Card.ReleaseGroup.ArtistCredit}}">
       <input type="hidden" name="title" value="{{.Card.ReleaseGroup.Title}}">
       <input type="hidden" name="mode" value="monitor_missing">
-      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
+      <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?tab=discography&view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
       <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Monitor</button>
     </form>
     <a class="btn" href="/release-groups/mbz/{{.Card.ReleaseGroup.MBID}}">Open Release Group</a>
@@ -272,7 +264,7 @@
               <input type="hidden" name="artist_name" value="{{.ReleaseGroup.ArtistCredit}}">
               <input type="hidden" name="title" value="{{.ReleaseGroup.Title}}">
               <input type="hidden" name="mode" value="grab_now">
-              <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
+              <input type="hidden" name="redirect" value="/artists/mbz/{{$.ArtistMBID}}?tab=discography&view={{or $.View "list"}}&filter={{or $.Filter "all"}}">
               <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab</button>
             </form>
             {{end}}
@@ -330,7 +322,7 @@
 <div class="grid">
   {{range .Items}}
   {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
-  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $.ArtistName) "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" true)}}
+  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $.ArtistMBID))}}
   {{end}}
 </div>
 {{end}}

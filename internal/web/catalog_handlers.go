@@ -642,6 +642,18 @@ func (s *Server) handleBulkMonitoring(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/artists", http.StatusSeeOther)
 }
 
+func canonicalArtistURL(mbid, name string) string {
+	norm := domain.NormalizeMBID(mbid)
+	if domain.IsValidMBID(norm) {
+		return "/artists/mbz/" + norm
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "/library?tab=artists"
+	}
+	return "/artists/local?name=" + url.QueryEscape(name)
+}
+
 func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {
@@ -652,49 +664,11 @@ func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) 
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	title := detail.Artist.Name
-	if title == "" {
-		title = detail.Profile.Name
+	detail.IsLocalOnly = false
+	if detail.Artist.MBID == "" {
+		detail.Artist.MBID = mbid
 	}
-	if title == "" {
-		title = "Artist Profile"
-	}
-	var ap artistsPrefs
-	readJSONCookie(r, cookieArtistsPrefs, &ap)
-	viewMode := resolveArtistsViewMode(w, r, &ap)
-	filter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter")))
-	if r.URL.Query().Has("filter") {
-		if filter != "owned" && filter != "monitored" {
-			filter = "all"
-		}
-		ap.Filter = filter
-		setJSONCookie(w, cookieArtistsPrefs, ap, prefsCookieMaxAge)
-	} else if ap.Filter == "owned" || ap.Filter == "monitored" || ap.Filter == "all" {
-		filter = ap.Filter
-	}
-	filter = normalizeArtistFilter(filter)
-	filterArtistDetailCards(&detail, filter)
-	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
-		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
-	}
-	detail.ShowRemoteMB = true
-	nav := ""
-	if r.URL.Query().Get("from") == "monitored" {
-		nav = "artists"
-	}
-	presets, _ := s.backend.ListMonitoringPresets(r.Context())
-	s.renderPage(w, r, "artist_detail", map[string]any{
-		"Title":             title,
-		"Nav":               nav,
-		"View":              viewMode,
-		"Detail":            detail,
-		"Filter":            filter,
-		"Message":           r.URL.Query().Get("msg"),
-		"Error":             r.URL.Query().Get("err"),
-		"MonitoringPresets": presets,
-		"PrimaryTypes":      domain.PrimaryReleaseTypes,
-		"SecondaryTypes":    domain.SecondaryReleaseTypes,
-	})
+	s.renderArtistDetail(w, r, detail, "")
 }
 
 func (s *Server) handleLocalArtistDetailPage(w http.ResponseWriter, r *http.Request) {
@@ -707,34 +681,77 @@ func (s *Server) handleLocalArtistDetailPage(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) renderLocalArtistByName(w http.ResponseWriter, r *http.Request, name string) {
-	showMB := r.URL.Query().Get("show_mb") == "1" || r.URL.Query().Get("remote") == "1"
-	ctx := r.Context()
-	if showMB {
-		ctx = httpclient.WithInteractivePriority(app.WithMBMaxBusyRetries(ctx, 0))
-	}
-	detail, err := s.backend.GetLocalArtistDetail(ctx, name, showMB)
+	detail, err := s.backend.GetLocalArtistDetail(r.Context(), name, false)
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if showMB && !detail.IsLocalOnly && domain.IsValidMBID(detail.Artist.MBID) {
-		http.Redirect(w, r, "/artists/mbz/"+detail.Artist.MBID, http.StatusSeeOther)
+	resolvedMBID := domain.FirstNonEmpty(detail.Artist.MBID, detail.RemoteArtistMBID)
+	if domain.IsValidMBID(resolvedMBID) {
+		target := canonicalArtistURL(resolvedMBID, name)
+		if tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab"))); tab == "library" || tab == "discography" {
+			target += "?tab=" + url.QueryEscape(tab)
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
+	}
+	detail.IsLocalOnly = true
+	s.renderArtistDetail(w, r, detail, name)
+}
+
+func (s *Server) renderArtistDetail(w http.ResponseWriter, r *http.Request, detail ArtistDetailView, fallbackName string) {
+	var ap artistsPrefs
+	readJSONCookie(r, cookieArtistsPrefs, &ap)
+	viewMode := resolveArtistsViewMode(w, r, &ap)
+	filter := "all"
+	if !detail.IsLocalOnly {
+		filter = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter")))
+		if r.URL.Query().Has("filter") {
+			if filter != "owned" && filter != "monitored" {
+				filter = "all"
+			}
+			ap.Filter = filter
+			setJSONCookie(w, cookieArtistsPrefs, ap, prefsCookieMaxAge)
+		} else if ap.Filter == "owned" || ap.Filter == "monitored" || ap.Filter == "all" {
+			filter = ap.Filter
+		}
+		filter = normalizeArtistFilter(filter)
+		filterArtistDetailCards(&detail, filter)
+	}
+	hasLocal := len(detail.LocalAlbums) > 0 || detail.TrackCount > 0 || len(detail.LocalAlbumsMain) > 0 || len(detail.LocalEPs) > 0 || len(detail.LocalSingles) > 0 || len(detail.LocalCompilations) > 0 || len(detail.LocalAppearsOn) > 0
+	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
+	if detail.IsLocalOnly {
+		tab = "library"
+	} else if tab != "library" && tab != "discography" {
+		qFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter")))
+		switch qFilter {
+		case "owned", "monitored":
+			tab = "discography"
+		default:
+			if hasLocal {
+				tab = "library"
+			} else {
+				tab = "discography"
+			}
+		}
 	}
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		w.Header().Set("HX-Push-Url", r.URL.RequestURI())
 	}
-	title := domain.FirstNonEmpty(detail.Artist.Name, detail.Profile.Name, name, "Artist Profile")
-	var ap artistsPrefs
-	readJSONCookie(r, cookieArtistsPrefs, &ap)
-	viewMode := resolveArtistsViewMode(w, r, &ap)
+	title := domain.FirstNonEmpty(detail.Artist.Name, detail.Profile.Name, fallbackName, "Artist Profile")
+	nav := ""
+	if r.URL.Query().Get("from") == "monitored" {
+		nav = "artists"
+	}
 	presets, _ := s.backend.ListMonitoringPresets(r.Context())
 	s.renderPage(w, r, "artist_detail", map[string]any{
 		"Title":             title,
-		"Nav":               "",
+		"Nav":               nav,
 		"View":              viewMode,
+		"Tab":               tab,
+		"HasLocal":          hasLocal,
 		"Detail":            detail,
-		"Filter":            "all",
+		"Filter":            filter,
 		"Message":           r.URL.Query().Get("msg"),
 		"Error":             r.URL.Query().Get("err"),
 		"MonitoringPresets": presets,
@@ -755,12 +772,7 @@ func (s *Server) handleUploadArtistCover(w http.ResponseWriter, r *http.Request)
 		handlePathGuardError(w, err, false)
 		return
 	}
-	fallback := "/library?tab=artists"
-	if domain.IsValidMBID(mbid) {
-		fallback = "/artists/mbz/" + mbid
-	} else if name != "" {
-		fallback = "/artists/local?name=" + url.QueryEscape(name)
-	}
+	fallback := canonicalArtistURL(mbid, name)
 	redirectWithFlash(w, r, redirectTarget(r, fallback), "Artist photo updated")
 }
 
@@ -889,7 +901,7 @@ func (s *Server) handleArtistRefresh(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "Refreshed artist from MusicBrainz")
+	redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), "Refreshed artist from MusicBrainz")
 }
 
 func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) {
@@ -906,7 +918,7 @@ func (s *Server) handleArtistMonitoring(w http.ResponseWriter, r *http.Request) 
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/artists/mbz/"+mbid), "Saved monitoring rules")
+	redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), "Saved monitoring rules")
 }
 
 func (s *Server) handleToggleArtist(w http.ResponseWriter, r *http.Request) {
@@ -918,7 +930,7 @@ func (s *Server) handleToggleArtist(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Updated artist monitoring")
+	redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), "Updated artist monitoring")
 }
 
 func (s *Server) handleCheckArtist(w http.ResponseWriter, r *http.Request) {
@@ -930,7 +942,7 @@ func (s *Server) handleCheckArtist(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	http.Redirect(w, r, "/artists", http.StatusSeeOther)
+	redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), "Queued artist check")
 }
 
 func (s *Server) handleReleaseGroupDetailPage(w http.ResponseWriter, r *http.Request) {
@@ -1033,28 +1045,28 @@ func (s *Server) handleMatchLocalArtist(w http.ResponseWriter, r *http.Request) 
 			UnmatchLocalArtist(context.Context, string) error
 		}); ok {
 			if err := u.UnmatchLocalArtist(r.Context(), currentName); err != nil {
-				redirectWithError(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
+				redirectWithError(w, r, redirectTarget(r, canonicalArtistURL("", currentName)), FormatUserError(err))
 				return
 			}
 		}
-		redirectWithFlash(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), "Removed artist MusicBrainz match")
+		redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL("", currentName)), "Removed artist MusicBrainz match")
 		return
 	}
 	mbid := domain.NormalizeMBID(r.FormValue("artist_mbid"))
 	canonicalName := strings.TrimSpace(r.FormValue("canonical_name"))
 	if !domain.IsValidMBID(mbid) {
-		redirectWithError(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), "Valid MusicBrainz Artist MBID required")
+		redirectWithError(w, r, redirectTarget(r, canonicalArtistURL("", currentName)), "Valid MusicBrainz Artist MBID required")
 		return
 	}
 	if m, ok := s.backend.(interface {
 		MatchLocalArtist(context.Context, string, string, string) error
 	}); ok {
 		if err := m.MatchLocalArtist(r.Context(), currentName, mbid, canonicalName); err != nil {
-			redirectWithError(w, r, redirectTarget(r, "/artists/local?name="+url.QueryEscape(currentName)), FormatUserError(err))
+			redirectWithError(w, r, redirectTarget(r, canonicalArtistURL("", currentName)), FormatUserError(err))
 			return
 		}
 	}
-	redirectWithFlash(w, r, "/artists/mbz/"+mbid, "Matched artist to MusicBrainz")
+	redirectWithFlash(w, r, canonicalArtistURL(mbid, currentName), "Matched artist to MusicBrainz")
 }
 
 func (s *Server) handleMergeArtists(w http.ResponseWriter, r *http.Request) {
@@ -1065,12 +1077,7 @@ func (s *Server) handleMergeArtists(w http.ResponseWriter, r *http.Request) {
 	sources := r.Form["source_artists"]
 	targetName := strings.TrimSpace(r.FormValue("target_name"))
 	targetMBID := domain.NormalizeMBID(r.FormValue("target_mbid"))
-	fallback := "/library?tab=artists"
-	if domain.IsValidMBID(targetMBID) {
-		fallback = "/artists/mbz/" + targetMBID
-	} else if targetName != "" {
-		fallback = "/artists/local?name=" + url.QueryEscape(targetName)
-	}
+	fallback := canonicalArtistURL(targetMBID, targetName)
 	if m, ok := s.backend.(interface {
 		MergeArtists(context.Context, []string, string, string) (int, int, error)
 	}); ok {

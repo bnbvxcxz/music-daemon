@@ -239,8 +239,8 @@ func TestArtistDetailLocalViewStaysOnMBZRoute(t *testing.T) {
 		t.Fatalf("expected 200 (no ping-pong redirect), got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "/artists/mbz/"+artMBID) || !strings.Contains(body, "filter=owned") {
-		t.Fatalf("expected Local View toggle to stay on /artists/mbz/%s with filter=owned", artMBID)
+	if !strings.Contains(body, "/artists/mbz/"+artMBID) || !strings.Contains(body, "tab=library") || strings.Contains(body, "Remote MBZ View") {
+		t.Fatalf("expected unified tabs to stay on /artists/mbz/%s with tab=library", artMBID)
 	}
 	if !strings.Contains(body, "<details class=\"drawer\"") {
 		t.Fatal("expected Monitoring Rules to be collapsed inside details.drawer")
