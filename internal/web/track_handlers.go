@@ -134,6 +134,10 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	searchCtx, cancel := context.WithTimeout(app.WithMBMaxBusyRetries(httpclient.WithInteractivePriority(r.Context()), 1), 6*time.Second)
 	defer cancel()
+	if kind == "local_artist" {
+		s.handleMatchLocalArtistSearch(r.Context(), w, q)
+		return
+	}
 	if kind == "artist" {
 		s.handleMatchArtistSearch(searchCtx, w, q, r.URL.Query().Get("albums"))
 		return
@@ -157,6 +161,43 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`</ul>`)
 	_, _ = w.Write([]byte(b.String()))
+}
+
+type localArtistMergeCandidate struct {
+	Name   string `json:"name"`
+	MBID   string `json:"mbid,omitempty"`
+	Albums int    `json:"albums"`
+	Tracks int    `json:"tracks"`
+}
+
+func (s *Server) handleMatchLocalArtistSearch(ctx context.Context, w http.ResponseWriter, q string) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"artists": []localArtistMergeCandidate{}})
+		return
+	}
+	view, err := s.backend.GetSearch(ctx, q)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]localArtistMergeCandidate, 0, min(len(view.LocalArtists), 20))
+	for _, a := range view.LocalArtists {
+		if len(out) >= 20 {
+			break
+		}
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			continue
+		}
+		out = append(out, localArtistMergeCandidate{
+			Name:   name,
+			MBID:   strings.TrimSpace(a.MBID),
+			Albums: a.AlbumCount,
+			Tracks: a.TrackCount,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"artists": out})
 }
 
 type artistMatchCandidate struct {

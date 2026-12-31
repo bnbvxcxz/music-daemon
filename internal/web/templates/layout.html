@@ -488,14 +488,20 @@
 
   <div id="artist-merge-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="modal-box" style="width:min(600px, 100%);">
-      <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
-        <strong>Merge Artists</strong>
+      <div class="actions" style="justify-content:space-between;margin-bottom:0.5rem;">
+        <strong>Merge Local Artists</strong>
         <button type="button" data-ui-action="close-top-modal" aria-label="Close" title="Close">✕</button>
       </div>
+      <p class="muted" style="margin:0 0 0.7rem 0;font-size:0.82rem;">Combine multiple local artists into one canonical name (and optional MusicBrainz ID). To assign a MusicBrainz ID to a single artist without merging, use <strong>Match Local Artist to MusicBrainz</strong>.</p>
       <form id="artist-merge-form" method="post" action="/artists/merge">
         <input type="hidden" id="artist-merge-redirect" name="redirect" value="">
         <div id="artist-merge-mbid-warning" class="badge badge-warn" style="display:none;margin-bottom:0.65rem;white-space:normal;"></div>
         <div id="artist-merge-sources-list" style="margin-bottom:0.75rem;font-size:0.85rem;"></div>
+        <div style="margin-bottom:0.75rem;">
+          <label class="muted" for="artist-merge-local-query">Add local artist to merge</label>
+          <input type="text" id="artist-merge-local-query" placeholder="Search local library artists..." autocomplete="off">
+          <div id="artist-merge-local-results" style="margin-top:0.35rem;"></div>
+        </div>
         <div class="form-grid" style="margin-bottom:0.75rem;">
           <div><label class="muted">Canonical Artist Name</label><input type="text" id="artist-merge-target-name" name="target_name" required></div>
           <div><label class="muted">Target MusicBrainz Artist ID (optional)</label><input type="text" id="artist-merge-target-mbid" name="target_mbid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>

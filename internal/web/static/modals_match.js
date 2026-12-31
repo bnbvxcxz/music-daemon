@@ -278,6 +278,148 @@ function updateArtistMergeMBIDWarning() {
   }
 }
 
+function updateArtistMergeSourceHeader(list) {
+  if (!list) return;
+  const hdr = list.querySelector(".artist-merge-sources-hdr");
+  const count = list.querySelectorAll('input[name="source_artists"]').length;
+  if (hdr) hdr.textContent = "Source artists to merge (" + count + "):";
+}
+
+function appendArtistMergeSourceRow(list, info) {
+  if (!list || !info) return false;
+  const name = String(info.name || "").trim();
+  if (!name) return false;
+  const norm = name.toLowerCase();
+  for (const existing of list.querySelectorAll('input[name="source_artists"]')) {
+    if (String(existing.value || "").trim().toLowerCase() === norm) {
+      existing.checked = true;
+      updateArtistMergeMBIDWarning();
+      return false;
+    }
+  }
+  const mbid = String(info.mbid || "").trim();
+  const row = document.createElement("div");
+  row.style.cssText = "display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.25rem;";
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.name = "source_artists";
+  cb.value = name;
+  cb.checked = true;
+  cb.dataset.mbid = mbid;
+  cb.addEventListener("change", updateArtistMergeMBIDWarning);
+  const lbl = document.createElement("span");
+  lbl.textContent = name;
+  row.append(cb, lbl);
+  if (info.albums || info.tracks) {
+    const cnt = document.createElement("span");
+    cnt.className = "muted";
+    cnt.style.fontSize = "0.78rem";
+    cnt.textContent = "(" + (info.albums || 0) + " albums · " + (info.tracks || 0) + " tracks)";
+    row.appendChild(cnt);
+  }
+  const mbBadge = document.createElement("span");
+  if (mbid) {
+    mbBadge.className = "badge";
+    mbBadge.innerHTML = "<code>" + escHtml(mbid) + "</code>";
+  } else {
+    mbBadge.className = "badge badge-warn";
+    mbBadge.textContent = "Unmatched";
+  }
+  row.appendChild(mbBadge);
+  list.appendChild(row);
+  updateArtistMergeSourceHeader(list);
+  updateArtistMergeMBIDWarning();
+  return true;
+}
+
+let mdLocalMergeSearchTimer = null;
+let mdLocalMergeSearchCtrl = null;
+
+function searchLocalArtistsForMerge(query) {
+  const resEl = document.getElementById("artist-merge-local-results");
+  const list = document.getElementById("artist-merge-sources-list");
+  if (!resEl || !list) return;
+  if (mdLocalMergeSearchTimer) {
+    clearTimeout(mdLocalMergeSearchTimer);
+    mdLocalMergeSearchTimer = null;
+  }
+  if (mdLocalMergeSearchCtrl) {
+    mdLocalMergeSearchCtrl.abort();
+    mdLocalMergeSearchCtrl = null;
+  }
+  const q = String(query || "").trim();
+  if (!q) {
+    resEl.innerHTML = "";
+    return;
+  }
+  resEl.innerHTML = '<span class="muted"><span class="md-spinner"></span>Searching local artists…</span>';
+  mdLocalMergeSearchTimer = setTimeout(() => {
+    mdLocalMergeSearchTimer = null;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    mdLocalMergeSearchCtrl = ctrl;
+    const fetchOpts = ctrl ? { signal: ctrl.signal } : {};
+    fetch("/match/search?kind=local_artist&q=" + encodeURIComponent(q), fetchOpts)
+      .then(async r => {
+        if (!r.ok) throw new Error(await mdExtractFetchError(r));
+        return r.json();
+      })
+      .then(data => {
+        const items = (data && Array.isArray(data.artists)) ? data.artists : [];
+        resEl.innerHTML = "";
+        if (!items.length) {
+          resEl.innerHTML = '<span class="muted" style="font-size:0.82rem;">No matching local artists found.</span>';
+          return;
+        }
+        const ul = document.createElement("ul");
+        ul.className = "match-list";
+        ul.style.cssText = "list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0.25rem;max-height:180px;overflow:auto;";
+        items.forEach(a => {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.style.cssText = "width:100%;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;";
+          const left = document.createElement("span");
+          left.textContent = a.name;
+          const right = document.createElement("span");
+          right.style.cssText = "display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;";
+          const cnt = document.createElement("span");
+          cnt.className = "muted";
+          cnt.textContent = (a.albums || 0) + " albums · " + (a.tracks || 0) + " tracks";
+          const badge = document.createElement("span");
+          if (a.mbid) {
+            badge.className = "badge";
+            badge.innerHTML = "<code>" + escHtml(a.mbid) + "</code>";
+          } else {
+            badge.className = "badge badge-warn";
+            badge.textContent = "Unmatched";
+          }
+          right.append(cnt, badge);
+          btn.append(left, right);
+          btn.addEventListener("click", () => {
+            appendArtistMergeSourceRow(list, a);
+            const inp = document.getElementById("artist-merge-local-query");
+            if (inp) inp.value = "";
+            resEl.innerHTML = "";
+          });
+          li.appendChild(btn);
+          ul.appendChild(li);
+        });
+        resEl.appendChild(ul);
+      })
+      .catch(err => {
+        if (err && err.name === "AbortError") return;
+        resEl.innerHTML = '<span class="badge badge-err">' + escHtml(err.message || "Search failed") + "</span>";
+      });
+  }, 200);
+}
+
+document.addEventListener("input", ev => {
+  const target = ev.target;
+  if (target && target.id === "artist-merge-local-query") {
+    searchLocalArtistsForMerge(target.value);
+  }
+});
+
 function openArtistMergeModal(sources, targetName, targetMBID, sourceMBIDs, sourceDetails) {
   const modal = document.getElementById("artist-merge-modal");
   const list = document.getElementById("artist-merge-sources-list");
@@ -296,42 +438,13 @@ function openArtistMergeModal(sources, targetName, targetMBID, sourceMBIDs, sour
     });
   }
   const hdr = document.createElement("div");
-  hdr.className = "muted";
+  hdr.className = "muted artist-merge-sources-hdr";
   hdr.style.marginBottom = "0.35rem";
   hdr.textContent = "Source artists to merge (" + uniq.length + "):";
   list.appendChild(hdr);
   uniq.forEach((name) => {
-    const info = detailByName.get(name) || {};
-    const mbid = String(info.mbid || "").trim();
-    const row = document.createElement("div");
-    row.style.cssText = "display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.25rem;";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.name = "source_artists";
-    cb.value = name;
-    cb.checked = true;
-    cb.dataset.mbid = mbid;
-    cb.addEventListener("change", updateArtistMergeMBIDWarning);
-    const lbl = document.createElement("span");
-    lbl.textContent = name;
-    row.append(cb, lbl);
-    if (info.albums || info.tracks) {
-      const cnt = document.createElement("span");
-      cnt.className = "muted";
-      cnt.style.fontSize = "0.78rem";
-      cnt.textContent = "(" + (info.albums || 0) + " albums · " + (info.tracks || 0) + " tracks)";
-      row.appendChild(cnt);
-    }
-    const mbBadge = document.createElement("span");
-    if (mbid) {
-      mbBadge.className = "badge";
-      mbBadge.innerHTML = "<code>" + escHtml(mbid) + "</code>";
-    } else {
-      mbBadge.className = "badge badge-warn";
-      mbBadge.textContent = "Unmatched";
-    }
-    row.appendChild(mbBadge);
-    list.appendChild(row);
+    const info = detailByName.get(name) || { name };
+    appendArtistMergeSourceRow(list, Object.assign({ name }, info));
   });
   updateArtistMergeMBIDWarning();
   const redirEl = document.getElementById("artist-merge-redirect");
@@ -340,6 +453,10 @@ function openArtistMergeModal(sources, targetName, targetMBID, sourceMBIDs, sour
   if (tn) tn.value = targetName || uniq[0] || "";
   const tm = document.getElementById("artist-merge-target-mbid");
   if (tm) tm.value = targetMBID || "";
+  const lq = document.getElementById("artist-merge-local-query");
+  if (lq) lq.value = "";
+  const lr = document.getElementById("artist-merge-local-results");
+  if (lr) lr.innerHTML = "";
   const res = document.getElementById("artist-merge-mb-results");
   if (res) res.innerHTML = "";
   if (window.OverlayManager) window.OverlayManager.openModal(modal);
@@ -655,10 +772,12 @@ function openPickReleaseModal(targetInput, initialQuery) {
     const resEl = document.getElementById("match-album-results");
     const form = document.getElementById("match-album-form");
     const aidBtn = document.getElementById("match-album-acoustid-btn");
+    const aidWrap = document.getElementById("match-album-acoustid-wrap");
     if (qInp) qInp.value = initialQuery || "";
     if (aInp) aInp.value = "";
     if (form) form.style.display = "none";
     if (aidBtn) aidBtn.style.display = "none";
+    if (aidWrap) aidWrap.style.display = "none";
     if (window.OverlayManager) window.OverlayManager.openModal(matchModal);
     else matchModal.classList.add("open");
     if (resEl && qInp && qInp.value.trim() && typeof window.mdSearchMusicBrainz === "function") {
@@ -671,6 +790,7 @@ function openPickReleaseModal(targetInput, initialQuery) {
           if (targetInput) targetInput.value = mbid;
           if (form) form.style.display = "";
           if (aidBtn) aidBtn.style.display = "";
+          if (aidWrap) aidWrap.style.display = "";
           if (window.OverlayManager) window.OverlayManager.closeElement(matchModal);
           else matchModal.classList.remove("open");
         }
