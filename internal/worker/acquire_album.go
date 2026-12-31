@@ -824,9 +824,11 @@ func cleanupSlskdTransfers(ctx context.Context, slskdCli SlskdClient, username s
 		if strings.TrimSpace(id) == "" {
 			continue
 		}
-		if err := slskdCli.DeleteTransfer(ctx, username, id, true); err != nil {
+		cCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if err := slskdCli.DeleteTransfer(cCtx, username, id, true); err != nil {
 			log.Printf("WARN slskd post-import cleanup user=%s id=%s err=%v", username, id, err)
 		}
+		cancel()
 	}
 }
 
