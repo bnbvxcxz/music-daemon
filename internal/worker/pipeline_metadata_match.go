@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -32,10 +33,26 @@ const (
 	metadataMatchMinScore            = 60
 	metadataMatchAmbiguityMargin     = 10
 	metadataMatchMinAcoustID         = 0.85
+	metadataMatchMinSingleAcoustID   = 0.90
 	metadataMatchMaxCandidates       = 3
-	metadataMatchDurationTolMS       = 3000
-	metadataMatchSevereDurDiffMS     = 10000
-	metadataMatchMinDurAlignPct      = 0.80
+	metadataMatchSearchLimit         = 10
+	metadataMatchDurationTolMS       = 5000
+	metadataMatchSevereDurDiffMS     = 15000
+	metadataMatchMinDurAlignPct      = 0.75
+
+	skipReasonNoMBHits             = "no_mb_hits"
+	skipReasonTrackCountMismatch   = "track_count_mismatch"
+	skipReasonLowSimilarity        = "low_similarity"
+	skipReasonDurationMismatch     = "duration_mismatch"
+	skipReasonAmbiguous            = "ambiguous"
+	skipReasonAcoustIDNoMatch      = "acoustid_no_match"
+	skipReasonAcoustIDUnconfigured = "acoustid_unconfigured"
+	skipReasonLookupError          = "lookup_error"
+)
+
+var (
+	albumEditionBracketRe = regexp.MustCompile(`(?i)\s*[\[(][^\])]*\b(?:deluxe|expanded|special|limited|collector'?s?|anniversary|super\s+deluxe|japanese|international|bonus\s+tracks?|reissue|edition|version|flac|mp3|aac|m4a|ogg|opus|wav|alac|web|cd|vinyl|lp|ep|24-?bit|16-?bit|hi-?res|remaster(?:ed)?)\b[^\])]*[\])]`)
+	trailingDashSpaceRe   = regexp.MustCompile(`\s*[-–—]\s*$`)
 )
 
 // MetadataMatchPayload configures a background MBID auto-matching batch run.
@@ -254,18 +271,27 @@ func (w *Worker) RunMetadataMatch(ctx context.Context, p MetadataMatchPayload) (
 }
 
 func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGroup, cooldowns map[string]MetadataMatchCooldownEntry, now time.Time, sum *MetadataMatchSummary) (matched, cooldownDirty bool, breakerErr error) {
-	cand, ok, matchErr := w.findConfidentAlbumMatch(ctx, grp)
+	cand, ok, skipReason, matchErr := w.findConfidentAlbumMatch(ctx, grp)
 	if matchErr != nil {
 		if _, isBreaker := musicBrainzBreakerDeferUntil(matchErr, time.Now().UTC()); isBreaker {
 			sum.DeferredMBOutage++
 			return false, false, matchErr
 		}
-		domain.Debugf("metadata_match: lookup error for %q (%s): %v", grp.title, grp.artist, matchErr)
-		recordMetadataMatchCooldown(cooldowns, grp.key, now)
+		if skipReason == "" {
+			skipReason = skipReasonLookupError
+		}
+		log.Printf("INFO metadata_match: skipped %q (%s, %d tracks) reason=%s err=%v",
+			grp.title, grp.artist, len(grp.tracks), skipReason, matchErr)
+		// Do not cooldown albums on transient non-breaker HTTP/lookup errors.
 		sum.SkippedLowConfidence++
-		return false, true, nil
+		return false, false, nil
 	}
 	if !ok {
+		if skipReason == "" {
+			skipReason = skipReasonNoMBHits
+		}
+		log.Printf("INFO metadata_match: skipped %q (%s, %d tracks) reason=%s",
+			grp.title, grp.artist, len(grp.tracks), skipReason)
 		recordMetadataMatchCooldown(cooldowns, grp.key, now)
 		sum.SkippedLowConfidence++
 		return false, true, nil
@@ -385,52 +411,126 @@ func isAlbumAlreadyFullyMatched(tracks []store.LibraryTrackRow) bool {
 	return true
 }
 
-func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, error) {
+func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
+	skipReason := ""
 	// Strategy (a): existing valid release_group_mbid -> score editions.
 	if domain.IsValidMBID(grp.rgMBID) {
 		if lister, ok := w.mb.(ReleaseGroupLister); ok {
 			editions, err := w.cachedGetReleaseGroupReleases(ctx, lister, grp.rgMBID, releaseGroupCacheTTL)
 			if err != nil {
-				return metadataMatchCandidate{}, false, err
+				return metadataMatchCandidate{}, false, skipReasonLookupError, err
 			}
-			if best, ok := selectStrictBestCandidate(grp, editions, false, 0); ok {
-				return best, true, nil
+			best, ok, reason := selectStrictBestCandidateWithReason(grp, editions, false, 0)
+			if ok {
+				return best, true, "", nil
+			}
+			if reason != "" {
+				skipReason = reason
 			}
 		}
 	}
 
 	// Strategy (b): text search MusicBrainz for candidate releases, fetch full tracklists for top 3.
-	if best, ok, err := w.findMatchViaTextSearch(ctx, grp); err != nil || ok {
-		return best, ok, err
+	best, ok, textReason, err := w.findMatchViaTextSearch(ctx, grp)
+	if err != nil {
+		return metadataMatchCandidate{}, false, skipReasonLookupError, err
+	}
+	if ok {
+		return best, true, "", nil
+	}
+	if textReason != "" {
+		skipReason = textReason
 	}
 
-	// Strategy (c): optional AcoustID fallback when configured (sample first + last track).
-	if w.acoustid != nil && strings.TrimSpace(w.acoustid.APIKey) != "" && len(grp.tracks) > 0 {
-		return w.findMatchViaAcoustID(ctx, grp)
+	// Strategy (c): optional AcoustID fallback when configured (sample up to 3 tracks).
+	if w.acoustid == nil || strings.TrimSpace(w.acoustid.APIKey) == "" {
+		if skipReason == "" || skipReason == skipReasonNoMBHits {
+			return metadataMatchCandidate{}, false, skipReasonAcoustIDUnconfigured, nil
+		}
+		return metadataMatchCandidate{}, false, skipReason + "," + skipReasonAcoustIDUnconfigured, nil
+	}
+	if len(grp.tracks) > 0 {
+		aBest, aOK, aReason, aErr := w.findMatchViaAcoustID(ctx, grp)
+		if aErr != nil {
+			return metadataMatchCandidate{}, false, skipReasonLookupError, aErr
+		}
+		if aOK {
+			return aBest, true, "", nil
+		}
+		if aReason != "" {
+			if skipReason == "" || skipReason == skipReasonNoMBHits {
+				skipReason = aReason
+			} else {
+				skipReason = skipReason + "," + aReason
+			}
+		}
 	}
 
-	return metadataMatchCandidate{}, false, nil
+	if skipReason == "" {
+		skipReason = skipReasonNoMBHits
+	}
+	return metadataMatchCandidate{}, false, skipReason, nil
 }
 
-func (w *Worker) findMatchViaTextSearch(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, error) {
+func (w *Worker) findMatchViaTextSearch(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
 	searcher, ok := w.mb.(ReleaseSearcher)
 	if !ok || grp.title == "" || grp.artist == "" {
-		return metadataMatchCandidate{}, false, nil
+		return metadataMatchCandidate{}, false, skipReasonNoMBHits, nil
 	}
-	q := fmt.Sprintf(`artist:"%s" AND release:"%s"`, escapeMBQueryTerm(grp.artist), escapeMBQueryTerm(grp.title))
-	hits, err := searcher.SearchReleases(ctx, q, 5)
+	primaryQ := fmt.Sprintf(`artist:"%s" AND release:"%s"`, escapeMBQueryTerm(grp.artist), escapeMBQueryTerm(grp.title))
+	best, ok, plausible, reason, err := w.searchAndScoreReleases(ctx, searcher, grp, primaryQ)
+	if err != nil || ok {
+		return best, ok, reason, err
+	}
+	// If the exact query returned no plausible hits, run one fallback query using the stripped core title.
+	if plausible == 0 {
+		coreTitle := stripAlbumEditionSuffixes(grp.title)
+		if coreTitle != "" && !strings.EqualFold(coreTitle, strings.TrimSpace(grp.title)) {
+			fallbackQ := fmt.Sprintf(`artist:"%s" AND release:"%s"`, escapeMBQueryTerm(grp.artist), escapeMBQueryTerm(coreTitle))
+			fBest, fOK, _, fReason, fErr := w.searchAndScoreReleases(ctx, searcher, grp, fallbackQ)
+			if fErr != nil || fOK {
+				return fBest, fOK, fReason, fErr
+			}
+			if fReason != "" && (reason == "" || reason == skipReasonNoMBHits) {
+				reason = fReason
+			}
+		}
+	}
+	return metadataMatchCandidate{}, false, reason, nil
+}
+
+func (w *Worker) searchAndScoreReleases(ctx context.Context, searcher ReleaseSearcher, grp localAlbumGroup, query string) (metadataMatchCandidate, bool, int, string, error) {
+	hits, err := searcher.SearchReleases(ctx, query, metadataMatchSearchLimit)
 	if err != nil {
-		return metadataMatchCandidate{}, false, err
+		return metadataMatchCandidate{}, false, 0, skipReasonLookupError, err
+	}
+	if len(hits) == 0 {
+		return metadataMatchCandidate{}, false, 0, skipReasonNoMBHits, nil
 	}
 	var full []domain.Release
+	plausible := 0
+	sawTrackMismatch := false
+	sawLowSim := false
 	for _, h := range hits {
-		if len(full) >= metadataMatchMaxCandidates || !isPlausibleReleaseHit(grp, h) {
+		if !domain.IsValidMBID(h.MBID) {
+			continue
+		}
+		if h.TrackCount > 0 && h.TrackCount != len(grp.tracks) {
+			sawTrackMismatch = true
+			continue
+		}
+		if !isPlausibleReleaseHit(grp, h) {
+			sawLowSim = true
+			continue
+		}
+		plausible++
+		if len(full) >= metadataMatchMaxCandidates {
 			continue
 		}
 		rel, rErr := w.cachedGetRelease(ctx, h.MBID, releaseCacheTTL)
 		if rErr != nil {
 			if _, isBreaker := musicBrainzBreakerDeferUntil(rErr, time.Now().UTC()); isBreaker {
-				return metadataMatchCandidate{}, false, rErr
+				return metadataMatchCandidate{}, false, plausible, skipReasonLookupError, rErr
 			}
 			continue
 		}
@@ -439,8 +539,18 @@ func (w *Worker) findMatchViaTextSearch(ctx context.Context, grp localAlbumGroup
 		}
 		full = append(full, rel)
 	}
-	best, ok := selectStrictBestCandidate(grp, full, false, 0)
-	return best, ok, nil
+	if len(full) == 0 {
+		switch {
+		case sawLowSim:
+			return metadataMatchCandidate{}, false, plausible, skipReasonLowSimilarity, nil
+		case sawTrackMismatch:
+			return metadataMatchCandidate{}, false, plausible, skipReasonTrackCountMismatch, nil
+		default:
+			return metadataMatchCandidate{}, false, plausible, skipReasonNoMBHits, nil
+		}
+	}
+	best, ok, reason := selectStrictBestCandidateWithReason(grp, full, false, 0)
+	return best, ok, plausible, reason, nil
 }
 
 func isPlausibleReleaseHit(grp localAlbumGroup, h domain.Release) bool {
@@ -451,7 +561,7 @@ func isPlausibleReleaseHit(grp localAlbumGroup, h domain.Release) bool {
 		return false
 	}
 	return metadataNameSimilarity(grp.artist, h.ArtistCredit) >= metadataMatchMinArtistSim &&
-		metadataNameSimilarity(grp.title, h.Title) >= metadataMatchMinAlbumSim
+		albumTitleSimilarity(grp.title, h.Title) >= metadataMatchMinAlbumSim
 }
 
 type acoustIDVotedRelease struct {
@@ -460,9 +570,23 @@ type acoustIDVotedRelease struct {
 	score float64
 }
 
-func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []store.LibraryTrackRow) []acoustIDVotedRelease {
+func selectAcoustIDSamples(tracks []store.LibraryTrackRow) []store.LibraryTrackRow {
+	switch len(tracks) {
+	case 0:
+		return nil
+	case 1:
+		return []store.LibraryTrackRow{tracks[0]}
+	case 2:
+		return []store.LibraryTrackRow{tracks[0], tracks[1]}
+	default:
+		return []store.LibraryTrackRow{tracks[0], tracks[len(tracks)/2], tracks[len(tracks)-1]}
+	}
+}
+
+func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []store.LibraryTrackRow) ([]acoustIDVotedRelease, int) {
 	releaseScores := make(map[string]float64)
 	releaseVotes := make(map[string]int)
+	samplesWithHits := 0
 	recordVote := func(rawID string, score float64, seen map[string]bool) {
 		id := domain.NormalizeMBID(rawID)
 		if !domain.IsValidMBID(id) || seen[id] {
@@ -489,6 +613,9 @@ func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []stor
 				recordVote(rh.ID, m.Score, seen)
 			}
 		}
+		if len(seen) > 0 {
+			samplesWithHits++
+		}
 	}
 	ranked := make([]acoustIDVotedRelease, 0, len(releaseVotes))
 	for id, v := range releaseVotes {
@@ -500,25 +627,32 @@ func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []stor
 		}
 		return ranked[i].score > ranked[j].score
 	})
-	return ranked
+	return ranked, samplesWithHits
 }
 
-func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, error) {
-	samples := []store.LibraryTrackRow{grp.tracks[0]}
-	if len(grp.tracks) > 1 {
-		samples = append(samples, grp.tracks[len(grp.tracks)-1])
+func acoustIDConsensusAccepted(sampleCount, samplesWithHits int, cand acoustIDVotedRelease) bool {
+	if sampleCount <= 1 {
+		return cand.votes >= 1 && cand.score >= metadataMatchMinAcoustID
 	}
-	ranked := w.collectAcoustIDReleaseVotes(ctx, samples)
+	if samplesWithHits == 1 {
+		return cand.votes >= 1 && cand.score >= metadataMatchMinSingleAcoustID
+	}
+	return cand.votes >= 2
+}
+
+func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
+	samples := selectAcoustIDSamples(grp.tracks)
+	ranked, samplesWithHits := w.collectAcoustIDReleaseVotes(ctx, samples)
 	var full []domain.Release
 	var bestAcoust float64
-	for i := 0; i < len(ranked) && i < metadataMatchMaxCandidates; i++ {
-		if len(samples) > 1 && ranked[i].votes < len(samples) {
+	for i := 0; i < len(ranked) && len(full) < metadataMatchMaxCandidates; i++ {
+		if !acoustIDConsensusAccepted(len(samples), samplesWithHits, ranked[i]) {
 			continue
 		}
 		rel, err := w.cachedGetRelease(ctx, ranked[i].mbid, releaseCacheTTL)
 		if err != nil {
 			if _, isBreaker := musicBrainzBreakerDeferUntil(err, time.Now().UTC()); isBreaker {
-				return metadataMatchCandidate{}, false, err
+				return metadataMatchCandidate{}, false, skipReasonLookupError, err
 			}
 			continue
 		}
@@ -527,21 +661,36 @@ func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) 
 		}
 		full = append(full, rel)
 	}
-	cand, ok := selectStrictBestCandidate(grp, full, true, bestAcoust)
-	return cand, ok, nil
+	if len(full) == 0 {
+		return metadataMatchCandidate{}, false, skipReasonAcoustIDNoMatch, nil
+	}
+	cand, ok, reason := selectStrictBestCandidateWithReason(grp, full, true, bestAcoust)
+	if !ok && reason == "" {
+		reason = skipReasonAcoustIDNoMatch
+	}
+	return cand, ok, reason, nil
 }
 
 func selectStrictBestCandidate(grp localAlbumGroup, candidates []domain.Release, viaAcoustID bool, acoustScore float64) (metadataMatchCandidate, bool) {
+	cand, ok, _ := selectStrictBestCandidateWithReason(grp, candidates, viaAcoustID, acoustScore)
+	return cand, ok
+}
+
+func selectStrictBestCandidateWithReason(grp localAlbumGroup, candidates []domain.Release, viaAcoustID bool, acoustScore float64) (metadataMatchCandidate, bool, string) {
 	if len(candidates) == 0 || len(grp.tracks) == 0 {
-		return metadataMatchCandidate{}, false
+		return metadataMatchCandidate{}, false, skipReasonNoMBHits
 	}
 	var scored []metadataMatchCandidate
+	lastReject := ""
 	for _, rel := range candidates {
 		if !domain.IsValidMBID(rel.MBID) || len(rel.Tracks) == 0 {
 			continue
 		}
-		sc, ok := scoreStrictReleaseMatch(grp, rel, viaAcoustID, acoustScore)
+		sc, ok, rejectReason := scoreStrictReleaseMatchWithReason(grp, rel, viaAcoustID, acoustScore)
 		if !ok {
+			if rejectReason != "" {
+				lastReject = rejectReason
+			}
 			continue
 		}
 		scored = append(scored, metadataMatchCandidate{
@@ -552,14 +701,17 @@ func selectStrictBestCandidate(grp localAlbumGroup, candidates []domain.Release,
 		})
 	}
 	if len(scored) == 0 {
-		return metadataMatchCandidate{}, false
+		if lastReject == "" {
+			lastReject = skipReasonNoMBHits
+		}
+		return metadataMatchCandidate{}, false, lastReject
 	}
 	sort.Slice(scored, func(i, j int) bool {
 		return scored[i].score > scored[j].score
 	})
 	best := scored[0]
 	if best.score < metadataMatchMinScore {
-		return metadataMatchCandidate{}, false
+		return metadataMatchCandidate{}, false, skipReasonLowSimilarity
 	}
 	// Reject ambiguous ties across different release groups.
 	for i := 1; i < len(scored); i++ {
@@ -568,26 +720,31 @@ func selectStrictBestCandidate(grp localAlbumGroup, candidates []domain.Release,
 			bestRG := domain.NormalizeMBID(best.rel.ReleaseGroupMBID)
 			altRG := domain.NormalizeMBID(alt.rel.ReleaseGroupMBID)
 			if bestRG != "" && altRG != "" && bestRG != altRG {
-				return metadataMatchCandidate{}, false
+				return metadataMatchCandidate{}, false, skipReasonAmbiguous
 			}
 		}
 	}
-	return best, true
+	return best, true, ""
 }
 
 func scoreStrictReleaseMatch(grp localAlbumGroup, rel domain.Release, viaAcoustID bool, acoustScore float64) (int, bool) {
+	sc, ok, _ := scoreStrictReleaseMatchWithReason(grp, rel, viaAcoustID, acoustScore)
+	return sc, ok
+}
+
+func scoreStrictReleaseMatchWithReason(grp localAlbumGroup, rel domain.Release, viaAcoustID bool, acoustScore float64) (int, bool, string) {
 	if len(grp.tracks) != len(rel.Tracks) {
-		return 0, false
+		return 0, false, skipReasonTrackCountMismatch
 	}
 	if !viaAcoustID {
 		if metadataNameSimilarity(grp.artist, rel.ArtistCredit) < metadataMatchMinArtistSim {
-			return 0, false
+			return 0, false, skipReasonLowSimilarity
 		}
-		if metadataNameSimilarity(grp.title, rel.Title) < metadataMatchMinAlbumSim {
-			return 0, false
+		if albumTitleSimilarity(grp.title, rel.Title) < metadataMatchMinAlbumSim {
+			return 0, false, skipReasonLowSimilarity
 		}
 	} else if acoustScore < metadataMatchMinAcoustID {
-		return 0, false
+		return 0, false, skipReasonAcoustIDNoMatch
 	}
 
 	score := 40 // exact track count match
@@ -614,7 +771,7 @@ func scoreStrictReleaseMatch(grp localAlbumGroup, rel domain.Release, viaAcoustI
 				diff = -diff
 			}
 			if diff > metadataMatchSevereDurDiffMS {
-				return 0, false
+				return 0, false, skipReasonDurationMismatch
 			}
 			if diff <= metadataMatchDurationTolMS {
 				alignedDur++
@@ -623,12 +780,12 @@ func scoreStrictReleaseMatch(grp localAlbumGroup, rel domain.Release, viaAcoustI
 		}
 	}
 	if withDur > 0 && float64(alignedDur)/float64(withDur) < metadataMatchMinDurAlignPct {
-		return 0, false
+		return 0, false, skipReasonDurationMismatch
 	}
 	if viaAcoustID && acoustScore >= metadataMatchMinAcoustID {
 		score += 20
 	}
-	return score, true
+	return score, true, ""
 }
 
 func (w *Worker) applyMetadataMatch(ctx context.Context, grp localAlbumGroup, rel domain.Release) (int, error) {
@@ -798,17 +955,57 @@ func escapeMBQueryTerm(s string) string {
 	return strings.ReplaceAll(s, `"`, `\"`)
 }
 
+func stripAlbumEditionSuffixes(s string) string {
+	cleaned := matcher.CoreTitle(s)
+	cleaned = albumEditionBracketRe.ReplaceAllString(cleaned, "")
+	cleaned = trailingDashSpaceRe.ReplaceAllString(cleaned, "")
+	return strings.TrimSpace(cleaned)
+}
+
+func albumTitleSimilarity(localTitle, mbTitle string) float64 {
+	best := metadataNameSimilarity(localTitle, mbTitle)
+	coreA := stripAlbumEditionSuffixes(localTitle)
+	coreB := stripAlbumEditionSuffixes(mbTitle)
+	if coreA != "" && coreB != "" {
+		if s := metadataNameSimilarity(coreA, coreB); s > best {
+			best = s
+		}
+	}
+	return best
+}
+
 func metadataNameSimilarity(a, b string) float64 {
 	na := matcher.NormalizeText(a)
 	nb := matcher.NormalizeText(b)
-	if na == "" || nb == "" {
+	fa := domain.FoldSearchText(a)
+	fb := domain.FoldSearchText(b)
+	if (na == "" && fa == "") || (nb == "" && fb == "") {
 		return 0
 	}
-	if na == nb {
+	if (na != "" && na == nb) || (fa != "" && fa == fb) {
 		return 1.0
 	}
-	ta := strings.Fields(na)
-	tb := strings.Fields(nb)
+	best := tokenJaccardSimilarity(na, nb)
+	if s := tokenJaccardSimilarity(fa, fb); s > best {
+		best = s
+	}
+	// For single-token / CJK / no-space strings, combine with rune-bigram similarity
+	// so minor punctuation or script variations do not drop immediately to 0.0.
+	if len(strings.Fields(na)) <= 1 || len(strings.Fields(nb)) <= 1 ||
+		len(strings.Fields(fa)) <= 1 || len(strings.Fields(fb)) <= 1 {
+		if s := runeBigramSimilarity(na, nb); s > best {
+			best = s
+		}
+		if s := runeBigramSimilarity(fa, fb); s > best {
+			best = s
+		}
+	}
+	return best
+}
+
+func tokenJaccardSimilarity(a, b string) float64 {
+	ta := strings.Fields(a)
+	tb := strings.Fields(b)
 	if len(ta) == 0 || len(tb) == 0 {
 		return 0
 	}
@@ -832,4 +1029,47 @@ func metadataNameSimilarity(a, b string) float64 {
 		return 0
 	}
 	return float64(common) / float64(union)
+}
+
+func runeBigramSimilarity(a, b string) float64 {
+	compact := func(s string) []rune {
+		var out []rune
+		for _, r := range s {
+			if r != ' ' && r != '\t' {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	ra := compact(a)
+	rb := compact(b)
+	if len(ra) == 0 || len(rb) == 0 {
+		return 0
+	}
+	if len(ra) == 1 && len(rb) == 1 {
+		if ra[0] == rb[0] {
+			return 1.0
+		}
+		return 0
+	}
+	if len(ra) < 2 || len(rb) < 2 {
+		return 0
+	}
+	counts := make(map[string]int, len(ra)-1)
+	for i := 0; i < len(ra)-1; i++ {
+		counts[string(ra[i:i+2])]++
+	}
+	common := 0
+	for i := 0; i < len(rb)-1; i++ {
+		bg := string(rb[i : i+2])
+		if counts[bg] > 0 {
+			counts[bg]--
+			common++
+		}
+	}
+	total := (len(ra) - 1) + (len(rb) - 1)
+	if total == 0 {
+		return 0
+	}
+	return float64(2*common) / float64(total)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -481,5 +482,247 @@ func TestResolveReleaseForAcquireUsesCachedGetRelease(t *testing.T) {
 	}
 	if mbCli.relCalls != 1 {
 		t.Fatalf("expected 1 outbound GetRelease call via cache, got %d", mbCli.relCalls)
+	}
+}
+
+type searchTestMBClient struct {
+	matchTestMBClient
+	queries     []string
+	searchFn    func(query string, limit int) ([]domain.Release, error)
+	releases    map[string]domain.Release
+	getRelErr   error
+	searchErr   error
+	lastLimit   int
+	getRelCalls int
+}
+
+func (s *searchTestMBClient) SearchReleases(_ context.Context, query string, limit int) ([]domain.Release, error) {
+	s.queries = append(s.queries, query)
+	s.lastLimit = limit
+	if s.searchErr != nil {
+		return nil, s.searchErr
+	}
+	if s.searchFn != nil {
+		return s.searchFn(query, limit)
+	}
+	return nil, nil
+}
+
+func (s *searchTestMBClient) GetRelease(_ context.Context, mbid string) (domain.Release, error) {
+	s.getRelCalls++
+	if s.getRelErr != nil {
+		return domain.Release{}, s.getRelErr
+	}
+	if r, ok := s.releases[mbid]; ok {
+		return r, nil
+	}
+	return domain.Release{}, fmt.Errorf("release %s not found", mbid)
+}
+
+func TestMetadataMatch_EditionSuffixFallbackSearch(t *testing.T) {
+	const (
+		relID = "11111111-1111-4111-8111-111111111111"
+		rgID  = "22222222-2222-4222-8222-222222222222"
+		rec1  = "33333333-3333-4333-8333-333333333333"
+		rec2  = "44444444-4444-4444-8444-444444444444"
+		rec3  = "55555555-5555-4555-8555-555555555555"
+	)
+
+	mbCli := &searchTestMBClient{
+		searchFn: func(query string, limit int) ([]domain.Release, error) {
+			if limit != metadataMatchSearchLimit {
+				t.Fatalf("expected search limit %d, got %d", metadataMatchSearchLimit, limit)
+			}
+			// Exact query with "(Deluxe Edition)" returns no hits.
+			if strings.Contains(query, "Deluxe Edition") {
+				return nil, nil
+			}
+			// Stripped core title query returns the base release.
+			return []domain.Release{{
+				MBID:             relID,
+				ReleaseGroupMBID: rgID,
+				Title:            "Midnight City",
+				ArtistCredit:     "Test Artist",
+				TrackCount:       3,
+			}}, nil
+		},
+		releases: map[string]domain.Release{
+			relID: {
+				MBID:             relID,
+				ReleaseGroupMBID: rgID,
+				Title:            "Midnight City",
+				ArtistCredit:     "Test Artist",
+				Tracks: []domain.TrackManifest{
+					{RecordingMBID: rec1, DurationMS: 180000},
+					{RecordingMBID: rec2, DurationMS: 200000},
+					{RecordingMBID: rec3, DurationMS: 220000},
+				},
+			},
+		},
+	}
+
+	grp := localAlbumGroup{
+		key:    "/music/Test Artist/Midnight City (Deluxe Edition) [FLAC]|midnight city (deluxe edition) [flac]",
+		dir:    "/music/Test Artist/Midnight City (Deluxe Edition) [FLAC]",
+		title:  "Midnight City (Deluxe Edition) [FLAC]",
+		artist: "Test Artist",
+		tracks: []store.LibraryTrackRow{
+			{ID: 1, Path: "/music/Test Artist/Midnight City (Deluxe Edition) [FLAC]/01.flac", TrackNumber: 1, DurationMS: 180500},
+			{ID: 2, Path: "/music/Test Artist/Midnight City (Deluxe Edition) [FLAC]/02.flac", TrackNumber: 2, DurationMS: 199500},
+			{ID: 3, Path: "/music/Test Artist/Midnight City (Deluxe Edition) [FLAC]/03.flac", TrackNumber: 3, DurationMS: 220300},
+		},
+	}
+
+	w := &Worker{mb: mbCli}
+	cand, ok, reason, err := w.findMatchViaTextSearch(context.Background(), grp)
+	if err != nil || !ok || cand.rel.MBID != relID {
+		t.Fatalf("expected edition-suffix fallback match to %s, got ok=%v mbid=%s reason=%q err=%v queries=%v",
+			relID, ok, cand.rel.MBID, reason, err, mbCli.queries)
+	}
+	if len(mbCli.queries) != 2 {
+		t.Fatalf("expected 2 queries (exact + core fallback), got %d: %v", len(mbCli.queries), mbCli.queries)
+	}
+}
+
+func TestMetadataNameSimilarity_CJKAndDiacritics(t *testing.T) {
+	if sim := metadataNameSimilarity("東京事変・大人", "東京事変 大人"); sim < 0.85 {
+		t.Fatalf("expected high CJK punctuation-variant similarity, got %.3f", sim)
+	}
+	if sim := metadataNameSimilarity("青い空の下で", "青い空の下"); sim <= 0.0 {
+		t.Fatalf("expected non-zero CJK substring similarity, got %.3f", sim)
+	}
+	if sim := metadataNameSimilarity("Björk", "Bjork"); sim != 1.0 {
+		t.Fatalf("expected diacritic-folded exact match 1.0, got %.3f", sim)
+	}
+	if sim := albumTitleSimilarity("Album (Deluxe Edition) [FLAC]", "Album"); sim != 1.0 {
+		t.Fatalf("expected core album title match 1.0, got %.3f", sim)
+	}
+}
+
+func TestMetadataMatch_DurationToleranceAndTrackCountReject(t *testing.T) {
+	const (
+		relID = "11111111-1111-4111-8111-111111111111"
+		rgID  = "22222222-2222-4222-8222-222222222222"
+	)
+	grp := localAlbumGroup{
+		title:  "Tolerance Album",
+		artist: "Tolerance Artist",
+		tracks: []store.LibraryTrackRow{
+			{ID: 1, TrackNumber: 1, DurationMS: 184000}, // +4s
+			{ID: 2, TrackNumber: 2, DurationMS: 206000}, // -4s
+			{ID: 3, TrackNumber: 3, DurationMS: 244000}, // +4s
+		},
+	}
+	rel := domain.Release{
+		MBID:             relID,
+		ReleaseGroupMBID: rgID,
+		Title:            "Tolerance Album",
+		ArtistCredit:     "Tolerance Artist",
+		Tracks: []domain.TrackManifest{
+			{RecordingMBID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", DurationMS: 180000},
+			{RecordingMBID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", DurationMS: 210000},
+			{RecordingMBID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", DurationMS: 240000},
+		},
+	}
+	if _, ok := selectStrictBestCandidate(grp, []domain.Release{rel}, false, 0); !ok {
+		t.Fatal("expected ±4s duration drift to pass with 5s tolerance")
+	}
+
+	// Mismatched track count must still be rejected.
+	relShort := rel
+	relShort.Tracks = rel.Tracks[:2]
+	if _, ok, reason := selectStrictBestCandidateWithReason(grp, []domain.Release{relShort}, false, 0); ok || reason != skipReasonTrackCountMismatch {
+		t.Fatalf("expected track_count_mismatch rejection, got ok=%v reason=%q", ok, reason)
+	}
+}
+
+func TestMetadataMatch_AcoustIDTwoOfThreeConsensus(t *testing.T) {
+	const (
+		relGood = "11111111-1111-4111-8111-111111111111"
+		relBad  = "99999999-9999-4999-8999-999999999999"
+		rgGood  = "22222222-2222-4222-8222-222222222222"
+	)
+
+	dir := t.TempDir()
+	fakeFP := filepath.Join(dir, "fpcalc")
+	// Emit deterministic fingerprint keyed off the audio filename (last arg).
+	script := "#!/bin/sh\nfor last; do :; done\nname=$(basename \"$last\")\necho \"DURATION=180\"\necho \"FINGERPRINT=fp-$name\"\n"
+	if err := os.WriteFile(fakeFP, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake fpcalc: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fp := r.FormValue("fingerprint")
+		w.Header().Set("Content-Type", "application/json")
+		switch fp {
+		case "fp-01.flac", "fp-02.flac":
+			_, _ = fmt.Fprintf(w, `{"status":"ok","results":[{"score":0.95,"recordings":[{"id":"33333333-3333-4333-8333-333333333333","releasegroups":[{"id":"%s","releases":[{"id":"%s"}]}]}]}]}`, rgGood, relGood)
+		default:
+			// Last sampled track disagrees.
+			_, _ = fmt.Fprintf(w, `{"status":"ok","results":[{"score":0.91,"recordings":[{"id":"44444444-4444-4444-8444-444444444444","releasegroups":[{"id":"88888888-8888-4888-8888-888888888888","releases":[{"id":"%s"}]}]}]}]}`, relBad)
+		}
+	}))
+	defer srv.Close()
+
+	ac := NewAcoustIDClient("test-key", fakeFP)
+	ac.BaseURL = srv.URL
+	ac.HTTPClient = srv.Client()
+	ac.Spacing = time.Millisecond
+
+	mbCli := &searchTestMBClient{
+		releases: map[string]domain.Release{
+			relGood: {
+				MBID:             relGood,
+				ReleaseGroupMBID: rgGood,
+				Title:            "Original Japanese Title",
+				ArtistCredit:     "Original Artist",
+				Tracks: []domain.TrackManifest{
+					{RecordingMBID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", DurationMS: 180000},
+					{RecordingMBID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", DurationMS: 180000},
+					{RecordingMBID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", DurationMS: 180000},
+				},
+			},
+		},
+	}
+
+	grp := localAlbumGroup{
+		title:  "Mistranslated Romanized Title",
+		artist: "Romanized Artist",
+		tracks: []store.LibraryTrackRow{
+			{ID: 1, Path: filepath.Join(dir, "01.flac"), TrackNumber: 1, DurationMS: 180500},
+			{ID: 2, Path: filepath.Join(dir, "02.flac"), TrackNumber: 2, DurationMS: 179500},
+			{ID: 3, Path: filepath.Join(dir, "03.flac"), TrackNumber: 3, DurationMS: 180200},
+		},
+	}
+
+	w := &Worker{mb: mbCli, acoustid: ac}
+	cand, ok, reason, err := w.findMatchViaAcoustID(context.Background(), grp)
+	if err != nil || !ok || cand.rel.MBID != relGood || !cand.viaAcoustID {
+		t.Fatalf("expected AcoustID 2-of-3 consensus match to %s, got ok=%v mbid=%s via=%v reason=%q err=%v",
+			relGood, ok, cand.rel.MBID, cand.viaAcoustID, reason, err)
+	}
+}
+
+func TestProcessMetadataMatchGroup_NonBreakerErrorDoesNotCooldown(t *testing.T) {
+	mbCli := &searchTestMBClient{
+		searchErr: fmt.Errorf("temporary socket EOF"),
+	}
+	w := &Worker{mb: mbCli}
+	cooldowns := make(map[string]MetadataMatchCooldownEntry)
+	sum := &MetadataMatchSummary{}
+	grp := localAlbumGroup{
+		key:    "/music/A/B|b",
+		dir:    "/music/A/B",
+		title:  "B",
+		artist: "A",
+		tracks: []store.LibraryTrackRow{{ID: 1, Path: "/music/A/B/01.flac", TrackNumber: 1}},
+	}
+
+	matched, dirty, bErr := w.processMetadataMatchGroup(context.Background(), grp, cooldowns, time.Now().UTC(), sum)
+	if matched || dirty || bErr != nil {
+		t.Fatalf("expected matched=false dirty=false bErr=nil, got matched=%v dirty=%v bErr=%v", matched, dirty, bErr)
+	}
+	if _, exists := cooldowns[grp.key]; exists {
+		t.Fatalf("non-breaker lookup error must not insert cooldown entry: %+v", cooldowns)
 	}
 }
