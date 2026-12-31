@@ -127,6 +127,8 @@ type (
 	QuarantineItem = app.QuarantineItem
 	// RecordingFetcher aliases app.RecordingFetcher.
 	RecordingFetcher = app.RecordingFetcher
+	// RetryFailedSummary aliases app.RetryFailedSummary.
+	RetryFailedSummary = app.RetryFailedSummary
 	// ReleaseCalendarItem aliases app.ReleaseCalendarItem.
 	ReleaseCalendarItem = app.ReleaseCalendarItem
 	// ReleaseDetailView aliases app.ReleaseDetailView.

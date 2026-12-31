@@ -152,14 +152,28 @@ func (s *Server) handleClearWanted(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRetryFailedWanted(w http.ResponseWriter, r *http.Request) {
-	n, err := s.backend.RetryFailedWanted(r.Context())
+	sum, err := s.backend.RetryFailedWanted(r.Context())
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, sum)
+		return
+	}
+	var parts []string
+	if sum.Retried > 0 {
+		parts = append(parts, fmt.Sprintf("Retrying %d failed item(s)", sum.Retried))
+	}
+	if sum.SkippedInvalid > 0 {
+		parts = append(parts, fmt.Sprintf("skipped %d invalid item(s)", sum.SkippedInvalid))
+	}
+	if sum.Failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed to re-queue", sum.Failed))
+	}
 	msg := "No failed items to retry"
-	if n > 0 {
-		msg = fmt.Sprintf("Retrying %d failed item(s)", n)
+	if len(parts) > 0 {
+		msg = strings.Join(parts, "; ")
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/activity"), msg)
 }

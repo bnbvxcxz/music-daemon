@@ -475,9 +475,9 @@ func TestWantedRetryCancelOverride_Characterization(t *testing.T) {
 	})
 
 	// RetryFailedWanted
-	n, err := b.RetryFailedWanted(ctx)
-	if err != nil || n != 2 {
-		t.Fatalf("RetryFailedWanted = (%d, %v), want (2, nil)", n, err)
+	sum, err := b.RetryFailedWanted(ctx)
+	if err != nil || sum.Retried != 2 || sum.SkippedInvalid != 0 || sum.Failed != 0 {
+		t.Fatalf("RetryFailedWanted = (%+v, %v), want ({Retried:2}, nil)", sum, err)
 	}
 	if len(resetIDs) != 2 {
 		t.Fatalf("resetIDs = %v, want 2 items", resetIDs)
@@ -715,9 +715,9 @@ func TestWantedRetryFailedAndBlacklistReleaseGroup(t *testing.T) {
 	jq := &stubJobQueue{}
 	b := NewStoreBackend(ctx, st, jq, nil, nil)
 
-	n, err := b.RetryFailedWanted(ctx)
-	if err != nil || n != 2 {
-		t.Fatalf("RetryFailedWanted = (%d, %v), want (2, nil)", n, err)
+	sum, err := b.RetryFailedWanted(ctx)
+	if err != nil || sum.Retried != 2 || sum.SkippedInvalid != 0 || sum.Failed != 0 {
+		t.Fatalf("RetryFailedWanted = (%+v, %v), want ({Retried:2}, nil)", sum, err)
 	}
 	if len(jq.enqueued) != 2 {
 		t.Fatalf("RetryFailedWanted enqueued %d jobs, want 2: %+v", len(jq.enqueued), jq.enqueued)
@@ -773,5 +773,53 @@ func TestReplaceCandidatesUnconfiguredSlskdSurfacesErrorAndYtdlp(t *testing.T) {
 	}
 	if _, aErr := b.SearchAlbumReplaceCandidates(ctx, domain.NewTrackAlbumRef(1), "Artist Album"); aErr == nil {
 		t.Fatal("expected SearchAlbumReplaceCandidates error when slskd is not configured")
+	}
+}
+
+func TestRetryFailedWantedSkipsEmptyMBID(t *testing.T) {
+	ctx := context.Background()
+	wantedCols := []string{"id", "kind", "release_mbid", "release_group_mbid", "recording_mbid", "artist_name", "title", "status", "slskd_username", "search_query", "staged_path", "failed_peers", "last_error", "added_by", "created_at", "updated_at"}
+	now := time.Now().UTC()
+	var resetIDs []int64
+
+	db := newStubDB(
+		func(q string, _ []any) ([]string, [][]any) {
+			if strings.Contains(q, "FROM wanted_items") && strings.Contains(q, "WHERE ($1 = '' OR status = $1)") {
+				return wantedCols, [][]any{
+					{int64(4925), "release", "", "", "", "Baiyon", "Broken Row", "failed", "", "", "", "{}", "err", "", now, now},
+					{int64(4926), "release", "not-a-mbid", "", "", "Bad", "Invalid MBID", "failed", "", "", "", "{}", "err", "", now, now},
+					{int64(4927), "release", "11111111-1111-4111-8111-111111111111", "", "", "Valid Artist", "Valid Album", "failed", "", "", "", "{}", "err", "", now, now},
+					{int64(4928), "release_group", "22222222-2222-4222-8222-222222222222", "", "", "Fallback RG", "Valid Release Fallback", "failed", "", "", "", "{}", "err", "", now, now},
+					{int64(4929), "recording", "", "", "", "Rec", "Empty Rec MBID", "failed", "", "", "", "{}", "err", "", now, now},
+				}
+			}
+			return nil, nil
+		},
+		func(q string, args []any) (int64, error) {
+			if strings.Contains(q, "UPDATE wanted_items") && strings.Contains(q, "status = 'pending'") && len(args) > 0 {
+				if id, ok := args[0].(int64); ok {
+					resetIDs = append(resetIDs, id)
+				}
+			}
+			return 1, nil
+		},
+	)
+	defer db.Close()
+
+	st := store.New(db)
+	jq := &stubJobQueue{}
+	b := NewStoreBackend(ctx, st, jq, nil, nil)
+	sum, err := b.RetryFailedWanted(ctx)
+	if err != nil {
+		t.Fatalf("RetryFailedWanted unexpected err: %v", err)
+	}
+	if sum.Retried != 2 || sum.SkippedInvalid != 3 || sum.Failed != 0 {
+		t.Fatalf("RetryFailedWanted = %+v, want {Retried:2 SkippedInvalid:3 Failed:0}", sum)
+	}
+	if len(jq.enqueued) != 2 {
+		t.Fatalf("enqueued %d jobs, want 2: %+v", len(jq.enqueued), jq.enqueued)
+	}
+	if len(resetIDs) != 2 || resetIDs[0] != 4927 || resetIDs[1] != 4928 {
+		t.Fatalf("resetIDs = %v, want [4927 4928]", resetIDs)
 	}
 }

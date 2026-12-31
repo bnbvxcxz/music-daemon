@@ -30,9 +30,9 @@ func (b *stubQueueBulkBackend) ClearWanted(_ context.Context, scope string) (int
 	return 3, nil
 }
 
-func (b *stubQueueBulkBackend) RetryFailedWanted(context.Context) (int, error) {
+func (b *stubQueueBulkBackend) RetryFailedWanted(context.Context) (RetryFailedSummary, error) {
 	b.retried = true
-	return 2, nil
+	return RetryFailedSummary{Retried: 2, SkippedInvalid: 1}, nil
 }
 
 func TestQueueBulkHandlers(t *testing.T) {
@@ -82,6 +82,25 @@ func TestQueueBulkHandlers(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || !be.retried {
 		t.Fatalf("POST /queue/retry-failed failed: code=%d retried=%v", rec.Code, be.retried)
+	}
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "Retrying+2+failed+item") || !strings.Contains(loc, "skipped+1+invalid") {
+		t.Fatalf("POST /queue/retry-failed flash missing summary counts: %q", loc)
+	}
+
+	// Retry failed (JSON)
+	jreq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/retry-failed", nil)
+	jreq.Header.Set("Accept", "application/json")
+	jrec := httptest.NewRecorder()
+	h.ServeHTTP(jrec, jreq)
+	if jrec.Code != http.StatusOK {
+		t.Fatalf("JSON POST /queue/retry-failed code=%d body=%s", jrec.Code, jrec.Body.String())
+	}
+	var sum RetryFailedSummary
+	if err := json.Unmarshal(jrec.Body.Bytes(), &sum); err != nil {
+		t.Fatalf("decode retry-failed JSON: %v (%s)", err, jrec.Body.String())
+	}
+	if sum.Retried != 2 || sum.SkippedInvalid != 1 || sum.Failed != 0 {
+		t.Fatalf("unexpected retry-failed summary: %+v", sum)
 	}
 }
 

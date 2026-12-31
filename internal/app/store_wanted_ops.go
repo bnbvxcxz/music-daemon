@@ -199,22 +199,44 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 	return int(n), err
 }
 
+// RetryFailedSummary reports the outcome of retrying failed wanted items.
+type RetryFailedSummary struct {
+	Retried        int `json:"retried"`
+	SkippedInvalid int `json:"skipped_invalid"`
+	Failed         int `json:"failed"`
+}
+
+func hasRetryableMBID(r store.WantedRow) bool {
+	switch r.Kind {
+	case string(domain.WantedKindRecording):
+		return domain.IsValidMBID(r.RecordingMBID)
+	case string(domain.WantedKindReleaseGroup):
+		return domain.IsValidMBID(r.ReleaseGroupMBID) || domain.IsValidMBID(r.ReleaseMBID)
+	default:
+		return domain.IsValidMBID(r.ReleaseMBID)
+	}
+}
+
 // RetryFailedWanted implements RetryFailedWanted.
-func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
+func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (RetryFailedSummary, error) {
 	if !b.st.HasDB() {
-		return 0, fmt.Errorf("database unavailable")
+		return RetryFailedSummary{}, fmt.Errorf("database unavailable")
 	}
 	rows, err := b.st.Wanted().ListWanted(ctx, string(domain.WantedStatusFailed))
 	if err != nil {
-		return 0, err
+		return RetryFailedSummary{}, err
 	}
 	_ = b.st.Wanted().ClearAutoRejectedSources(ctx)
-	n := 0
-	failed := 0
+	var sum RetryFailedSummary
 	var firstErr error
 	for _, r := range rows {
+		if !hasRetryableMBID(r) {
+			sum.SkippedInvalid++
+			log.Printf("WARN retry_failed_wanted skipping wanted_id=%d kind=%q: invalid or empty MBID", r.ID, r.Kind)
+			continue
+		}
 		if rErr := b.st.Wanted().ResetWantedFailedToPending(ctx, r.ID); rErr != nil {
-			failed++
+			sum.Failed++
 			if firstErr == nil {
 				firstErr = rErr
 			}
@@ -234,20 +256,20 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (int, error) {
 			enqErr = b.enqueueWantedJob(ctx, worker.JobKindReleaseAcquire, r.ID, r.ReleaseMBID, r.ArtistName, r.Title, false)
 		}
 		if enqErr == nil {
-			n++
+			sum.Retried++
 		} else {
-			failed++
+			sum.Failed++
 			if firstErr == nil {
 				firstErr = enqErr
 			}
 		}
 	}
-	if failed > 0 {
-		log.Printf("WARN retry_failed_wanted partial: retried=%d failed=%d err=%v", n, failed, firstErr)
-	} else if n > 0 {
-		log.Printf("retry_failed_wanted retried=%d (actor=%s)", n, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	if sum.Failed > 0 || sum.SkippedInvalid > 0 {
+		log.Printf("WARN retry_failed_wanted partial: retried=%d skipped_invalid=%d failed=%d err=%v", sum.Retried, sum.SkippedInvalid, sum.Failed, firstErr)
+	} else if sum.Retried > 0 {
+		log.Printf("retry_failed_wanted retried=%d (actor=%s)", sum.Retried, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	}
-	return n, firstErr
+	return sum, nil
 }
 
 // ErrAlreadyInLibrary is returned when attempting to queue a MusicBrainz entity

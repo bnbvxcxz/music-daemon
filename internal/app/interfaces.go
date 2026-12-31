@@ -32,7 +32,7 @@ type QueueService interface {
 	DeleteWanted(ctx context.Context, id int64) error
 	ClearWanted(ctx context.Context, scope string) (int, error)
 	GrabAllMissing(ctx context.Context) (int, error)
-	RetryFailedWanted(ctx context.Context) (int, error)
+	RetryFailedWanted(ctx context.Context) (RetryFailedSummary, error)
 	OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) error
 	BlacklistPeerAndRetry(ctx context.Context, wantedID int64) error
 	RetryWanted(ctx context.Context, wantedID int64) error

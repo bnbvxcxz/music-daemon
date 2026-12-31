@@ -1171,7 +1171,9 @@ func (nopExtendedServices) DeleteWanted(context.Context, int64) error { return n
 func (nopExtendedServices) ClearWanted(context.Context, string) (int, error) { return 0, nil }
 func (nopExtendedServices) GrabAllMissing(context.Context) (int, error)      { return 0, nil }
 
-func (nopExtendedServices) RetryFailedWanted(context.Context) (int, error) { return 0, nil }
+func (nopExtendedServices) RetryFailedWanted(context.Context) (RetryFailedSummary, error) {
+	return RetryFailedSummary{}, nil
+}
 
 func (nopExtendedServices) ForceImportQuarantine(context.Context, string, string) error { return nil }
 
