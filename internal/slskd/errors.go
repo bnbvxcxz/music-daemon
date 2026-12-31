@@ -182,6 +182,11 @@ func ClassifyHTTPError(ctxErr error, endpoint string, err error) error {
 			sentinel = ErrRateLimited
 		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 			sentinel = ErrTransientOutage
+		case http.StatusInternalServerError:
+			if strings.Contains(endpoint, "/api/v0/transfers/downloads/") &&
+				strings.Contains(strings.ToLower(string(se.Body)), "the wait timed out") {
+				sentinel = ErrTransientOutage
+			}
 		}
 		return &APIError{
 			StatusCode: se.StatusCode,

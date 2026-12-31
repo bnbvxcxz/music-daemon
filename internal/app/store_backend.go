@@ -398,6 +398,9 @@ func (b *StoreBackend) enqueueReleaseJob(ctx context.Context, wantedID int64, mb
 	if b.queue == nil {
 		return nil
 	}
+	if !domain.IsValidMBID(mbid) {
+		return fmt.Errorf("cannot enqueue release_acquire for wanted_id=%d: invalid or empty MBID %q", wantedID, mbid)
+	}
 	actor := domain.ActorFromContext(ctx)
 	isBulk := strings.EqualFold(strings.TrimSpace(actor), "bulk_missing")
 	origin := "manual"
@@ -472,6 +475,9 @@ func (b *StoreBackend) enqueueWantedJob(ctx context.Context, kind string, wanted
 		return nil
 	}
 	if kind == worker.JobKindReleaseAcquire {
+		if !domain.IsValidMBID(mbid) {
+			return fmt.Errorf("cannot enqueue release_acquire for wanted_id=%d: invalid or empty MBID %q", wantedID, mbid)
+		}
 		actor := domain.ActorFromContext(ctx)
 		isBulk := strings.EqualFold(strings.TrimSpace(actor), "bulk_missing")
 		origin := "manual"

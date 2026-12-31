@@ -169,6 +169,22 @@ func TestClassifyHTTPErrorPureTable(t *testing.T) {
 	if isBan429 || cd429 != 25*time.Second || err429 == nil {
 		t.Fatalf("429 = (%v, %v, %v), want (25s, false, err)", cd429, isBan429, err429)
 	}
+
+	// Verify HTTP 500 transfer-enqueue timeout is classified as ErrTransientOutage, while generic 500 is not.
+	timeoutErr := ClassifyHTTPError(nil, "/api/v0/transfers/downloads/peer", &httpclient.HTTPStatusError{
+		StatusCode: http.StatusInternalServerError,
+		Body:       []byte(`"The wait timed out after 5000 milliseconds"`),
+	})
+	if !errors.Is(timeoutErr, ErrTransientOutage) {
+		t.Fatalf("transfer enqueue timeout = %v, want ErrTransientOutage", timeoutErr)
+	}
+	generic500 := ClassifyHTTPError(nil, "/api/v0/transfers/downloads/peer", &httpclient.HTTPStatusError{
+		StatusCode: http.StatusInternalServerError,
+		Body:       []byte(`"Internal server error"`),
+	})
+	if errors.Is(generic500, ErrTransientOutage) {
+		t.Fatalf("generic 500 = %v, must not be ErrTransientOutage", generic500)
+	}
 	cdBan, isBanExplicit, errBan := ClassifySearchAPIError(&APIError{StatusCode: http.StatusForbidden, Body: "You are banned from Soulseek"})
 	if !isBanExplicit || cdBan < defaultSearchBanCooldown || !errors.Is(errBan, ErrSoulseekBanned) {
 		t.Fatalf("explicit ban = (%v, %v, %v), want ErrSoulseekBanned", cdBan, isBanExplicit, errBan)

@@ -449,3 +449,38 @@ func TestWorkerAlbumLockRefcountAndDeferCapAndNilGuard(t *testing.T) {
 		t.Fatal("expected applyFFmpegMetadata with nil guard to fail")
 	}
 }
+
+func TestClassifyAcquireErrorEmptyMBIDPermanent(t *testing.T) {
+	now := time.Now().UTC()
+	dec := ClassifyAcquireError(JobKindReleaseAcquire, ErrMissingReleaseMBID, 1, 5, now)
+	if dec.Action != AcquireActionFail || !dec.Permanent || !dec.MarkExhaustedFail {
+		t.Fatalf("empty MBID decision = %+v, want permanent fail on attempt 1", dec)
+	}
+}
+
+func TestIsTransientSlskdTransferTimeout(t *testing.T) {
+	timeoutErr := slskd.ClassifyHTTPError(nil, "/api/v0/transfers/downloads/peer", &httpclient.HTTPStatusError{
+		StatusCode: http.StatusInternalServerError,
+		Body:       []byte(`"The wait timed out after 5000 milliseconds"`),
+	})
+	if !isTransientSlskdErr(timeoutErr) {
+		t.Fatalf("expected transfer enqueue wait timeout to be transient: %v", timeoutErr)
+	}
+
+	rawAPI := &slskd.APIError{
+		StatusCode: http.StatusInternalServerError,
+		Endpoint:   "/api/v0/transfers/downloads/peer",
+		Body:       `"The wait timed out after 5000 milliseconds"`,
+	}
+	if !isTransientSlskdErr(rawAPI) {
+		t.Fatalf("expected raw APIError transfer enqueue wait timeout to be transient: %v", rawAPI)
+	}
+
+	other500 := slskd.ClassifyHTTPError(nil, "/api/v0/transfers/downloads/peer", &httpclient.HTTPStatusError{
+		StatusCode: http.StatusInternalServerError,
+		Body:       []byte(`"NullReferenceException"`),
+	})
+	if isTransientSlskdErr(other500) {
+		t.Fatalf("expected non-timeout HTTP 500 not to be transient: %v", other500)
+	}
+}

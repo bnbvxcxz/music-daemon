@@ -112,6 +112,9 @@ func (w *Worker) handleReleaseAcquire(ctx context.Context, p ReleaseAcquirePaylo
 // ErrNoMatchingRelease indicates no matching release was found on slskd for the requested album.
 var ErrNoMatchingRelease = errors.New("no matching release found on slskd")
 
+// ErrMissingReleaseMBID indicates a release_acquire payload lacks both release and release-group MBIDs and fallback tracks.
+var ErrMissingReleaseMBID = errors.New("release_mbid or release_group_mbid required")
+
 func (w *Worker) finishReleaseAcquireFailure(ctx context.Context, p ReleaseAcquirePayload, rel domain.Release, matchedAny bool, lastPeer string, lastErr error) error {
 	if !matchedAny && lastErr == nil {
 		lastErr = fmt.Errorf("%w for %s - %s", ErrNoMatchingRelease, rel.ArtistCredit, rel.Title)
@@ -151,7 +154,7 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 			Tracks:       p.FallbackTracks,
 		}
 	default:
-		return domain.Release{}, "", fmt.Errorf("release_mbid or release_group_mbid required")
+		return domain.Release{}, "", ErrMissingReleaseMBID
 	}
 	if err != nil {
 		return domain.Release{}, "", err
@@ -460,11 +463,22 @@ func (w *Worker) sweepSlskdStageDir(slskdStageDir string, cutoff time.Time, acti
 }
 
 func isTransientSlskdErr(err error) bool {
-	return errors.Is(err, slskd.ErrTransientOutage) ||
+	if errors.Is(err, slskd.ErrTransientOutage) ||
 		errors.Is(err, slskd.ErrRateLimited) ||
 		errors.Is(err, slskd.ErrSearchConflict) ||
 		slskd.IsConnectingError(err) ||
-		slskd.IsBanOrLogoutError(err)
+		slskd.IsBanOrLogoutError(err) {
+		return true
+	}
+	if err != nil {
+		var apiErr *slskd.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusInternalServerError &&
+			strings.Contains(apiErr.Endpoint, "/api/v0/transfers/downloads/") &&
+			strings.Contains(strings.ToLower(apiErr.Body), "the wait timed out") {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Worker) isAutoQueuedAcquire(ctx context.Context, p ReleaseAcquirePayload) bool {

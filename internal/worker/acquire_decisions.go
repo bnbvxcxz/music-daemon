@@ -61,6 +61,14 @@ func ClassifyAcquireError(jobKind string, err error, attempts, maxAttempts int, 
 				Reason:     "slskd_unavailable",
 			}
 		}
+		if errors.Is(err, ErrMissingReleaseMBID) {
+			return AcquireErrorDecision{
+				Action:            AcquireActionFail,
+				MarkExhaustedFail: true,
+				Permanent:         true,
+				Reason:            "missing_release_mbid",
+			}
+		}
 		if isNoReleasesForGroupErr(err) {
 			return AcquireErrorDecision{
 				Action:            AcquireActionFail,
