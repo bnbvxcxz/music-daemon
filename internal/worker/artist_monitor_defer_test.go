@@ -176,3 +176,39 @@ func TestHandleArtistMonitorLooksUpRuleOncePostgres(t *testing.T) {
 		t.Fatalf("expected 1 artist release-group fetch, got %d", mbCli.artistCalls)
 	}
 }
+
+func TestMetadataMatchMBDeferBackoff(t *testing.T) {
+	q := &deferSpyQueue{}
+	guard := tagger.NewPathGuard([]string{t.TempDir(), t.TempDir()}, nil)
+	w := NewWorker(Config{}, nil, q, errMBClient{err: mb.ErrUpstreamPaused}, nil, nil, nil, guard, nil, nil, nil)
+
+	job := &Job{
+		ID:          42,
+		Kind:        JobKindMetadataMatch,
+		Payload:     []byte(`{"limit":12,"source":"manual"}`),
+		Attempts:    1,
+		MaxAttempts: 3,
+	}
+	wantMins := []time.Duration{
+		1 * time.Minute,
+		2 * time.Minute,
+		5 * time.Minute,
+		15 * time.Minute,
+		30 * time.Minute,
+		30 * time.Minute,
+	}
+	for i, wantMin := range wantMins {
+		before := time.Now().UTC()
+		w.handleDispatchError(context.Background(), job, time.Millisecond, mb.ErrUpstreamPaused)
+		gotDelta := q.lastRunAt.Sub(before)
+		if gotDelta < wantMin {
+			t.Fatalf("defer #%d: got backoff %s, want >= %s", i+1, gotDelta, wantMin)
+		}
+		if gotDelta > wantMin+25*time.Second {
+			t.Fatalf("defer #%d: got backoff %s, want <= %s+25s", i+1, gotDelta, wantMin)
+		}
+	}
+	if q.failCalls != 0 || q.deferCalls != len(wantMins) {
+		t.Fatalf("expected deferCalls=%d failCalls=0, got defer=%d fail=%d", len(wantMins), q.deferCalls, q.failCalls)
+	}
+}

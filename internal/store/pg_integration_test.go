@@ -2019,6 +2019,31 @@ func TestPostgresManualMetadataMatchPriority(t *testing.T) {
 			t.Fatalf("ClaimNext #%d got id=%d kind=%s, want id=%d", i+1, job.ID, job.Kind, wantID)
 		}
 	}
+
+	// Verify a previously deferred manual metadata_match (non-empty last_error) drops to normal run_at ordering.
+	rel2ID, err := st.Jobs().Enqueue(ctx, "release_acquire", []byte(`{"wanted_id":2}`), now.Add(-10*time.Minute))
+	if err != nil {
+		t.Fatalf("Enqueue rel2: %v", err)
+	}
+	deferredManualID, err := st.Jobs().Enqueue(ctx, "metadata_match", []byte(`{"limit":12,"source":"manual"}`), now.Add(-20*time.Minute))
+	if err != nil {
+		t.Fatalf("Enqueue deferred manual metadata_match: %v", err)
+	}
+	claimedManual, ok, err := st.Jobs().ClaimNext(ctx, now, time.Minute)
+	if err != nil || !ok || claimedManual.ID != deferredManualID {
+		t.Fatalf("expected fresh manual job %d first, got id=%d ok=%v err=%v", deferredManualID, claimedManual.ID, ok, err)
+	}
+	if err := st.Jobs().Defer(ctx, deferredManualID, now.Add(-5*time.Minute), "musicbrainz 503"); err != nil {
+		t.Fatalf("Defer manual job: %v", err)
+	}
+	next1, ok, err := st.Jobs().ClaimNext(ctx, now, time.Minute)
+	if err != nil || !ok || next1.ID != rel2ID {
+		t.Fatalf("expected release_acquire %d ahead of deferred manual job %d, got id=%d ok=%v err=%v", rel2ID, deferredManualID, next1.ID, ok, err)
+	}
+	next2, ok, err := st.Jobs().ClaimNext(ctx, now, time.Minute)
+	if err != nil || !ok || next2.ID != deferredManualID {
+		t.Fatalf("expected deferred manual job %d after release_acquire, got id=%d ok=%v err=%v", deferredManualID, next2.ID, ok, err)
+	}
 }
 
 func TestPostgresArtistSyncAndLeasePrune(t *testing.T) {

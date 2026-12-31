@@ -531,11 +531,19 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 	defer cancel()
 	dec := ClassifyAcquireError(job.Kind, dispatchErr, job.Attempts, job.MaxAttempts, time.Now().UTC())
 	if dec.Action == AcquireActionDefer {
+		now := time.Now().UTC()
 		deferAt := dec.DeferUntil
 		switch dec.Reason {
 		case "musicbrainz_breaker":
-			deferAt = w.nextMBBreakerDeferAt(deferAt)
-			w.recordMBBreakerCooldown(deferAt)
+			globalAt := w.nextMBBreakerDeferAt(deferAt)
+			w.recordMBBreakerCooldown(globalAt)
+			deferAt = globalAt
+			if job.Kind == JobKindMetadataMatch {
+				nextCount := w.peekDeferCount(job.ID) + 1
+				if jobBackoffAt := now.Add(metadataMatchMBDeferBackoff(nextCount)); jobBackoffAt.After(deferAt) {
+					deferAt = jobBackoffAt
+				}
+			}
 			deferAt = addBreakerDeferJitter(deferAt)
 		case "slskd_unavailable":
 			deferAt = addBreakerDeferJitter(deferAt)
@@ -586,6 +594,33 @@ func (w *Worker) clearDeferCount(jobID int64) {
 	w.deferMu.Lock()
 	delete(w.deferCounts, jobID)
 	w.deferMu.Unlock()
+}
+
+func (w *Worker) peekDeferCount(jobID int64) int {
+	if jobID <= 0 {
+		return 0
+	}
+	w.deferMu.Lock()
+	defer w.deferMu.Unlock()
+	if w.deferCounts == nil {
+		return 0
+	}
+	return w.deferCounts[jobID].count
+}
+
+func metadataMatchMBDeferBackoff(count int) time.Duration {
+	switch {
+	case count <= 1:
+		return 1 * time.Minute
+	case count == 2:
+		return 2 * time.Minute
+	case count == 3:
+		return 5 * time.Minute
+	case count == 4:
+		return 15 * time.Minute
+	default:
+		return 30 * time.Minute
+	}
 }
 
 func (w *Worker) deferLimitExceeded(jobID int64, now time.Time) bool {
