@@ -650,7 +650,10 @@ func waitForProviderSlot(ctx context.Context, budget ProviderBudget, provider st
 	if spacing <= 0 {
 		return budget.Wait(ctx, provider)
 	}
-	const maxInlineWait = 15 * time.Second
+	const (
+		maxInlineWait      = 15 * time.Second
+		maxInteractiveWait = 5 * time.Second
+	)
 	for {
 		reserved, until, err := budget.ReserveSlot(ctx, provider, spacing)
 		if err != nil {
@@ -664,21 +667,12 @@ func waitForProviderSlot(ctx context.Context, budget ProviderBudget, provider st
 			return nil
 		}
 		wait := until.Sub(now)
-		if IsInteractivePriority(ctx) && wait > 5*time.Second {
-			// Interactive searches bypass long background cooldowns while still honoring host spacing.
-			if spacing > 0 {
-				t := time.NewTimer(spacing)
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return ctx.Err()
-				case <-t.C:
-				}
-			}
-			return nil
+		limit := maxInlineWait
+		if IsInteractivePriority(ctx) {
+			limit = maxInteractiveWait
 		}
-		if wait > maxInlineWait {
-			return fmt.Errorf("provider %s in cooldown until %s", provider, until.Format(time.RFC3339))
+		if wait > limit {
+			return fmt.Errorf("provider %s in cooldown until %s (retry in %s)", provider, until.Format(time.RFC3339), wait.Round(time.Second))
 		}
 		t := time.NewTimer(wait)
 		select {

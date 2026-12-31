@@ -381,3 +381,22 @@ func TestIsBlockedIPAdditionalRanges(t *testing.T) {
 		t.Fatal("expected 8.8.8.8 to be allowed")
 	}
 }
+
+type cooldownStubBudget struct {
+	until time.Time
+}
+
+func (b cooldownStubBudget) Wait(context.Context, string) error { return nil }
+func (b cooldownStubBudget) ReserveSlot(context.Context, string, time.Duration) (bool, time.Time, error) {
+	return false, b.until, nil
+}
+func (b cooldownStubBudget) RecordResponse(context.Context, string, int, string, time.Duration) {}
+
+func TestWaitForProviderSlotInteractiveHonorsLongCooldown(t *testing.T) {
+	budget := cooldownStubBudget{until: time.Now().UTC().Add(30 * time.Second)}
+	ctx := WithInteractivePriority(t.Context())
+	err := waitForProviderSlot(ctx, budget, "musicbrainz", time.Second)
+	if err == nil || !strings.Contains(err.Error(), "cooldown") {
+		t.Fatalf("expected interactive request to fail fast on 30s cooldown, got %v", err)
+	}
+}
