@@ -727,6 +727,10 @@ async function runForBrowser(browserName) {
         if ((await page.locator("#release-hero-card h1").count()) !== 1) {
           failures.push(`[${browserName}] album detail expected single h1 inside #release-hero-card`);
         }
+        const heroText = await page.locator("#release-hero-card").innerText();
+        if (heroText.includes("Remote MBZ View") || heroText.includes("Local View")) {
+          failures.push(`[${browserName}] album detail must not render deprecated Remote MBZ View / Local View split buttons`);
+        }
         for (const [act, modalSel] of [
           ["edit-album-modal", "#edit-album-modal.open"],
           ["cover-modal", "#cover-picker-modal.open"],
