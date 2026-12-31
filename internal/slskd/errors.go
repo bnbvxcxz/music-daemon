@@ -126,7 +126,7 @@ func ClassifySearchAPIError(apiErr *APIError) (cooldown time.Duration, isBan boo
 		if apiErr.RetryAfter > 0 {
 			cd = apiErr.RetryAfter
 		}
-		return cd, false, fmt.Errorf("slskd rate limited: %w", apiErr)
+		return cd, false, fmt.Errorf("%w: %w", ErrRateLimited, apiErr)
 	}
 	if apiErr.StatusCode == http.StatusConflict && isConnectingBody(apiErr.Body) {
 		return 0, false, fmt.Errorf("%w: %s", ErrSoulseekConnecting, apiErr.Body)
@@ -155,10 +155,15 @@ func (c *Client) classifyCreateSearchError(err error) error {
 	cooldown, isBan, classified := ClassifySearchAPIError(apiErr)
 	if cooldown > 0 {
 		c.pauseSearches(cooldown, classified)
-		if isBan {
+		switch {
+		case isBan:
 			log.Printf("ERROR slskd search rejected (cooling down %s): %v", cooldown, classified)
-		} else {
+		case errors.Is(classified, ErrSoulseekLoggedOut):
 			log.Printf("ERROR slskd Soulseek logged out / disconnected (cooling down %s): %v", cooldown, classified)
+		case apiErr.StatusCode == http.StatusTooManyRequests:
+			log.Printf("WARN slskd search rate limited (cooling down %s): %v", cooldown, classified)
+		default:
+			log.Printf("WARN slskd search paused (cooling down %s): %v", cooldown, classified)
 		}
 	} else if IsConnectingError(classified) {
 		domain.Debugf("slskd: search deferred while Soulseek connecting: %s", strings.TrimSpace(apiErr.Body))

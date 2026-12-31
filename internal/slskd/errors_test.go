@@ -166,8 +166,8 @@ func TestClassifyHTTPErrorPureTable(t *testing.T) {
 		t.Fatalf("403 without ban body = (%v, %v, %v), want non-ban auth error", cd403, isBan403, err403)
 	}
 	cd429, isBan429, err429 := ClassifySearchAPIError(&APIError{StatusCode: http.StatusTooManyRequests, RetryAfter: 25 * time.Second})
-	if isBan429 || cd429 != 25*time.Second || err429 == nil {
-		t.Fatalf("429 = (%v, %v, %v), want (25s, false, err)", cd429, isBan429, err429)
+	if isBan429 || cd429 != 25*time.Second || !errors.Is(err429, ErrRateLimited) {
+		t.Fatalf("429 = (%v, %v, %v), want (25s, false, ErrRateLimited)", cd429, isBan429, err429)
 	}
 
 	// Verify HTTP 500 transfer-enqueue timeout is classified as ErrTransientOutage, while generic 500 is not.
