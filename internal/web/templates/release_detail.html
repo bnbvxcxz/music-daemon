@@ -84,7 +84,13 @@
         {{end}}
       </div>
       {{end}}
+      {{- if and $artMBID (not .Detail.LocalAlbum)}}
+      <a class="btn" href="/artists/mbz/{{$artMBID}}">← {{if .Detail.Release.ArtistCredit}}{{.Detail.Release.ArtistCredit}}{{else}}Artist{{end}}</a>
+      {{- else if .Detail.Release.ArtistCredit}}
+      <a class="btn" href="/artists/local?name={{urlquery .Detail.Release.ArtistCredit}}">← {{.Detail.Release.ArtistCredit}}</a>
+      {{- else}}
       <a class="btn" href="/library?tab=albums">← Albums</a>
+      {{- end}}
     </div>
   </div>
   <div class="actions">
@@ -281,7 +287,14 @@
           <button type="button" id="match-album-acoustid-btn" data-ui-action="fingerprint-match-album" title="Fingerprint owned album tracks via AcoustID">AcoustID</button>
         </div>
         <div id="match-album-track-ids" style="display:none;">{{range .Detail.Tracks}}{{if .Owned}}<span data-id="{{.ID}}"></span>{{end}}{{end}}</div>
-        <div id="match-album-results" style="margin-top:0.5rem;"></div>
+        <div id="match-album-results-wrap" style="margin-top:0.55rem;">
+          <div class="muted" style="font-size:0.76rem;margin-bottom:0.25rem;">MusicBrainz Results</div>
+          <div id="match-album-results"><span class="muted" style="font-size:0.82rem;">Click <strong>Search MB</strong> to search MusicBrainz.</span></div>
+        </div>
+        <div id="match-album-acoustid-wrap" style="margin-top:0.55rem;">
+          <div class="muted" style="font-size:0.76rem;margin-bottom:0.25rem;">AcoustID Results</div>
+          <div id="match-album-acoustid-results"><span class="muted" style="font-size:0.82rem;">Click <strong>AcoustID</strong> to fingerprint local tracks.</span></div>
+        </div>
       </div>
       {{if and (not .Detail.LocalAlbum) .Detail.Release.MBID}}
       <form id="match-album-form" method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/match">
@@ -375,7 +388,6 @@
         const artist = (document.getElementById("match-album-artist")?.value || "").trim();
         const box = document.getElementById("match-album-results");
         if (!window.mdSearchMusicBrainz || !box) return;
-        if (matchAlbumAidCtrl) { try { matchAlbumAidCtrl.abort(); } catch (_) {} matchAlbumAidCtrl = null; }
         const ownedCount = document.querySelectorAll("#match-album-track-ids span[data-id]").length;
         const tracks = ownedCount || {{len .Detail.Tracks}};
         window.mdSearchMusicBrainz({
@@ -391,14 +403,13 @@
         });
       }
       function fingerprintMatchAlbum() {
-        const box = document.getElementById("match-album-results");
+        const box = document.getElementById("match-album-acoustid-results");
         if (!box) return;
         const ids = Array.from(document.querySelectorAll("#match-album-track-ids span[data-id]")).map(el => el.dataset.id).filter(Boolean);
         if (!ids.length) {
           box.innerHTML = '<span class="badge badge-warn">No local tracks on disk to fingerprint.</span>';
           return;
         }
-        const lockSeq = typeof mdLockMatchSource === "function" ? mdLockMatchSource(box, "acoustid") : 0;
         if (matchAlbumAidCtrl) { try { matchAlbumAidCtrl.abort(); } catch (_) {} }
         matchAlbumAidCtrl = typeof AbortController === "function" ? new AbortController() : null;
         const myAidSeq = ++matchAlbumAidSeq;
@@ -414,7 +425,6 @@
           const data = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
           if (myAidSeq !== matchAlbumAidSeq) return;
-          if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
           const matches = Array.isArray(data.matches) ? data.matches : [];
           if (!matches.length) {
             const errTxt = data.error || "";
@@ -483,7 +493,6 @@
         }).catch(err => {
           if (err && err.name === "AbortError") return;
           if (myAidSeq !== matchAlbumAidSeq) return;
-          if (box.dataset.mdMatchLock === "mbz" && (parseInt(box.dataset.mdMatchLockSeq || "0", 10) || 0) > lockSeq) return;
           const msg = (err && err.message) ? err.message : "lookup error";
           if (/acoustid|api key|not configured/i.test(msg)) {
             box.innerHTML = '<span class="badge badge-warn">AcoustID API key is not configured. <a href="/settings?tab=downloaders">Configure in Settings →</a></span>';
@@ -509,11 +518,12 @@
         if (!m) return;
         const form = document.getElementById("match-album-form");
         const aidBtn = document.getElementById("match-album-acoustid-btn");
+        const aidWrap = document.getElementById("match-album-acoustid-wrap");
         if (form) form.style.display = "";
         if (aidBtn) aidBtn.style.display = "";
+        if (aidWrap) aidWrap.style.display = "";
         if (window.OverlayManager) window.OverlayManager.openModal(m);
         else m.classList.add("open");
-        runMatchAlbumSearch();
       }
     </script>
   </div>

@@ -195,7 +195,7 @@ func TestSourceBadgesAndAcoustIDLockRendered(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`id="et-title-src"`, `id="et-rec-src"`, `id="et-rel-src"`, `id="et-revert-btn"`, `id="match-target-src"`, `id="match-target-revert"`, `mdLockMatchSource(box, "acoustid")`} {
+	for _, want := range []string{`id="et-title-src"`, `id="et-rec-src"`, `id="et-rel-src"`, `id="et-revert-btn"`, `id="match-target-src"`, `id="match-target-revert"`, `id="match-album-acoustid-results"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %q in rendered release detail page", want)
 		}
