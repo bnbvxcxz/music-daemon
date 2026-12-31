@@ -1436,10 +1436,7 @@ func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClie
 	case st.IsDisconnectedOrBanned():
 		w.probe.consecConnecting = 0
 		snap.Disconnected = true
-		snap.BanReason = "slskd: banned / disconnected from Soulseek"
-		if trimmed := strings.TrimSpace(st.ServerState); trimmed != "" {
-			snap.BanReason += " (" + trimmed + ")"
-		}
+		snap.BanReason = formatSlskdDisconnectedReason(st)
 		snap.Detail = snap.BanReason
 		log.Printf("ERROR slskd probe: %s", snap.BanReason)
 	default:
@@ -1448,6 +1445,24 @@ func (w *Worker) buildSlskdProbeSnapshot(ctx context.Context, slskdCli SlskdClie
 	}
 	w.enrichSlskdSharesAndRelease(ctx, slskdCli, &snap)
 	return snap
+}
+
+func formatSlskdDisconnectedReason(st slskd.ApplicationStatus) string {
+	trimmed := strings.TrimSpace(st.ServerState)
+	low := strings.ToLower(trimmed)
+	var base string
+	switch {
+	case strings.Contains(low, "banned") || strings.Contains(low, "kicked") || strings.Contains(low, "flood"):
+		base = "slskd: banned from Soulseek"
+	case st.IsConnected && !st.IsLoggedIn:
+		base = "slskd: connected to Soulseek server but not logged in"
+	default:
+		base = "slskd: disconnected from Soulseek"
+	}
+	if trimmed != "" {
+		return base + " (" + trimmed + ")"
+	}
+	return base
 }
 
 func (w *Worker) reportSlskdBanOrDisconnect(err error) {

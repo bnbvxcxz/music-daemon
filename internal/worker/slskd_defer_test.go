@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -90,6 +91,49 @@ func TestReleaseAcquireDefersWhenSlskdConnectingWithoutCallingMB(t *testing.T) {
 	snap := reg.Slskd()
 	if !snap.Reachable || snap.Connecting || snap.Disconnected {
 		t.Fatalf("expected recovered slskd snapshot, got %+v", snap)
+	}
+}
+
+func TestBuildSlskdProbeSnapshot_ConnectedNotLoggedIn(t *testing.T) {
+	w := &Worker{}
+	cases := []struct {
+		name    string
+		st      slskd.ApplicationStatus
+		wantSub string
+		forbid  string
+	}{
+		{
+			name:    "connected socket not logged in",
+			st:      slskd.ApplicationStatus{ServerState: "Connected", IsConnected: true, IsLoggedIn: false},
+			wantSub: "connected to Soulseek server but not logged in",
+			forbid:  "banned / disconnected",
+		},
+		{
+			name:    "disconnected",
+			st:      slskd.ApplicationStatus{ServerState: "Disconnected", IsConnected: false, IsLoggedIn: false},
+			wantSub: "disconnected from Soulseek",
+			forbid:  "banned",
+		},
+		{
+			name:    "banned",
+			st:      slskd.ApplicationStatus{ServerState: "Banned by server", IsConnected: false, IsLoggedIn: false},
+			wantSub: "banned from Soulseek",
+			forbid:  "disconnected",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := w.buildSlskdProbeSnapshot(context.Background(), nil, tc.st, nil)
+			if !snap.Disconnected {
+				t.Fatalf("expected Disconnected=true, got %+v", snap)
+			}
+			if !strings.Contains(snap.BanReason, tc.wantSub) {
+				t.Fatalf("BanReason = %q, want substring %q", snap.BanReason, tc.wantSub)
+			}
+			if strings.Contains(snap.BanReason, tc.forbid) {
+				t.Fatalf("BanReason = %q must not contain %q", snap.BanReason, tc.forbid)
+			}
+		})
 	}
 }
 
