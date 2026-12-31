@@ -332,17 +332,7 @@ func (r *pgTrackRepo) ListTracksCandidateCutoff(ctx context.Context, normQuery s
 }
 
 func (r *pgTrackRepo) ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error) {
-	var conds []string
-	var args []any
-	conds = append(conds, "lt.ignore_cutoff = FALSE")
-	if excludeStandardLossless {
-		conds = append(conds, `NOT (LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac', 'aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
-	}
-	if q := strings.TrimSpace(normQuery); q != "" {
-		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))
-		args = append(args, "%"+escaped+"%")
-		conds = append(conds, fmt.Sprintf(`lt.search_norm LIKE $%d ESCAPE '\'`, len(args)))
-	}
+	conds, args := cutoffWhereConds(normQuery, excludeStandardLossless)
 	tail := "WHERE " + strings.Join(conds, " AND ") + " ORDER BY lt.id ASC"
 	if limit > 0 {
 		if offset < 0 {
@@ -352,6 +342,109 @@ func (r *pgTrackRepo) ListTracksCandidateCutoffPage(ctx context.Context, normQue
 		tail += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	}
 	return r.queryTracks(ctx, "ListTracksCandidateCutoffPage", tail, args...)
+}
+
+func cutoffWhereConds(normQuery string, excludeLossless bool) ([]string, []any) {
+	var conds []string
+	var args []any
+	conds = append(conds, "lt.ignore_cutoff = FALSE")
+	if excludeLossless {
+		conds = append(conds, `NOT (LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac', 'aiff'))`)
+	}
+	if q := strings.TrimSpace(normQuery); q != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(q))
+		args = append(args, "%"+escaped+"%")
+		conds = append(conds, fmt.Sprintf(`lt.search_norm LIKE $%d ESCAPE '\'`, len(args)))
+	}
+	return conds, args
+}
+
+// ListCutoffAlbumGroupsPage groups candidate cutoff tracks into albums in SQL,
+// returning the requested page, total album group count, and total matching track count.
+func (r *pgTrackRepo) ListCutoffAlbumGroupsPage(ctx context.Context, normQuery string, excludeLossless bool, limit, offset int) ([]CutoffAlbumGroupRow, int, int, error) {
+	if r.db == nil {
+		return nil, 0, 0, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	conds, args := cutoffWhereConds(normQuery, excludeLossless)
+	where := "WHERE " + strings.Join(conds, " AND ")
+
+	var totalAlbums, totalTracks int
+	countSQL := `
+		WITH grp AS (
+			SELECT
+				CASE
+					WHEN lt.release_mbid IS NOT NULL THEN lt.release_mbid::text
+					ELSE LOWER(COALESCE(NULLIF(TRIM(m.album_artist), ''), NULLIF(TRIM(lt.artist_credit), ''), 'Unknown Artist'))
+					     || '||' ||
+					     LOWER(COALESCE(NULLIF(TRIM(lt.album_title), ''), 'Unknown Album'))
+				END AS album_key,
+				COUNT(*)::int AS track_count
+			` + trackFromJoin + ` ` + where + `
+			GROUP BY 1
+		)
+		SELECT COUNT(*)::int, COALESCE(SUM(track_count), 0)::int FROM grp`
+	if err := r.db.QueryRowContext(ctx, countSQL, args...).Scan(&totalAlbums, &totalTracks); err != nil {
+		return nil, 0, 0, fmt.Errorf("count cutoff album groups: %w", err)
+	}
+	if totalAlbums == 0 {
+		return nil, 0, 0, nil
+	}
+
+	pageArgs := append(append([]any(nil), args...), limit, offset)
+	pageSQL := `
+		WITH grouped AS (
+			SELECT
+				CASE
+					WHEN lt.release_mbid IS NOT NULL THEN lt.release_mbid::text
+					ELSE LOWER(COALESCE(NULLIF(TRIM(m.album_artist), ''), NULLIF(TRIM(lt.artist_credit), ''), 'Unknown Artist'))
+					     || '||' ||
+					     LOWER(COALESCE(NULLIF(TRIM(lt.album_title), ''), 'Unknown Album'))
+				END AS album_key,
+				COALESCE(MAX(lt.release_mbid::text), '') AS release_mbid,
+				COALESCE(MAX(NULLIF(m.release_group_mbid, '')), '') AS release_group_mbid,
+				COALESCE(NULLIF(MAX(NULLIF(TRIM(m.album_artist), '')), ''), NULLIF(MAX(TRIM(lt.artist_credit)), ''), 'Unknown Artist') AS artist_name,
+				COALESCE(NULLIF(MAX(TRIM(lt.album_title)), ''), 'Unknown Album') AS album_title,
+				MIN(lt.id)::bigint AS first_track_id,
+				COUNT(*)::int AS track_count,
+				ARRAY_AGG(lt.id ORDER BY lt.disc_number ASC, lt.track_number ASC, lt.id ASC) AS track_ids
+			` + trackFromJoin + ` ` + where + `
+			GROUP BY 1
+		)
+		SELECT album_key, release_mbid, release_group_mbid, artist_name, album_title, first_track_id, track_count, track_ids
+		FROM grouped
+		ORDER BY track_count DESC, LOWER(artist_name) ASC, LOWER(album_title) ASC
+		LIMIT $` + fmt.Sprintf("%d", len(args)+1) + ` OFFSET $` + fmt.Sprintf("%d", len(args)+2)
+
+	rows, err := r.db.QueryContext(ctx, pageSQL, pageArgs...)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("list cutoff album groups page: %w", err)
+	}
+	defer rows.Close()
+
+	var out []CutoffAlbumGroupRow
+	for rows.Next() {
+		var g CutoffAlbumGroupRow
+		var ids pq.Int64Array
+		if err := rows.Scan(
+			&g.AlbumKey, &g.ReleaseMBID, &g.ReleaseGroupMBID,
+			&g.ArtistName, &g.AlbumTitle, &g.FirstTrackID,
+			&g.TrackCount, &ids,
+		); err != nil {
+			return nil, 0, 0, fmt.Errorf("scan cutoff album group: %w", err)
+		}
+		g.TrackIDs = []int64(ids)
+		out = append(out, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, 0, fmt.Errorf("iterate cutoff album groups: %w", err)
+	}
+	return out, totalAlbums, totalTracks, nil
 }
 
 func (r *pgTrackRepo) GetLoudnessCache(ctx context.Context, path string, sizeBytes, mtimeNs int64) (string, string, bool) {

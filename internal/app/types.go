@@ -259,11 +259,27 @@ func MeetsQualityCutoff(existing judge.QualityTier, profile judge.QualityProfile
 		return false
 	}
 	exRank := judge.RankTier(existing, profile)
-	if exRank == int(^uint(0)>>1) {
-		return false
-	}
 	cutoffRank := judge.RankTier(profile.Cutoff, profile)
-	return exRank <= cutoffRank
+	if exRank != int(^uint(0)>>1) {
+		return exRank <= cutoffRank
+	}
+	// If existing is excluded from profile.Order/Enabled (e.g., max_tier caps out flac-hires),
+	// never falsely flag a strictly higher-quality tier as below cutoff.
+	dEx := defaultTierOrderRank(existing)
+	dCut := defaultTierOrderRank(profile.Cutoff)
+	if dEx != int(^uint(0)>>1) && dCut != int(^uint(0)>>1) {
+		return dEx <= dCut
+	}
+	return false
+}
+
+func defaultTierOrderRank(t judge.QualityTier) int {
+	for i, cand := range judge.DefaultTierOrder {
+		if cand == t {
+			return i
+		}
+	}
+	return int(^uint(0) >> 1)
 }
 
 // ArtistRow represents ArtistRow data.

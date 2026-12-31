@@ -370,50 +370,134 @@ func (b *StoreBackend) addWantedRelease(ctx context.Context, kind domain.WantedK
 
 // AddReleaseWanted implements AddReleaseWanted.
 func (b *StoreBackend) AddReleaseWanted(ctx context.Context, mbid, artistName, title, mode string) (int64, error) {
-	if strings.EqualFold(strings.TrimSpace(mode), "monitor_missing") && b.st.HasDB() {
+	trimmedMode := strings.TrimSpace(mode)
+	if strings.EqualFold(trimmedMode, "monitor_missing") && b.st.HasDB() {
 		_ = b.st.Artists().MonitorReleaseGroupByMBIDOrRelease(ctx, mbid)
+	}
+	if strings.EqualFold(trimmedMode, "upgrade") {
+		if !b.st.HasDB() {
+			return 0, fmt.Errorf("store is nil")
+		}
+		artistName, title = b.resolveWantedMetadata(ctx, domain.WantedKindRelease, mbid, artistName, title)
+		return b.addWantedRelease(ctx, domain.WantedKindRelease, mbid, artistName, title, domain.ActorFromContext(ctx))
 	}
 	return b.AddWanted(ctx, domain.WantedKindRelease, mbid, artistName, title)
 }
 
-// GrabAllMissing queues all missing monitored release groups and missing tracks for partial releases.
+func (b *StoreBackend) preloadWantedRGSets(ctx context.Context) (activeRGs, importedRGs map[string]bool) {
+	activeRGs = make(map[string]bool)
+	importedRGs = make(map[string]bool)
+	existing, err := b.st.Wanted().ListWanted(ctx, "")
+	if err != nil {
+		return activeRGs, importedRGs
+	}
+	for _, w := range existing {
+		rg := domain.NormalizeMBID(w.ReleaseGroupMBID)
+		if rg == "" {
+			continue
+		}
+		st := domain.WantedStatus(w.Status)
+		if st == domain.WantedStatusImported {
+			importedRGs[rg] = true
+		} else if !st.IsTerminal() {
+			activeRGs[rg] = true
+		}
+	}
+	return activeRGs, importedRGs
+}
+
+func (b *StoreBackend) enqueueMissingPartialsAsync(bulkCtx context.Context, partials []MissingItemRow) {
+	if len(partials) == 0 {
+		return
+	}
+	b.goTracked(context.WithoutCancel(bulkCtx), func(bgCtx context.Context) {
+		bgQueued, bgFailed := 0, 0
+		for _, item := range partials {
+			n, err := b.GrabMissingReleaseTracks(bgCtx, item.ReleaseMBID)
+			if err != nil {
+				bgFailed++
+				continue
+			}
+			if n > 0 {
+				bgQueued++
+			}
+		}
+		log.Printf("grab_all_missing background partials done: queued=%d failed=%d total=%d", bgQueued, bgFailed, len(partials))
+	})
+}
+
+func (b *StoreBackend) enqueueSingleMissingRG(bulkCtx context.Context, item MissingItemRow, activeRGs, importedRGs map[string]bool) (queued, skipped bool, err error) {
+	rgMBID := domain.NormalizeMBID(item.ReleaseGroupMBID)
+	if !domain.IsValidMBID(rgMBID) {
+		return false, false, nil
+	}
+	if activeRGs[rgMBID] || importedRGs[rgMBID] {
+		return false, true, nil
+	}
+	artistName := domain.FirstNonEmpty(strings.TrimSpace(item.ArtistName), "Unknown Artist")
+	title := domain.FirstNonEmpty(strings.TrimSpace(item.Title), "MBID "+rgMBID[:8])
+	id, err := b.st.Wanted().InsertWanted(bulkCtx, store.WantedInsert{
+		Kind:             string(domain.WantedKindReleaseGroup),
+		ReleaseGroupMBID: rgMBID,
+		ArtistName:       artistName,
+		Title:            title,
+		Status:           string(domain.WantedStatusPending),
+		RequestedBy:      "bulk_missing",
+	})
+	if err != nil {
+		return false, false, err
+	}
+	if err := b.enqueueReleaseJob(bulkCtx, id, rgMBID, false, artistName, title); err != nil {
+		return false, false, err
+	}
+	activeRGs[rgMBID] = true
+	return true, false, nil
+}
+
+// GrabAllMissing queues all missing monitored release groups and starts background queuing for partial releases.
 func (b *StoreBackend) GrabAllMissing(ctx context.Context) (int, error) {
 	if !b.st.HasDB() {
 		return 0, nil
 	}
 	items := b.loadActivityMissingItems(ctx, "")
-	queued := 0
-	failed := 0
+	if len(items) == 0 {
+		return 0, nil
+	}
+
+	activeRGs, importedRGs := b.preloadWantedRGSets(ctx)
+	queued, skipped, failed := 0, 0, 0
 	var firstErr error
+	var partials []MissingItemRow
 	bulkCtx := domain.WithActor(ctx, "bulk_missing")
+
 	for _, item := range items {
 		if item.Partial && item.ReleaseMBID != "" {
-			n, err := b.GrabMissingReleaseTracks(bulkCtx, item.ReleaseMBID)
-			if err != nil {
-				failed++
-				if firstErr == nil {
-					firstErr = err
-				}
-			} else if n > 0 {
-				queued++
+			partials = append(partials, item)
+			continue
+		}
+		q, sk, err := b.enqueueSingleMissingRG(bulkCtx, item, activeRGs, importedRGs)
+		if err != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = err
 			}
 			continue
 		}
-		if item.ReleaseGroupMBID != "" {
-			if _, err := b.AddWanted(bulkCtx, domain.WantedKindReleaseGroup, item.ReleaseGroupMBID, item.ArtistName, item.Title); err != nil {
-				failed++
-				if firstErr == nil {
-					firstErr = err
-				}
-			} else {
-				queued++
-			}
+		if sk {
+			skipped++
+		} else if q {
+			queued++
 		}
 	}
+
+	if len(partials) > 0 {
+		b.enqueueMissingPartialsAsync(bulkCtx, partials)
+		queued += len(partials)
+	}
 	if failed > 0 {
-		log.Printf("WARN grab_all_missing partial: queued=%d failed=%d err=%v", queued, failed, firstErr)
+		log.Printf("WARN grab_all_missing partial: queued=%d skipped=%d failed=%d bg_partials=%d err=%v", queued, skipped, failed, len(partials), firstErr)
 	} else {
-		log.Printf("grab_all_missing queued=%d (actor=%s)", queued, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+		log.Printf("grab_all_missing queued=%d skipped=%d bg_partials=%d (actor=%s)", queued, skipped, len(partials), domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	}
 	return queued, firstErr
 }

@@ -376,6 +376,19 @@ type TrackHealthRepo interface {
 	UpdateTrackFileSnapshot(ctx context.Context, path string, sizeBytes, mtimeNs int64) error
 	ListTracksCandidateCutoff(ctx context.Context, normQuery string, excludeStandardLossless bool) ([]LibraryTrackRow, error)
 	ListTracksCandidateCutoffPage(ctx context.Context, normQuery string, excludeStandardLossless bool, limit, offset int) ([]LibraryTrackRow, error)
+	ListCutoffAlbumGroupsPage(ctx context.Context, normQuery string, excludeLossless bool, limit, offset int) ([]CutoffAlbumGroupRow, int, int, error)
+}
+
+// CutoffAlbumGroupRow represents one SQL-grouped album row for the Cutoff Unmet view.
+type CutoffAlbumGroupRow struct {
+	AlbumKey         string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	ArtistName       string
+	AlbumTitle       string
+	FirstTrackID     int64
+	TrackCount       int
+	TrackIDs         []int64
 }
 
 // TrackSummaryRepo provides library aggregate statistics, smart views, and summary maintenance.

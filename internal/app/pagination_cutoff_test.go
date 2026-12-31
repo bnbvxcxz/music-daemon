@@ -4,6 +4,9 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
+	"github.com/bnbvxcxz/music-daemon/internal/judge"
 )
 
 func TestBuildPageMetaRangeAndClamp(t *testing.T) {
@@ -79,5 +82,66 @@ func TestGetActivityCutoffCountParity(t *testing.T) {
 	}
 	if fView.CutoffCount != 1 || len(fView.CutoffUnmet) != 1 || len(fView.CutoffAlbums) != 1 {
 		t.Fatalf("expected filtered cutoff count=1, got count=%d tracks=%d albums=%d", fView.CutoffCount, len(fView.CutoffUnmet), len(fView.CutoffAlbums))
+	}
+}
+
+func TestMeetsQualityCutoffFLACHiResWhenMaxTierCapped(t *testing.T) {
+	prof := QualityProfileForRule(domain.MonitoringRule{
+		QualityProfile: "flac_only",
+		MaxTier:        "flac-standard",
+		CutoffTier:     "flac-standard",
+	})
+	if !MeetsQualityCutoff(judge.TierFLACHiRes, prof) {
+		t.Fatal("expected flac-hires to meet flac-standard cutoff even when max_tier caps out flac-hires")
+	}
+	if !MeetsQualityCutoff(judge.TierFLACStandard, prof) {
+		t.Fatal("expected flac-standard to meet flac-standard cutoff")
+	}
+	if MeetsQualityCutoff(judge.TierMP3128, prof) {
+		t.Fatal("expected mp3-128 not to meet flac-standard cutoff")
+	}
+}
+
+func TestGroupCutoffMixedQualityAlbumAndPagination(t *testing.T) {
+	b := &StoreBackend{}
+	tracks := []LibraryTrackRow{
+		{
+			TrackRow:    TrackRow{ID: 1, Title: "Hi-Res Track", AlbumTitle: "Mixed Album", ArtistCredit: "Artist M", QualityLabel: "flac-hires", Path: "/music/m/01.flac", ReleaseMBID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+			AlbumArtist: "Artist M",
+		},
+		{
+			TrackRow:    TrackRow{ID: 2, Title: "Low Track", AlbumTitle: "Mixed Album", ArtistCredit: "Artist M", QualityLabel: "mp3-128", Path: "/music/m/02.mp3", ReleaseMBID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+			AlbumArtist: "Artist M",
+		},
+		{
+			TrackRow:    TrackRow{ID: 3, Title: "Other Track", AlbumTitle: "Second Album", ArtistCredit: "Artist Z", QualityLabel: "mp3-192", Path: "/music/z/01.mp3"},
+			AlbumArtist: "Artist Z",
+		},
+	}
+	groups := b.groupCutoffTracksByAlbum(tracks)
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 album groups, got %d", len(groups))
+	}
+	if groups[0].AlbumTitle != "Mixed Album" || groups[0].LowestQuality != "mp3-128" {
+		t.Fatalf("expected Mixed Album with LowestQuality=mp3-128, got %+v", groups[0])
+	}
+
+	bSnap := &StoreBackend{
+		lib: librarySnapshotCache{
+			snapshot: &librarySnapshot{
+				allTracks: []LibraryTrackRow{
+					{TrackRow: TrackRow{ID: 1, Title: "T1", AlbumTitle: "A1", ArtistCredit: "Art1", NeedsUpgrade: true, QualityLabel: "mp3-128", Path: "/m/1.mp3"}},
+					{TrackRow: TrackRow{ID: 2, Title: "T2", AlbumTitle: "A2", ArtistCredit: "Art2", NeedsUpgrade: true, QualityLabel: "mp3-192", Path: "/m/2.mp3"}},
+				},
+			},
+		},
+	}
+	page1, totalAlbums, totalTracks, err := bSnap.GetCutoffAlbumsPage(context.Background(), "", 1, 1)
+	if err != nil || len(page1) != 1 || totalAlbums != 2 || totalTracks != 2 {
+		t.Fatalf("page1 got len=%d totalAlbums=%d totalTracks=%d err=%v", len(page1), totalAlbums, totalTracks, err)
+	}
+	page2, _, _, err := bSnap.GetCutoffAlbumsPage(context.Background(), "", 2, 1)
+	if err != nil || len(page2) != 1 || page2[0].AlbumTitle == page1[0].AlbumTitle {
+		t.Fatalf("page2 got %+v err=%v", page2, err)
 	}
 }
