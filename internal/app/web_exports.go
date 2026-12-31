@@ -32,6 +32,9 @@ const (
 	LyricProviderLyricsOVH = lyrics.ProviderLyricsOVH
 )
 
+// MBArtistSearchHit re-exports mb.ArtistSearchHit for web handlers.
+type MBArtistSearchHit = mb.ArtistSearchHit
+
 // MBCatalogSearchResult re-exports mb.CatalogSearchResult for web handlers.
 type MBCatalogSearchResult = mb.CatalogSearchResult
 

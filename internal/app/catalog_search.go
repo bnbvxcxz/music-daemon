@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -175,16 +177,36 @@ func (b *StoreBackend) resolveTypedMBIDLocal(ctx context.Context, raw string, ty
 
 // ResolveSearchMBIDRemote synchronously probes MusicBrainz for a pasted MBID or URL.
 func (b *StoreBackend) ResolveSearchMBIDRemote(ctx context.Context, raw string) (SearchView, bool) {
-	ctx = httpclient.WithInteractivePriority(ctx)
+	view, ok, _ := b.resolveSearchMBIDRemote(ctx, raw)
+	return view, ok
+}
+
+func isMBNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *mb.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode == http.StatusNotFound
+	}
+	var se *httpclient.HTTPStatusError
+	if errors.As(err, &se) {
+		return se.StatusCode == http.StatusNotFound
+	}
+	return false
+}
+
+func (b *StoreBackend) resolveSearchMBIDRemote(ctx context.Context, raw string) (SearchView, bool, error) {
+	ctx = WithMBMaxBusyRetries(httpclient.WithInteractivePriority(ctx), 1)
 	typed, hasKind, isBare := parseSearchMBIDQuery(raw)
 	if !hasKind && !isBare {
-		return SearchView{}, false
+		return SearchView{}, false, nil
 	}
 	b.mu.RLock()
 	fetcher := b.catalog
 	b.mu.RUnlock()
 	if fetcher == nil {
-		return SearchView{}, false
+		return SearchView{}, false, nil
 	}
 	var kinds []domain.MBIDKind
 	if hasKind {
@@ -193,21 +215,32 @@ func (b *StoreBackend) ResolveSearchMBIDRemote(ctx context.Context, raw string) 
 		kinds = []domain.MBIDKind{domain.MBIDKindReleaseGroup, domain.MBIDKindRelease, domain.MBIDKindRecording, domain.MBIDKindArtist}
 	}
 	for _, kind := range kinds {
-		if view, ok := b.probeSearchMBIDKind(ctx, fetcher, raw, domain.TypedMBID{Kind: kind, MBID: typed.MBID}); ok {
+		view, ok, err := b.probeSearchMBIDKind(ctx, fetcher, raw, domain.TypedMBID{Kind: kind, MBID: typed.MBID})
+		if ok {
 			key := strings.ToLower(strings.TrimSpace(raw))
 			b.cat.searches.Set(key, view)
-			return view, true
+			return view, true, nil
+		}
+		if err != nil {
+			// Stop probing remaining kinds on upstream errors (429/503/timeout) instead of reporting not found.
+			return SearchView{}, false, err
 		}
 	}
-	return SearchView{}, false
+	return SearchView{}, false, nil
 }
 
-func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogFetcher, raw string, typed domain.TypedMBID) (SearchView, bool) {
+func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogFetcher, raw string, typed domain.TypedMBID) (SearchView, bool, error) {
 	switch typed.Kind {
 	case domain.MBIDKindReleaseGroup:
 		rels, err := fetcher.GetReleaseGroupReleases(ctx, typed.MBID)
-		if err != nil || len(rels) == 0 {
-			return SearchView{}, false
+		if err != nil {
+			if isMBNotFound(err) {
+				return SearchView{}, false, nil
+			}
+			return SearchView{}, false, err
+		}
+		if len(rels) == 0 {
+			return SearchView{}, false, nil
 		}
 		target := "/release-groups/mbz/" + typed.MBID
 		return SearchView{
@@ -217,11 +250,17 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 				TopResult: &mb.CatalogHit{Kind: "album", MBID: typed.MBID, Title: rels[0].Title, Subtitle: rels[0].ArtistCredit},
 				Albums:    []mb.ReleaseGroupHit{{MBID: typed.MBID, Title: rels[0].Title, ArtistName: rels[0].ArtistCredit, FirstReleaseDate: rels[0].ReleaseDate}},
 			},
-		}, true
+		}, true, nil
 	case domain.MBIDKindRelease:
 		rel, err := fetcher.GetRelease(ctx, typed.MBID)
-		if err != nil || !domain.IsValidMBID(rel.MBID) {
-			return SearchView{}, false
+		if err != nil {
+			if isMBNotFound(err) {
+				return SearchView{}, false, nil
+			}
+			return SearchView{}, false, err
+		}
+		if !domain.IsValidMBID(rel.MBID) {
+			return SearchView{}, false, nil
 		}
 		target := "/releases/mbz/" + rel.MBID
 		if domain.IsValidMBID(rel.ReleaseGroupMBID) {
@@ -233,11 +272,17 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 				Query:     raw,
 				TopResult: &mb.CatalogHit{Kind: "release", MBID: rel.MBID, Title: rel.Title, Subtitle: rel.ArtistCredit},
 			},
-		}, true
+		}, true, nil
 	case domain.MBIDKindArtist:
 		prof, err := fetcher.GetArtistProfile(ctx, typed.MBID)
-		if err != nil || !domain.IsValidMBID(prof.MBID) {
-			return SearchView{}, false
+		if err != nil {
+			if isMBNotFound(err) {
+				return SearchView{}, false, nil
+			}
+			return SearchView{}, false, err
+		}
+		if !domain.IsValidMBID(prof.MBID) {
+			return SearchView{}, false, nil
 		}
 		target := "/artists/mbz/" + prof.MBID
 		return SearchView{
@@ -247,15 +292,21 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 				TopResult: &mb.CatalogHit{Kind: "artist", MBID: prof.MBID, Title: prof.Name, Subtitle: strings.TrimSpace(prof.Type + " " + prof.Disambiguation)},
 				Artists:   []mb.ArtistSearchHit{{MBID: prof.MBID, Name: prof.Name, Type: prof.Type, Disambiguation: prof.Disambiguation, Country: prof.Country}},
 			},
-		}, true
+		}, true, nil
 	case domain.MBIDKindRecording:
 		rf, ok := fetcher.(RecordingFetcher)
 		if !ok {
-			return SearchView{}, false
+			return SearchView{}, false, nil
 		}
 		tr, err := rf.GetRecording(ctx, typed.MBID)
-		if err != nil || !domain.IsValidMBID(tr.RecordingMBID) {
-			return SearchView{}, false
+		if err != nil {
+			if isMBNotFound(err) {
+				return SearchView{}, false, nil
+			}
+			return SearchView{}, false, err
+		}
+		if !domain.IsValidMBID(tr.RecordingMBID) {
+			return SearchView{}, false, nil
 		}
 		return SearchView{
 			Query: raw, Status: "ready",
@@ -264,9 +315,9 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 				TopResult:  &mb.CatalogHit{Kind: "recording", MBID: tr.RecordingMBID, Title: tr.Title, Subtitle: tr.ArtistCredit},
 				Recordings: []mb.RecordingSearchHit{{MBID: tr.RecordingMBID, Title: tr.Title, ArtistName: tr.ArtistCredit, DurationMS: tr.DurationMS}},
 			},
-		}, true
+		}, true, nil
 	}
-	return SearchView{}, false
+	return SearchView{}, false, nil
 }
 
 func (b *StoreBackend) loadCachedSearchView(ctx context.Context, q string) SearchView {
@@ -281,6 +332,31 @@ func (b *StoreBackend) loadCachedSearchView(ctx context.Context, q string) Searc
 		return persisted
 	}
 	return SearchView{Query: q, Status: "idle"}
+}
+
+// ArtistSearcher is optionally implemented by CatalogFetcher backends that support lightweight artist-only search.
+type ArtistSearcher interface {
+	SearchArtists(ctx context.Context, query string, limit int) ([]mb.ArtistSearchHit, error)
+}
+
+// SearchArtistCandidates performs a lightweight artist-only MusicBrainz lookup with interactive priority.
+func (b *StoreBackend) SearchArtistCandidates(ctx context.Context, query string, limit int) ([]mb.ArtistSearchHit, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	b.mu.RLock()
+	fetcher := b.catalog
+	b.mu.RUnlock()
+	if fetcher == nil {
+		return nil, fmt.Errorf("catalog search client not configured")
+	}
+	as, ok := fetcher.(ArtistSearcher)
+	if !ok {
+		return nil, nil
+	}
+	sCtx := WithMBMaxBusyRetries(httpclient.WithInteractivePriority(ctx), 1)
+	return as.SearchArtists(sCtx, q, limit)
 }
 
 // RefreshSearch implements RefreshSearch.
@@ -306,22 +382,10 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 
 	b.goTracked(ctx, func(bgCtx context.Context) {
 		defer b.clearLoadingNow("search:" + key)
-		ctx, cancel := context.WithTimeout(httpclient.WithInteractivePriority(bgCtx), remoteFetchTimeout)
+		ctx, cancel := context.WithTimeout(WithMBMaxBusyRetries(httpclient.WithInteractivePriority(bgCtx), 1), remoteFetchTimeout)
 		defer cancel()
 		if _, hasKind, isBare := parseSearchMBIDQuery(q); hasKind || isBare {
-			if view, ok := b.ResolveSearchMBIDRemote(ctx, q); ok {
-				b.clearLoadingNow("search:" + key)
-				if view.Status == "ready" && view.Error == "" {
-					_ = stateSet(bgCtx, b, "mb_search:"+key, view)
-				}
-				return
-			}
-			b.clearLoadingNow("search:" + key)
-			b.cat.searches.Set(key, SearchView{
-				Query:  q,
-				Status: "not_found",
-				Error:  "MBID not found on MusicBrainz",
-			})
+			b.refreshSearchMBID(bgCtx, ctx, key, q, prev)
 			return
 		}
 		res, err := fetcher.SearchCatalog(ctx, q)
@@ -348,6 +412,36 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 		_ = stateSet(bgCtx, b, "mb_search:"+key, view)
 	})
 	return nil
+}
+
+func (b *StoreBackend) refreshSearchMBID(bgCtx, ctx context.Context, key, q string, prev SearchView) {
+	view, ok, probeErr := b.resolveSearchMBIDRemote(ctx, q)
+	b.clearLoadingNow("search:" + key)
+	if ok {
+		if view.Status == "ready" && view.Error == "" {
+			_ = stateSet(bgCtx, b, "mb_search:"+key, view)
+		}
+		return
+	}
+	if probeErr != nil {
+		errMsg := probeErr.Error()
+		if human := mb.HumanError(probeErr); human != "" {
+			errMsg = human
+		}
+		b.cat.searches.Set(key, SearchView{
+			Query:     q,
+			Status:    "error",
+			UpdatedAt: prev.UpdatedAt,
+			Error:     errMsg,
+			Result:    prev.Result,
+		})
+		return
+	}
+	b.cat.searches.Set(key, SearchView{
+		Query:  q,
+		Status: "not_found",
+		Error:  "MBID not found on MusicBrainz",
+	})
 }
 
 // GetArtistDetail implements GetArtistDetail.

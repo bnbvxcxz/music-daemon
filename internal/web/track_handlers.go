@@ -213,13 +213,32 @@ type artistMatchCandidate struct {
 	Score             int      `json:"score"`
 }
 
+type artistCandidateSearcher interface {
+	SearchArtistCandidates(ctx context.Context, query string, limit int) ([]app.MBArtistSearchHit, error)
+}
+
 func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWriter, q, albumsParam string) {
 	if q == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "artists": []artistMatchCandidate{}, "unambiguous": false})
 		return
 	}
+	albumSet := make(map[string]struct{})
+	for _, raw := range strings.Split(albumsParam, "|") {
+		if norm := domain.FoldSearchText(raw); norm != "" {
+			albumSet[norm] = struct{}{}
+		}
+	}
 	view, err := s.backend.GetSearch(ctx, q)
 	if err == nil && view.Status == "idle" {
+		if as, ok := s.backend.(artistCandidateSearcher); ok {
+			hits, sErr := as.SearchArtistCandidates(ctx, q, 8)
+			if sErr != nil {
+				writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search unavailable: "+FormatUserError(sErr))
+				return
+			}
+			s.writeArtistMatchResponse(ctx, w, q, app.MBCatalogSearchResult{Query: q, Artists: hits}, albumSet)
+			return
+		}
 		_ = s.backend.RefreshSearch(ctx, q)
 		view, err = s.backend.GetSearch(ctx, q)
 	}
@@ -253,13 +272,11 @@ func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWri
 		writeJSON(w, http.StatusAccepted, map[string]any{"status": "loading", "artists": []artistMatchCandidate{}, "unambiguous": false})
 		return
 	}
-	albumSet := make(map[string]struct{})
-	for _, raw := range strings.Split(albumsParam, "|") {
-		if norm := domain.FoldSearchText(raw); norm != "" {
-			albumSet[norm] = struct{}{}
-		}
-	}
-	candidates, unambiguous := scoreArtistMatchCandidates(q, view.Result, albumSet)
+	s.writeArtistMatchResponse(ctx, w, q, view.Result, albumSet)
+}
+
+func (s *Server) writeArtistMatchResponse(ctx context.Context, w http.ResponseWriter, q string, res app.MBCatalogSearchResult, albumSet map[string]struct{}) {
+	candidates, unambiguous := scoreArtistMatchCandidates(q, res, albumSet)
 	if !unambiguous && (len(candidates) == 0 || candidates[0].Score < 100) {
 		candidates, unambiguous = s.mergeSplitArtistFallback(ctx, q, albumSet, candidates, unambiguous)
 	}
@@ -275,18 +292,20 @@ func (s *Server) mergeSplitArtistFallback(ctx context.Context, q string, albumSe
 	if len(parts) <= 1 || strings.EqualFold(parts[0], q) {
 		return candidates, unambiguous
 	}
+	var pRes app.MBCatalogSearchResult
 	pView, pErr := s.backend.GetSearch(ctx, parts[0])
-	if pErr != nil {
+	if pErr == nil && len(pView.Result.Artists) > 0 {
+		pRes = pView.Result
+	} else if as, ok := s.backend.(artistCandidateSearcher); ok {
+		hits, sErr := as.SearchArtistCandidates(ctx, parts[0], 8)
+		if sErr != nil || len(hits) == 0 {
+			return candidates, unambiguous
+		}
+		pRes = app.MBCatalogSearchResult{Query: parts[0], Artists: hits}
+	} else {
 		return candidates, unambiguous
 	}
-	if pView.Status == "idle" || len(pView.Result.Artists) == 0 {
-		_ = s.backend.RefreshSearch(ctx, parts[0])
-		pView, pErr = s.backend.GetSearch(ctx, parts[0])
-	}
-	if pErr != nil || len(pView.Result.Artists) == 0 {
-		return candidates, unambiguous
-	}
-	pCands, pUnamb := scoreArtistMatchCandidates(parts[0], pView.Result, albumSet)
+	pCands, pUnamb := scoreArtistMatchCandidates(parts[0], pRes, albumSet)
 	seen := make(map[string]bool, len(candidates))
 	for _, c := range candidates {
 		seen[c.MBID] = true
