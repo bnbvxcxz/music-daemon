@@ -14,6 +14,11 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
 
+// HumanMBError formats MusicBrainz upstream errors into concise user-facing messages.
+func HumanMBError(err error) string {
+	return mb.HumanError(err)
+}
+
 // GetSearch performs a local or remote catalog search.
 func (b *StoreBackend) GetSearch(ctx context.Context, rawQuery string) (SearchView, error) {
 	ctx = httpclient.WithInteractivePriority(ctx)
@@ -324,8 +329,12 @@ func (b *StoreBackend) RefreshSearch(ctx context.Context, rawQuery string) error
 		b.clearLoadingNow("search:" + key)
 		if err != nil {
 			log.Printf("WARN mb search %q failed: %v", q, err)
+			errMsg := err.Error()
+			if human := mb.HumanError(err); human != "" {
+				errMsg = human
+			}
 			b.cat.searches.Set(key, SearchView{
-				Query: q, Status: "error", UpdatedAt: prev.UpdatedAt, Error: err.Error(), Result: prev.Result,
+				Query: q, Status: "error", UpdatedAt: prev.UpdatedAt, Error: errMsg, Result: prev.Result,
 			})
 			return
 		}

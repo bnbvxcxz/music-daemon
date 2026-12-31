@@ -145,7 +145,7 @@ func (s *Server) handleMatchSearch(w http.ResponseWriter, r *http.Request) {
 	rels, recs, err := s.backend.SearchMatchCandidates(searchCtx, kind, q)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`<span class="badge badge-err">MusicBrainz search unavailable: ` + html.EscapeString(err.Error()) + `</span>`))
+		_, _ = w.Write([]byte(`<span class="badge badge-err">MusicBrainz search unavailable: ` + html.EscapeString(FormatUserError(err)) + `</span>`))
 		return
 	}
 	if kind == "release" && (artist != "" || album != "" || trackCnt > 0) {
@@ -241,11 +241,12 @@ func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWri
 		return
 	}
 	if err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search unavailable: "+err.Error())
+		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search unavailable: "+FormatUserError(err))
 		return
 	}
 	if view.Status == "error" {
-		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search failed: "+domain.FirstNonEmpty(view.Error, "upstream error"))
+		errMsg := domain.FirstNonEmpty(view.Error, "upstream error")
+		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search failed: "+errMsg)
 		return
 	}
 	if view.Status == "loading" || view.Status == "idle" {

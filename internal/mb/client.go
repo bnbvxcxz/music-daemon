@@ -50,6 +50,54 @@ func (e *APIError) Unwrap() error {
 	return e.Cause
 }
 
+// HumanError converts MusicBrainz upstream/rate-limit/outage errors into concise,
+// user-facing messages without leaking raw JSON response bodies.
+// Returns "" when err is nil or not a recognized MusicBrainz error.
+func HumanError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, ErrUpstreamPaused) {
+		return "MusicBrainz is temporarily paused after upstream errors — try again shortly"
+	}
+	var status int
+	var apiErr *APIError
+	var se *httpclient.HTTPStatusError
+	switch {
+	case errors.As(err, &apiErr):
+		status = apiErr.StatusCode
+	case errors.As(err, &se):
+		status = se.StatusCode
+	default:
+		return ""
+	}
+	switch status {
+	case http.StatusServiceUnavailable:
+		return "MusicBrainz is temporarily busy (HTTP 503) — try again shortly"
+	case http.StatusTooManyRequests:
+		return "MusicBrainz rate limit reached (HTTP 429) — try again shortly"
+	default:
+		if status >= 500 {
+			return fmt.Sprintf("MusicBrainz is temporarily unavailable (HTTP %d) — try again shortly", status)
+		}
+		if status > 0 {
+			return fmt.Sprintf("MusicBrainz returned HTTP %d", status)
+		}
+		return ""
+	}
+}
+
+func formatStatusLogError(statusCode int, rawBody string) string {
+	logErr := http.StatusText(statusCode)
+	if rawBody == "" {
+		return logErr
+	}
+	if len(rawBody) > 512 {
+		rawBody = rawBody[:512] + "..."
+	}
+	return logErr + ": " + rawBody
+}
+
 // ProviderBudget persists upstream rate limits and Retry-After cooldowns.
 type ProviderBudget = httpclient.ProviderBudget
 
@@ -430,10 +478,11 @@ func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([
 			if ra > 0 {
 				raStr = ra.Round(time.Second).String()
 			}
+			rawBody := strings.TrimSpace(string(se.Body))
 			apiErr := &APIError{
 				StatusCode: se.StatusCode,
 				Endpoint:   path,
-				Body:       strings.TrimSpace(string(se.Body)),
+				Body:       rawBody,
 				RetryAfter: ra,
 				Cause:      se,
 			}
@@ -445,7 +494,7 @@ func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([
 				Outcome:    classifyRequestOutcome(se.StatusCode, apiErr),
 				DurationMS: dur.Milliseconds(),
 				RetryAfter: raStr,
-				Error:      http.StatusText(se.StatusCode),
+				Error:      formatStatusLogError(se.StatusCode, rawBody),
 			})
 			return nil, apiErr
 		}

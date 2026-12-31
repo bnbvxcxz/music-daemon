@@ -266,7 +266,9 @@ window.mdSearchMusicBrainz = function(opts) {
       .then(async r => {
         const txt = await r.text();
         if (!r.ok) {
-          const stripped = txt.replace(/<[^>]+>/g, " ").trim();
+          const tmp = document.createElement("div");
+          tmp.innerHTML = txt;
+          const stripped = (tmp.textContent || tmp.innerText || "").replace(/\s+/g, " ").trim();
           throw new Error(stripped || ("HTTP " + r.status));
         }
         return txt;

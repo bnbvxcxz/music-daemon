@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -44,6 +45,9 @@ func isIdempotentNotFoundErr(err error) bool {
 func FormatUserError(err error) string {
 	if err == nil {
 		return ""
+	}
+	if human := app.HumanMBError(err); human != "" {
+		return human
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Request timed out — please try again."
