@@ -6,8 +6,8 @@ GO_BIN="${GO_BIN:-$(command -v go)}"
 WORK_TMP="${TMPDIR:-/tmp}/md-test"
 RUN_UNIT=true
 RUN_LINT=true
-RUN_PG=false
-RUN_E2E=false
+RUN_PG=true
+RUN_E2E=true
 RUN_FUZZ=false
 RUN_SOAK=false
 PKGS=()
@@ -17,15 +17,17 @@ DAEMON_PID=""
 usage() {
   cat <<EOF
 Usage: $0 [options]
-  --pg             Run PostgreSQL integration tests
-  --e2e            Run Playwright E2E smoke tests
+  --pg             Run PostgreSQL integration tests (default: on)
+  --no-pg          Skip PostgreSQL integration tests
+  --e2e            Run Playwright E2E smoke tests (default: on)
+  --no-e2e         Skip Playwright E2E smoke tests
   --fuzz           Run 5s fuzz smoke checks (matcher, worker, tagger)
   --soak           Run TestOvernightSoakStability (SOAK_DURATION=30s)
   --all            Run full suite (unit, lint, drift, compose, fuzz, pg, e2e)
   --no-lint        Skip golangci-lint
   --no-unit        Skip go build, go vet, and unit go test
-  --pg-only        Run only PostgreSQL integration tests (implies --pg --no-lint --no-unit)
-  --e2e-only       Run only Playwright E2E tests (implies --e2e --no-lint --no-unit)
+  --pg-only        Run only PostgreSQL integration tests (implies --pg --no-e2e --no-lint --no-unit)
+  --e2e-only       Run only Playwright E2E tests (implies --e2e --no-pg --no-lint --no-unit)
   --pkg <path...>  Target specific Go package(s) for unit/PG tests
   -h, --help       Show this help
 EOF
@@ -34,14 +36,16 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --pg) RUN_PG=true; shift ;;
+    --no-pg) RUN_PG=false; shift ;;
     --e2e) RUN_E2E=true; shift ;;
+    --no-e2e) RUN_E2E=false; shift ;;
     --fuzz) RUN_FUZZ=true; shift ;;
     --soak) RUN_SOAK=true; shift ;;
     --all) RUN_PG=true; RUN_E2E=true; RUN_FUZZ=true; shift ;;
     --no-lint) RUN_LINT=false; shift ;;
     --no-unit) RUN_UNIT=false; shift ;;
-    --pg-only) RUN_PG=true; RUN_LINT=false; RUN_UNIT=false; shift ;;
-    --e2e-only) RUN_E2E=true; RUN_LINT=false; RUN_UNIT=false; shift ;;
+    --pg-only) RUN_PG=true; RUN_E2E=false; RUN_LINT=false; RUN_UNIT=false; shift ;;
+    --e2e-only) RUN_E2E=true; RUN_PG=false; RUN_LINT=false; RUN_UNIT=false; shift ;;
     --pkg)
       shift
       if [[ $# -eq 0 || "$1" == -* ]]; then
@@ -81,10 +85,8 @@ mkdir -p "${WORK_TMP}/music" "${WORK_TMP}/staging"
 
 cd "${ROOT_DIR}"
 
-UNIT_PKGS=("./...")
 PG_PKGS=("./internal/store/..." "./internal/app/..." "./internal/worker/...")
 if [[ ${#PKGS[@]} -gt 0 ]]; then
-  UNIT_PKGS=("${PKGS[@]}")
   PG_PKGS=("${PKGS[@]}")
 fi
 
@@ -122,24 +124,18 @@ if [[ "${RUN_UNIT}" == "true" ]]; then
     # Start ephemeral Postgres before the unit pass so internal/store runs once with PG_TEST_DSN.
     start_ephemeral_pg
   fi
-  echo "==> Running go build"
-  "${GO_BIN}" build -buildvcs=false ./...
-
-  echo "==> Running go vet"
-  "${GO_BIN}" vet ./...
-
-  echo "==> Running go test -race -count=1"
-  "${GO_BIN}" test -race -count=1 "${UNIT_PKGS[@]}"
-fi
-
-if [[ "${RUN_LINT}" == "true" ]] && command -v golangci-lint >/dev/null 2>&1; then
-  echo "==> Running golangci-lint"
-  golangci-lint run --max-issues-per-linter=0 --max-same-issues=0 ./...
-fi
-
-if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && [[ -x "${ROOT_DIR}/scripts/drift_check.sh" ]]; then
-  echo "==> Running drift_check.sh"
-  "${ROOT_DIR}/scripts/drift_check.sh"
+  check_args=(--no-cache)
+  if [[ "${RUN_LINT}" != "true" ]]; then
+    check_args+=(--no-lint --drift)
+  fi
+  if [[ ${#PKGS[@]} -gt 0 ]]; then
+    check_args+=(--pkg "${PKGS[@]}")
+  fi
+  echo "==> Running scripts/check.sh ${check_args[*]}"
+  "${ROOT_DIR}/scripts/check.sh" "${check_args[@]}"
+elif [[ "${RUN_LINT}" == "true" ]]; then
+  echo "==> Running scripts/check.sh --lint-only --drift"
+  "${ROOT_DIR}/scripts/check.sh" --lint-only --drift
 fi
 
 if [[ "${RUN_UNIT}" == "true" || "${RUN_LINT}" == "true" ]] && command -v docker >/dev/null 2>&1; then
@@ -203,6 +199,10 @@ if [[ "${RUN_FUZZ}" == "true" ]]; then
   "${GO_BIN}" test -run='^$' -fuzz=FuzzSplitAndCrossScript -fuzztime=5s ./internal/matcher
   "${GO_BIN}" test -run='^$' -fuzz=FuzzParseCueSheet -fuzztime=5s ./internal/worker
   "${GO_BIN}" test -run='^$' -fuzz=FuzzPathGuardAndSanitize -fuzztime=5s ./internal/tagger
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzExtractZipSafe -fuzztime=5s ./internal/app
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzExtractTarSafe -fuzztime=5s ./internal/app
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzSanitizeUploadRelPath -fuzztime=5s ./internal/app
+  "${GO_BIN}" test -run='^$' -fuzz=FuzzParseArtistListInput -fuzztime=5s ./internal/app
 fi
 
 if [[ "${RUN_SOAK}" == "true" ]]; then

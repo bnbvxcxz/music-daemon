@@ -64,15 +64,19 @@ The `pgdata` volume must stay backwards-compatible across releases. Startup migr
 
 ## Development
 
+For fast local checks (no Docker required):
+
 ```bash
-./scripts/check.sh && ./scripts/drift_check.sh
+./scripts/check.sh
 ```
 
-For full Postgres integration tests, cross-browser Playwright smoke tests, and soak checks:
+For the full stack (unit, lint, drift, compose, Postgres integration, and Playwright E2E — PG and E2E are on by default):
 
 ```bash
-./scripts/test-stack.sh --pg
-./scripts/test-stack.sh --e2e
+./scripts/test-stack.sh
+./scripts/test-stack.sh --no-pg --no-e2e
+./scripts/test-stack.sh --pg-only
+./scripts/test-stack.sh --e2e-only
 BROWSER=all ./scripts/test-stack.sh --all
 ./scripts/test-stack.sh --soak
 ```
