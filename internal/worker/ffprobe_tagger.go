@@ -215,24 +215,7 @@ func (b *FFmpegTagBackend) WriteTags(ctx context.Context, path string, patch tag
 		}
 	}()
 
-	args := []string{
-		"-v", "error",
-		"-y",
-		"-i", path,
-		"-map", "0:a",
-		"-map", "0:v?",
-		"-c:v", "copy",
-		"-c", "copy",
-		"-map_metadata", "0",
-	}
-
-	args = append(args, buildFFmpegMetadataArgs(ext, patch)...)
-	if strings.EqualFold(ext, ".mp3") {
-		args = append(args, "-id3v2_version", "3", "-write_id3v1", "1")
-	} else if isMP4Ext(strings.ToLower(ext)) {
-		args = append(args, "-movflags", "use_metadata_tags")
-	}
-	args = append(args, tmpPath)
+	args := buildFFmpegWriteArgs(path, tmpPath, ext, patch)
 	callCtx, cancel := context.WithTimeout(ctx, ffmpegCallTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(callCtx, bin, args...)
@@ -296,6 +279,29 @@ func sanitizeAudioTags(tags *tagger.AudioTags) {
 	tags.ReleaseType = sanitizeFFmpegMeta(tags.ReleaseType)
 	tags.ISRC = sanitizeFFmpegMeta(tags.ISRC)
 	tags.Lyrics = sanitizeFFmpegMeta(tags.Lyrics)
+}
+
+func buildFFmpegWriteArgs(path, tmpPath, ext string, patch tagger.TagPatch) []string {
+	lowerExt := strings.ToLower(ext)
+	args := []string{
+		"-v", "error",
+		"-y",
+		"-i", path,
+		"-map", "0:a",
+	}
+	// Ogg/Opus muxers reject video/attached-pic streams copied as stream 1.
+	if lowerExt != ".opus" && lowerExt != ".ogg" && lowerExt != ".oga" {
+		args = append(args, "-map", "0:v?", "-c:v", "copy")
+	}
+	args = append(args, "-c", "copy", "-map_metadata", "0")
+	args = append(args, buildFFmpegMetadataArgs(ext, patch)...)
+	if lowerExt == ".mp3" {
+		args = append(args, "-id3v2_version", "3", "-write_id3v1", "1")
+	} else if isMP4Ext(lowerExt) {
+		args = append(args, "-movflags", "use_metadata_tags")
+	}
+	args = append(args, tmpPath)
+	return args
 }
 
 func buildFFmpegMetadataArgs(ext string, patch tagger.TagPatch) []string {

@@ -95,6 +95,22 @@ func TestIsVorbisExt(t *testing.T) {
 	}
 }
 
+func TestBuildFFmpegWriteArgsSkipsVideoStreamForOggOpus(t *testing.T) {
+	title := "Song"
+	for _, ext := range []string{".opus", ".ogg", ".oga", ".OPUS"} {
+		joined := strings.Join(buildFFmpegWriteArgs("/in/a"+ext, "/tmp/b"+ext, ext, tagger.TagPatch{Title: &title}), " ")
+		if strings.Contains(joined, "0:v?") {
+			t.Fatalf("ext %s must not map 0:v?: %s", ext, joined)
+		}
+	}
+	for _, ext := range []string{".flac", ".mp3", ".m4a"} {
+		joined := strings.Join(buildFFmpegWriteArgs("/in/a"+ext, "/tmp/b"+ext, ext, tagger.TagPatch{Title: &title}), " ")
+		if !strings.Contains(joined, "0:v?") {
+			t.Fatalf("ext %s should map 0:v?: %s", ext, joined)
+		}
+	}
+}
+
 func requireWorkerBinary(t *testing.T, name string) {
 	t.Helper()
 	if _, err := exec.LookPath(name); err != nil {
