@@ -269,12 +269,12 @@
   </tr></thead>
   <tbody>
     {{range .Library.Tracks}}
-    <tr class="track-row" data-local-view="1" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-album-url="{{if gt .ID 0}}/albums/local/{{.ID}}{{end}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-ctx-artist="{{.ArtistCredit}}" data-album="{{.AlbumTitle}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-ro="{{.ReadOnly}}">
+    <tr class="track-row" data-local-view="1" data-ctx-type="track" data-ctx-track-id="{{.ID}}" data-track-id="{{.ID}}" data-album-url="{{if or .ReleaseMBID (gt .ID 0)}}{{releaseURL .ReleaseMBID .ID}}{{end}}" data-title="{{.Title}}" data-artist="{{.ArtistCredit}}" data-ctx-artist="{{.ArtistCredit}}" data-album="{{.AlbumTitle}}" data-mbid="{{.ReleaseMBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-ro="{{.ReadOnly}}">
       <td class="col-check"><input type="checkbox" class="track-select" value="{{.ID}}" aria-label="Select track"></td>
       <td>{{if gt .DiscNumber 1}}{{.DiscNumber}}-{{end}}{{if gt .TrackNumber 0}}{{.TrackNumber}}{{else}}-{{end}}</td>
-      <td>{{if .Starred}}<span title="Starred" style="color:var(--warn);">★</span> {{end}}{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
+      <td>{{if .Starred}}<span title="Starred" style="color:var(--warn);">★</span> {{end}}{{if or .ReleaseMBID (gt .ID 0)}}<a href="{{releaseURL .ReleaseMBID .ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
       <td class="muted col-artist" title="{{.ArtistCredit}}">{{template "artist_link" (dict "Name" .ArtistCredit "MBID" .ArtistMBID)}}{{if ne .AlbumArtist .ArtistCredit}} ({{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}){{end}}</td>
-      <td class="muted">{{if .AlbumTitle}}{{if gt .ID 0}}<a href="/albums/local/{{.ID}}">{{.AlbumTitle}}</a>{{else}}{{.AlbumTitle}}{{end}}{{end}}</td>
+      <td class="muted">{{if .AlbumTitle}}{{if or .ReleaseMBID (gt .ID 0)}}<a href="{{releaseURL .ReleaseMBID .ID}}">{{.AlbumTitle}}</a>{{else}}{{.AlbumTitle}}{{end}}{{end}}</td>
       <td>{{if gt .Year 0}}{{.Year}}{{else}}-{{end}}</td>
       <td>
         <span class="badge {{if .NeedsUpgrade}}badge-warn{{else}}badge-ok{{end}}">{{.QualityLabel}}</span>
@@ -345,7 +345,7 @@
       {{range .Albums}}
       <tr>
         <td>
-          <strong><a href="/albums/local/{{.FirstTrackID}}">{{.Title}}</a></strong>
+          <strong><a href="{{releaseURL .ReleaseMBID .FirstTrackID}}">{{.Title}}</a></strong>
           {{if .ReadOnly}}<span class="badge">Read-Only</span>{{end}}
         </td>
         <td>{{.TrackCount}} tracks{{if gt .DiscCount 1}} ({{.DiscCount}} discs){{end}}</td>

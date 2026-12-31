@@ -1,7 +1,7 @@
 {{define "content"}}
 <div id="release-detail-sync-wrap">
 {{$artMBID := ""}}{{if gt (len .Detail.Release.ArtistMBIDs) 0}}{{$artMBID = index .Detail.Release.ArtistMBIDs 0}}{{end}}
-{{$curURL := printf "/releases/mbz/%s" .Detail.Release.MBID}}{{if and .Detail.IsReleaseGroupView .Detail.ReleaseGroupMBID}}{{$curURL = printf "/release-groups/mbz/%s" .Detail.ReleaseGroupMBID}}{{if .Detail.Release.MBID}}{{$curURL = printf "/release-groups/mbz/%s?release=%s" .Detail.ReleaseGroupMBID .Detail.Release.MBID}}{{end}}{{else if .Detail.LocalAlbum}}{{$curURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
+{{$curURL := releaseURL .Detail.Release.MBID .Detail.FirstTrackID}}{{if and .Detail.IsReleaseGroupView .Detail.ReleaseGroupMBID}}{{$curURL = printf "/release-groups/mbz/%s" .Detail.ReleaseGroupMBID}}{{if .Detail.Release.MBID}}{{$curURL = printf "/release-groups/mbz/%s?release=%s" .Detail.ReleaseGroupMBID .Detail.Release.MBID}}{{end}}{{end}}
 {{if .Detail.SyncError}}<div class="flash-toast" role="alert"><span class="badge badge-err">Album match failed: {{.Detail.SyncError}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 {{if .Error}}<div class="flash-toast flash-toast-err" role="alert"><span>{{.Error}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
 {{if .Message}}<div class="flash-toast" role="status"><span class="badge badge-ok">{{.Message}}</span><button type="button" class="flash-toast-close" aria-label="Dismiss">×</button></div>{{end}}
@@ -65,25 +65,6 @@
       </div>
     </div>
     <div class="actions page-header-actions" style="flex-shrink:0;">
-      {{$localURL := .Detail.LocalURL}}{{if and (not $localURL) .Detail.LocalAlbum (gt .Detail.FirstTrackID 0)}}{{$localURL = printf "/albums/local/%d" .Detail.FirstTrackID}}{{end}}
-      {{$remoteURL := .Detail.RemoteURL}}{{if and (not $remoteURL) (not .Detail.LocalAlbum)}}{{$remoteURL = $curURL}}{{end}}
-      {{if or $localURL $remoteURL}}
-      <div class="btn-group view-toggle" role="group" aria-label="View mode">
-        {{if .Detail.LocalAlbum}}
-          {{if $remoteURL}}
-          <a class="btn" href="{{$remoteURL}}">Remote MBZ View</a>
-          {{else}}
-          <button type="button" data-ui-action="match-album-modal">Remote MBZ View</button>
-          {{end}}
-        {{else}}
-          {{if $localURL}}
-          <a class="btn btn-primary" href="{{$localURL}}">Local View</a>
-          {{else}}
-          <button type="button" disabled title="No owned local tracks for this release">Local View</button>
-          {{end}}
-        {{end}}
-      </div>
-      {{end}}
       {{- if or $artMBID .Detail.Release.ArtistCredit}}
       <a class="btn" href="{{artistURL $artMBID .Detail.Release.ArtistCredit}}">← {{if .Detail.Release.ArtistCredit}}{{.Detail.Release.ArtistCredit}}{{else}}Artist{{end}}</a>
       {{- else}}

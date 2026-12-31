@@ -227,15 +227,16 @@ func (s *Server) handleUpdateLocalAlbumTags(w http.ResponseWriter, r *http.Reque
 		ClearBarcode:  isFormChecked(r.FormValue("clear_barcode")),
 	}
 	ref := s.resolveAlbumRef(r.Context(), id)
+	fallback := canonicalReleaseURL(ref.ReleaseMBID, id)
 	if err := s.backend.UpdateAlbumTags(r.Context(), ref, upd); err != nil {
 		if errors.Is(err, tagger.ErrReadOnlyPath) || errors.Is(err, tagger.ErrOutsideWritableRoot) {
 			handlePathGuardError(w, err, false)
 			return
 		}
-		redirectWithError(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), FormatUserError(err))
+		redirectWithError(w, r, redirectTarget(r, fallback), FormatUserError(err))
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Album tags updated")
+	redirectWithFlash(w, r, redirectTarget(r, fallback), "Album tags updated")
 }
 
 func (s *Server) resolveAlbumRef(ctx context.Context, trackID int64) domain.AlbumRef {
@@ -265,11 +266,12 @@ func (s *Server) handleUpdateLocalAlbumCover(w http.ResponseWriter, r *http.Requ
 		writeUserError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.backend.UpdateAlbumCover(r.Context(), s.resolveAlbumRef(r.Context(), id), data, ext, embed); err != nil {
+	ref := s.resolveAlbumRef(r.Context(), id)
+	if err := s.backend.UpdateAlbumCover(r.Context(), ref, data, ext, embed); err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Cover updated")
+	redirectWithFlash(w, r, redirectTarget(r, canonicalReleaseURL(ref.ReleaseMBID, id)), "Cover updated")
 }
 
 func (s *Server) handleCoverCandidates(w http.ResponseWriter, r *http.Request) {
@@ -602,11 +604,12 @@ func (s *Server) handleReplaceLocalAlbumCandidates(w http.ResponseWriter, r *htt
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	ref := s.resolveAlbumRef(r.Context(), id)
 	redir := strings.TrimSpace(r.URL.Query().Get("redirect"))
 	if !isSafeRedirect(redir) {
-		redir = fmt.Sprintf("/albums/local/%d", id)
+		redir = canonicalReleaseURL(ref.ReleaseMBID, id)
 	}
-	s.serveAlbumReplaceCandidates(w, r, s.resolveAlbumRef(r.Context(), id), q, fmt.Sprintf("/albums/local/%d/replace", id), redir)
+	s.serveAlbumReplaceCandidates(w, r, ref, q, fmt.Sprintf("/albums/local/%d/replace", id), redir)
 }
 
 func (s *Server) serveAlbumReplaceCandidates(w http.ResponseWriter, r *http.Request, ref domain.AlbumRef, q, postAction, redir string) {

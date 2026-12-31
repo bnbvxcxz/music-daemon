@@ -654,6 +654,17 @@ func canonicalArtistURL(mbid, name string) string {
 	return "/artists/local?name=" + url.QueryEscape(name)
 }
 
+func canonicalReleaseURL(releaseMBID string, firstTrackID int64) string {
+	norm := domain.NormalizeMBID(releaseMBID)
+	if domain.IsValidMBID(norm) {
+		return "/releases/mbz/" + norm
+	}
+	if firstTrackID > 0 {
+		return fmt.Sprintf("/albums/local/%d", firstTrackID)
+	}
+	return "/library?tab=albums"
+}
+
 func (s *Server) handleArtistDetailPage(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {
@@ -1117,9 +1128,25 @@ func (s *Server) handleLocalAlbumDetailPage(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		ref = domain.NewTrackAlbumRef(id)
 	}
+	if domain.IsValidMBID(ref.ReleaseMBID) {
+		target := canonicalReleaseURL(ref.ReleaseMBID, id)
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
 	detail, err := s.backend.GetLocalAlbumDetail(r.Context(), ref)
 	if err != nil {
 		writeUserError(w, http.StatusNotFound, err)
+		return
+	}
+	if domain.IsValidMBID(detail.Release.MBID) {
+		target := canonicalReleaseURL(detail.Release.MBID, id)
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
 	title := detail.Release.Title

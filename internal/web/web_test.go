@@ -1677,11 +1677,14 @@ func TestCoverRewriteLightboxLinksPlayerAndNavigation(t *testing.T) {
 		`data-ui-action="player-cover-lightbox"`,
 		`data-ui-action="match-album-modal"`,
 		`id="match-album-q"`,
-		"mdSearchMusicBrainz",
+		`/static/release_detail.js`,
 	} {
 		if !strings.Contains(relBody, want) {
 			t.Fatalf("release detail missing %q", want)
 		}
+	}
+	if jsBytes, err := os.ReadFile("static/release_detail.js"); err != nil || !strings.Contains(string(jsBytes), "mdSearchMusicBrainz") {
+		t.Fatalf("static/release_detail.js missing mdSearchMusicBrainz (err=%v)", err)
 	}
 
 	// Layout: boosted header/footer, scroll-to-top swap, player volume + clickable links + RG toggle.

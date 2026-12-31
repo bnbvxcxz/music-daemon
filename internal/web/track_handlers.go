@@ -686,10 +686,12 @@ func (s *Server) handleToggleLocalAlbumIgnoreMBMatching(w http.ResponseWriter, r
 	if !ok {
 		return
 	}
-	ignored, err := s.backend.ToggleLocalAlbumIgnoreMBMatching(r.Context(), s.resolveAlbumRef(r.Context(), id))
+	ref := s.resolveAlbumRef(r.Context(), id)
+	fallback := canonicalReleaseURL(ref.ReleaseMBID, id)
+	ignored, err := s.backend.ToggleLocalAlbumIgnoreMBMatching(r.Context(), ref)
 	if err != nil {
 		if isIdempotentNotFoundErr(err) {
-			redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), "Album not found")
+			redirectWithFlash(w, r, redirectTarget(r, fallback), "Album not found")
 			return
 		}
 		writeUserError(w, http.StatusInternalServerError, err)
@@ -699,7 +701,7 @@ func (s *Server) handleToggleLocalAlbumIgnoreMBMatching(w http.ResponseWriter, r
 	if ignored {
 		msg = "Album marked local-only (MusicBrainz matching ignored)"
 	}
-	redirectWithFlash(w, r, redirectTarget(r, fmt.Sprintf("/albums/local/%d", id)), msg)
+	redirectWithFlash(w, r, redirectTarget(r, fallback), msg)
 }
 
 func (s *Server) handleReplaceTrackCandidates(w http.ResponseWriter, r *http.Request) {
