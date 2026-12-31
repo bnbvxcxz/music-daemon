@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -335,5 +336,103 @@ func TestMatchAlbumModalSeparatesResultsAndSkipsAutoSearch(t *testing.T) {
 	snippet := js[idx:min(idx+500, len(js))]
 	if strings.Contains(snippet, "runMatchAlbumSearch()") {
 		t.Fatalf("openMatchAlbumModal must not auto-search on open: %s", snippet)
+	}
+}
+
+func TestMergeCollisionWarningDuplicateVsSplitDisc(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	jsBytes, err := os.ReadFile("static/modals_match.js")
+	if err != nil {
+		t.Fatalf("read static/modals_match.js: %v", err)
+	}
+	start := strings.Index(string(jsBytes), "function mdNormalizeTrackTitle(")
+	end := strings.Index(string(jsBytes), "window.buildMergeCollisionWarningHTML = buildMergeCollisionWarningHTML;")
+	if start < 0 || end < start {
+		t.Fatal("could not locate merge collision helper functions in modals_match.js")
+	}
+	helperSrc := string(jsBytes)[start:end]
+
+	script := `
+const escHtml = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+` + helperSrc + `
+const dupPreview = {
+  albums: [
+    { release_mbid: "11111111-1111-1111-1111-111111111111" },
+    { release_mbid: "22222222-2222-2222-2222-222222222222" },
+  ],
+  collisions: Array.from({ length: 12 }, (_, i) => ({
+    disc: 1,
+    track: i + 1,
+    titles: ["Track " + (i + 1), "  track " + (i + 1) + "  "],
+  })),
+};
+const splitPreview = {
+  albums: [
+    { release_mbid: "11111111-1111-1111-1111-111111111111" },
+    { release_mbid: "11111111-1111-1111-1111-111111111111" },
+  ],
+  collisions: [
+    { disc: 1, track: 1, titles: ["Intro", "Part Two"] },
+    { disc: 1, track: 2, titles: ["Song A", "Song B"] },
+  ],
+};
+console.log(JSON.stringify({
+  dup: buildMergeCollisionWarningHTML(dupPreview),
+  split: buildMergeCollisionWarningHTML(splitPreview),
+}));
+`
+	out, err := exec.CommandContext(context.Background(), nodeBin, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node execution failed: %v\n%s", err, string(out))
+	}
+	res := string(out)
+	// Extract substrings directly with strings.Contains checks on decoded JSON fields.
+	idx := strings.Index(res, `,"split":`)
+	if idx < 0 {
+		t.Fatalf("unexpected node output: %s", res)
+	}
+	dupHTML := res[:idx]
+	splitHTML := res[idx:]
+
+	// 1. 12/12 duplicate collision with different MBIDs shows duplicate guidance, never Auto-renumber discs.
+	for _, want := range []string{
+		"Looks like duplicate copies of the same album",
+		"12/12 tracks match",
+		"keep one copy instead of merging",
+		"Selected folders have different Release MBIDs.",
+		"12 duplicate tracks",
+		"<details",
+		"(duplicate)",
+		"<li><code>D1-T1</code>",
+	} {
+		if !strings.Contains(dupHTML, want) {
+			t.Fatalf("duplicate warning missing %q: %s", want, dupHTML)
+		}
+	}
+	if strings.Contains(dupHTML, "Auto-renumber discs") {
+		t.Fatalf("duplicate warning must never suggest Auto-renumber discs: %s", dupHTML)
+	}
+	if strings.Contains(dupHTML, " / ") || strings.Contains(dupHTML, "); D1-") {
+		t.Fatalf("duplicate warning must not emit A / A semicolon dump: %s", dupHTML)
+	}
+
+	// 2. Conflicting track numbers with distinct titles still shows the split-disc hint cleanly.
+	for _, want := range []string{
+		"Disc/Track Collisions (2):",
+		"2 conflicting track number(s)",
+		"Auto-renumber discs sequentially",
+		"Intro vs Part Two",
+		"Song A vs Song B",
+		"<details",
+	} {
+		if !strings.Contains(splitHTML, want) {
+			t.Fatalf("split warning missing %q: %s", want, splitHTML)
+		}
+	}
+	if strings.Contains(splitHTML, "duplicate copies") {
+		t.Fatalf("split warning must not claim duplicate copies: %s", splitHTML)
 	}
 }

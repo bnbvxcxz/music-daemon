@@ -19,6 +19,66 @@ async function mdExtractFetchError(r) {
 let mergePreviewSeq = 0;
 let lastMergePreviewData = null;
 
+function mdNormalizeTrackTitle(s) {
+  return String(s || "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+function mdAnalyzeMergeCollisions(p) {
+  const cols = (p && Array.isArray(p.collisions)) ? p.collisions : [];
+  const albums = (p && Array.isArray(p.albums)) ? p.albums : [];
+  const mbidSet = new Set();
+  for (const a of albums) {
+    const m = String((a && a.release_mbid) || "").trim().toLowerCase();
+    if (m) mbidSet.add(m);
+  }
+  const distinctMBIDs = mbidSet.size > 1;
+  let duplicateCount = 0;
+  let conflictCount = 0;
+  const rows = cols.map(c => {
+    const rawTitles = Array.isArray(c.titles) ? c.titles.map(t => String(t || "").trim()).filter(Boolean) : [];
+    const normSet = new Set(rawTitles.map(mdNormalizeTrackTitle).filter(Boolean));
+    const isDuplicate = rawTitles.length > 1 && normSet.size === 1;
+    if (isDuplicate) duplicateCount++;
+    else conflictCount++;
+    return { disc: c.disc, track: c.track, isDuplicate, titles: rawTitles };
+  });
+  const looksLikeDuplicate = cols.length > 0 && duplicateCount > 0 && duplicateCount >= conflictCount;
+  return { total: cols.length, duplicateCount, conflictCount, distinctMBIDs, looksLikeDuplicate, rows };
+}
+
+function buildMergeCollisionWarningHTML(p) {
+  const info = mdAnalyzeMergeCollisions(p);
+  if (!info.total) return "";
+  let html = '<div class="banner-warn" style="padding:0.55rem 0.7rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">';
+  if (info.looksLikeDuplicate) {
+    html += '<div><strong style="color:var(--warn);">Looks like duplicate copies of the same album</strong> ('
+      + info.duplicateCount + "/" + info.total + " tracks match) — keep one copy instead of merging.</div>";
+  } else {
+    html += '<div><strong style="color:var(--warn);">Disc/Track Collisions (' + info.total + "):</strong> "
+      + info.conflictCount + " conflicting track number(s)"
+      + (info.duplicateCount > 0 ? ", " + info.duplicateCount + " duplicate track(s)" : "")
+      + " — consider enabling <em>Auto-renumber discs sequentially</em>.</div>";
+  }
+  if (info.distinctMBIDs) {
+    html += '<div class="muted" style="margin-top:0.2rem;">Selected folders have different Release MBIDs.</div>';
+  }
+  const summaryParts = [];
+  if (info.duplicateCount > 0) summaryParts.push(info.duplicateCount + " duplicate track" + (info.duplicateCount === 1 ? "" : "s"));
+  if (info.conflictCount > 0) summaryParts.push(info.conflictCount + " conflicting track number" + (info.conflictCount === 1 ? "" : "s"));
+  html += '<details style="margin-top:0.35rem;"><summary style="cursor:pointer;">Show details (' + summaryParts.join(", ") + ")</summary>"
+    + '<ul style="list-style:none;padding:0.3rem 0 0;margin:0;max-height:160px;overflow:auto;display:flex;flex-direction:column;gap:0.2rem;">';
+  for (const r of info.rows) {
+    const pos = "D" + r.disc + "-T" + r.track;
+    const desc = r.isDuplicate
+      ? escHtml(r.titles[0] || "(untitled)") + ' <span class="muted">(duplicate)</span>'
+      : r.titles.map(t => escHtml(t || "(untitled)")).join(" vs ");
+    html += "<li><code>" + pos + "</code> · " + desc + "</li>";
+  }
+  html += "</ul></details></div>";
+  return html;
+}
+window.buildMergeCollisionWarningHTML = buildMergeCollisionWarningHTML;
+
 function renderMergePreview() {
   const prevBox = document.getElementById("merge-preview-box");
   const p = lastMergePreviewData;
@@ -53,12 +113,7 @@ function renderMergePreview() {
       + '<strong style="color:var(--warn);">Read-only tracks skipped with Auto-renumber discs:</strong> '
       + p.read_only_tracks + ' read-only track(s) will not be merged or renumbered when Auto-renumber discs is checked. Uncheck Auto-renumber discs for a DB-only merge of read-only tracks.</div>';
   }
-  if (p.collisions && p.collisions.length) {
-    html += '<div class="banner-warn" style="padding:0.5rem 0.65rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.45rem;font-size:0.83rem;">'
-      + '<strong style="color:var(--warn);">Disc/Track Collisions (' + p.collisions.length + "):</strong> ";
-    html += p.collisions.map(c => "D" + c.disc + "-T" + c.track + " (" + escHtml((c.titles || []).join(" / ")) + ")").join("; ");
-    html += " — consider enabling <em>Auto-renumber discs</em>.</div>";
-  }
+  html += buildMergeCollisionWarningHTML(p);
   prevBox.innerHTML = html;
 }
 
