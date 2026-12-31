@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -154,20 +156,160 @@ func (b *StoreBackend) MatchTrack(ctx context.Context, trackID int64, recordingM
 	return nil
 }
 
+const matchSearchLimit = 25
+
+var (
+	mbFieldQuotedRe       = regexp.MustCompile(`(?i)\b(artist|release|releasegroup|recording):"([^"]+)"`)
+	mbEditionSuffixRe     = regexp.MustCompile(`(?i)\s*[\[(][^\])]*\b(?:deluxe|expanded|special|limited|collector'?s?|anniversary|super\s+deluxe|japanese|international|bonus\s+tracks?|reissue|edition|version|flac|mp3|aac|m4a|ogg|opus|wav|alac|web|cd|vinyl|lp|ep|24-?bit|16-?bit|hi-?res|remaster(?:ed)?)\b[^\])]*[\])]`)
+	mbTrailingDashSpaceRe = regexp.MustCompile(`\s*[-–—]\s*$`)
+)
+
+func stripMatchEditionSuffixes(s string) string {
+	cleaned := matcher.CoreTitle(s)
+	cleaned = mbEditionSuffixRe.ReplaceAllString(cleaned, "")
+	cleaned = mbTrailingDashSpaceRe.ReplaceAllString(cleaned, "")
+	return strings.TrimSpace(cleaned)
+}
+
+func extractMBQueryFields(q string) (artist, title string) {
+	for _, m := range mbFieldQuotedRe.FindAllStringSubmatch(q, -1) {
+		field := strings.ToLower(m[1])
+		val := strings.TrimSpace(m[2])
+		switch field {
+		case "artist":
+			if artist == "" {
+				artist = val
+			}
+		case "release", "releasegroup", "recording":
+			if title == "" {
+				title = val
+			}
+		}
+	}
+	return artist, title
+}
+
 func relaxMBFieldedQuery(q string) string {
+	cleaned := stripMatchEditionSuffixes(q)
 	var parts []string
-	for _, tok := range strings.Fields(strings.ReplaceAll(q, `"`, "")) {
+	if m := mbFieldQuotedRe.FindAllStringSubmatch(q, -1); len(m) > 0 {
+		for _, sub := range m {
+			val := domain.FoldSearchText(stripMatchEditionSuffixes(sub[2]))
+			if val != "" {
+				parts = append(parts, val)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " ")
+		}
+	}
+	for _, tok := range strings.Fields(strings.ReplaceAll(cleaned, `"`, "")) {
 		if strings.EqualFold(tok, "AND") || strings.EqualFold(tok, "OR") {
 			continue
 		}
 		if idx := strings.IndexByte(tok, ':'); idx >= 0 {
 			tok = tok[idx+1:]
 		}
-		if tok = strings.TrimSpace(tok); tok != "" {
+		if tok = domain.FoldSearchText(tok); tok != "" {
 			parts = append(parts, tok)
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+func scoreFieldMatch(query, candidate string, exactBonus, containsBonus, maxTokenBonus int) int {
+	fq := domain.FoldSearchText(stripMatchEditionSuffixes(query))
+	fc := domain.FoldSearchText(stripMatchEditionSuffixes(candidate))
+	if fq == "" || fc == "" {
+		return 0
+	}
+	if fq == fc {
+		return exactBonus
+	}
+	if strings.Contains(fc, fq) || strings.Contains(fq, fc) {
+		return containsBonus
+	}
+	qToks := strings.Fields(fq)
+	cSet := make(map[string]bool)
+	for _, t := range strings.Fields(fc) {
+		cSet[t] = true
+	}
+	if len(qToks) == 0 || len(cSet) == 0 {
+		return 0
+	}
+	common := 0
+	for _, t := range qToks {
+		if cSet[t] {
+			common++
+		}
+	}
+	if common == 0 {
+		return 0
+	}
+	return (common * maxTokenBonus) / len(qToks)
+}
+
+func rankMatchReleases(query string, rels []domain.Release) []domain.Release {
+	if len(rels) <= 1 {
+		return rels
+	}
+	artistQ, titleQ := extractMBQueryFields(query)
+	foldedFull := domain.FoldSearchText(stripMatchEditionSuffixes(query))
+	out := make([]domain.Release, len(rels))
+	copy(out, rels)
+
+	scoreOf := func(r domain.Release) int {
+		sc := 0
+		if titleQ != "" || artistQ != "" {
+			sc += scoreFieldMatch(titleQ, r.Title, 100, 40, 30)
+			sc += scoreFieldMatch(artistQ, r.ArtistCredit, 80, 30, 25)
+		} else {
+			sc += scoreFieldMatch(foldedFull, r.Title, 100, 40, 30)
+			sc += scoreFieldMatch(foldedFull, r.ArtistCredit+" "+r.Title, 80, 35, 25)
+		}
+		status := strings.ToLower(strings.TrimSpace(r.Status))
+		switch status {
+		case "official":
+			sc += 20
+		case "bootleg":
+			sc -= 30
+		case "promotion":
+			sc -= 10
+		}
+		return sc
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		return scoreOf(out[i]) > scoreOf(out[j])
+	})
+	return out
+}
+
+func rankMatchRecordings(query string, recs []mb.RecordingSearchHit) []mb.RecordingSearchHit {
+	if len(recs) <= 1 {
+		return recs
+	}
+	artistQ, titleQ := extractMBQueryFields(query)
+	foldedFull := domain.FoldSearchText(stripMatchEditionSuffixes(query))
+	out := make([]mb.RecordingSearchHit, len(recs))
+	copy(out, recs)
+
+	scoreOf := func(r mb.RecordingSearchHit) int {
+		sc := 0
+		if titleQ != "" || artistQ != "" {
+			sc += scoreFieldMatch(titleQ, r.Title, 100, 40, 30)
+			sc += scoreFieldMatch(artistQ, r.ArtistName, 80, 30, 25)
+		} else {
+			sc += scoreFieldMatch(foldedFull, r.Title, 100, 40, 30)
+			sc += scoreFieldMatch(foldedFull, r.ArtistName+" "+r.Title, 80, 35, 25)
+		}
+		return sc
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		return scoreOf(out[i]) > scoreOf(out[j])
+	})
+	return out
 }
 
 func shouldFailFastMatchErr(err error) bool {
@@ -187,27 +329,27 @@ func shouldFailFastMatchErr(err error) bool {
 
 func (b *StoreBackend) queryMatchCandidates(ctx context.Context, kind, primary, relaxed string) ([]domain.Release, []mb.RecordingSearchHit, error) {
 	if kind == "release" {
-		rels, err := b.catalog.SearchReleases(ctx, primary, 10)
+		rels, err := b.catalog.SearchReleases(ctx, primary, matchSearchLimit)
 		if shouldFailFastMatchErr(err) {
 			return nil, nil, err
 		}
 		if (err != nil || len(rels) == 0) && relaxed != "" && relaxed != primary {
-			if fb, fbErr := b.catalog.SearchReleases(ctx, relaxed, 10); fbErr == nil && len(fb) > 0 {
-				return fb, nil, nil
+			if fb, fbErr := b.catalog.SearchReleases(ctx, relaxed, matchSearchLimit); fbErr == nil && len(fb) > 0 {
+				return rankMatchReleases(primary, fb), nil, nil
 			}
 		}
-		return rels, nil, err
+		return rankMatchReleases(primary, rels), nil, err
 	}
-	recs, err := b.catalog.SearchRecordings(ctx, primary, 10)
+	recs, err := b.catalog.SearchRecordings(ctx, primary, matchSearchLimit)
 	if shouldFailFastMatchErr(err) {
 		return nil, nil, err
 	}
 	if (err != nil || len(recs) == 0) && relaxed != "" && relaxed != primary {
-		if fb, fbErr := b.catalog.SearchRecordings(ctx, relaxed, 10); fbErr == nil && len(fb) > 0 {
-			return nil, fb, nil
+		if fb, fbErr := b.catalog.SearchRecordings(ctx, relaxed, matchSearchLimit); fbErr == nil && len(fb) > 0 {
+			return nil, rankMatchRecordings(primary, fb), nil
 		}
 	}
-	return nil, recs, err
+	return nil, rankMatchRecordings(primary, recs), err
 }
 
 // SearchMatchCandidates implements SearchMatchCandidates.

@@ -1912,7 +1912,7 @@ func TestAcoustIDMatchUIRoutesAndLayoutUX(t *testing.T) {
 	if err != nil || len(rels) != 1 || rels[0].MBID != "22222222-2222-4222-8222-222222222222" {
 		t.Fatalf("expected relaxed query fallback hit, got rels=%+v err=%v", rels, err)
 	}
-	if len(cat.calls) != 2 || cat.calls[1] != "Citrus Advantage Lucy" {
+	if len(cat.calls) != 2 || cat.calls[1] != "citrus advantage lucy" {
 		t.Fatalf("expected fielded then relaxed call, got %+v", cat.calls)
 	}
 	// Second identical search hits TTL cache cleanly.
