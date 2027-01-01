@@ -296,6 +296,10 @@ func collectArtistLinks(prof *ArtistProfile, resp mbArtistProfileResp) (wikiURL,
 	return wikiURL, wikidataURL
 }
 
+// appendArtistReleaseGroups maps release groups embedded in a /ws/2/artist lookup response.
+// Note: MusicBrainz caps lookup inc=release-groups at 25 entities ordered alphabetically by gid,
+// so callers needing a full discography must paginate via ListArtistReleaseGroups.
+// Retained on GetArtistProfile because catalog_artists.go relies on this preview for ArtistDetailView.Profile.
 func appendArtistReleaseGroups(prof *ArtistProfile, norm string, resp mbArtistProfileResp) {
 	for _, rg := range resp.ReleaseGroups {
 		item := domain.ReleaseGroup{
