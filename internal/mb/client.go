@@ -42,7 +42,17 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("musicbrainz %s returned HTTP %d: %s", e.Endpoint, e.StatusCode, e.Body)
+	switch e.StatusCode {
+	case http.StatusServiceUnavailable:
+		return "MusicBrainz is busy (HTTP 503)"
+	case http.StatusTooManyRequests:
+		return "MusicBrainz rate-limited (HTTP 429)"
+	default:
+		if e.Body != "" {
+			return fmt.Sprintf("musicbrainz %s returned HTTP %d: %s", e.Endpoint, e.StatusCode, e.Body)
+		}
+		return fmt.Sprintf("musicbrainz %s returned HTTP %d", e.Endpoint, e.StatusCode)
+	}
 }
 
 // Unwrap returns the underlying HTTP status error when present.

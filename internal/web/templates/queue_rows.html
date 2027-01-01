@@ -38,7 +38,12 @@
       </div>
     {{end}}
     {{if .FailedPeers}}<div class="muted">Blocked: {{.FailedPeersJoined}}</div>{{end}}
-    {{if .LastError}}<div class="badge-err" title="{{.LastError}}">{{formatReadableError .LastError}}</div>{{end}}
+    {{if .LastError}}
+    <details class="queue-reason" title="{{.LastError}}">
+      <summary class="badge-err queue-reason-summary">{{formatReadableError .LastError}}</summary>
+      <div class="queue-reason-detail muted">{{.LastError}}</div>
+    </details>
+    {{end}}
   </td>
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">

@@ -476,3 +476,42 @@ func TestSearchCatalogCachesPartialResultsAndSearchArtistsIsSingleCall(t *testin
 		t.Fatalf("SearchArtists should not hit release-group or recording, got rg=%d rec=%d", rgHits.Load(), recHits.Load())
 	}
 }
+
+func TestAPIErrorFormatting503And429(t *testing.T) {
+	rawJSON := `{"error":"Your requests are exceeding the allowable rate limit."}`
+
+	err503 := &APIError{
+		StatusCode: http.StatusServiceUnavailable,
+		Endpoint:   "/release",
+		Body:       rawJSON,
+		RetryAfter: 5 * time.Second,
+	}
+	if got := err503.Error(); got != "MusicBrainz is busy (HTTP 503)" {
+		t.Fatalf("503 Error() = %q, want %q", got, "MusicBrainz is busy (HTTP 503)")
+	}
+	if err503.Body != rawJSON || err503.RetryAfter != 5*time.Second || err503.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected Body, RetryAfter, StatusCode preserved on 503 APIError: %+v", err503)
+	}
+
+	err429 := &APIError{
+		StatusCode: http.StatusTooManyRequests,
+		Endpoint:   "/artist",
+		Body:       rawJSON,
+		RetryAfter: 10 * time.Second,
+	}
+	if got := err429.Error(); got != "MusicBrainz rate-limited (HTTP 429)" {
+		t.Fatalf("429 Error() = %q, want %q", got, "MusicBrainz rate-limited (HTTP 429)")
+	}
+	if err429.Body != rawJSON || err429.RetryAfter != 10*time.Second || err429.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected Body, RetryAfter, StatusCode preserved on 429 APIError: %+v", err429)
+	}
+
+	err404 := &APIError{
+		StatusCode: http.StatusNotFound,
+		Endpoint:   "/artist/missing",
+		Body:       "not found",
+	}
+	if got := err404.Error(); got != "musicbrainz /artist/missing returned HTTP 404: not found" {
+		t.Fatalf("404 Error() = %q, want detailed message", got)
+	}
+}

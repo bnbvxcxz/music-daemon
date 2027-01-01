@@ -89,3 +89,55 @@ func TestMatchSearchFormatsMB503WithoutRawJSONOrEntities(t *testing.T) {
 		})
 	}
 }
+
+type queueReasonBackend struct {
+	fakeWebBackend
+	activity ActivityView
+}
+
+func (b *queueReasonBackend) GetActivity(context.Context, string, string) (ActivityView, error) {
+	return b.activity, nil
+}
+
+func TestQueueReasonRendersCollapsibleDetailsAndReadableSummary(t *testing.T) {
+	longErr := "slskd POST /api/v0/searches: Post \"http://slskd:5030/api/v0/searches\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"
+	be := &queueReasonBackend{
+		activity: ActivityView{
+			Tab: "queue",
+			Items: []WantedRow{
+				{
+					ID:        42,
+					Kind:      "release",
+					Status:    "queued",
+					Title:     "Long Error Album",
+					LastError: longErr,
+				},
+			},
+		},
+	}
+	srv, err := NewServer(be, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/activity?tab=queue", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /activity?tab=queue code=%d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`class="queue-reason"`,
+		`class="badge-err queue-reason-summary"`,
+		`Transfer or search timed out`,
+		`class="queue-reason-detail muted"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in queue HTML", want)
+		}
+	}
+	cssRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(cssRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/static/app.css", nil))
+	if !strings.Contains(cssRec.Body.String(), "details.queue-reason") || !strings.Contains(cssRec.Body.String(), "-webkit-line-clamp: 1") {
+		t.Fatalf("expected collapsible mobile queue-reason styles in app.css")
+	}
+}

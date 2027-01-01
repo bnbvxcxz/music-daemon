@@ -736,7 +736,7 @@ func (s *Server) handleReplaceTrackCandidates(w http.ResponseWriter, r *http.Req
 	cands, err := s.backend.SearchReplaceCandidates(r.Context(), tid)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil && len(cands) == 0 {
-		_, _ = fmt.Fprintf(w, `<div class="badge badge-err">Search failed: %s</div>`, html.EscapeString(err.Error()))
+		_, _ = fmt.Fprintf(w, `<div class="badge badge-err">Search failed: %s</div>`, html.EscapeString(FormatUserError(err)))
 		return
 	}
 	if len(cands) == 0 {
