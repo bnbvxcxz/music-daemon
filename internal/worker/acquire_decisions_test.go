@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
@@ -730,5 +732,34 @@ func TestJobIsManual(t *testing.T) {
 	}
 	if jobIsManual(nil) {
 		t.Fatal("expected nil job not to be manual")
+	}
+}
+
+func TestSlskdTimeoutNotLabeledAsMusicBrainzBreaker(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	slskdTimeout := fmt.Errorf("%w: %w", slskd.ErrTransientOutage, errors.New(`Post "http://slskd:5030/api/v0/searches": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`))
+
+	if _, isMB := musicBrainzBreakerDeferUntil(slskdTimeout, now); isMB {
+		t.Fatal("expected slskd timeout not to match musicBrainzBreakerDeferUntil")
+	}
+
+	dec := ClassifyJobError(JobKindReleaseAcquire, slskdTimeout, 1, 3, 0, false, now)
+	if dec.Action != AcquireActionDefer || dec.Reason != "slskd_unavailable" {
+		t.Fatalf("ClassifyJobError(slskdTimeout) = (%s, %s), want (defer, slskd_unavailable)", dec.Action, dec.Reason)
+	}
+
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(origOut)
+
+	w := &Worker{}
+	w.logBreakerDeferral(77, JobKindReleaseAcquire, now.Add(30*time.Second), slskdTimeout)
+	logged := buf.String()
+	if strings.Contains(logged, "MusicBrainz") {
+		t.Fatalf("expected slskd timeout defer log not to mention MusicBrainz, got: %q", logged)
+	}
+	if !strings.Contains(logged, "slskd cooldown/circuit breaker") {
+		t.Fatalf("expected slskd timeout defer log to mention slskd, got: %q", logged)
 	}
 }

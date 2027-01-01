@@ -550,7 +550,7 @@ func (w *Worker) handleDispatchError(ctx context.Context, job *Job, dur time.Dur
 		case "musicbrainz_breaker":
 			w.logBreakerDeferral(job.ID, job.Kind, deferAt, dispatchErr)
 		case "slskd_unavailable":
-			domain.Debugf("worker deferred %s until %s (job_id=%d): %v", job.Kind, deferAt.UTC().Format(time.RFC3339), job.ID, dispatchErr)
+			w.logBreakerDeferral(job.ID, job.Kind, deferAt, dispatchErr)
 		}
 		if dec.MarkWantedDeferred {
 			w.markWantedDeferred(failCtx, job, dispatchErr.Error())
@@ -730,8 +730,31 @@ func (w *Worker) slskdUnavailableForAcquire() error {
 	return nil
 }
 
+func isSlskdError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrSlskdUnavailable) ||
+		errors.Is(err, slskd.ErrTransientOutage) ||
+		errors.Is(err, slskd.ErrRateLimited) ||
+		errors.Is(err, slskd.ErrSearchConflict) ||
+		slskd.IsConnectingError(err) ||
+		slskd.IsBanOrLogoutError(err) {
+		return true
+	}
+	var apiErr *slskd.APIError
+	if errors.As(err, &apiErr) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "slskd") || strings.Contains(lower, "/api/v0/")
+}
+
 func musicBrainzBreakerDeferUntil(err error, now time.Time) (time.Time, bool) {
 	if err == nil || errors.Is(err, context.Canceled) {
+		return time.Time{}, false
+	}
+	if isSlskdError(err) {
 		return time.Time{}, false
 	}
 	var circErr *httpclient.CircuitOpenError
@@ -839,14 +862,19 @@ func addBreakerDeferJitter(base time.Time) time.Time {
 
 func (w *Worker) logBreakerDeferral(jobID int64, kind string, runAt time.Time, err error) {
 	label := domain.FirstNonEmpty(strings.TrimSpace(kind), "worker_job")
+	upstream := "MusicBrainz"
+	if isSlskdError(err) {
+		upstream = "slskd"
+	}
 	nowUnix := time.Now().Unix()
 	prev := w.lastBreakerWarnUnix.Load()
 	if nowUnix-prev >= 30 && w.lastBreakerWarnUnix.CompareAndSwap(prev, nowUnix) {
-		log.Printf("WARN %s deferred until %s due to MusicBrainz cooldown/circuit breaker (job_id=%d): %v",
-			label, runAt.UTC().Format(time.RFC3339), jobID, err)
+		log.Printf("WARN %s deferred until %s due to %s cooldown/circuit breaker (job_id=%d): %v",
+			label, runAt.UTC().Format(time.RFC3339), upstream, jobID, err)
 		return
 	}
-	domain.Debugf("%s deferred until %s (job_id=%d): %v", label, runAt.UTC().Format(time.RFC3339), jobID, err)
+	domain.Debugf("%s deferred until %s due to %s cooldown/circuit breaker (job_id=%d): %v",
+		label, runAt.UTC().Format(time.RFC3339), upstream, jobID, err)
 }
 
 func (w *Worker) startLeaseHeartbeat(ctx context.Context, jobID int64) (context.Context, func()) {
