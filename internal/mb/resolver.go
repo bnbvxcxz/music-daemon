@@ -301,8 +301,8 @@ func (c *Client) GetReleaseGroupReleases(ctx context.Context, releaseGroupMBID s
 		const pageLimit = 100
 		const maxPages = 5
 		var out []domain.Release
+		offset := 0
 		for page := 0; page < maxPages; page++ {
-			offset := page * pageLimit
 			var raw struct {
 				Count    int         `json:"release-count"`
 				Releases []mbRelease `json:"releases"`
@@ -327,7 +327,14 @@ func (c *Client) GetReleaseGroupReleases(ctx context.Context, releaseGroupMBID s
 				}
 				out = append(out, mapped)
 			}
-			if len(raw.Releases) < pageLimit || (raw.Count > 0 && offset+len(raw.Releases) >= raw.Count) {
+			if len(raw.Releases) == 0 {
+				break
+			}
+			offset += len(raw.Releases)
+			if raw.Count > 0 && offset >= raw.Count {
+				break
+			}
+			if raw.Count == 0 && len(raw.Releases) < pageLimit {
 				break
 			}
 		}

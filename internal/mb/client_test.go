@@ -515,3 +515,45 @@ func TestAPIErrorFormatting503And429(t *testing.T) {
 		t.Fatalf("404 Error() = %q, want detailed message", got)
 	}
 }
+
+func TestGetReleaseGroupReleasesAdvancesOffsetByReturnedCount(t *testing.T) {
+	var offsets []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		offset := r.URL.Query().Get("offset")
+		offsets = append(offsets, offset)
+		w.Header().Set("Content-Type", "application/json")
+		if offset == "0" {
+			// Simulate MusicBrainz shrinking a limit=100 page to 2 items while release-count=3.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"release-count": 3,
+				"releases": []map[string]any{
+					{"id": "11111111-1111-4111-8111-111111111111", "title": "Edition 1"},
+					{"id": "22222222-2222-4222-8222-222222222222", "title": "Edition 2"},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"release-count": 3,
+			"releases": []map[string]any{
+				{"id": "33333333-3333-4333-8333-333333333333", "title": "Edition 3"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cli := NewClient(
+		WithBaseURL(srv.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+	)
+	rels, err := cli.GetReleaseGroupReleases(context.Background(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	if err != nil {
+		t.Fatalf("GetReleaseGroupReleases err: %v", err)
+	}
+	if len(rels) != 3 {
+		t.Fatalf("len(rels) = %d, want 3", len(rels))
+	}
+	if len(offsets) != 2 || offsets[0] != "0" || offsets[1] != "2" {
+		t.Fatalf("offsets = %v, want [0 2]", offsets)
+	}
+}
