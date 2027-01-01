@@ -2,7 +2,9 @@ package mb
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -583,7 +585,17 @@ func (c *Client) SearchReleases(ctx context.Context, query string, limit int) ([
 			} `json:"media"`
 		} `json:"releases"`
 	}
-	if err := c.getJSON(ctx, "/release", url.Values{"query": {strings.TrimSpace(query)}, "limit": {strconv.Itoa(limit)}}, &resp); err != nil {
+	rawQuery := strings.TrimSpace(query)
+	allowDismax := !isFieldedLuceneQuery(rawQuery) && containsLuceneSpecial(rawQuery)
+	err := c.getJSON(ctx, "/release", url.Values{"query": {rawQuery}, "limit": {strconv.Itoa(limit)}}, &resp)
+	if allowDismax && shouldRetryDismax(err, len(resp.Releases)) {
+		if fErr := c.getJSON(ctx, "/release", url.Values{"query": {rawQuery}, "limit": {strconv.Itoa(limit)}, "dismax": {"true"}}, &resp); fErr == nil {
+			err = nil
+		} else if err == nil {
+			err = fErr
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	out := make([]domain.Release, 0, len(resp.Releases))
@@ -645,11 +657,21 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 			} `json:"releases"`
 		} `json:"recordings"`
 	}
-	recQuery := strings.TrimSpace(query)
-	if !isFieldedLuceneQuery(recQuery) && containsLuceneSpecial(recQuery) {
-		recQuery = `"` + escapeLucenePhrase(recQuery) + `"`
+	rawQuery := strings.TrimSpace(query)
+	recQuery := rawQuery
+	allowDismax := !isFieldedLuceneQuery(rawQuery) && containsLuceneSpecial(rawQuery)
+	if allowDismax {
+		recQuery = `"` + escapeLucenePhrase(rawQuery) + `"`
 	}
-	if err := c.getJSON(ctx, "/recording", url.Values{"query": {recQuery}, "limit": {strconv.Itoa(limit)}}, &resp); err != nil {
+	err := c.getJSON(ctx, "/recording", url.Values{"query": {recQuery}, "limit": {strconv.Itoa(limit)}}, &resp)
+	if allowDismax && shouldRetryDismax(err, len(resp.Recordings)) {
+		if fErr := c.getJSON(ctx, "/recording", url.Values{"query": {rawQuery}, "limit": {strconv.Itoa(limit)}, "dismax": {"true"}}, &resp); fErr == nil {
+			err = nil
+		} else if err == nil {
+			err = fErr
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	out := make([]RecordingSearchHit, 0, len(resp.Recordings))
@@ -673,6 +695,18 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 		out = append(out, hit)
 	}
 	return out, nil
+}
+
+func shouldRetryDismax(err error, resultCount int) bool {
+	if err == nil {
+		return resultCount == 0
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		// Only retry Lucene/Solr syntax rejections (HTTP 400); never burst-retry 429/5xx.
+		return apiErr.StatusCode == http.StatusBadRequest
+	}
+	return false
 }
 
 func hostMatchesDomain(host, target string) bool {

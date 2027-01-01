@@ -557,3 +557,75 @@ func TestGetReleaseGroupReleasesAdvancesOffsetByReturnedCount(t *testing.T) {
 		t.Fatalf("offsets = %v, want [0 2]", offsets)
 	}
 }
+
+func TestSearchReleasesAndRecordingsDismaxFallback(t *testing.T) {
+	type seenReq struct {
+		path   string
+		query  string
+		dismax string
+	}
+	var reqs []seenReq
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		reqs = append(reqs, seenReq{
+			path:   r.URL.Path,
+			query:  q.Get("query"),
+			dismax: q.Get("dismax"),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/release":
+			if q.Get("dismax") == "true" {
+				_, _ = w.Write([]byte(`{"releases":[{"id":"11111111-1111-4111-8111-111111111111","title":"Fate/stay night [OST]"}]}`))
+				return
+			}
+			if q.Get("query") == "artist:Aimer" {
+				_, _ = w.Write([]byte(`{"releases":[]}`))
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"parse error"}`))
+		case "/recording":
+			if q.Get("dismax") == "true" {
+				_, _ = w.Write([]byte(`{"recordings":[{"id":"22222222-2222-4222-8222-222222222222","title":"A/Z [TV Size]"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"recordings":[]}`))
+		}
+	}))
+	defer srv.Close()
+
+	cli := NewClient(
+		WithBaseURL(srv.URL),
+		WithRateLimiter(rate.NewLimiter(rate.Inf, 1)),
+	)
+
+	// 1. Raw release query with special Lucene chars retries with dismax=true on HTTP 400.
+	rels, err := cli.SearchReleases(context.Background(), "Fate/stay night [OST]", 10)
+	if err != nil || len(rels) != 1 {
+		t.Fatalf("SearchReleases dismax fallback failed: len=%d err=%v", len(rels), err)
+	}
+	if len(reqs) != 2 || reqs[0].dismax != "" || reqs[1].dismax != "true" {
+		t.Fatalf("unexpected SearchReleases requests: %+v", reqs)
+	}
+
+	// 2. Standard fielded release query stays on default edismax (no dismax fallback).
+	reqs = nil
+	_, err = cli.SearchReleases(context.Background(), "artist:Aimer", 10)
+	if err != nil {
+		t.Fatalf("fielded SearchReleases err: %v", err)
+	}
+	if len(reqs) != 1 || reqs[0].dismax != "" {
+		t.Fatalf("fielded query must not use dismax fallback, got: %+v", reqs)
+	}
+
+	// 3. Raw recording query with special chars retries with dismax=true when primary returns empty.
+	reqs = nil
+	recs, err := cli.SearchRecordings(context.Background(), "A/Z [TV Size]", 10)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("SearchRecordings dismax fallback failed: len=%d err=%v", len(recs), err)
+	}
+	if len(reqs) != 2 || reqs[0].dismax != "" || reqs[1].dismax != "true" || reqs[1].query != "A/Z [TV Size]" {
+		t.Fatalf("unexpected SearchRecordings requests: %+v", reqs)
+	}
+}
