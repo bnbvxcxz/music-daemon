@@ -64,23 +64,7 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if tab == "missing_mbids" {
-		hv.MissingMBIDView = view
-		filtered := make([]LibraryTrackRow, 0, len(hv.MissingMBIDs))
-		for _, tr := range hv.MissingMBIDs {
-			if showDismissed {
-				if tr.IgnoreMBMatching {
-					filtered = append(filtered, tr)
-				}
-			} else if !tr.IgnoreMBMatching {
-				filtered = append(filtered, tr)
-			}
-		}
-		hv.MissingMBIDs = filtered
-		if showDismissed {
-			hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
-		} else if len(hv.MissingMBIDAlbums) == 0 && len(hv.MissingMBIDs) > 0 {
-			hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
-		}
+		filterMissingMBIDsByDismissed(&hv, view, showDismissed)
 	}
 	counts := map[string]int{
 		"jobs":           max(hv.JobsTotal, len(hv.Jobs)),
@@ -258,4 +242,18 @@ func (s *Server) handleClearHealthJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health"), fmt.Sprintf("Cleared %d failed/stale job(s)", n))
+}
+
+func filterMissingMBIDsByDismissed(hv *LibraryHealthView, view string, showDismissed bool) {
+	hv.MissingMBIDView = view
+	filtered := make([]LibraryTrackRow, 0, len(hv.MissingMBIDs))
+	for _, tr := range hv.MissingMBIDs {
+		if tr.IgnoreMBMatching == showDismissed {
+			filtered = append(filtered, tr)
+		}
+	}
+	hv.MissingMBIDs = filtered
+	if showDismissed || (len(hv.MissingMBIDAlbums) == 0 && len(hv.MissingMBIDs) > 0) {
+		hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
+	}
 }
