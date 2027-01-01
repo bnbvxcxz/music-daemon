@@ -57,9 +57,9 @@ func buildTrackPageWhere(q TrackPageQuery) (string, []any) {
 		conds = append(conds, `lt.starred = TRUE AND lt.ignore_cutoff = FALSE AND NOT (LOWER(COALESCE(m.format, '')) IN ('flac', 'wav', 'alac', 'aiff') AND COALESCE(m.bit_depth, 0) IN (0, 16, 24))`)
 	}
 	if q.ShowDismissed {
-		conds = append(conds, `COALESCE(lt.ignore_mb_matching, FALSE) = TRUE`)
+		conds = append(conds, `lt.ignore_mb_matching = TRUE`)
 	} else {
-		conds = append(conds, `COALESCE(lt.ignore_mb_matching, FALSE) = FALSE`)
+		conds = append(conds, `lt.ignore_mb_matching = FALSE`)
 	}
 	if len(conds) == 0 {
 		return "", args
