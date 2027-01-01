@@ -15,6 +15,8 @@ import (
 
 var (
 	parenRe             = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
+	trailingBracketRe   = regexp.MustCompile(`\s*(?:\([^)]*\)|\[[^\]]*\]|「[^」]*」|『[^』]*』)\s*$`)
+	dashSepRe           = regexp.MustCompile(`\s+(?:-|–|—)\s+`)
 	decorativeBracketRe = regexp.MustCompile(`「[^」]*」|『[^』]*』|~[^~]*~`)
 	relSuffixRe         = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$|(?:[^\x00-\x7F])(?:ep|EP)$`)
 	versionSufRe        = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$`)
@@ -151,6 +153,9 @@ func BuildAlbumSearchTiers(ctx TrackSearchContext) []SearchTier {
 		{Name: "base_album", Queries: []string{domain.FirstNonEmpty(artistAlbumQuery(r, r.artistName, true), r.albumName)}},
 	}
 	tiers = append(tiers, releaseFallbackTiers(r)...)
+	if normQ := buildNormalizedFallbackQuery(ctx.ArtistName, ctx.AlbumName); normQ != "" {
+		tiers = append(tiers, SearchTier{Name: "normalized_fallback", Queries: []string{normQ}})
+	}
 	if r.selfTitled && r.artistName != "" {
 		tiers = append(tiers, SearchTier{Name: "artist_only", BroadFallback: true, Queries: []string{r.artistName}})
 	}
@@ -196,6 +201,9 @@ func BuildTrackSearchTiers(ctx TrackSearchContext) []SearchTier {
 		}
 	}
 	tiers = append(tiers, releaseFallbackTiers(r)...)
+	if normQ := buildNormalizedFallbackQuery(ctx.ArtistName, ctx.TrackName); normQ != "" {
+		tiers = append(tiers, SearchTier{Name: "normalized_track_fallback", Queries: []string{normQ}})
+	}
 	if r.alias != "" && track != "" {
 		tiers = append(tiers, SearchTier{Name: "alias_track", Queries: []string{joinParts(r.alias, track)}})
 	}
@@ -581,6 +589,69 @@ func orderTiers(tiers []SearchTier) []SearchTier {
 		normal[i].Tier = i
 	}
 	return normal
+}
+
+// NormalizeFallbackTerm strips feat./ft. clauses, trailing brackets/parentheses,
+// slash-separated alternates, and repeated dash-separated duplicate prefixes
+// (e.g. Vocaloid-style artist/title credits) to produce a cleaner fallback search term.
+func NormalizeFallbackTerm(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return ""
+	}
+	if idx := strings.Index(t, "/"); idx > 0 {
+		if head := strings.TrimSpace(t[:idx]); head != "" {
+			t = head
+		}
+	}
+	for {
+		trimmed := strings.TrimSpace(trailingBracketRe.ReplaceAllString(t, ""))
+		if trimmed == "" || trimmed == t {
+			break
+		}
+		t = trimmed
+	}
+	if loc := featTokenRe.FindStringIndex(t); loc != nil && loc[0] > 0 {
+		if head := strings.TrimSpace(strings.TrimRight(t[:loc[0]], "([{-–— ")); head != "" {
+			t = head
+		}
+	}
+	if parts := dashSepRe.Split(t, -1); len(parts) > 1 {
+		dedup := make([]string, 0, len(parts))
+		seen := make(map[string]bool, len(parts))
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			key := strings.ToLower(p)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			dedup = append(dedup, p)
+		}
+		if len(dedup) > 0 {
+			t = strings.Join(dedup, " ")
+		}
+	}
+	return strings.TrimSpace(multiSpaceRe.ReplaceAllString(SoulseekQueryText(t), " "))
+}
+
+func buildNormalizedFallbackQuery(artist, title string) string {
+	na := NormalizeFallbackTerm(artist)
+	nt := NormalizeFallbackTerm(title)
+	if na == "" && nt == "" {
+		return ""
+	}
+	if na != "" && nt != "" {
+		// Avoid duplicating when normalized title already begins with normalized artist.
+		if strings.HasPrefix(strings.ToLower(nt), strings.ToLower(na)+" ") {
+			return nt
+		}
+		return na + " " + nt
+	}
+	return domain.FirstNonEmpty(na, nt)
 }
 
 func stripReleaseTypeSuffix(s string) string {

@@ -181,3 +181,55 @@ func TestBuildAlbumSearchTiers_CompoundAndCJKReleases(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeFallbackTermAndTiers(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "feat clause", in: "DECO*27 feat. Hatsune Miku", want: "DECO 27"},
+		{name: "ft clause", in: "PinocchioP ft. Miku", want: "PinocchioP"},
+		{name: "trailing parens and brackets", in: "Ghost Rule (Remastered) [Vocaloid Ver.]", want: "Ghost Rule"},
+		{name: "slash alternate", in: "World is Mine / ワールドイズマイン", want: "World is Mine"},
+		{name: "duplicate dash prefix", in: "Kikuo - Kikuo - Aishite Aishite Aishite", want: "Kikuo Aishite Aishite Aishite"},
+		{name: "combined vocaloid style", in: "ryo - ryo - Melt feat. Hatsune Miku (2024 Mix) / メルト", want: "ryo Melt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NormalizeFallbackTerm(tc.in); got != tc.want {
+				t.Fatalf("NormalizeFallbackTerm(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	// Primary query stays first; normalized fallback is added only after primary.
+	tiers := BuildAlbumSearchTiers(TrackSearchContext{
+		ArtistName: "DECO*27 feat. Hatsune Miku",
+		AlbumName:  "DECO*27 - Ghost (Deluxe Edition) / ゴースト",
+	})
+	if len(tiers) < 2 {
+		t.Fatalf("expected primary + fallback tiers, got %+v", tiers)
+	}
+	if tiers[0].Name != "base_album" {
+		t.Fatalf("expected primary tier first (base_album), got %q", tiers[0].Name)
+	}
+	got := allTierQueries(tiers)
+	wantFallback := "DECO 27 Ghost"
+	if !slices.Contains(got, wantFallback) {
+		t.Fatalf("expected fallback query %q in %v", wantFallback, got)
+	}
+
+	// Track search tiers also keep primary first and include normalized fallback.
+	trackTiers := BuildTrackSearchTiers(TrackSearchContext{
+		ArtistName: "PinocchioP ft. Hatsune Miku",
+		TrackName:  "PinocchioP - God-ish (Extended) / 神っぽいな",
+	})
+	if len(trackTiers) == 0 || trackTiers[0].Name == "normalized_track_fallback" {
+		t.Fatalf("expected primary track tier before normalized fallback, got %+v", trackTiers)
+	}
+	gotTrack := allTierQueries(trackTiers)
+	if !slices.Contains(gotTrack, "PinocchioP God ish") {
+		t.Fatalf("expected normalized track fallback %q in %v", "PinocchioP God ish", gotTrack)
+	}
+}
