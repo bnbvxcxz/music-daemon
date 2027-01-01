@@ -62,6 +62,9 @@
     <label class="muted" style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;">
       <input type="checkbox" name="starred_cutoff" value="1" {{if .Library.Query.StarredCutoff}}checked{{end}} onchange="this.form.requestSubmit()"> Starred &amp; Below Cutoff
     </label>
+    <label class="muted" style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;">
+      <input type="checkbox" name="dismissed" value="1" {{if .Library.Query.Dismissed}}checked{{end}} onchange="this.form.requestSubmit()"> Dismissed
+    </label>
     {{end}}
     {{if eq .Library.Query.Tab "albums"}}
     <div class="btn-group view-toggle" role="group" aria-label="Album view">
@@ -71,12 +74,13 @@
     {{end}}
     <button type="submit">Apply</button>
   </form>
-  <div class="actions" style="width:100%;gap:0.4rem;flex-wrap:wrap;{{if not (or .Library.Query.Query .Library.Query.Genre .Library.Query.Starred .Library.Query.StarredCutoff)}}display:none;{{end}}" id="library-active-filters">
+  <div class="actions" style="width:100%;gap:0.4rem;flex-wrap:wrap;{{if not (or .Library.Query.Query .Library.Query.Genre .Library.Query.Starred .Library.Query.StarredCutoff .Library.Query.Dismissed)}}display:none;{{end}}" id="library-active-filters">
     <span class="muted" style="font-size:0.8rem;">Active filters:</span>
     {{if .Library.Query.Query}}<span class="badge">Query: {{.Library.Query.Query}}</span>{{end}}
     {{if .Library.Query.Genre}}<span class="badge">Genre: {{.Library.Query.Genre}}</span>{{end}}
     {{if .Library.Query.Starred}}<span class="badge">Starred</span>{{end}}
     {{if .Library.Query.StarredCutoff}}<span class="badge">Starred &amp; Below Cutoff</span>{{end}}
+    {{if .Library.Query.Dismissed}}<span class="badge">Dismissed</span>{{end}}
     <a class="btn" href="/library?tab={{.Library.Query.Tab}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.ArtistMode}}&artist_mode={{.Library.Query.ArtistMode}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&limit={{.Library.Pagination.Limit}}" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.78rem;">× Clear</a>
   </div>
   <div id="library-scan-status" class="actions">

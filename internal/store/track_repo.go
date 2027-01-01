@@ -155,6 +155,7 @@ type TrackPageQuery struct {
 	QualityFilter string
 	Starred       bool
 	StarredCutoff bool
+	ShowDismissed bool
 	Sort          string
 	Dir           string
 	Limit         int

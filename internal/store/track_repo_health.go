@@ -182,6 +182,20 @@ func (r *pgTrackRepo) ListTracksMissingReleaseMBIDPage(ctx context.Context, limi
 		LIMIT $1 OFFSET $2`, limit, offset)
 }
 
+func (r *pgTrackRepo) ListTracksMissingReleaseMBIDDismissedPage(ctx context.Context, limit, offset int) ([]LibraryTrackRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return r.queryTracks(ctx, "ListTracksMissingReleaseMBIDDismissedPage", `
+		WHERE lt.release_mbid IS NULL
+		  AND lt.ignore_mb_matching = TRUE
+		ORDER BY lt.id ASC
+		LIMIT $1 OFFSET $2`, limit, offset)
+}
+
 func (r *pgTrackRepo) CountAlbumsMissingCover(ctx context.Context) (int, error) {
 	if r.db == nil {
 		return 0, nil

@@ -500,6 +500,13 @@ func matchesQueryFold(query string, fields ...string) bool {
 }
 
 func trackMatchesLibraryFilter(tr LibraryTrackRow, q LibraryQuery) bool {
+	if q.Dismissed {
+		if !tr.IgnoreMBMatching {
+			return false
+		}
+	} else if tr.IgnoreMBMatching {
+		return false
+	}
 	if q.Starred && !tr.Starred {
 		return false
 	}
@@ -546,7 +553,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 	page := max(1, q.Page)
 	offset := (page - 1) * limit
 	knownTotal := 0
-	if q.Query == "" && q.Genre == "" && !q.Starred && !q.StarredCutoff {
+	if q.Query == "" && q.Genre == "" && !q.Starred && !q.StarredCutoff && !q.Dismissed {
 		knownTotal = stats.TrackCount
 	}
 	dbRows, total, nextCursor, err := b.st.Tracks().ListTracksPageWithCursor(qCtx, store.TrackPageQuery{
@@ -554,6 +561,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 		Genre:         q.Genre,
 		Starred:       q.Starred,
 		StarredCutoff: q.StarredCutoff,
+		ShowDismissed: q.Dismissed,
 		Sort:          q.Sort,
 		Dir:           q.Dir,
 		Limit:         limit,
@@ -573,6 +581,7 @@ func (b *StoreBackend) getLibraryTracksPageSQL(ctx context.Context, q LibraryQue
 			Genre:         q.Genre,
 			Starred:       q.Starred,
 			StarredCutoff: q.StarredCutoff,
+			ShowDismissed: q.Dismissed,
 			Sort:          q.Sort,
 			Dir:           q.Dir,
 			Limit:         limit,

@@ -361,7 +361,7 @@ func (b *StoreBackend) CheckTrackTranscode(ctx context.Context, trackID int64) (
 func (b *StoreBackend) GetLibraryHealth(ctx context.Context, tab string, page, limit int) (LibraryHealthView, error) {
 	var out LibraryHealthView
 	switch strings.ToLower(strings.TrimSpace(tab)) {
-	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":
+	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids", "missing_mbids_dismissed":
 		tab = strings.ToLower(strings.TrimSpace(tab))
 	default:
 		tab = "overview"
@@ -480,6 +480,9 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 				missingMBIDsAll = append(missingMBIDsAll, tr)
 			}
 		}
+		if tr.ReleaseMBID == "" && tr.IgnoreMBMatching && tab == "missing_mbids_dismissed" {
+			missingMBIDsAll = append(missingMBIDsAll, tr)
+		}
 		if tab == "missing_covers" {
 			dir := filepath.Dir(tr.Path)
 			dirCounts[dir]++
@@ -495,7 +498,7 @@ func (b *StoreBackend) collectHealthFromSnapshotTab(ctx context.Context, snap *l
 		out.CorruptTracks, _ = PaginateSlice(corruptAll, page, limit, 50)
 	case "missing_tags":
 		out.MissingTags, _ = PaginateSlice(missingTagsAll, page, limit, 50)
-	case "missing_mbids":
+	case "missing_mbids", "missing_mbids_dismissed":
 		out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(missingMBIDsAll)
 		out.MissingMBIDs = missingMBIDsAll
 	case "missing_covers":
@@ -832,6 +835,20 @@ func (b *StoreBackend) collectHealthFromDBTab(ctx context.Context, tab string, _
 			return err
 		}
 		out.MissingTags = mapStoreTracksToWeb(ctx, rows, prof)
+	case "missing_mbids_dismissed":
+		type dismissedLister interface {
+			ListTracksMissingReleaseMBIDDismissedPage(ctx context.Context, limit, offset int) ([]store.LibraryTrackRow, error)
+		}
+		if dl, ok := b.st.Tracks().(dismissedLister); ok {
+			rows, err := dl.ListTracksMissingReleaseMBIDDismissedPage(qCtx, 5000, 0)
+			if err != nil {
+				return err
+			}
+			mapped := mapStoreTracksToWeb(ctx, rows, prof)
+			out.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(mapped)
+			out.MissingMBIDs = mapped
+			b.populateMetadataMatchStatus(qCtx, out, mapped)
+		}
 	case "missing_mbids":
 		rows, err := b.st.Tracks().ListTracksMissingReleaseMBIDPage(qCtx, 5000, 0)
 		if err != nil {

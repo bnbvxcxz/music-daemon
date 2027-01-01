@@ -321,8 +321,9 @@
       <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
       <button type="submit"{{if eq $mm.ActiveCooldowns 0}} disabled title="No active cooldowns"{{end}}>Reset Cooldowns</button>
     </form>
-    <a href="/maintenance/health?tab=missing_mbids&view=albums" class="btn{{if ne .HealthView "tracks"}} btn-primary{{end}}">Albums</a>
-    <a href="/maintenance/health?tab=missing_mbids&view=tracks" class="btn{{if eq .HealthView "tracks"}} btn-primary{{end}}">Tracks</a>
+    <a href="/maintenance/health?tab=missing_mbids&view=albums{{if $.ShowDismissed}}&dismissed=1{{end}}" class="btn{{if ne .HealthView "tracks"}} btn-primary{{end}}">Albums</a>
+    <a href="/maintenance/health?tab=missing_mbids&view=tracks{{if $.ShowDismissed}}&dismissed=1{{end}}" class="btn{{if eq .HealthView "tracks"}} btn-primary{{end}}">Tracks</a>
+    <a href="/maintenance/health?tab=missing_mbids&view={{.HealthView}}{{if not $.ShowDismissed}}&dismissed=1{{end}}" class="btn{{if $.ShowDismissed}} btn-primary{{end}}">Dismissed</a>
   </div>
 </div>
 <div class="actions" style="gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.75rem;font-size:0.86rem;">

@@ -170,6 +170,13 @@ func TestTrackRepoPagesAlbArtistAndStarredCutoff(t *testing.T) {
 	if !strings.Contains(whereSQL, "ignore_cutoff = FALSE") || !strings.Contains(whereSQL, "NOT (LOWER(COALESCE(m.format, '')) IN") {
 		t.Fatalf("buildTrackWhereSQL(StarredCutoff) missing quality cutoff predicate: %q", whereSQL)
 	}
+	if !strings.Contains(whereSQL, "COALESCE(lt.ignore_mb_matching, FALSE) = FALSE") {
+		t.Fatalf("buildTrackPageWhere default should hide dismissed ignore_mb_matching items: %q", whereSQL)
+	}
+	dismissedSQL, _ := buildTrackPageWhere(TrackPageQuery{ShowDismissed: true})
+	if !strings.Contains(dismissedSQL, "COALESCE(lt.ignore_mb_matching, FALSE) = TRUE") {
+		t.Fatalf("buildTrackPageWhere(ShowDismissed=true) should filter to dismissed items: %q", dismissedSQL)
+	}
 }
 
 func TestJobRepoDeferFinalAttemptAndRowsAffected(t *testing.T) {

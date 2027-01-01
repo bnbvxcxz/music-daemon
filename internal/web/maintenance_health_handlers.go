@@ -25,6 +25,11 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	if coverFilter != "embedded_only" {
 		coverFilter = ""
 	}
+	showDismissed := tab == "missing_mbids" && r.URL.Query().Get("dismissed") == "1"
+	backendTab := tab
+	if showDismissed {
+		backendTab = "missing_mbids_dismissed"
+	}
 	var (
 		hv       LibraryHealthView
 		err      error
@@ -36,7 +41,7 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	wg.Add(1)
 	go func(ctx context.Context) {
 		defer wg.Done()
-		hv, err = s.backend.GetLibraryHealth(ctx, tab, page, limit)
+		hv, err = s.backend.GetLibraryHealth(ctx, backendTab, page, limit)
 	}(ctx)
 	if r.Header.Get("HX-Boosted") != "true" || r.Header.Get("HX-Target") != "main-content" {
 		hasShell = true
@@ -60,7 +65,20 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	}
 	if tab == "missing_mbids" {
 		hv.MissingMBIDView = view
-		if len(hv.MissingMBIDAlbums) == 0 && len(hv.MissingMBIDs) > 0 {
+		filtered := make([]LibraryTrackRow, 0, len(hv.MissingMBIDs))
+		for _, tr := range hv.MissingMBIDs {
+			if showDismissed {
+				if tr.IgnoreMBMatching {
+					filtered = append(filtered, tr)
+				}
+			} else if !tr.IgnoreMBMatching {
+				filtered = append(filtered, tr)
+			}
+		}
+		hv.MissingMBIDs = filtered
+		if showDismissed {
+			hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
+		} else if len(hv.MissingMBIDAlbums) == 0 && len(hv.MissingMBIDs) > 0 {
 			hv.MissingMBIDAlbums = GroupMissingMBIDTracksByAlbum(hv.MissingMBIDs)
 		}
 	}
@@ -71,10 +89,16 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		"missing_covers": max(hv.MissingCoversTotal, len(hv.MissingCovers)),
 		"missing_mbids":  max(hv.MissingMBIDsTotal, len(hv.MissingMBIDs)),
 	}
+	if showDismissed {
+		counts["missing_mbids"] = hv.MissingMBIDsTotal
+	}
 	pg := paginateHealthTabView(&hv, tab, view, page, limit, counts)
 	baseURL := "/maintenance/health?tab=" + url.QueryEscape(tab)
 	if tab == "missing_mbids" && view != "" {
 		baseURL += "&view=" + url.QueryEscape(view)
+	}
+	if showDismissed {
+		baseURL += "&dismissed=1"
 	}
 	if tab == "missing_covers" && coverFilter != "" {
 		baseURL += "&cover_filter=" + url.QueryEscape(coverFilter)
@@ -84,6 +108,7 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
 	}
 	pageData := buildHealthPageData(hv, tab, view, coverFilter, counts, retURL, baseURL, pg, strings.TrimSpace(r.URL.Query().Get("msg")), footer, hasShell)
+	pageData["ShowDismissed"] = showDismissed
 	s.renderPage(w, r, "health", pageData)
 }
 

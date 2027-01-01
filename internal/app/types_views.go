@@ -25,6 +25,7 @@ type LibraryQuery struct {
 	View          string // grid | list
 	Starred       bool
 	StarredCutoff bool
+	Dismissed     bool
 	Page          int
 	Limit         int
 	Cursor        string

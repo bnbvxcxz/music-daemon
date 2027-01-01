@@ -112,6 +112,7 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 		View:          albumView,
 		Starred:       qp.Get("starred") == "1",
 		StarredCutoff: qp.Get("starred_cutoff") == "1",
+		Dismissed:     qp.Get("dismissed") == "1",
 		Page:          page,
 		Limit:         limit,
 		Cursor:        strings.TrimSpace(qp.Get("cursor")),
