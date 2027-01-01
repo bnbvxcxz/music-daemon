@@ -53,7 +53,7 @@ func TestClientRateLimitEnforced(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Default limiter is <= 1 req/sec with burst 1: 3 concurrent calls must span >= 1.8s.
+	// Default limiter is 1100ms spacing with burst 1: 3 concurrent calls must span >= 2.0s.
 	client := NewClient(WithBaseURL(srv.URL))
 	start := time.Now()
 
@@ -78,8 +78,8 @@ func TestClientRateLimitEnforced(t *testing.T) {
 	if hits.Load() != 3 {
 		t.Fatalf("hits = %d, want 3", hits.Load())
 	}
-	if elapsed := time.Since(start); elapsed < 1800*time.Millisecond {
-		t.Fatalf("3 requests completed in %v, expected >= 1.8s under 1 req/sec limiter", elapsed)
+	if elapsed := time.Since(start); elapsed < 2000*time.Millisecond {
+		t.Fatalf("3 requests completed in %v, expected >= 2.0s under 1100ms limiter", elapsed)
 	}
 }
 

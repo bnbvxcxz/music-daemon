@@ -24,6 +24,7 @@ const (
 	defaultBaseURL         = "https://musicbrainz.org/ws/2"
 	defaultUserAgent       = "music-daemon/0.1.0 ( https://github.com/bnbvxcxz/music-daemon )"
 	defaultTimeout         = 15 * time.Second
+	defaultLimiterInterval = 1100 * time.Millisecond
 	defaultBusyBackoff     = 2000 * time.Millisecond
 	defaultOutagePause     = 30 * time.Second
 	defaultOutageThreshold = 3
@@ -242,7 +243,7 @@ func NewClient(opts ...Option) *Client {
 		baseURL:         defaultBaseURL,
 		userAgent:       defaultUserAgent,
 		httpClient:      httpclient.NewClient(defaultTimeout),
-		limiter:         rate.NewLimiter(rate.Every(time.Second), 1),
+		limiter:         rate.NewLimiter(rate.Every(defaultLimiterInterval), 1),
 		busyBackoff:     defaultBusyBackoff,
 		outagePause:     defaultOutagePause,
 		outageThreshold: defaultOutageThreshold,
@@ -491,7 +492,7 @@ func (c *Client) doBytes(ctx context.Context, path string, params url.Values) ([
 		MaxBytes: 8 << 20,
 		Budget:   c.budget,
 		Provider: "musicbrainz",
-		Spacing:  time.Second,
+		Spacing:  defaultLimiterInterval,
 	})
 	dur := time.Since(started)
 	logPath := formatLogPath(path, params)
