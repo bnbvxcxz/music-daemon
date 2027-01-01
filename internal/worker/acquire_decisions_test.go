@@ -763,3 +763,32 @@ func TestSlskdTimeoutNotLabeledAsMusicBrainzBreaker(t *testing.T) {
 		t.Fatalf("expected slskd timeout defer log to mention slskd, got: %q", logged)
 	}
 }
+
+func TestSlskd429ConcurrentOperationDefersWithBackoff(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	api429 := &slskd.APIError{
+		StatusCode: http.StatusTooManyRequests,
+		Endpoint:   "/api/v0/searches",
+		Body:       "Only one concurrent operation is permitted. Wait until the previous request completes",
+	}
+	_, _, classified := slskd.ClassifySearchAPIError(api429)
+	dec := ClassifyJobError(JobKindReleaseAcquire, classified, 1, 3, 0, false, now)
+	if dec.Class != JobErrorClassUpstreamBreaker || dec.Action != AcquireActionDefer || dec.Reason != "slskd_unavailable" {
+		t.Fatalf("ClassifyJobError(slskd 429) = %+v, want defer/slskd_unavailable", dec)
+	}
+	if !dec.DeferUntil.Equal(now.Add(15 * time.Second)) {
+		t.Fatalf("DeferUntil = %v, want %v", dec.DeferUntil, now.Add(15*time.Second))
+	}
+
+	api429RA := &slskd.APIError{
+		StatusCode: http.StatusTooManyRequests,
+		Endpoint:   "/api/v0/searches",
+		Body:       "Only one concurrent operation is permitted.",
+		RetryAfter: 25 * time.Second,
+	}
+	decRA := ClassifyJobError(JobKindRecordingAcquire, api429RA, 1, 3, 0, false, now)
+	if decRA.Action != AcquireActionDefer || !decRA.DeferUntil.Equal(now.Add(25*time.Second)) {
+		t.Fatalf("ClassifyJobError(slskd 429 Retry-After) = %+v, want defer +25s", decRA)
+	}
+}

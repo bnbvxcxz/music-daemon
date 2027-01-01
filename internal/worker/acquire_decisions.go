@@ -101,6 +101,14 @@ func slskdUnavailableDeferUntil(err error, now time.Time) (time.Time, bool) {
 	if err == nil {
 		return time.Time{}, false
 	}
+	var apiErr *slskd.APIError
+	if errors.Is(err, slskd.ErrRateLimited) || (errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests) {
+		wait := 15 * time.Second
+		if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+			wait = apiErr.RetryAfter
+		}
+		return now.Add(wait), true
+	}
 	if slskd.IsConnectingError(err) || errors.Is(err, slskd.ErrSearchConflict) {
 		return now.Add(20 * time.Second), true
 	}
