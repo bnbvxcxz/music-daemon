@@ -248,7 +248,7 @@
 
 {{define "release_section"}}
 {{if .Items}}
-<h3>{{.Title}}</h3>
+<h3>{{.Title}} ({{len .Items}})</h3>
 {{if eq .View "list"}}
 <div class="table-wrap">
   <table>
@@ -258,7 +258,7 @@
       {{$href := printf "/release-groups/mbz/%s" .ReleaseGroup.MBID}}{{if .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroup.MBID .ReleaseMBID}}{{end}}
       <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.ReleaseGroup.MBID}}" data-mbid="{{.ReleaseMBID}}" data-track-id="{{.FirstTrackID}}" data-href="{{$href}}"{{if .LocalDetailURL}} data-local-href="{{.LocalDetailURL}}"{{end}} data-title="{{.ReleaseGroup.Title}}" data-artist="{{.ReleaseGroup.ArtistCredit}}" data-artist-mbid="{{$.ArtistMBID}}" data-rg-mbid="{{.ReleaseGroup.MBID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
         <td><a href="{{$href}}"><img class="thumb-sm" src="{{thumbURL .CoverURL}}" alt=""></a></td>
-        <td><strong><a href="{{$href}}">{{.ReleaseGroup.Title}}</a></strong></td>
+        <td><strong><a href="{{$href}}">{{.ReleaseGroup.Title}}</a></strong>{{if and .ReleaseGroup.ArtistCredit (not (eqFold .ReleaseGroup.ArtistCredit $.ArtistName))}}<div class="muted" style="font-size:0.78rem;">{{.ReleaseGroup.ArtistCredit}}</div>{{end}}</td>
         <td class="muted">{{.ReleaseGroup.PrimaryType}}{{if .ReleaseGroup.FirstReleaseDate}} · {{.ReleaseGroup.FirstReleaseDate}}{{end}}</td>
         <td>
           <span class="badge {{if eq .StatusLabel "Owned"}}badge-ok{{else if or (hasPrefix .StatusLabel "Partial") (eq .StatusLabel "Downloading")}}badge-warn{{end}}">{{.StatusLabel}}</span>
@@ -308,11 +308,9 @@
   <div class="card"><span class="badge badge-warn"><span class="md-spinner"></span>Loading MusicBrainz discography &amp; bio...</span></div>
   {{end}}
   {{if .Detail.Error}}<div class="badge-err">{{.Detail.Error}}</div>{{end}}
-  {{template "release_section" (dict "Title" "Albums" "Items" .Detail.Albums "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Singles & EPs" "Items" .Detail.SinglesEPs "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Compilations" "Items" .Detail.Compilations "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Live & Bootlegs" "Items" .Detail.LiveBootlegs "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
-  {{template "release_section" (dict "Title" "Appears On" "Items" .Detail.AppearsOn "View" .View "Filter" .Filter "ArtistMBID" .Detail.Artist.MBID "ArtistName" (or .Detail.Artist.Name .Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{range discographySections .Detail}}
+  {{template "release_section" (dict "Title" .Title "Items" .Items "View" $.View "Filter" $.Filter "ArtistMBID" $.Detail.Artist.MBID "ArtistName" (or $.Detail.Artist.Name $.Detail.Profile.Name) "RootsReadOnlyMode" $.RootsReadOnlyMode)}}
+  {{end}}
   {{if .Detail.UnmatchedLocalAlbums}}
   <h3>Unmatched Local Albums ({{len .Detail.UnmatchedLocalAlbums}})</h3>
   <div class="grid">

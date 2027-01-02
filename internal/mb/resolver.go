@@ -388,15 +388,17 @@ func (c *Client) ListArtistReleaseGroups(ctx context.Context, artistMBID string)
 			Count         int `json:"release-group-count"`
 			Offset        int `json:"release-group-offset"`
 			ReleaseGroups []struct {
-				ID               string   `json:"id"`
-				Title            string   `json:"title"`
-				PrimaryType      string   `json:"primary-type"`
-				SecondaryTypes   []string `json:"secondary-types"`
-				FirstReleaseDate string   `json:"first-release-date"`
+				ID               string           `json:"id"`
+				Title            string           `json:"title"`
+				PrimaryType      string           `json:"primary-type"`
+				SecondaryTypes   []string         `json:"secondary-types"`
+				FirstReleaseDate string           `json:"first-release-date"`
+				ArtistCredit     []mbArtistCredit `json:"artist-credit"`
 			} `json:"release-groups"`
 		}
 		params := url.Values{
 			"artist": {normID},
+			"inc":    {"artist-credits"},
 			"limit":  {strconv.Itoa(pageLimit)},
 			"offset": {strconv.Itoa(offset)},
 		}
@@ -404,13 +406,16 @@ func (c *Client) ListArtistReleaseGroups(ctx context.Context, artistMBID string)
 			return nil, err
 		}
 		for _, rg := range payload.ReleaseGroups {
+			parts, credit, _ := parseArtistCreditParts(rg.ArtistCredit)
 			out = append(out, domain.ReleaseGroup{
-				MBID:             domain.NormalizeMBID(rg.ID),
-				ArtistMBID:       normID,
-				Title:            strings.TrimSpace(rg.Title),
-				PrimaryType:      strings.TrimSpace(rg.PrimaryType),
-				SecondaryTypes:   rg.SecondaryTypes,
-				FirstReleaseDate: strings.TrimSpace(rg.FirstReleaseDate),
+				MBID:              domain.NormalizeMBID(rg.ID),
+				ArtistMBID:        normID,
+				Title:             strings.TrimSpace(rg.Title),
+				PrimaryType:       strings.TrimSpace(rg.PrimaryType),
+				SecondaryTypes:    rg.SecondaryTypes,
+				FirstReleaseDate:  strings.TrimSpace(rg.FirstReleaseDate),
+				ArtistCredit:      credit,
+				ArtistCreditParts: parts,
 			})
 		}
 		if len(payload.ReleaseGroups) == 0 {
@@ -717,8 +722,13 @@ func mapReleaseTrack(discNum, tIdx int, tr mbTrack, relCreditStr string, relArti
 }
 
 func parseArtistCredit(raw []mbArtistCredit) (string, []string) {
+	_, credit, ids := parseArtistCreditParts(raw)
+	return credit, ids
+}
+
+func parseArtistCreditParts(raw []mbArtistCredit) ([]domain.ArtistCreditPart, string, []string) {
 	if len(raw) == 0 {
-		return "", nil
+		return nil, "", nil
 	}
 	parts := make([]domain.ArtistCreditPart, 0, len(raw))
 	ids := make([]string, 0, len(raw))
@@ -742,7 +752,7 @@ func parseArtistCredit(raw []mbArtistCredit) (string, []string) {
 			JoinPhrase: c.JoinPhrase,
 		})
 	}
-	return domain.FormatArtistCredit(parts), ids
+	return parts, domain.FormatArtistCredit(parts), ids
 }
 
 func artistCreditIncludesMBID(raw []mbArtistCredit, targetMBID string) bool {

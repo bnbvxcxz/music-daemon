@@ -144,11 +144,12 @@ type mbArtistProfileResp struct {
 		} `json:"url"`
 	} `json:"relations"`
 	ReleaseGroups []struct {
-		ID               string   `json:"id"`
-		Title            string   `json:"title"`
-		PrimaryType      string   `json:"primary-type"`
-		SecondaryTypes   []string `json:"secondary-types"`
-		FirstReleaseDate string   `json:"first-release-date"`
+		ID               string           `json:"id"`
+		Title            string           `json:"title"`
+		PrimaryType      string           `json:"primary-type"`
+		SecondaryTypes   []string         `json:"secondary-types"`
+		FirstReleaseDate string           `json:"first-release-date"`
+		ArtistCredit     []mbArtistCredit `json:"artist-credit"`
 	} `json:"release-groups"`
 }
 
@@ -177,7 +178,7 @@ func (c *Client) getArtistProfile(ctx context.Context, mbid string, includeRelea
 	inc := "aliases+genres+url-rels+ratings+tags"
 	sfKey := "artist_basic:" + norm
 	if includeReleaseGroups {
-		inc = "aliases+genres+url-rels+ratings+release-groups+tags"
+		inc = "aliases+genres+url-rels+ratings+release-groups+artist-credits+tags"
 		sfKey = "artist_profile:" + norm
 	}
 
@@ -324,14 +325,19 @@ func collectArtistLinks(prof *ArtistProfile, resp mbArtistProfileResp) (wikiURL,
 // Retained on GetArtistProfile because catalog_artists.go relies on this preview for ArtistDetailView.Profile.
 func appendArtistReleaseGroups(prof *ArtistProfile, norm string, resp mbArtistProfileResp) {
 	for _, rg := range resp.ReleaseGroups {
+		parts, credit, _ := parseArtistCreditParts(rg.ArtistCredit)
+		if credit == "" {
+			credit = prof.Name
+		}
 		item := domain.ReleaseGroup{
-			MBID:             domain.NormalizeMBID(rg.ID),
-			ArtistMBID:       norm,
-			Title:            strings.TrimSpace(rg.Title),
-			PrimaryType:      strings.TrimSpace(rg.PrimaryType),
-			SecondaryTypes:   rg.SecondaryTypes,
-			FirstReleaseDate: strings.TrimSpace(rg.FirstReleaseDate),
-			ArtistCredit:     prof.Name,
+			MBID:              domain.NormalizeMBID(rg.ID),
+			ArtistMBID:        norm,
+			Title:             strings.TrimSpace(rg.Title),
+			PrimaryType:       strings.TrimSpace(rg.PrimaryType),
+			SecondaryTypes:    rg.SecondaryTypes,
+			FirstReleaseDate:  strings.TrimSpace(rg.FirstReleaseDate),
+			ArtistCredit:      credit,
+			ArtistCreditParts: parts,
 		}
 		switch ClassifyReleaseGroup(item) {
 		case "album":

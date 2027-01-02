@@ -943,6 +943,61 @@ func filterArtistDetailCards(detail *ArtistDetailView, filter string) {
 	detail.AppearsOn = filterCards(detail.AppearsOn)
 }
 
+// DiscographySection groups an artist's MusicBrainz release-group cards under a typed heading.
+type DiscographySection struct {
+	Title string
+	Items []DiscographyCard
+}
+
+func buildDiscographySections(d ArtistDetailView) []DiscographySection {
+	var albums, eps, singles, compilations, live, soundtracks, other []DiscographyCard
+	isSoundtrack := func(sec []string) bool {
+		for _, s := range sec {
+			if strings.EqualFold(strings.TrimSpace(s), "soundtrack") {
+				return true
+			}
+		}
+		return false
+	}
+	albums = append(albums, d.Albums...)
+	for _, c := range d.SinglesEPs {
+		switch strings.ToLower(strings.TrimSpace(c.ReleaseGroup.PrimaryType)) {
+		case "ep":
+			eps = append(eps, c)
+		case "single":
+			singles = append(singles, c)
+		default:
+			other = append(other, c)
+		}
+	}
+	for _, c := range d.Compilations {
+		if isSoundtrack(c.ReleaseGroup.SecondaryTypes) {
+			soundtracks = append(soundtracks, c)
+		} else {
+			compilations = append(compilations, c)
+		}
+	}
+	live = append(live, d.LiveBootlegs...)
+	other = append(other, d.AppearsOn...)
+
+	raw := []DiscographySection{
+		{Title: "Albums", Items: albums},
+		{Title: "EPs", Items: eps},
+		{Title: "Singles", Items: singles},
+		{Title: "Compilations", Items: compilations},
+		{Title: "Live", Items: live},
+		{Title: "Soundtracks", Items: soundtracks},
+		{Title: "Other", Items: other},
+	}
+	out := make([]DiscographySection, 0, len(raw))
+	for _, s := range raw {
+		if len(s.Items) > 0 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {

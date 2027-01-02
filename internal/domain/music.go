@@ -301,14 +301,15 @@ func FormatArtistCredit(parts []ArtistCreditPart) string {
 
 // ReleaseGroup represents a logical album/EP/single tracked by artist monitoring.
 type ReleaseGroup struct {
-	MBID             string
-	ArtistMBID       string
-	Title            string
-	PrimaryType      string
-	SecondaryTypes   []string
-	FirstReleaseDate string
-	ArtistCredit     string
-	Monitored        bool
+	MBID              string
+	ArtistMBID        string
+	Title             string
+	PrimaryType       string
+	SecondaryTypes    []string
+	FirstReleaseDate  string
+	ArtistCredit      string
+	ArtistCreditParts []ArtistCreditPart
+	Monitored         bool
 }
 
 // TrackManifest describes an expected track on a resolved MusicBrainz pressing.
