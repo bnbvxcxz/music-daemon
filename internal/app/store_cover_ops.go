@@ -299,25 +299,11 @@ func (b *StoreBackend) getCachedRemoteCover(key string) ([]byte, string, bool) {
 
 func (b *StoreBackend) diskCoverCacheDir(ctx context.Context) string {
 	dirs := b.loadDirectoryConfig(ctx)
-	root := strings.TrimSpace(dirs.StagingRoot)
-	if root == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(root), ".cover-cache")
+	return coverart.DiskCacheDir(dirs.StagingRoot)
 }
 
 func (b *StoreBackend) readDiskCachedCover(ctx context.Context, stem string) (string, string) {
-	dir := b.diskCoverCacheDir(ctx)
-	if dir == "" || stem == "" {
-		return "", ""
-	}
-	for _, ext := range []string{".jpg", ".png", ".webp"} {
-		cand := filepath.Join(dir, stem+ext)
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Size() > 0 {
-			return cand, ext
-		}
-	}
-	return "", ""
+	return coverart.ReadDiskCachedCover(b.diskCoverCacheDir(ctx), stem)
 }
 
 func (b *StoreBackend) writeDiskCachedCover(ctx context.Context, stem string, raw []byte, extOrCT string) {
@@ -325,15 +311,7 @@ func (b *StoreBackend) writeDiskCachedCover(ctx context.Context, stem string, ra
 	if dir == "" || stem == "" || len(raw) == 0 {
 		return
 	}
-	ext := ".jpg"
-	lower := strings.ToLower(extOrCT)
-	switch {
-	case strings.Contains(lower, "png"):
-		ext = ".png"
-	case strings.Contains(lower, "webp"):
-		ext = ".webp"
-	}
-	dst := filepath.Join(dir, stem+ext)
+	dst := filepath.Join(dir, stem+coverart.CoverCacheExt(extOrCT))
 	if b.guard != nil {
 		if ro, rErr := b.guard.IsReadOnlyPath(dst); rErr != nil || ro {
 			return

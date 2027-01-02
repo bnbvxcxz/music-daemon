@@ -118,9 +118,56 @@ func tryFetchCoverEndpoints(ctx context.Context, hc *http.Client, budget httpcli
 	return nil, "", allNotFound, lastErr
 }
 
+func (w *Worker) readDiskCachedCover(rel domain.Release) ([]byte, string, bool) {
+	_, stagingRoot, _ := w.dirs()
+	cacheDir := coverart.DiskCacheDir(stagingRoot)
+	if cacheDir == "" {
+		return nil, "", false
+	}
+	for _, id := range []string{domain.NormalizeMBID(rel.MBID), domain.NormalizeMBID(rel.ReleaseGroupMBID)} {
+		if !domain.IsValidMBID(id) {
+			continue
+		}
+		if lp, ext := coverart.ReadDiskCachedCover(cacheDir, "cover-"+id); lp != "" {
+			if raw, err := os.ReadFile(lp); err == nil && len(raw) > 0 {
+				return raw, coverart.DetectImageExt(raw, ext), true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+func (w *Worker) writeDiskCachedCover(ctx context.Context, rel domain.Release, raw []byte, ext string) {
+	if len(raw) == 0 {
+		return
+	}
+	_, stagingRoot, _ := w.dirs()
+	cacheDir := coverart.DiskCacheDir(stagingRoot)
+	if cacheDir == "" {
+		return
+	}
+	id := domain.NormalizeMBID(rel.MBID)
+	if !domain.IsValidMBID(id) {
+		id = domain.NormalizeMBID(rel.ReleaseGroupMBID)
+	}
+	if !domain.IsValidMBID(id) {
+		return
+	}
+	dst := filepath.Join(cacheDir, "cover-"+id+coverart.CoverCacheExt(ext))
+	if w.guard != nil {
+		if ro, err := w.guard.IsReadOnlyPath(dst); err != nil || ro {
+			return
+		}
+	}
+	_ = tagger.AtomicWriteFile(ctx, dst, raw, 0o644, nil)
+}
+
 func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte, string, error) {
 	if w.coverFetcher != nil {
 		return w.coverFetcher.FetchCoverArt(ctx, rel)
+	}
+	if raw, ext, ok := w.readDiskCachedCover(rel); ok {
+		return raw, ext, nil
 	}
 	baseURL := strings.TrimRight(domain.FirstNonEmpty(w.cfg.CoverArtBaseURL, defaultCoverArtBaseURL), "/")
 	hc := w.coverHTTPClient()
@@ -136,6 +183,7 @@ func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte,
 
 	body, ext, allNotFound, lastErr := tryFetchCoverEndpoints(ctx, hc, budget, primary)
 	if len(body) > 0 {
+		w.writeDiskCachedCover(ctx, rel, body, ext)
 		return body, ext, nil
 	}
 	if !allNotFound {
@@ -147,6 +195,7 @@ func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte,
 	}
 	body, ext, _, fbErr := tryFetchCoverEndpoints(ctx, hc, budget, fallbacks)
 	if len(body) > 0 {
+		w.writeDiskCachedCover(ctx, rel, body, ext)
 		return body, ext, nil
 	}
 	if fbErr != nil {
