@@ -19,6 +19,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/slskd"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/subsonic"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
@@ -90,6 +91,9 @@ type StoreBackend struct {
 	subsonicNotifier   worker.SubsonicNotifier
 	onMutationWrite    func()
 	acoustIDBaseURL    string
+	slskdClient        *slskd.Client
+	slskdURL           string
+	slskdAPIKey        string
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -252,6 +256,36 @@ func (b *StoreBackend) SetCoverArtConfig(cfg coverart.Config) {
 	b.coverArtCfg = coverart.NormalizeConfig(cfg)
 	b.mu.Unlock()
 	b.invalidateSettingsCache()
+}
+
+// SetSlskdClient injects the daemon's shared slskd client so interactive
+// searches serialize through the same coordinator and cache as worker jobs.
+func (b *StoreBackend) SetSlskdClient(c *slskd.Client) {
+	b.mu.Lock()
+	b.slskdClient = c
+	b.slskdURL = ""
+	b.slskdAPIKey = ""
+	b.mu.Unlock()
+}
+
+func (b *StoreBackend) getSlskdClient(ctx context.Context) (*slskd.Client, error) {
+	dc := b.loadDownloaderConfig(ctx)
+	rawURL := strings.TrimSpace(dc.SlskdURL)
+	if rawURL == "" {
+		return nil, fmt.Errorf("slskd is not configured")
+	}
+	apiKey := strings.TrimSpace(dc.SlskdAPIKey)
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.slskdClient != nil && (b.slskdURL == "" || (b.slskdURL == rawURL && b.slskdAPIKey == apiKey)) {
+		return b.slskdClient, nil
+	}
+	cli := slskd.NewClient(rawURL, slskd.WithAPIKey(apiKey))
+	b.slskdClient = cli
+	b.slskdURL = rawURL
+	b.slskdAPIKey = apiKey
+	return cli, nil
 }
 
 func (b *StoreBackend) invalidateSettingsCache() {

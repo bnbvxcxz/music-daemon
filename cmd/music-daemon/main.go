@@ -404,6 +404,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 	wrk.SetScheduler(sched)
 	queue.SetOnEnqueue(wrk.Wake)
 	webBackend := app.NewStoreBackend(ctx, st, queue, scn, guard)
+	webBackend.SetSlskdClient(slskdClient)
 	if cfg.SettingsEncryptionKey != "" {
 		if mk, mkErr := store.ParseMasterKey(cfg.SettingsEncryptionKey); mkErr == nil && len(mk) == 32 {
 			webBackend.SetSecretKey(mk)
@@ -443,9 +444,13 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 func makeDownloaderChangeHook(ctx context.Context, probeWG *sync.WaitGroup, subMu *sync.Mutex, subNotifier **subsonic.DebouncedScanner, wrk *worker.Worker, webBackend *app.StoreBackend) func(app.DownloaderConfig) {
 	return func(dc app.DownloaderConfig) {
 		dc = app.NormalizeDownloaderConfig(dc)
-		var newSlskd worker.SlskdClient
+		var newSlskd *slskd.Client
+		var newSlskdIface worker.SlskdClient
 		if dc.IsSourceEnabled("slskd") {
 			newSlskd = buildSlskdClient(dc.SlskdURL, dc.SlskdAPIKey, dc.SlskdDownloadRoot, domain.FirstNonEmpty(dc.SlskdLocalDownloadRoot, dc.SlskdDownloadRoot))
+			if newSlskd != nil {
+				newSlskdIface = newSlskd
+			}
 		}
 		var newYtdlp *ytdlp.Client
 		if dc.IsSourceEnabled("ytdlp") {
@@ -471,7 +476,8 @@ func makeDownloaderChangeHook(ctx context.Context, probeWG *sync.WaitGroup, subM
 		if oldScanner != nil {
 			oldScanner.Stop()
 		}
-		wrk.SetDownloaders(newSlskd, newYtdlp, newSub)
+		wrk.SetDownloaders(newSlskdIface, newYtdlp, newSub)
+		webBackend.SetSlskdClient(newSlskd)
 		webBackend.SetSubsonicNotifier(newSub)
 		if probeWG != nil {
 			probeWG.Add(1)
@@ -486,7 +492,7 @@ func makeDownloaderChangeHook(ctx context.Context, probeWG *sync.WaitGroup, subM
 	}
 }
 
-func buildSlskdClient(rawURL, apiKey, dlRoot, localRoot string) worker.SlskdClient {
+func buildSlskdClient(rawURL, apiKey, dlRoot, localRoot string) *slskd.Client {
 	if strings.TrimSpace(rawURL) == "" {
 		return nil
 	}

@@ -54,15 +54,14 @@ func (b *StoreBackend) SearchAlbumReplaceCandidates(ctx context.Context, ref dom
 	if q == "" {
 		return nil, nil
 	}
-	dc := b.loadDownloaderConfig(ctx)
-	if strings.TrimSpace(dc.SlskdURL) == "" {
-		return nil, fmt.Errorf("slskd is not configured")
+	sc, err := b.getSlskdClient(ctx)
+	if err != nil {
+		return nil, err
 	}
-	sc := slskd.NewClient(dc.SlskdURL, slskd.WithAPIKey(dc.SlskdAPIKey))
 	sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
-	srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{})
+	srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{Interactive: true})
 	if err != nil {
 		return nil, err
 	}

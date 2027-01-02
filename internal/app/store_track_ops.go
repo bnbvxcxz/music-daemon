@@ -1231,8 +1231,7 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 		return nil, nil
 	}
 	var out []ReplaceCandidate
-	dc := b.loadDownloaderConfig(ctx)
-	slskdCands, slskdErr := searchSlskdTrackCandidates(ctx, dc, q)
+	slskdCands, slskdErr := b.searchSlskdTrackCandidates(ctx, q)
 	out = append(out, slskdCands...)
 	out = append(out, ReplaceCandidate{
 		Source:     "ytdlp",
@@ -1244,14 +1243,14 @@ func (b *StoreBackend) SearchReplaceCandidates(ctx context.Context, trackID int6
 	return out, slskdErr
 }
 
-func searchSlskdTrackCandidates(ctx context.Context, dc DownloaderConfig, q string) ([]ReplaceCandidate, error) {
-	if strings.TrimSpace(dc.SlskdURL) == "" {
-		return nil, fmt.Errorf("slskd is not configured")
+func (b *StoreBackend) searchSlskdTrackCandidates(ctx context.Context, q string) ([]ReplaceCandidate, error) {
+	sc, err := b.getSlskdClient(ctx)
+	if err != nil {
+		return nil, err
 	}
-	sc := slskd.NewClient(dc.SlskdURL, slskd.WithAPIKey(dc.SlskdAPIKey))
 	sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{})
+	srch, err := sc.SearchAndPoll(sCtx, q, slskd.SearchOptions{Interactive: true})
 	if err != nil {
 		return nil, err
 	}

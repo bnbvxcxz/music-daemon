@@ -25,6 +25,7 @@ type SearchOptions struct {
 	MinimumResponseFileCount int
 	ResponseLimit            int
 	BypassCache              bool
+	Interactive              bool
 }
 
 // SearchFile represents SearchFile data.
@@ -257,6 +258,13 @@ func (c *Client) SearchAndPoll(ctx context.Context, searchText string, opts Sear
 }
 
 func (c *Client) executeSearchAndPoll(ctx context.Context, searchText, cacheKey string, opts SearchOptions) (Search, error) {
+	if c.searchCoord != nil {
+		release, err := c.searchCoord.Acquire(ctx, opts.Interactive)
+		if err != nil {
+			return Search{}, err
+		}
+		defer release()
+	}
 	searchID, err := c.CreateSearch(ctx, searchText, opts)
 	if err != nil {
 		return Search{}, err

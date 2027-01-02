@@ -105,6 +105,7 @@ type Client struct {
 	peerRRIdx          int
 	searchCache        *SearchCache
 	searchFlight       singleflight.Group
+	searchCoord        *searchCoordinator
 	poller             *downloadPoller
 }
 
@@ -209,6 +210,7 @@ func NewClient(baseURL string, opts ...Option) *Client {
 	if c.searchCache == nil {
 		c.searchCache = NewSearchCache(defaultSearchCacheTTL, defaultSearchCacheMaxEntries, c.now)
 	}
+	c.searchCoord = newSearchCoordinator()
 	c.poller = newDownloadPoller()
 	return c
 }
