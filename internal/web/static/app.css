@@ -290,15 +290,16 @@ form.inline { display: inline-flex; flex-wrap: wrap; gap: 0.35rem; align-items: 
 .grid-card strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .brand-link { color: var(--fg); text-decoration: none; }
 .brand-link:hover { color: var(--accent); }
-.album-card { cursor: pointer; }
+.album-card { cursor: pointer; outline: 2px solid transparent; outline-offset: -2px; transition: border-color 85ms var(--ease-snappy), background 85ms var(--ease-snappy), box-shadow 85ms var(--ease-snappy), outline-color 85ms var(--ease-snappy); }
 .album-card strong, .album-card .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
 .album-card .actions { margin-top: auto; padding-top: 0.25rem; }
 .album-card:hover { border-color: var(--accent); background: var(--surface-hover); }
 .album-card .card-more { position: absolute; top: 0.85rem; right: 0.85rem; opacity: 0; background: var(--card); border: 1px solid var(--border); color: var(--fg); border-radius: var(--radius); width: 1.9rem; height: 1.9rem; min-height: 0; padding: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; transition: opacity 85ms var(--ease-snappy); z-index: 6; }
 .album-card:hover .card-more, .album-card:focus-within .card-more { opacity: 1; }
 .album-card .select-pill { position: absolute; top: 0.85rem; left: 0.85rem; width: 1.65rem; height: 1.65rem; min-height: 0; padding: 0; border-radius: var(--radius); border: 2px solid var(--border); background: var(--card); color: transparent; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity 85ms var(--ease-snappy), background 85ms var(--ease-snappy), border-color 85ms var(--ease-snappy); z-index: 6; }
-.album-card.selected .select-pill, body.selecting-albums .album-card .select-pill { opacity: 1; pointer-events: auto; }
-.album-card.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.album-card:hover .select-pill, .album-card.selected .select-pill, body.selecting-albums .album-card .select-pill { opacity: 1; pointer-events: auto; }
+.album-card.selected { border-color: var(--accent); background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: 0 0 0 1px var(--accent); }
+.album-card.selected:hover { border-color: var(--accent); background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: 0 0 0 2px var(--accent); }
 .album-card.selected .select-pill { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); opacity: 1; }
 tr.track-row.selected { background: var(--accent-soft); }
 .floating-bulk-bar { position: fixed; bottom: calc(var(--dock-h, 2.35rem) + 0.5rem); left: 50%; transform: translateX(-50%); z-index: var(--z-float); width: min(920px, calc(100vw - 2rem)); max-height: 38vh; overflow-y: auto; background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius); padding: 0.55rem 0.9rem; display: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; box-shadow: var(--shadow); }

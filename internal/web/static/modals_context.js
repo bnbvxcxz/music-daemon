@@ -385,14 +385,14 @@ document.addEventListener("DOMContentLoaded", () => {
     cancelAlbumLongPress();
     if (!e.touches || e.touches.length !== 1) return;
     if (e.target && e.target.closest && e.target.closest("button, input, select, form, details, .card-more, .select-pill")) return;
-    const card = e.target && e.target.closest ? e.target.closest(".album-card[data-track-id]") : null;
+    const card = e.target && e.target.closest ? e.target.closest(".album-card[data-select-key], .album-card[data-track-id]") : null;
     if (!card || !card.dataset.trackId) return;
     albumLongPressStartX = e.touches[0].clientX;
     albumLongPressStartY = e.touches[0].clientY;
     albumLongPressTimer = setTimeout(() => {
       albumLongPressTimer = null;
       albumSuppressUntil = Date.now() + 700;
-      const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
+      const cards = Array.from(document.querySelectorAll(".album-card[data-select-key], .album-card[data-track-id]"));
       lastAlbumIdx = cards.indexOf(card);
       card.classList.add("selected");
       window.syncAlbumSelection();
@@ -411,32 +411,142 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("touchend", cancelAlbumLongPress, { passive: true });
   document.addEventListener("touchcancel", cancelAlbumLongPress, { passive: true });
 
+  const albumSelectionStore = (window.__mdSelectedAlbums = window.__mdSelectedAlbums instanceof Set ? window.__mdSelectedAlbums : new Set());
+  let lastAlbumSelPath = window.__mdSelectedAlbumsPath || window.location.pathname;
+  window.__mdSelectedAlbumsPath = lastAlbumSelPath;
+
+  function albumSelectKey(el) {
+    if (!el) return "";
+    const d = el.dataset || {};
+    if (d.selectKey) return d.selectKey;
+    if (d.rgMbid) return d.rgMbid;
+    if (d.mbid) return d.mbid;
+    const tid = el.classList && el.classList.contains("album-card") ? d.trackId : el.value;
+    if (tid) return "track:" + tid;
+    return d.href || "";
+  }
+
+  function selectableAlbumEls() {
+    return Array.from(document.querySelectorAll(".album-card[data-select-key], .album-card[data-track-id], .album-select"));
+  }
+
+  function isAlbumElInViewport(el) {
+    if (!el || typeof el.getBoundingClientRect !== "function") return false;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    return r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+  }
+
+  function applyStoredAlbumSelection() {
+    if (window.location.pathname !== lastAlbumSelPath) {
+      albumSelectionStore.clear();
+      lastAlbumSelPath = window.location.pathname;
+      window.__mdSelectedAlbumsPath = lastAlbumSelPath;
+      return;
+    }
+    if (albumSelectionStore.size === 0) return;
+    for (const el of selectableAlbumEls()) {
+      const key = albumSelectKey(el);
+      if (!key) continue;
+      const isSelected = albumSelectionStore.has(key);
+      if (el.classList && el.classList.contains("album-card")) {
+        el.classList.toggle("selected", isSelected);
+      } else if ("checked" in el) {
+        el.checked = isSelected;
+      }
+    }
+  }
+
+  function buildAcquirePayload(el) {
+    const d = el.dataset || {};
+    const rgMbid = d.rgMbid || d.ctxRgMbid || "";
+    const relMbid = d.mbid || "";
+    const mbid = rgMbid || relMbid;
+    const kind = rgMbid ? "release_group" : "release";
+    const tid = Number(d.trackId || 0);
+    return {
+      kind: kind,
+      mbid: mbid,
+      artist_name: d.artist || "",
+      title: d.title || "",
+      track_id: Number.isFinite(tid) && tid > 0 ? tid : 0,
+    };
+  }
+
   window.syncAlbumSelection = () => {
     const albumBar = document.getElementById("album-bulk-bar");
-    const cards = Array.from(document.querySelectorAll(".album-card[data-track-id], .album-select"));
+    const els = selectableAlbumEls();
     const selectedIds = new Set();
+    const selectedKeys = new Set();
+    const missingItems = [];
+    const ownedItems = [];
+    const seenPayload = new Set();
     let firstMeta = null;
-    for (const el of cards) {
-      const isCard = el.classList.contains("album-card");
-      const checked = isCard ? el.classList.contains("selected") : el.checked;
+
+    for (const el of els) {
+      const isCard = el.classList && el.classList.contains("album-card");
+      const checked = isCard ? el.classList.contains("selected") : !!el.checked;
+      const key = albumSelectKey(el);
       const id = isCard ? el.dataset.trackId : el.value;
-      if (checked && id) {
-        selectedIds.add(id);
+      if (checked) {
+        if (key) {
+          selectedKeys.add(key);
+          albumSelectionStore.add(key);
+        }
+        if (id && Number(id) > 0) selectedIds.add(String(id));
         if (!firstMeta) {
           firstMeta = { title: el.dataset.title || "", artist: el.dataset.artist || "", mbid: el.dataset.mbid || "" };
         }
+        const payload = buildAcquirePayload(el);
+        const pKey = payload.mbid || (payload.track_id ? "track:" + payload.track_id : (key || payload.title));
+        if (!seenPayload.has(pKey)) {
+          seenPayload.add(pKey);
+          const isMissing = el.dataset.missing === "1" || (el.dataset.owned !== "1" && !(Number(el.dataset.trackId) > 0));
+          const isOwned = el.dataset.owned === "1" || (Number(el.dataset.trackId) > 0 && el.dataset.missing !== "1");
+          if (isMissing) missingItems.push(payload);
+          else if (isOwned) ownedItems.push(payload);
+        }
+      } else if (key) {
+        albumSelectionStore.delete(key);
       }
     }
-    document.body.classList.toggle("selecting-albums", selectedIds.size > 0);
+
+    const totalSelected = selectedKeys.size > 0 ? selectedKeys.size : selectedIds.size;
+    document.body.classList.toggle("selecting-albums", totalSelected > 0);
     if (albumBar) {
-      albumBar.classList.toggle("open", selectedIds.size > 0);
+      albumBar.classList.toggle("open", totalSelected > 0);
       const cnt = document.getElementById("album-selected-count");
-      if (cnt) cnt.textContent = selectedIds.size + " selected";
+      if (cnt) cnt.textContent = totalSelected + " selected";
       albumBar.dataset.selectedIds = Array.from(selectedIds).join(",");
       if (firstMeta) {
         albumBar.dataset.firstTitle = firstMeta.title;
         albumBar.dataset.firstArtist = firstMeta.artist;
         albumBar.dataset.firstMbid = firstMeta.mbid;
+      }
+      const acqBtn = document.getElementById("album-bulk-acquire-btn");
+      if (acqBtn) {
+        const actionableMissing = missingItems.filter(it => !!it.mbid);
+        const actionableOwned = ownedItems.filter(it => !!it.mbid);
+        if (missingItems.length > 0) {
+          const n = actionableMissing.length || missingItems.length;
+          acqBtn.textContent = "Add to Library / Grab (" + n + ")";
+          acqBtn.dataset.acquireMode = "grab_missing";
+          acqBtn.dataset.acquireItems = JSON.stringify(actionableMissing);
+          acqBtn.disabled = actionableMissing.length === 0;
+          acqBtn.style.display = "";
+        } else if (ownedItems.length > 0) {
+          const n = actionableOwned.length || ownedItems.length;
+          acqBtn.textContent = "Auto Reacquire (" + n + ")";
+          acqBtn.dataset.acquireMode = "reacquire";
+          acqBtn.dataset.acquireItems = JSON.stringify(actionableOwned);
+          acqBtn.disabled = actionableOwned.length === 0;
+          acqBtn.style.display = "";
+        } else {
+          acqBtn.style.display = "none";
+          acqBtn.dataset.acquireItems = "[]";
+        }
       }
     }
     if (typeof window.syncBulkBarBodyClass === "function") window.syncBulkBarBodyClass();
@@ -444,16 +554,66 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.clearAlbumSelection = () => {
     lastAlbumIdx = -1;
+    albumSelectionStore.clear();
     for (const c of document.querySelectorAll(".album-card.selected")) c.classList.remove("selected");
     for (const cb of document.querySelectorAll(".album-select")) cb.checked = false;
     window.syncAlbumSelection();
   };
 
-  window.selectAllAlbums = () => {
-    for (const c of document.querySelectorAll(".album-card[data-track-id]")) c.classList.add("selected");
-    for (const cb of document.querySelectorAll(".album-select")) cb.checked = true;
+  window.selectVisibleAlbums = () => {
+    for (const el of selectableAlbumEls()) {
+      if (!isAlbumElInViewport(el)) continue;
+      if (el.classList && el.classList.contains("album-card")) el.classList.add("selected");
+      else if ("checked" in el) el.checked = true;
+    }
     window.syncAlbumSelection();
   };
+
+  window.selectAllAlbums = () => {
+    for (const el of selectableAlbumEls()) {
+      if (el.classList && el.classList.contains("album-card")) el.classList.add("selected");
+      else if ("checked" in el) el.checked = true;
+    }
+    window.syncAlbumSelection();
+  };
+
+  window.submitAlbumBulkAcquire = () => {
+    const acqBtn = document.getElementById("album-bulk-acquire-btn");
+    if (!acqBtn || acqBtn.disabled) return;
+    const mode = acqBtn.dataset.acquireMode || "grab_missing";
+    const items = acqBtn.dataset.acquireItems || "[]";
+    const f = document.createElement("form");
+    f.method = "post";
+    f.action = "/wanted/albums/bulk";
+    const mInp = document.createElement("input");
+    mInp.type = "hidden"; mInp.name = "mode"; mInp.value = mode;
+    f.appendChild(mInp);
+    const iInp = document.createElement("input");
+    iInp.type = "hidden"; iInp.name = "items"; iInp.value = items;
+    f.appendChild(iInp);
+    const rInp = document.createElement("input");
+    rInp.type = "hidden"; rInp.name = "redirect"; rInp.value = window.location.pathname + window.location.search;
+    f.appendChild(rInp);
+    if (typeof window.mdSubmitBoostedForm === "function") window.mdSubmitBoostedForm(f);
+    else { document.body.appendChild(f); f.submit(); }
+  };
+
+  document.addEventListener("htmx:afterSettle", () => {
+    applyStoredAlbumSelection();
+    window.syncAlbumSelection();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
+    if (!(e.ctrlKey || e.metaKey) || (e.key || "").toLowerCase() !== "a") return;
+    const t = e.target;
+    if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+    if (document.querySelector(".modal-backdrop.open")) return;
+    const els = document.querySelectorAll(".album-card[data-select-key], .album-card[data-track-id]");
+    if (els.length === 0) return;
+    e.preventDefault();
+    window.selectAllAlbums();
+  });
 
   window.syncTrackSelection = () => {
     const trackBar = document.getElementById("track-bulk-bar");
@@ -573,7 +733,7 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       e.stopPropagation();
       const card = pill.closest(".album-card");
-      const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
+      const cards = Array.from(document.querySelectorAll(".album-card[data-select-key], .album-card[data-track-id]"));
       const idx = cards.indexOf(card);
       const next = !card.classList.contains("selected");
       if (e.shiftKey && lastAlbumIdx !== -1 && idx !== -1) {
@@ -650,7 +810,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (e.altKey || document.body.classList.contains("selecting-albums")) {
         e.preventDefault();
-        const cards = Array.from(document.querySelectorAll(".album-card[data-track-id]"));
+        const cards = Array.from(document.querySelectorAll(".album-card[data-select-key], .album-card[data-track-id]"));
         const idx = cards.indexOf(card);
         const next = !card.classList.contains("selected");
         if (e.shiftKey && lastAlbumIdx !== -1 && idx !== -1) {

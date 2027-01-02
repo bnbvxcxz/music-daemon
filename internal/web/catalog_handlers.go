@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -292,6 +293,62 @@ func (s *Server) handleAddWanted(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "Queued for download")
+}
+
+func (s *Server) handleBulkWantedAlbums(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	type bulkAlbumItem struct {
+		Kind       string `json:"kind"`
+		MBID       string `json:"mbid"`
+		ArtistName string `json:"artist_name"`
+		Title      string `json:"title"`
+		TrackID    int64  `json:"track_id"`
+	}
+	mode := strings.ToLower(strings.TrimSpace(r.FormValue("mode")))
+	if mode != "reacquire" {
+		mode = "grab_missing"
+	}
+	var items []bulkAlbumItem
+	if raw := strings.TrimSpace(r.FormValue("items")); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &items); err != nil {
+			http.Error(w, "invalid items payload", http.StatusBadRequest)
+			return
+		}
+	}
+	added := 0
+	for _, it := range items {
+		mbid := domain.NormalizeMBID(it.MBID)
+		if !domain.IsValidMBID(mbid) {
+			continue
+		}
+		kind := domain.WantedKind(strings.TrimSpace(it.Kind))
+		if kind != domain.WantedKindReleaseGroup && kind != domain.WantedKindRelease {
+			kind = domain.WantedKindReleaseGroup
+		}
+		var err error
+		if mode == "reacquire" {
+			_, err = s.backend.AddReleaseWanted(r.Context(), mbid, strings.TrimSpace(it.ArtistName), strings.TrimSpace(it.Title), "grab_now")
+			if errors.Is(err, ErrAlreadyInLibrary) {
+				err = nil
+			}
+		} else {
+			_, err = s.backend.AddWanted(r.Context(), kind, mbid, strings.TrimSpace(it.ArtistName), strings.TrimSpace(it.Title))
+			if errors.Is(err, ErrAlreadyInLibrary) {
+				err = nil
+			}
+		}
+		if err == nil {
+			added++
+		}
+	}
+	msg := fmt.Sprintf("Queued %d album(s) for download", added)
+	if mode == "reacquire" {
+		msg = fmt.Sprintf("Queued %d album(s) for reacquisition", added)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/activity"), msg)
 }
 
 func (s *Server) handleAddWantedTracks(w http.ResponseWriter, r *http.Request) {

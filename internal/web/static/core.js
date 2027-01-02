@@ -1691,7 +1691,9 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "load-remote-covers" && typeof window.loadRemoteCoverProposals === "function") window.loadRemoteCoverProposals();
     else if (act === "close-cover-lightbox" && typeof window.closeCoverLightbox === "function") window.closeCoverLightbox();
     else if (act === "clear-album-sel" && typeof window.clearAlbumSelection === "function") window.clearAlbumSelection();
+    else if (act === "select-visible-albums" && typeof window.selectVisibleAlbums === "function") window.selectVisibleAlbums();
     else if (act === "select-all-albums" && typeof window.selectAllAlbums === "function") window.selectAllAlbums();
+    else if (act === "album-bulk-acquire" && typeof window.submitAlbumBulkAcquire === "function") window.submitAlbumBulkAcquire();
     else if (act === "open-delete-artist-modal") {
       for (const d of document.querySelectorAll("details.menu[open]")) d.removeAttribute("open");
       const modal = document.getElementById("delete-artist-modal");

@@ -184,9 +184,11 @@
     <div class="actions">
       <button type="button" data-ui-action="clear-album-sel" title="Clear selection">✕</button>
       <strong id="album-selected-count">0 selected</strong>
-      <button type="button" data-ui-action="select-all-albums">Select Visible</button>
+      <button type="button" data-ui-action="select-visible-albums">Select Visible</button>
+      <button type="button" data-ui-action="select-all-albums">Select All</button>
     </div>
     <div class="actions">
+      <button type="button" id="album-bulk-acquire-btn" class="btn-primary" data-ui-action="album-bulk-acquire" style="display:none;">Add to Library / Grab (0)</button>
       <button type="button" data-ui-action="open-merge-modal">Merge Selected</button>
       <button type="button" data-ui-action="album-batch" data-batch-action="sync" data-confirm-batch="0">Sync MB</button>
       <button type="button" data-ui-action="album-batch" data-batch-action="lyrics" data-confirm-batch="0">Backfill Lyrics</button>

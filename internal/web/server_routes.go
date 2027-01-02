@@ -107,6 +107,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /queue/retry-failed", s.requireWritable(s.handleRetryFailedWanted))
 	mux.HandleFunc("POST /activity/missing/grab-all", s.requireWritable(s.handleGrabAllMissing))
 	mux.HandleFunc("POST /wanted", s.requireWritable(s.handleAddWanted))
+	mux.HandleFunc("POST /wanted/albums/bulk", s.requireWritable(s.handleBulkWantedAlbums))
 	mux.HandleFunc("POST /wanted/tracks", s.requireWritable(s.handleAddWantedTracks))
 	mux.HandleFunc("POST /wanted/{id}/release-mbid", s.requireWritable(s.handleOverrideReleaseMBID))
 	mux.HandleFunc("POST /wanted/{id}/blacklist-retry", s.requireWritable(s.handleBlacklistRetry))

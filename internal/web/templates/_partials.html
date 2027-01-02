@@ -17,7 +17,14 @@
 {{end}}
 
 {{define "album_card"}}
-<div class="grid-card album-card" data-ctx-type="album" data-ctx-mbid="{{.MBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.Href}}"{{if .LocalDetailURL}} data-local-href="{{.LocalDetailURL}}"{{end}}{{if .LocalOnly}} data-local-view="1"{{end}} data-title="{{.Title}}" data-artist="{{.Artist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.MBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.TrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
+{{- $status := ""}}{{if .StatusLabel}}{{$status = .StatusLabel}}{{end -}}
+{{- $isMissing := or (eq $status "Not Downloaded") (eq $status "Missing") (hasPrefix $status "Partial") (eq $status "Wanted") -}}
+{{- $isOwned := or (eq $status "Owned") (eq $status "In Library") (eq $status "Local Only") .LocalOnly (and .TrackCount (gt .TrackCount 0) (not $isMissing) (ne $status "Downloading")) -}}
+{{- $selKey := ""}}{{if .ReleaseGroupMBID}}{{$selKey = .ReleaseGroupMBID}}{{end -}}
+{{- if and (not $selKey) .MBID}}{{$selKey = .MBID}}{{end -}}
+{{- if and (not $selKey) .TrackID (gt .TrackID 0)}}{{$selKey = printf "track:%d" .TrackID}}{{end -}}
+{{- if and (not $selKey) .Href}}{{$selKey = .Href}}{{end -}}
+<div class="grid-card album-card" data-ctx-type="album" data-select-key="{{$selKey}}" data-owned="{{if $isOwned}}1{{else}}0{{end}}" data-missing="{{if $isMissing}}1{{else}}0{{end}}" data-ctx-mbid="{{.MBID}}" data-ctx-rg-mbid="{{.ReleaseGroupMBID}}" data-ctx-artist="{{.Artist}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-href="{{.Href}}"{{if .LocalDetailURL}} data-local-href="{{.LocalDetailURL}}"{{end}}{{if .LocalOnly}} data-local-view="1"{{end}} data-title="{{.Title}}" data-artist="{{.Artist}}" data-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.MBID}}" data-rg-mbid="{{.ReleaseGroupMBID}}" data-track-id="{{.TrackID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
   {{if .Selectable}}<button type="button" class="select-pill" aria-label="Select album" title="Select">✓</button>{{end}}
   <button type="button" class="card-more" aria-label="Album options" title="Options">⋯</button>
   <img class="thumb" src="{{thumbURL .CoverURL}}" alt="" width="300" height="300" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=FALLBACK_COVER;">
