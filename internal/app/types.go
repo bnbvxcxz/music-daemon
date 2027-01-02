@@ -551,6 +551,9 @@ type FooterStatus struct {
 	QuarantineCnt          int
 	ReviewCnt              int
 	HealthCnt              int
+	ImportErrCnt           int
+	ImportWarnCnt          int
+	ImportActiveCnt        int
 	FreeBytes              uint64
 	TotalBytes             uint64
 	StorageLabel           string

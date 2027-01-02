@@ -624,13 +624,13 @@ func hasConfiguredDownloader(dc DownloaderConfig) bool {
 	return (dc.IsSourceEnabled("slskd") && strings.TrimSpace(dc.SlskdURL) != "") || dc.IsSourceEnabled("ytdlp")
 }
 
-func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnabled, noDownloader bool, pending, failed, healthCnt, qCount int) {
+func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnabled, noDownloader bool, pending, failed, healthCnt, qCount, importErr, importWarn, importActive int) {
 	qCtx, qCancel := store.WithStatementTimeout(ctx, 5*time.Second)
 	defer qCancel()
 	if b.st != nil && b.st.HasDB() {
 		var wg sync.WaitGroup
 		var states map[string]string
-		wg.Add(3)
+		wg.Add(4)
 		go func(ctx context.Context) {
 			defer wg.Done()
 			states = b.getStatesMap(ctx, []string{store.StateKeyQueuePaused, store.StateKeyDownloaderConfig})
@@ -644,6 +644,10 @@ func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnable
 			_, failedJobs, staleJobs, _ := b.st.Jobs().CountJobHealth(ctx)
 			healthCnt = failedJobs + staleJobs
 		}(qCtx)
+		go func(ctx context.Context) {
+			defer wg.Done()
+			importErr, importWarn, importActive, _ = b.st.Uploads().CountSessionBadgeStates(ctx)
+		}(qCtx)
 		wg.Wait()
 		if raw, ok := states[store.StateKeyQueuePaused]; ok {
 			paused = strings.TrimSpace(strings.Trim(raw, `"`)) == "true"
@@ -651,14 +655,24 @@ func (b *StoreBackend) loadFooterDBCounts(ctx context.Context) (paused, slEnable
 		dc := b.loadDownloaderConfigWithStates(qCtx, states)
 		slEnabled = dc.IsSourceEnabled("slskd")
 		noDownloader = !hasConfiguredDownloader(dc)
-		return paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount
+		return paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount, importErr, importWarn, importActive
 	}
 	paused, _ = b.IsQueuePaused(qCtx)
 	qCount = b.countQuarantineFiles(ctx)
+	for _, sess := range b.ListUploadSessions(ctx) {
+		switch sess.Status {
+		case "error", "paused":
+			importErr++
+		case "ready", "partial_failed":
+			importWarn++
+		case "uploading", "extracting", "importing":
+			importActive++
+		}
+	}
 	dc := b.loadDownloaderConfig(qCtx)
 	slEnabled = dc.IsSourceEnabled("slskd")
 	noDownloader = !hasConfiguredDownloader(dc)
-	return paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount
+	return paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount, importErr, importWarn, importActive
 }
 
 // FooterStatus implements FooterStatus.
@@ -666,7 +680,7 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 	const footerCacheTTL = 5 * time.Second
 	seq := b.currentLibrarySeq()
 	var paused, slEnabled, noDownloader bool
-	var pending, failed, healthCnt, qCount int
+	var pending, failed, healthCnt, qCount, importErr, importWarn, importActive int
 	b.lib.mu.RLock()
 	cachedFooter, cacheHit := b.lib.footer.getWithSeq(footerCacheTTL, seq, time.Now())
 	if cacheHit {
@@ -675,13 +689,16 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		failed = cachedFooter.FailedWanted
 		healthCnt = cachedFooter.HealthCnt
 		qCount = cachedFooter.QuarantineCnt
+		importErr = cachedFooter.ImportErrCnt
+		importWarn = cachedFooter.ImportWarnCnt
+		importActive = cachedFooter.ImportActiveCnt
 		slEnabled = !cachedFooter.NoDownloaderConfigured
 		noDownloader = cachedFooter.NoDownloaderConfigured
 	}
 	b.lib.mu.RUnlock()
 
 	if !cacheHit {
-		paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount = b.loadFooterDBCounts(ctx)
+		paused, slEnabled, noDownloader, pending, failed, healthCnt, qCount, importErr, importWarn, importActive = b.loadFooterDBCounts(ctx)
 	}
 	reviewCnt := failed + qCount
 	b.diag.mu.RLock()
@@ -707,6 +724,9 @@ func (b *StoreBackend) FooterStatus(ctx context.Context) FooterStatus {
 		QuarantineCnt:          qCount,
 		ReviewCnt:              reviewCnt,
 		HealthCnt:              healthCnt,
+		ImportErrCnt:           importErr,
+		ImportWarnCnt:          importWarn,
+		ImportActiveCnt:        importActive,
 		Goroutines:             goroutines,
 		HeapAllocMB:            heapMB,
 		ActiveHeavyJobs:        activeHeavy,

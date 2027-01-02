@@ -89,3 +89,64 @@ func TestFooterStatusPreservesActiveSidebarNav(t *testing.T) {
 		t.Fatalf("expected Monitored and Activity sidebar labels, got:\n%s", body)
 	}
 }
+
+func TestBuildNavSectionsImportBadgePrecedence(t *testing.T) {
+	t.Parallel()
+	findNav := func(footer FooterStatus, key string) NavItem {
+		for _, sec := range BuildNavSections(footer) {
+			for _, item := range sec.Items {
+				if item.Key == key {
+					return item
+				}
+			}
+		}
+		t.Fatalf("missing nav item %q", key)
+		return NavItem{}
+	}
+
+	cases := []struct {
+		name     string
+		footer   FooterStatus
+		wantCnt  int
+		wantKind string
+	}{
+		{
+			name:     "hidden when zero",
+			footer:   FooterStatus{},
+			wantCnt:  0,
+			wantKind: "",
+		},
+		{
+			name:     "neutral when only active",
+			footer:   FooterStatus{ImportActiveCnt: 3},
+			wantCnt:  3,
+			wantKind: "",
+		},
+		{
+			name:     "warn beats neutral",
+			footer:   FooterStatus{ImportWarnCnt: 2, ImportActiveCnt: 3},
+			wantCnt:  2,
+			wantKind: "warn",
+		},
+		{
+			name:     "err beats warn and neutral",
+			footer:   FooterStatus{ImportErrCnt: 1, ImportWarnCnt: 2, ImportActiveCnt: 3},
+			wantCnt:  1,
+			wantKind: "err",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := findNav(tc.footer, "import")
+			if got.Badge != tc.wantCnt || got.BadgeKind != tc.wantKind {
+				t.Fatalf("import badge = (%d, %q), want (%d, %q)", got.Badge, got.BadgeKind, tc.wantCnt, tc.wantKind)
+			}
+		})
+	}
+
+	// Ensure /review stays strictly for Failed Grabs + Quarantine and does not count import sessions.
+	rev := findNav(FooterStatus{ReviewCnt: 2, QuarantineCnt: 1, ImportErrCnt: 4, ImportWarnCnt: 5, ImportActiveCnt: 6}, "review")
+	if rev.Badge != 3 || rev.BadgeKind != "warn" {
+		t.Fatalf("review badge = (%d, %q), want (3, \"warn\")", rev.Badge, rev.BadgeKind)
+	}
+}

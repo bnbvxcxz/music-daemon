@@ -31,6 +31,18 @@ func BuildNavSections(footer FooterStatus) []NavSection {
 	actBadge := footer.PendingJobs
 	actKind := ""
 
+	// Import badge precedence: err (error/paused) > warn (awaiting review) > neutral (active) > hidden.
+	importBadge := 0
+	importKind := ""
+	switch {
+	case footer.ImportErrCnt > 0:
+		importBadge, importKind = footer.ImportErrCnt, "err"
+	case footer.ImportWarnCnt > 0:
+		importBadge, importKind = footer.ImportWarnCnt, "warn"
+	case footer.ImportActiveCnt > 0:
+		importBadge, importKind = footer.ImportActiveCnt, ""
+	}
+
 	return []NavSection{
 		{
 			Title: "Library",
@@ -45,7 +57,7 @@ func BuildNavSections(footer FooterStatus) []NavSection {
 			Items: []NavItem{
 				{Key: "artists", Label: "Monitored", Href: "/artists"},
 				{Key: "queue", Label: "Activity", Href: "/activity", Badge: actBadge, BadgeKind: actKind},
-				{Key: "import", Label: "Import", Href: "/import"},
+				{Key: "import", Label: "Import", Href: "/import", Badge: importBadge, BadgeKind: importKind},
 			},
 		},
 		{
