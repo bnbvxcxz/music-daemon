@@ -229,6 +229,15 @@ func (b *StoreBackend) resolveSearchMBIDRemote(ctx context.Context, raw string) 
 	return SearchView{}, false, nil
 }
 
+func fetchArtistBasicOrProfile(ctx context.Context, fetcher CatalogFetcher, mbid string) (mb.ArtistProfile, error) {
+	if bf, ok := fetcher.(interface {
+		GetArtistBasic(ctx context.Context, mbid string) (mb.ArtistProfile, error)
+	}); ok {
+		return bf.GetArtistBasic(ctx, mbid)
+	}
+	return fetcher.GetArtistProfile(ctx, mbid)
+}
+
 func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogFetcher, raw string, typed domain.TypedMBID) (SearchView, bool, error) {
 	switch typed.Kind {
 	case domain.MBIDKindReleaseGroup:
@@ -274,17 +283,7 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 			},
 		}, true, nil
 	case domain.MBIDKindArtist:
-		var (
-			prof mb.ArtistProfile
-			err  error
-		)
-		if bf, ok := fetcher.(interface {
-			GetArtistBasic(ctx context.Context, mbid string) (mb.ArtistProfile, error)
-		}); ok {
-			prof, err = bf.GetArtistBasic(ctx, typed.MBID)
-		} else {
-			prof, err = fetcher.GetArtistProfile(ctx, typed.MBID)
-		}
+		prof, err := fetchArtistBasicOrProfile(ctx, fetcher, typed.MBID)
 		if err != nil {
 			if isMBNotFound(err) {
 				return SearchView{}, false, nil

@@ -526,6 +526,33 @@ func isrcHitConsistent(hit mb.RecordingSearchHit, tr store.LibraryTrackRow) bool
 	return true
 }
 
+func (w *Worker) matchSingleISRCHit(ctx context.Context, grp localAlbumGroup, tr store.LibraryTrackRow, hit mb.RecordingSearchHit, lister ReleaseGroupLister) (metadataMatchCandidate, bool, error) {
+	if !isrcHitConsistent(hit, tr) {
+		return metadataMatchCandidate{}, false, nil
+	}
+	rgID := domain.NormalizeMBID(hit.ReleaseGroupMBID)
+	if !domain.IsValidMBID(rgID) && domain.IsValidMBID(hit.ArtistMBID) {
+		if rgFinder, ok := w.mb.(interface {
+			FindTrackReleaseGroup(ctx context.Context, artistMBID, trackName, albumName string) (string, error)
+		}); ok {
+			resolved, fErr := rgFinder.FindTrackReleaseGroup(ctx, hit.ArtistMBID, hit.Title, grp.title)
+			if fErr != nil {
+				return metadataMatchCandidate{}, false, fErr
+			}
+			rgID = domain.NormalizeMBID(resolved)
+		}
+	}
+	if !domain.IsValidMBID(rgID) || lister == nil {
+		return metadataMatchCandidate{}, false, nil
+	}
+	editions, gErr := w.cachedGetReleaseGroupReleases(ctx, lister, rgID, releaseGroupCacheTTL)
+	if gErr != nil {
+		return metadataMatchCandidate{}, false, gErr
+	}
+	cand, matched, _ := selectStrictBestCandidateWithReason(grp, editions, false, 0)
+	return cand, matched, nil
+}
+
 func (w *Worker) findMatchViaEmbeddedISRC(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
 	lookup, ok := w.mb.(ISRCLookup)
 	if !ok || w.tagger == nil {
@@ -535,7 +562,7 @@ func (w *Worker) findMatchViaEmbeddedISRC(ctx context.Context, grp localAlbumGro
 	if tb == nil {
 		return metadataMatchCandidate{}, false, "", nil
 	}
-	lister, hasLister := w.mb.(ReleaseGroupLister)
+	lister, _ := w.mb.(ReleaseGroupLister)
 	maxSamples := min(len(grp.tracks), 2)
 	for i := 0; i < maxSamples; i++ {
 		tr := grp.tracks[i]
@@ -556,29 +583,11 @@ func (w *Worker) findMatchViaEmbeddedISRC(ctx context.Context, grp localAlbumGro
 			return metadataMatchCandidate{}, false, skipReasonLookupError, lErr
 		}
 		for _, hit := range hits {
-			if !isrcHitConsistent(hit, tr) {
-				continue
+			cand, matched, mErr := w.matchSingleISRCHit(ctx, grp, tr, hit, lister)
+			if mErr != nil {
+				return metadataMatchCandidate{}, false, skipReasonLookupError, mErr
 			}
-			rgID := domain.NormalizeMBID(hit.ReleaseGroupMBID)
-			if !domain.IsValidMBID(rgID) && domain.IsValidMBID(hit.ArtistMBID) {
-				if rgFinder, ok := w.mb.(interface {
-					FindTrackReleaseGroup(ctx context.Context, artistMBID, trackName, albumName string) (string, error)
-				}); ok {
-					resolved, fErr := rgFinder.FindTrackReleaseGroup(ctx, hit.ArtistMBID, hit.Title, grp.title)
-					if fErr != nil {
-						return metadataMatchCandidate{}, false, skipReasonLookupError, fErr
-					}
-					rgID = domain.NormalizeMBID(resolved)
-				}
-			}
-			if !domain.IsValidMBID(rgID) || !hasLister {
-				continue
-			}
-			editions, gErr := w.cachedGetReleaseGroupReleases(ctx, lister, rgID, releaseGroupCacheTTL)
-			if gErr != nil {
-				return metadataMatchCandidate{}, false, skipReasonLookupError, gErr
-			}
-			if cand, matched, _ := selectStrictBestCandidateWithReason(grp, editions, false, 0); matched {
+			if matched {
 				return cand, true, "", nil
 			}
 		}
