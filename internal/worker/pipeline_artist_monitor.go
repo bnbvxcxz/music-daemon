@@ -335,7 +335,7 @@ func (w *Worker) isReleaseGroupCompleteInLibrary(ctx context.Context, rgMBID str
 	if w.mb == nil {
 		return true
 	}
-	rel, err := w.mb.ResolveBestRelease(ctx, rgMBID)
+	rel, err := w.cachedResolveBestRelease(ctx, rgMBID, releaseGroupCacheTTL)
 	if err != nil || len(rel.Tracks) == 0 {
 		return true
 	}

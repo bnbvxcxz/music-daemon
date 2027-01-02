@@ -140,13 +140,13 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 			if !domain.IsValidMBID(targetRG) {
 				targetRG = p.ReleaseMBID
 			}
-			if rgRel, rgErr := w.mb.ResolveBestRelease(ctx, targetRG); rgErr == nil && len(rgRel.Tracks) > 0 {
+			if rgRel, rgErr := w.cachedResolveBestRelease(ctx, targetRG, releaseGroupCacheTTL); rgErr == nil && len(rgRel.Tracks) > 0 {
 				rel, err = rgRel, nil
 				w.persistFallbackRelease(ctx, p.WantedID, rel)
 			}
 		}
 	case domain.IsValidMBID(p.ReleaseGroupMBID):
-		rel, err = w.mb.ResolveBestRelease(ctx, p.ReleaseGroupMBID)
+		rel, err = w.cachedResolveBestRelease(ctx, p.ReleaseGroupMBID, releaseGroupCacheTTL)
 	case len(p.FallbackTracks) > 0 && strings.TrimSpace(p.Title) != "":
 		rel = domain.Release{
 			ArtistCredit: domain.FirstNonEmpty(p.ArtistName, "Unknown Artist"),
@@ -165,7 +165,7 @@ func (w *Worker) resolveReleaseForAcquire(ctx context.Context, p ReleaseAcquireP
 
 	var officialTitle string
 	if NeedsCanonicalTracklist(rel) {
-		if officialRel, oErr := w.mb.ResolveBestRelease(ctx, rel.ReleaseGroupMBID); oErr == nil && len(officialRel.Tracks) > 0 {
+		if officialRel, oErr := w.cachedResolveBestRelease(ctx, rel.ReleaseGroupMBID, releaseGroupCacheTTL); oErr == nil && len(officialRel.Tracks) > 0 {
 			officialTitle = officialRel.Title
 			rel = MergeCanonicalTracklist(rel, officialRel)
 		}

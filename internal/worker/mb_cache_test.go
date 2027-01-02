@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"testing"
@@ -235,5 +236,38 @@ func TestEntityCacheKindsRoundTripWithoutCollision(t *testing.T) {
 		if !found || stale || got["kind"] != string(k) {
 			t.Fatalf("GetEntityCacheJSON(%q) = (found=%v, stale=%v, got=%v), want kind=%q", k, found, stale, got, k)
 		}
+	}
+}
+
+func TestCachedResolveBestReleaseReusesEditionsAndReleaseCache(t *testing.T) {
+	const (
+		rgMBID  = "22222222-2222-4222-8222-222222222222"
+		relMBID = "33333333-3333-4333-8333-333333333333"
+	)
+	conn := &memEntityCacheConnector{rows: make(map[string]string)}
+	db := sql.OpenDB(conn)
+	t.Cleanup(func() { _ = db.Close() })
+
+	mbCli := &countingCacheMBClient{
+		rgRels: []domain.Release{{MBID: relMBID, ReleaseGroupMBID: rgMBID, Title: "GAME", Status: "Official", Format: "CD"}},
+		rel: domain.Release{
+			MBID:             relMBID,
+			ReleaseGroupMBID: rgMBID,
+			Title:            "GAME",
+			Tracks:           []domain.TrackManifest{{Title: "Track 1", DurationMS: 180000}},
+		},
+	}
+	w := &Worker{st: store.New(db), mb: mbCli}
+
+	got1, err := w.cachedResolveBestRelease(context.Background(), rgMBID, releaseGroupCacheTTL)
+	if err != nil || got1.MBID != relMBID {
+		t.Fatalf("first cachedResolveBestRelease = (%+v, %v)", got1, err)
+	}
+	got2, err := w.cachedResolveBestRelease(context.Background(), rgMBID, releaseGroupCacheTTL)
+	if err != nil || got2.MBID != relMBID {
+		t.Fatalf("second cachedResolveBestRelease = (%+v, %v)", got2, err)
+	}
+	if mbCli.rgCalls != 1 || mbCli.relCalls != 1 {
+		t.Fatalf("expected (rgCalls=1, relCalls=1) after two cachedResolveBestRelease calls, got (%d, %d)", mbCli.rgCalls, mbCli.relCalls)
 	}
 }

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -146,6 +147,29 @@ func (w *Worker) cachedLookupISRC(ctx context.Context, lookup ISRCLookup, normIS
 		_ = store.PutEntityCacheJSON(ctx, w.st, store.EntityCacheKindISRC, normISRC, cachedISRCLookup{Hits: hits})
 	}
 	return hits, nil
+}
+
+func (w *Worker) cachedResolveBestRelease(ctx context.Context, rgMBID string, maxAge time.Duration) (domain.Release, error) {
+	norm := domain.NormalizeMBID(rgMBID)
+	if w.mb == nil || !domain.IsValidMBID(norm) {
+		return domain.Release{}, nil
+	}
+	lister, ok := w.mb.(ReleaseGroupLister)
+	if !ok || lister == nil {
+		return w.mb.ResolveBestRelease(ctx, norm)
+	}
+	candidates, err := w.cachedGetReleaseGroupReleases(ctx, lister, norm, maxAge)
+	if err != nil {
+		return domain.Release{}, err
+	}
+	if len(candidates) == 0 {
+		return w.mb.ResolveBestRelease(ctx, norm)
+	}
+	best, ok := mb.SelectBestRelease(candidates)
+	if !ok {
+		return domain.Release{}, fmt.Errorf("no releases found for release group %s", norm)
+	}
+	return w.cachedGetRelease(ctx, best.MBID, releaseCacheTTL)
 }
 
 func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAge time.Duration) (domain.Release, error) {
