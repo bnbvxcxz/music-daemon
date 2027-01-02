@@ -75,6 +75,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /status/footer", s.handleFooterStatus)
+	mux.HandleFunc("GET /status/scan", s.handleScanProgressStatus)
 	mux.HandleFunc("GET /static/{file}", s.handleStaticAsset)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

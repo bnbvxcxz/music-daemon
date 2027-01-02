@@ -869,6 +869,21 @@ func navKeyFromURL(raw string) string {
 	}
 }
 
+func (s *Server) handleScanProgressStatus(w http.ResponseWriter, r *http.Request) {
+	t := s.templates["home"]
+	if t == nil {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	var scan LibraryScanStatus
+	if sp, ok := s.backend.(interface {
+		ScanProgress(context.Context) LibraryScanStatus
+	}); ok {
+		scan = sp.ScanProgress(r.Context())
+	}
+	renderPartialTemplate(w, t, "home_scan_progress", scan)
+}
+
 func (s *Server) handleFooterStatus(w http.ResponseWriter, r *http.Request) {
 	t := s.templates["home"]
 	if t == nil {

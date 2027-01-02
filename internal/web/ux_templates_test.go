@@ -334,3 +334,46 @@ func TestSearchPageDoesNotBlockOnRemoteMBIDLookup(t *testing.T) {
 		t.Fatalf("HX-Redirect = %q, want %q", got, "/artists/mbz/"+mbid)
 	}
 }
+
+type scanProgressOnlyBackend struct {
+	*fakeWebBackend
+	homeCalls int
+	scanCalls int
+	scan      app.LibraryScanStatus
+}
+
+func (b *scanProgressOnlyBackend) GetHome(_ context.Context) (app.HomeView, error) {
+	b.homeCalls++
+	return app.HomeView{Scan: b.scan}, nil
+}
+
+func (b *scanProgressOnlyBackend) ScanProgress(_ context.Context) app.LibraryScanStatus {
+	b.scanCalls++
+	return b.scan
+}
+
+func TestHomeScanProgressEndpointSkipsGetHome(t *testing.T) {
+	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
+	be := &scanProgressOnlyBackend{
+		fakeWebBackend: &fakeWebBackend{guard: guard},
+		scan:           app.LibraryScanStatus{Scanning: true, Stage: "hashing", Done: 42, Total: 100},
+	}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/status/scan", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /status/scan status=%d", rec.Code)
+	}
+	if be.homeCalls != 0 || be.scanCalls != 1 {
+		t.Fatalf("expected GET /status/scan to call ScanProgress (1) without GetHome (0); got home=%d scan=%d", be.homeCalls, be.scanCalls)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`id="home-scan-progress"`, `hx-get="/status/scan"`, `hashing`, `(42 / 100 tracks)`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in /status/scan response: %s", want, body)
+		}
+	}
+}

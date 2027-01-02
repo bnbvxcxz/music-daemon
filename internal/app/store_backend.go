@@ -1069,11 +1069,11 @@ func (b *StoreBackend) RecordUIActivity(now time.Time) {
 	}
 }
 
-// GetHome implements GetHome.
-func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
-	var hv HomeView
+// ScanProgress returns the current in-memory library scan state without querying the database.
+func (b *StoreBackend) ScanProgress(ctx context.Context) LibraryScanStatus {
 	b.diag.mu.RLock()
-	hv.Scan = LibraryScanStatus{
+	defer b.diag.mu.RUnlock()
+	scan := LibraryScanStatus{
 		Scanning:  b.diag.scanRunning,
 		Stage:     b.diag.scanStage,
 		Done:      b.diag.scanDone,
@@ -1081,9 +1081,15 @@ func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
 		LastError: b.diag.lastScanErr,
 	}
 	if !b.diag.lastScanAt.IsZero() {
-		hv.Scan.LastScanAt = FormatTimeInCtx(ctx, b.diag.lastScanAt, "2006-01-02 15:04:05 MST")
+		scan.LastScanAt = FormatTimeInCtx(ctx, b.diag.lastScanAt, "2006-01-02 15:04:05 MST")
 	}
-	b.diag.mu.RUnlock()
+	return scan
+}
+
+// GetHome implements GetHome.
+func (b *StoreBackend) GetHome(ctx context.Context) (HomeView, error) {
+	var hv HomeView
+	hv.Scan = b.ScanProgress(ctx)
 	hv.SubsonicConfigured = strings.TrimSpace(b.loadDownloaderConfig(ctx).SubsonicURL) != ""
 
 	var wg sync.WaitGroup

@@ -18,16 +18,7 @@
   </div>
 </div>
 
-<div id="home-scan-progress" {{if .Home.Scan.Scanning}}hx-get="/" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#home-scan-progress" hx-target="#home-scan-progress" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
-  {{if .Home.Scan.Scanning}}
-  <div class="card banner-warn" style="margin-bottom:0.85rem;padding:0.45rem 0.75rem;justify-content:space-between;gap:0.75rem;">
-    <span><span class="md-spinner"></span><strong>Library Scan:</strong> {{if .Home.Scan.Stage}}{{.Home.Scan.Stage}}{{else}}scanning{{end}}{{if gt .Home.Scan.Done 0}} ({{.Home.Scan.Done}}{{if gt .Home.Scan.Total 0}} / {{.Home.Scan.Total}}{{end}} tracks){{end}}</span>
-    {{if and (gt .Home.Scan.Total 0) (gt .Home.Scan.Done 0)}}
-    <progress value="{{.Home.Scan.Done}}" max="{{.Home.Scan.Total}}" style="width:160px;height:8px;"></progress>
-    {{end}}
-  </div>
-  {{end}}
-</div>
+{{template "home_scan_progress" .Home.Scan}}
 
 {{if .Message}}<div class="flash-toast" role="status"><span>{{.Message}}</span></div>{{end}}
 {{if .Error}}<div class="flash-toast flash-toast-err" role="alert"><span>{{.Error}}</span></div>{{end}}
@@ -137,4 +128,17 @@
   </table></div>
 </div>
 {{end}}
+{{end}}
+
+{{define "home_scan_progress"}}
+<div id="home-scan-progress" {{if .Scanning}}hx-get="/status/scan" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-target="#home-scan-progress" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+  {{if .Scanning}}
+  <div class="card banner-warn" style="margin-bottom:0.85rem;padding:0.45rem 0.75rem;justify-content:space-between;gap:0.75rem;">
+    <span><span class="md-spinner"></span><strong>Library Scan:</strong> {{if .Stage}}{{.Stage}}{{else}}scanning{{end}}{{if gt .Done 0}} ({{.Done}}{{if gt .Total 0}} / {{.Total}}{{end}} tracks){{end}}</span>
+    {{if and (gt .Total 0) (gt .Done 0)}}
+    <progress value="{{.Done}}" max="{{.Total}}" style="width:160px;height:8px;"></progress>
+    {{end}}
+  </div>
+  {{end}}
+</div>
 {{end}}
