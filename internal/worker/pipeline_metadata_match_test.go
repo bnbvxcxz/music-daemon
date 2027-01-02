@@ -130,19 +130,25 @@ func TestMetadataMatchCooldownExponentialBackoff(t *testing.T) {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 	m := make(map[string]MetadataMatchCooldownEntry)
 
-	recordMetadataMatchCooldown(m, "k", now)
+	recordMetadataMatchCooldown(m, "k", now, "no MB hits")
 	if got := m["k"].CooldownUntil.Sub(now); got != 7*24*time.Hour {
 		t.Fatalf("attempt 1 cooldown = %v, want 7d", got)
 	}
-	recordMetadataMatchCooldown(m, "k", now)
+	if m["k"].LastReason != "no MB hits" {
+		t.Fatalf("attempt 1 LastReason = %q, want %q", m["k"].LastReason, "no MB hits")
+	}
+	recordMetadataMatchCooldown(m, "k", now, "low confidence")
 	if got := m["k"].CooldownUntil.Sub(now); got != 14*24*time.Hour {
 		t.Fatalf("attempt 2 cooldown = %v, want 14d", got)
 	}
-	recordMetadataMatchCooldown(m, "k", now)
+	if m["k"].LastReason != "low confidence" {
+		t.Fatalf("attempt 2 LastReason = %q, want %q", m["k"].LastReason, "low confidence")
+	}
+	recordMetadataMatchCooldown(m, "k", now, "")
 	if got := m["k"].CooldownUntil.Sub(now); got != 28*24*time.Hour {
 		t.Fatalf("attempt 3 cooldown = %v, want 28d", got)
 	}
-	recordMetadataMatchCooldown(m, "k", now)
+	recordMetadataMatchCooldown(m, "k", now, "")
 	if got := m["k"].CooldownUntil.Sub(now); got != 30*24*time.Hour {
 		t.Fatalf("attempt 4 cooldown = %v, want 30d cap", got)
 	}

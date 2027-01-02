@@ -356,7 +356,7 @@
       <td class="actions">
         <a class="btn" href="/albums/local/{{.ID}}">Open Album</a>
         <button type="button" data-edit-track="{{.ID}}">Edit / Match</button>
-        <button type="button" hx-post="/tracks/{{.ID}}/toggle-ignore-mb" hx-vals='{"redirect":"{{$.HealthReturnURL}}"}' title="Mark local-only and exclude from Missing Release MBID">Ignore MB</button>
+        <button type="button" hx-post="/tracks/{{.ID}}/toggle-ignore-mb" hx-vals='{"redirect":"{{$.HealthReturnURL}}"}' title="{{if $.ShowDismissed}}Restore MusicBrainz matching for this track{{else}}Mark local-only and exclude from Missing Release MBID{{end}}">{{if $.ShowDismissed}}Restore MB Matching{{else}}Ignore MB{{end}}</button>
       </td>
     </tr>
     {{else}}
@@ -375,19 +375,26 @@
       <td><span class="badge badge-warn">{{.TrackCount}} track(s)</span></td>
       <td>
         {{if .CooldownActive}}
-          <span class="badge badge-warn">Cooldown (attempt {{.CooldownAttempts}} · until {{.CooldownUntil}})</span>
+          <span class="badge badge-warn"{{if .CooldownReason}} title="{{.CooldownReason}}"{{end}}>Cooldown (attempt {{.CooldownAttempts}} · until {{.CooldownUntil}}){{if .CooldownReason}} — {{.CooldownReason}}{{end}}</span>
+          {{if .Key}}
+          <form method="post" action="/maintenance/auto-match/reset-cooldowns" class="inline" style="margin-left:0.3rem;">
+            <input type="hidden" name="album_key" value="{{.Key}}">
+            <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+            <button type="submit" title="Clear cooldown and retry this album on the next auto-match run">Retry Album</button>
+          </form>
+          {{end}}
         {{else}}
           <span class="muted">Queued/Ready</span>
         {{end}}
       </td>
       <td class="actions">
         <a class="btn" href="/albums/local/{{.FirstTrackID}}">Open Album</a>
-        <button type="button" data-edit-track="{{.FirstTrackID}}">Edit / Match</button>
+        <button type="button" data-ui-action="pick-release-mbid" data-query="{{.ArtistName}} {{.AlbumTitle}}" data-action="/albums/local/{{.FirstTrackID}}/match" data-redirect="{{$.HealthReturnURL}}">Edit / Match</button>
         <form method="post" action="/library/tracks/batch" class="inline">
           {{range .TrackIDs}}<input type="hidden" name="track_ids" value="{{.}}">{{end}}
-          <input type="hidden" name="action" value="ignore_mb">
+          <input type="hidden" name="action" value="{{if $.ShowDismissed}}unignore_mb{{else}}ignore_mb{{end}}">
           <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
-          <button type="submit" title="Mark all tracks in this album local-only">Ignore MB</button>
+          <button type="submit" title="{{if $.ShowDismissed}}Restore MusicBrainz matching for all tracks in this album{{else}}Mark all tracks in this album local-only{{end}}">{{if $.ShowDismissed}}Restore MB Matching{{else}}Ignore MB{{end}}</button>
         </form>
       </td>
     </tr>

@@ -582,6 +582,7 @@ type MissingMBIDAlbumGroup struct {
 	CooldownActive   bool
 	CooldownAttempts int
 	CooldownUntil    string
+	CooldownReason   string
 }
 
 // LibraryHealthView represents LibraryHealthView data.

@@ -802,6 +802,30 @@ func (s *Server) handleEnqueueMetadataMatch(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleResetMetadataMatchCooldowns(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	if albumKey := strings.TrimSpace(r.FormValue("album_key")); albumKey != "" {
+		if single, ok := s.backend.(interface {
+			ResetMetadataMatchAlbumCooldown(context.Context, string) (bool, error)
+		}); ok {
+			clearedOne, err := single.ResetMetadataMatchAlbumCooldown(r.Context(), albumKey)
+			if err != nil {
+				writeUserError(w, http.StatusInternalServerError, err)
+				return
+			}
+			msg := "Album cooldown was already cleared"
+			cleared := 0
+			if clearedOne {
+				msg = "Cleared auto-match cooldown for album"
+				cleared = 1
+			}
+			if wantsJSON(r) {
+				writeJSON(w, http.StatusOK, map[string]any{"cleared": cleared, "album_key": albumKey, "message": msg})
+				return
+			}
+			redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=missing_mbids"), msg)
+			return
+		}
+	}
 	cleared, err := s.backend.ResetMetadataMatchCooldowns(r.Context())
 	if err != nil {
 		writeUserError(w, http.StatusInternalServerError, err)

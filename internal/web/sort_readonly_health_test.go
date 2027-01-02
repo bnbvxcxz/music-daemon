@@ -165,6 +165,7 @@ func TestHealthMissingMBIDsStatusStripAndResetCooldowns(t *testing.T) {
 			},
 			MissingMBIDAlbums: []app.MissingMBIDAlbumGroup{
 				{
+					Key:              "/music/artist-a/cooled|cooled album",
 					ArtistName:       "Artist A",
 					AlbumTitle:       "Cooled Album",
 					FirstTrackID:     1,
@@ -173,6 +174,7 @@ func TestHealthMissingMBIDsStatusStripAndResetCooldowns(t *testing.T) {
 					CooldownActive:   true,
 					CooldownAttempts: 2,
 					CooldownUntil:    "2027-01-05",
+					CooldownReason:   "no MB release candidates",
 				},
 				{
 					ArtistName:   "Artist B",
@@ -205,13 +207,42 @@ func TestHealthMissingMBIDsStatusStripAndResetCooldowns(t *testing.T) {
 		"1 ignored",
 		"1 deferred",
 		"0 tag errors",
-		"Cooldown (attempt 2 · until 2027-01-05)",
+		"Cooldown (attempt 2 · until 2027-01-05) — no MB release candidates",
+		`name="album_key" value="/music/artist-a/cooled|cooled album"`,
+		"Retry Album",
+		`data-ui-action="pick-release-mbid"`,
+		`data-action="/albums/local/1/match"`,
 		"Queued/Ready",
 		`action="/maintenance/auto-match/reset-cooldowns"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %q in missing_mbids page body", want)
 		}
+	}
+	if strings.Contains(body, `data-edit-track="1"`) {
+		t.Fatalf("album row Edit / Match must target album match modal, not data-edit-track")
+	}
+
+	// Dismissed albums view renders Restore MB Matching + action=unignore_mb
+	be.hv.MissingMBIDs = []app.LibraryTrackRow{{ID: 7, Title: "Hidden", ArtistCredit: "Artist A", AlbumTitle: "Cooled Album", IgnoreMBMatching: true}}
+	recDis := httptest.NewRecorder()
+	h.ServeHTTP(recDis, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids&view=albums&dismissed=1", nil))
+	if recDis.Code != http.StatusOK {
+		t.Fatalf("GET /maintenance/health?tab=missing_mbids&view=albums&dismissed=1 status = %d", recDis.Code)
+	}
+	disBody := recDis.Body.String()
+	if !strings.Contains(disBody, "Restore MB Matching") || !strings.Contains(disBody, `value="unignore_mb"`) {
+		t.Fatalf("expected Restore MB Matching and unignore_mb on dismissed albums view")
+	}
+
+	// Dismissed tracks view renders Restore MB Matching
+	recDisT := httptest.NewRecorder()
+	h.ServeHTTP(recDisT, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_mbids&view=tracks&dismissed=1", nil))
+	if recDisT.Code != http.StatusOK {
+		t.Fatalf("GET /maintenance/health?tab=missing_mbids&view=tracks&dismissed=1 status = %d", recDisT.Code)
+	}
+	if !strings.Contains(recDisT.Body.String(), "Restore MB Matching") {
+		t.Fatalf("expected Restore MB Matching on dismissed tracks view")
 	}
 
 	reqR := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/maintenance/auto-match/reset-cooldowns", strings.NewReader("redirect=%2Fmaintenance%2Fhealth%3Ftab%3Dmissing_mbids"))

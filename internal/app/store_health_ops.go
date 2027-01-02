@@ -960,6 +960,7 @@ func applyAlbumCooldown(grp *MissingMBIDAlbumGroup, trackByID map[int64]LibraryT
 			grp.CooldownActive = true
 			grp.CooldownAttempts = ent.Attempts
 			grp.CooldownUntil = ent.CooldownUntil.UTC().Format("2006-01-02")
+			grp.CooldownReason = ent.LastReason
 			return
 		}
 	}

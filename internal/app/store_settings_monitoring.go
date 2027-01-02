@@ -422,6 +422,25 @@ func (b *StoreBackend) ResetMetadataMatchCooldowns(ctx context.Context) (int, er
 	return cleared, nil
 }
 
+// ResetMetadataMatchAlbumCooldown clears a single album's metadata_match cooldown timer.
+func (b *StoreBackend) ResetMetadataMatchAlbumCooldown(ctx context.Context, albumKey string) (bool, error) {
+	if b.st == nil || !b.st.HasDB() || strings.TrimSpace(albumKey) == "" {
+		return false, nil
+	}
+	cooldowns := make(map[string]worker.MetadataMatchCooldownEntry)
+	if _, err := b.st.State().GetJSON(ctx, worker.MetadataMatchCooldownsStateKey, &cooldowns); err != nil {
+		return false, err
+	}
+	if _, exists := cooldowns[albumKey]; !exists {
+		return false, nil
+	}
+	delete(cooldowns, albumKey)
+	if err := b.st.State().SetJSON(ctx, worker.MetadataMatchCooldownsStateKey, cooldowns); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (b *StoreBackend) loadUpgradeCandidateTracks(ctx context.Context, pol UpgradePolicy, defProf judge.QualityProfile) ([]TrackRow, error) {
 	excludeLossless := MeetsQualityCutoff(judge.TierFLACStandard, defProf) && MeetsQualityCutoff(judge.TierOtherLossless, defProf)
 	dbRows, err := b.st.Tracks().ListTracksCandidateCutoff(ctx, "", excludeLossless)

@@ -89,6 +89,7 @@ type MetadataMatchCooldownEntry struct {
 	Attempts      int       `json:"attempts"`
 	CooldownUntil time.Time `json:"cooldown_until"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	LastReason    string    `json:"last_reason,omitempty"`
 }
 
 // MetadataMatchAlbumKey returns the canonical cooldown map key for a track's album directory and title.
@@ -297,14 +298,14 @@ func (w *Worker) processMetadataMatchGroup(ctx context.Context, grp localAlbumGr
 		}
 		log.Printf("INFO metadata_match: skipped %q (%s, %d tracks) reason=%s",
 			grp.title, grp.artist, len(grp.tracks), skipReason)
-		recordMetadataMatchCooldown(cooldowns, grp.key, now)
+		recordMetadataMatchCooldown(cooldowns, grp.key, now, skipReason)
 		sum.SkippedLowConfidence++
 		return false, true, nil
 	}
 	tagFails, applyErr := w.applyMetadataMatch(ctx, grp, cand.rel)
 	if applyErr != nil {
 		log.Printf("WARN metadata_match: failed to persist match for %q (%s) -> %s: %v", grp.title, grp.artist, cand.rel.MBID, applyErr)
-		recordMetadataMatchCooldown(cooldowns, grp.key, now)
+		recordMetadataMatchCooldown(cooldowns, grp.key, now, applyErr.Error())
 		sum.SkippedLowConfidence++
 		return false, true, nil
 	}
@@ -1136,10 +1137,16 @@ func (w *Worker) saveMetadataMatchCooldowns(ctx context.Context, m map[string]Me
 	}
 }
 
-func recordMetadataMatchCooldown(m map[string]MetadataMatchCooldownEntry, key string, now time.Time) {
+func recordMetadataMatchCooldown(m map[string]MetadataMatchCooldownEntry, key string, now time.Time, reason string) {
 	ent := m[key]
 	ent.Attempts++
 	ent.UpdatedAt = now
+	if r := strings.TrimSpace(reason); r != "" {
+		if len(r) > 240 {
+			r = r[:240]
+		}
+		ent.LastReason = r
+	}
 	dur := metadataMatchBaseCooldown
 	for i := 1; i < ent.Attempts && dur < metadataMatchMaxCooldown; i++ {
 		dur *= 2

@@ -884,6 +884,35 @@ if (!window.__mdPickReleaseWired) {
   document.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-ui-action='pick-release-mbid']");
     if (!btn) return;
+    const actionUrl = btn.dataset.action || "";
+    if (actionUrl) {
+      const targetInp = {
+        set value(mbid) {
+          if (!mbid) return;
+          const form = document.createElement("form");
+          form.method = "post";
+          form.action = actionUrl;
+          const mbidInp = document.createElement("input");
+          mbidInp.type = "hidden";
+          mbidInp.name = "target_release_mbid";
+          mbidInp.value = mbid;
+          form.appendChild(mbidInp);
+          const redirInp = document.createElement("input");
+          redirInp.type = "hidden";
+          redirInp.name = "redirect";
+          redirInp.value = btn.dataset.redirect || window.location.pathname + window.location.search;
+          form.appendChild(redirInp);
+          if (typeof window.mdSubmitBoostedForm === "function") {
+            window.mdSubmitBoostedForm(form);
+          } else {
+            document.body.appendChild(form);
+            form.submit();
+          }
+        }
+      };
+      openPickReleaseModal(targetInp, btn.dataset.query || "");
+      return;
+    }
     const cell = btn.closest("td") || btn.parentElement;
     const inp = cell ? cell.querySelector("input[name='release_mbid']") : null;
     openPickReleaseModal(inp, btn.dataset.query || "");
