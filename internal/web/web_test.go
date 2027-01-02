@@ -1172,7 +1172,7 @@ func (nopExtendedServices) ClearWanted(context.Context, string) (int, error) { r
 func (nopExtendedServices) ClearInvalidFailedWanted(context.Context) (int, error) {
 	return 0, nil
 }
-func (nopExtendedServices) GrabAllMissing(context.Context) (int, error)      { return 0, nil }
+func (nopExtendedServices) GrabAllMissing(context.Context) (int, error) { return 0, nil }
 
 func (nopExtendedServices) RetryFailedWanted(context.Context) (RetryFailedSummary, error) {
 	return RetryFailedSummary{}, nil
