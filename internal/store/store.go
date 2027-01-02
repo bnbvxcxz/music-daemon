@@ -282,6 +282,9 @@ func (s *Store) Tracks() TrackRepo {
 // EntityCache returns the EntityCacheRepo backed by this Store.
 func (s *Store) EntityCache() EntityCacheRepo { return &pgEntityCacheRepo{db: s.conn()} }
 
+// Uploads returns the durable upload pipeline repository.
+func (s *Store) Uploads() UploadRepo { return &pgUploadRepo{db: s.conn()} }
+
 // ProviderBudget returns a persistent provider rate-limit budget tracker.
 func (s *Store) ProviderBudget() *ProviderBudget {
 	if s == nil {
