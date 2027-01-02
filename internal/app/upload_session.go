@@ -174,6 +174,12 @@ const (
 	uploadCompletedRetention = 48 * time.Hour
 	uploadCacheFlushInterval = 2500 * time.Millisecond
 	uploadCacheFlushBytes    = 32 << 20
+	// DefaultUploadMaxDiskBytes is the default cap on upload session disk usage (20 GiB).
+	DefaultUploadMaxDiskBytes int64 = 20 << 30
+	// UploadIdleEvictAge is the minimum idle age before an uploading session can be evicted for disk pressure.
+	UploadIdleEvictAge = time.Hour
+	// UploadCleanupInterval is the background ticker interval for expired upload session cleanup.
+	UploadCleanupInterval = 15 * time.Minute
 )
 
 type uploadCacheEntry struct {
@@ -336,8 +342,8 @@ func (b *StoreBackend) FlushUploadSessionCache(ctx context.Context) {
 var (
 	// UploadMu guards active upload sessions.
 	UploadMu sync.Mutex
-	// UploadSessionTTL is the retention window for completed upload sessions.
-	UploadSessionTTL = 10 * time.Minute
+	// UploadSessionTTL is the retention window for incomplete upload sessions.
+	UploadSessionTTL = 24 * time.Hour
 	// UploadNowFn returns the current UTC time for upload session timestamps.
 	UploadNowFn = func() time.Time { return time.Now().UTC() }
 
@@ -661,11 +667,8 @@ func (b *StoreBackend) uploadCacheGetDirtyOrDisk(ctx context.Context, id string)
 	return b.loadUploadSessionDisk(ctx, id)
 }
 
-// ListUploadSessions implements ListUploadSessions.
+// ListUploadSessions lists recent upload sessions without running expiry cleanup.
 func (b *StoreBackend) ListUploadSessions(ctx context.Context) []UploadSession {
-	UploadMu.Lock()
-	b.CleanupExpiredUploadSessions(ctx)
-	UploadMu.Unlock()
 	root := b.UploadRoot(ctx)
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -867,6 +870,154 @@ func (b *StoreBackend) finishUploadSession(ctx context.Context, id string, impor
 		}
 		_ = b.SaveUploadSession(ctx, sess)
 	}
+}
+
+// SetUploadMaxDiskBytes sets the maximum total disk bytes allowed for upload sessions.
+// A value <= 0 uses the default (min of 20 GiB or 25% of free disk space).
+func (b *StoreBackend) SetUploadMaxDiskBytes(n int64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.uploadMaxDiskBytes = n
+	b.mu.Unlock()
+}
+
+func (b *StoreBackend) effectiveUploadMaxDiskBytes(root string) int64 {
+	b.mu.RLock()
+	configured := b.uploadMaxDiskBytes
+	b.mu.RUnlock()
+	if configured > 0 {
+		return configured
+	}
+	if strings.TrimSpace(root) != "" {
+		_ = os.MkdirAll(root, 0o755)
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(root, &st); err == nil {
+			avail25 := int64(st.Bavail * uint64(st.Bsize) / 4)
+			if avail25 > 0 && avail25 < DefaultUploadMaxDiskBytes {
+				return avail25
+			}
+		}
+	}
+	return DefaultUploadMaxDiskBytes
+}
+
+func uploadDirSize(dir string) int64 {
+	var total int64
+	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, iErr := d.Info(); iErr == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+type uploadEvictCandidate struct {
+	id   string
+	dir  string
+	size int64
+	ts   time.Time
+}
+
+// EnforceUploadDiskCap evicts oldest done/error sessions first, then oldest idle
+// uploading/ready sessions (>1h), until total used + neededBytes fits within the cap.
+// Returns an error only if active uploads still fill the disk cap.
+func (b *StoreBackend) EnforceUploadDiskCap(ctx context.Context, neededBytes int64) error {
+	root := b.UploadRoot(ctx)
+	capBytes := b.effectiveUploadMaxDiskBytes(root)
+	if capBytes <= 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	now := UploadNowFn()
+	idleCutoff := now.Add(-UploadIdleEvictAge)
+	var totalUsed int64
+	var tier1 []uploadEvictCandidate // done / error
+	var tier2 []uploadEvictCandidate // idle uploading / ready > 1h
+
+	for _, e := range entries {
+		if !e.IsDir() || !isSafeSessionID(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		sz := uploadDirSize(dir)
+		totalUsed += sz
+		if b.guard != nil {
+			if ro, rErr := b.guard.IsReadOnlyPath(dir); rErr != nil || ro {
+				continue
+			}
+		}
+		if b.hasActiveUploadJob(e.Name()) {
+			continue
+		}
+		sess, sErr := b.uploadCacheGetDirtyOrDisk(ctx, e.Name())
+		var ts time.Time
+		status := ""
+		if sErr == nil && sess != nil {
+			status = sess.Status
+			ts = sess.UpdatedAt
+			if ts.IsZero() {
+				ts = sess.CreatedAt
+			}
+		}
+		if ts.IsZero() {
+			if info, iErr := e.Info(); iErr == nil {
+				ts = info.ModTime()
+			}
+		}
+		cand := uploadEvictCandidate{id: e.Name(), dir: dir, size: sz, ts: ts}
+		switch status {
+		case "done", "error":
+			tier1 = append(tier1, cand)
+		case "uploading", "ready":
+			if !ts.IsZero() && ts.Before(idleCutoff) {
+				tier2 = append(tier2, cand)
+			}
+		}
+	}
+
+	if totalUsed+neededBytes <= capBytes {
+		return nil
+	}
+	evict := func(cands []uploadEvictCandidate) {
+		sort.Slice(cands, func(i, j int) bool { return cands[i].ts.Before(cands[j].ts) })
+		for _, c := range cands {
+			if totalUsed+neededBytes <= capBytes {
+				return
+			}
+			if b.hasActiveUploadJob(c.id) {
+				continue
+			}
+			unlock := LockUploadSession(c.id)
+			if !b.hasActiveUploadJob(c.id) {
+				b.CancelUploadSession(c.id)
+				b.uploadCache.delete(c.id)
+				if os.RemoveAll(c.dir) == nil {
+					totalUsed -= c.size
+					if totalUsed < 0 {
+						totalUsed = 0
+					}
+				}
+			}
+			unlock()
+		}
+	}
+	evict(tier1)
+	if totalUsed+neededBytes > capBytes {
+		evict(tier2)
+	}
+	if totalUsed+neededBytes > capBytes {
+		return fmt.Errorf("upload storage limit reached (%d MiB used, cap %d MiB); active uploads fill the disk", totalUsed>>20, capBytes>>20)
+	}
+	return nil
 }
 
 // CheckFreeDiskSpace verifies that dir has at least minBytes of free disk space.

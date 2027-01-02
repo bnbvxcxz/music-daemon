@@ -73,6 +73,8 @@ type appConfig struct {
 	ScanConcurrency        int
 	DBStatementTimeout     time.Duration
 	MinFreeDiskMB          int
+	UploadSessionTTL       time.Duration
+	UploadMaxDiskBytes     int64
 	Healthcheck            bool
 }
 
@@ -112,6 +114,7 @@ func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
 		ScanConcurrency:        scanner.DefaultScanConcurrency,
 		DBStatementTimeout:     store.DefaultStatementTimeout,
 		MinFreeDiskMB:          int(tagger.DefaultMinFreeDiskBytes >> 20),
+		UploadSessionTTL:       app.UploadSessionTTL,
 	}
 	if cfg.SettingsEncryptionKey == "" {
 		if kf := envOr("SETTINGS_ENCRYPTION_KEY_FILE", ""); kf != "" {
@@ -197,6 +200,16 @@ func parseEnvOverrides(cfg *appConfig, getenv func(string) string) {
 	if raw := strings.TrimSpace(getenv("MIN_FREE_DISK_MB")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
 			cfg.MinFreeDiskMB = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("UPLOAD_SESSION_TTL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			cfg.UploadSessionTTL = d
+		}
+	}
+	if raw := strings.TrimSpace(getenv("UPLOAD_MAX_DISK_BYTES")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+			cfg.UploadMaxDiskBytes = n
 		}
 	}
 }
@@ -526,6 +539,10 @@ func configureWebBackend(wb *app.StoreBackend, cfg appConfig, readOnlyRoots []st
 	wb.SetDirectoryConfig(app.DirectoryConfig{
 		MusicRoot: cfg.MusicRoot, StagingRoot: cfg.StagingRoot, ReadOnlyRoots: readOnlyRoots,
 	})
+	if cfg.UploadSessionTTL > 0 {
+		app.UploadSessionTTL = cfg.UploadSessionTTL
+	}
+	wb.SetUploadMaxDiskBytes(cfg.UploadMaxDiskBytes)
 }
 
 func buildWebServer(_ context.Context, cfg appConfig, wb *app.StoreBackend, guard *tagger.PathGuard) (*web.Server, error) {
@@ -632,6 +649,15 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 			})
 		}()
 	}
+	if rt.webBackend != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			domain.RunSafe("upload cleanup ticker", func() {
+				runUploadCleanupTicker(runCtx, app.UploadCleanupInterval, rt.webBackend)
+			})
+		}()
+	}
 	var runErr error
 	select {
 	case <-ctx.Done():
@@ -664,6 +690,24 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 		rt.probeWG.Wait()
 	}
 	return runErr
+}
+
+func runUploadCleanupTicker(ctx context.Context, interval time.Duration, wb *app.StoreBackend) {
+	if wb == nil || interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if removed := wb.CleanupExpiredUploadSessions(ctx); removed > 0 {
+				log.Printf("upload cleanup ticker removed %d expired session(s)", removed)
+			}
+		}
+	}
 }
 
 func runMonitorTicker(ctx context.Context, interval time.Duration, st *store.Store, queue worker.JobQueue, allowRun func(time.Time) bool) {

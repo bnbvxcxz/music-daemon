@@ -75,9 +75,10 @@ type StoreBackend struct {
 
 	organizeMu sync.Mutex
 
-	uploadCancelsMu sync.Mutex
-	uploadCancels   map[string]context.CancelFunc
-	uploadCache     uploadSessionCache
+	uploadCancelsMu    sync.Mutex
+	uploadCancels      map[string]context.CancelFunc
+	uploadCache        uploadSessionCache
+	uploadMaxDiskBytes int64
 
 	cover coverService
 

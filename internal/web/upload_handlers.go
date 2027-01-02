@@ -122,6 +122,13 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	s.backend.CleanupExpiredUploadSessions(r.Context())
+	if sb, ok := s.backend.(*app.StoreBackend); ok {
+		if err := sb.EnforceUploadDiskCap(r.Context(), sess.TotalBytes); err != nil {
+			writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
+			return
+		}
+	}
 	needSpace := uint64(64 << 20)
 	if sess.TotalBytes > 0 {
 		needSpace += uint64(sess.TotalBytes)
@@ -130,7 +137,6 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
 		return
 	}
-	s.backend.CleanupExpiredUploadSessions(r.Context())
 	unlock := LockUploadSession(sess.ID)
 	err := s.backend.SaveUploadSession(r.Context(), sess)
 	unlock()
