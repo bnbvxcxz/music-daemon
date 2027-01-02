@@ -363,3 +363,77 @@ func TestResolveWantedMetadataDoesNotCallRemoteMBOnCacheMiss(t *testing.T) {
 		t.Fatalf("expected 0 remote MB calls on cache miss, got %d", cat.called)
 	}
 }
+
+type syncTestCatalog struct {
+	CatalogFetcher
+	getReleaseFn func(context.Context, string) (domain.Release, error)
+	rgReleasesFn func(context.Context, string) ([]domain.Release, error)
+	resolveCalls int
+	rgCalls      int
+}
+
+func (s *syncTestCatalog) GetRelease(ctx context.Context, id string) (domain.Release, error) {
+	return s.getReleaseFn(ctx, id)
+}
+
+func (s *syncTestCatalog) GetReleaseGroupReleases(ctx context.Context, id string) ([]domain.Release, error) {
+	s.rgCalls++
+	return s.rgReleasesFn(ctx, id)
+}
+
+func (s *syncTestCatalog) ResolveBestRelease(context.Context, string) (domain.Release, error) {
+	s.resolveCalls++
+	return domain.Release{}, errors.New("unexpected ResolveBestRelease")
+}
+
+func TestRunReleaseSyncNoInvalidFallbackOn503AndSingleRGFetch(t *testing.T) {
+	const (
+		relMBID = "11111111-1111-4111-8111-111111111111"
+		rgMBID  = "22222222-2222-4222-8222-222222222222"
+	)
+
+	t.Run("503 does not call ResolveBestRelease", func(t *testing.T) {
+		cat := &syncTestCatalog{
+			getReleaseFn: func(context.Context, string) (domain.Release, error) {
+				return domain.Release{}, &mb.APIError{StatusCode: http.StatusServiceUnavailable}
+			},
+			rgReleasesFn: func(context.Context, string) ([]domain.Release, error) { return nil, nil },
+		}
+		sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
+		sb.catalog = cat
+		if ok := sb.runReleaseSync(context.Background(), relMBID); ok {
+			t.Fatalf("expected false on 503")
+		}
+		if cat.resolveCalls != 0 {
+			t.Fatalf("expected 0 ResolveBestRelease calls on 503, got %d", cat.resolveCalls)
+		}
+	})
+
+	t.Run("valid sync fetches GetReleaseGroupReleases once", func(t *testing.T) {
+		cat := &syncTestCatalog{
+			getReleaseFn: func(_ context.Context, id string) (domain.Release, error) {
+				return domain.Release{
+					MBID:             id,
+					ReleaseGroupMBID: rgMBID,
+					Title:            "Album",
+					Status:           "Official",
+					Tracks:           []domain.TrackManifest{{Title: "Track 1", DurationMS: 180000}},
+				}, nil
+			},
+			rgReleasesFn: func(context.Context, string) ([]domain.Release, error) {
+				return []domain.Release{{MBID: relMBID, ReleaseGroupMBID: rgMBID, Status: "Official"}}, nil
+			},
+		}
+		sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
+		sb.catalog = cat
+		if ok := sb.runReleaseSync(context.Background(), relMBID); !ok {
+			t.Fatalf("expected true on valid release sync")
+		}
+		if cat.rgCalls != 1 {
+			t.Fatalf("expected 1 GetReleaseGroupReleases call, got %d", cat.rgCalls)
+		}
+		if cat.resolveCalls != 0 {
+			t.Fatalf("expected 0 ResolveBestRelease calls, got %d", cat.resolveCalls)
+		}
+	})
+}

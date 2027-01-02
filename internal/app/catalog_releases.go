@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -767,27 +769,63 @@ func (b *StoreBackend) triggerReleaseSyncAsync(ctx context.Context, mbid string)
 	return true
 }
 
+func (b *StoreBackend) knownReleaseGroupForRelease(ctx context.Context, releaseMBID string) string {
+	normRel := domain.NormalizeMBID(releaseMBID)
+	if b.st != nil && b.st.HasDB() {
+		if row, ok, err := b.st.Artists().GetRelease(ctx, normRel); err == nil && ok {
+			rg := domain.NormalizeMBID(row.ReleaseGroupMBID)
+			if domain.IsValidMBID(rg) && rg != normRel {
+				return rg
+			}
+		}
+	}
+	b.cat.mu.Lock()
+	if cached, ok := b.cat.relCache[normRel]; ok {
+		rg := domain.NormalizeMBID(cached.Release.ReleaseGroupMBID)
+		if domain.IsValidMBID(rg) && rg != normRel {
+			b.cat.mu.Unlock()
+			return rg
+		}
+	}
+	b.cat.mu.Unlock()
+	return ""
+}
+
 func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
 	var rel domain.Release
-	if r, err := b.catalog.GetRelease(ctx, mbid); err == nil && r.MBID != "" {
-		rel = r
-	} else if r, err := b.catalog.ResolveBestRelease(ctx, mbid); err == nil && r.MBID != "" {
+	r, err := b.catalog.GetRelease(ctx, mbid)
+	if err == nil && r.MBID != "" {
 		rel = r
 	} else if err != nil {
-		log.Printf("WARN release sync %s: %v", mbid, err)
+		var apiErr *mb.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			if rgMBID := b.knownReleaseGroupForRelease(ctx, mbid); rgMBID != "" {
+				if rgRel, rgErr := b.catalog.ResolveBestRelease(ctx, rgMBID); rgErr == nil && rgRel.MBID != "" {
+					rel = rgRel
+				} else if rgErr != nil {
+					log.Printf("WARN release sync fallback %s (rg=%s): %v", mbid, rgMBID, rgErr)
+				}
+			} else {
+				log.Printf("WARN release sync %s: %v", mbid, err)
+			}
+		} else {
+			log.Printf("WARN release sync %s: %v", mbid, err)
+		}
 	}
 	if rel.MBID == "" {
 		return false
 	}
-	if worker.NeedsCanonicalTracklist(rel) {
-		if officialRel, err := b.catalog.ResolveBestRelease(ctx, rel.ReleaseGroupMBID); err == nil && len(officialRel.Tracks) > 0 {
-			rel = worker.MergeCanonicalTracklist(rel, officialRel)
+	var eds []domain.Release
+	if domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		if list, lErr := b.catalog.GetReleaseGroupReleases(ctx, rel.ReleaseGroupMBID); lErr == nil {
+			eds = list
 		}
 	}
-	var eds []domain.Release
-	if rel.ReleaseGroupMBID != "" {
-		if list, err := b.catalog.GetReleaseGroupReleases(ctx, rel.ReleaseGroupMBID); err == nil {
-			eds = list
+	if worker.NeedsCanonicalTracklist(rel) && len(eds) > 0 {
+		if best, ok := mb.SelectBestRelease(eds); ok && domain.IsValidMBID(best.MBID) {
+			if officialRel, oErr := b.catalog.GetRelease(ctx, best.MBID); oErr == nil && len(officialRel.Tracks) > 0 {
+				rel = worker.MergeCanonicalTracklist(rel, officialRel)
+			}
 		}
 	}
 	meta := cachedReleaseMeta{
