@@ -13,8 +13,11 @@ import (
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
+
+const uploadChunkDeadline = 3 * time.Minute
 
 // clearWriteDeadline disables the server's default WriteTimeout on long-lived
 // streaming, download, and SSE responses so active transfers are not killed mid-stream.
@@ -25,9 +28,21 @@ func clearWriteDeadline(w http.ResponseWriter) {
 // extendUploadDeadlines extends read/write deadlines for large chunked uploads.
 func extendUploadDeadlines(w http.ResponseWriter) {
 	rc := http.NewResponseController(w)
-	deadline := time.Now().Add(10 * time.Minute)
-	_ = rc.SetReadDeadline(deadline)
-	_ = rc.SetWriteDeadline(deadline)
+	deadline := time.Now().Add(uploadChunkDeadline)
+	if err := rc.SetReadDeadline(deadline); err != nil {
+		if errors.Is(err, http.ErrNotSupported) {
+			domain.Debugf("upload: SetReadDeadline unsupported: %v", err)
+		} else {
+			log.Printf("WARN upload: SetReadDeadline failed: %v", err)
+		}
+	}
+	if err := rc.SetWriteDeadline(deadline); err != nil {
+		if errors.Is(err, http.ErrNotSupported) {
+			domain.Debugf("upload: SetWriteDeadline unsupported: %v", err)
+		} else {
+			log.Printf("WARN upload: SetWriteDeadline failed: %v", err)
+		}
+	}
 }
 
 func isIdempotentNotFoundErr(err error) bool {

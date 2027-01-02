@@ -226,7 +226,7 @@ func shouldCompressHTTP(r *http.Request, p string) bool {
 	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
 		return false
 	}
-	if p == "/logs/stream" || p == "/export/album.zip" || strings.HasPrefix(p, "/export/track/") || strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
+	if strings.HasPrefix(p, "/upload/") || p == "/logs/stream" || p == "/export/album.zip" || strings.HasPrefix(p, "/export/track/") || strings.HasPrefix(p, "/stream/") || strings.HasPrefix(p, "/covers/") || strings.HasSuffix(p, "/spectrogram.png") {
 		return false
 	}
 	if strings.HasPrefix(p, "/static/") {

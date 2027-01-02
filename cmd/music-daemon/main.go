@@ -562,7 +562,7 @@ func serveRuntime(ctx context.Context, cfg appConfig, st *store.Store, rt *daemo
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       150 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 		Protocols:         prots,
 	}
