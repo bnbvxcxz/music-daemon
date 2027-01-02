@@ -772,7 +772,7 @@ func (b *StoreBackend) ListUploadSessionsPage(ctx context.Context, limit, offset
 	root := b.UploadRoot(ctx)
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, 0, nil
+		return nil, 0, nil //nolint:nilerr // treat missing upload root as empty session list
 	}
 	var all []UploadSession
 	for _, e := range entries {

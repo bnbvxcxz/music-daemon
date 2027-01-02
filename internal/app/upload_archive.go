@@ -104,11 +104,11 @@ func (b *StoreBackend) effectiveUploadConfig() UploadPipelineConfig {
 func (b *StoreBackend) StartUploadExtract(id string) {
 	if b.queue != nil {
 		payload := worker.UploadJobPayload{SessionID: id}
-		if _, err := b.queue.EnqueueIdempotent(b.bgCtxOr(context.Background()), worker.JobKindUploadExtract, payload, "session_id", id, time.Now().UTC()); err == nil {
+		_, err := b.queue.EnqueueIdempotent(b.bgCtxOr(context.Background()), worker.JobKindUploadExtract, payload, "session_id", id, time.Now().UTC())
+		if err == nil {
 			return
-		} else {
-			log.Printf("WARN upload[%s] enqueue upload_extract failed, falling back to tracked goroutine: %v", id, err)
 		}
+		log.Printf("WARN upload[%s] enqueue upload_extract failed, falling back to tracked goroutine: %v", id, err)
 	}
 	b.goTracked(context.Background(), func(ctx context.Context) {
 		domain.RunSafe("upload extract", func() { b.runUploadExtract(ctx, id) })
@@ -200,97 +200,8 @@ func (b *StoreBackend) runUploadExtractErr(parent context.Context, id string) er
 	}
 	dog.Touch()
 
-	// Collect audio and CUE files across rawDir and extDir; pre-split CUE+image sheets so
-	// users review real individual tracks before import.
-	var cuePaths, rawAudioPaths []string
-	for _, root := range []string{rawDir, extDir} {
-		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
-			if walkErr == nil && d != nil {
-				if d.IsDir() {
-					if d.Name() == "__MACOSX" {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if strings.HasPrefix(d.Name(), ".") {
-					return nil
-				}
-				if strings.EqualFold(filepath.Ext(p), ".cue") {
-					cuePaths = append(cuePaths, p)
-				} else if matcher.IsAudioFile(p) {
-					rawAudioPaths = append(rawAudioPaths, p)
-				}
-			}
-			return nil
-		})
-	}
-	if len(rawAudioPaths) == 1 && len(cuePaths) >= 1 {
-		splitDir := filepath.Join(extDir, "cue-split")
-		if split, sErr := worker.SplitCueImage(ctx, "", cuePaths[0], rawAudioPaths[0], splitDir); sErr == nil && len(split) > 0 {
-			rawAudioPaths = split
-		}
-	}
-
-	type audioCandidate struct {
-		path string
-		root string
-		rel  string
-	}
-	candidates := make([]audioCandidate, 0, len(rawAudioPaths))
-	for _, p := range rawAudioPaths {
-		root := extDir
-		rel, err := filepath.Rel(extDir, p)
-		if err != nil || !isSubpathRel(rel) {
-			root = rawDir
-			rel, _ = filepath.Rel(rawDir, p)
-		}
-		candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
-	}
-
-	// Bounded parallel ffprobe/tag read pool: read once and persist full UploadTrackPreview.
-	tracks := make([]UploadTrackPreview, len(candidates))
-	totalCand := len(candidates)
-	if totalCand > 0 {
-		workers := min(cfg.ProbeWorkers, totalCand)
-		jobs := make(chan int, totalCand)
-		var doneCnt atomic.Int64
-		var lastCheckpoint atomic.Int64
-		startTime := time.Now()
-		var wg sync.WaitGroup
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for idx := range jobs {
-					if ctx.Err() != nil {
-						return
-					}
-					c := candidates[idx]
-					prev := b.InspectUploadedAudio(ctx, c.path, c.root, c.rel)
-					tracks[idx] = prev
-					done := int(doneCnt.Add(1))
-					dog.Touch()
-					nowNs := time.Now().UnixNano()
-					prevNs := lastCheckpoint.Load()
-					if done == 1 || done%10 == 0 || done == totalCand || nowNs-prevNs >= int64(250*time.Millisecond) {
-						if lastCheckpoint.CompareAndSwap(prevNs, nowNs) || done == totalCand {
-							eta := 0
-							if elapsed := time.Since(startTime).Seconds(); elapsed > 0 && done > 0 && done < totalCand {
-								eta = int((elapsed / float64(done)) * float64(totalCand-done))
-							}
-							b.updateUploadProgressDurable(ctx, id, "extracting", "probing", fmt.Sprintf("Probing tags (%d/%d)...", done, totalCand), done, totalCand, eta)
-						}
-					}
-				}
-			}()
-		}
-		for i := range candidates {
-			jobs <- i
-		}
-		close(jobs)
-		wg.Wait()
-	}
-
+	candidates := collectUploadExtractCandidates(ctx, rawDir, extDir)
+	tracks := b.probeUploadCandidatesParallel(ctx, id, candidates, cfg.ProbeWorkers, dog)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -338,6 +249,106 @@ func (b *StoreBackend) runUploadExtractErr(parent context.Context, id string) er
 	}
 	unlock()
 	return nil
+}
+
+type uploadAudioCandidate struct {
+	path string
+	root string
+	rel  string
+}
+
+func collectUploadExtractCandidates(ctx context.Context, rawDir, extDir string) []uploadAudioCandidate {
+	var cuePaths, rawAudioPaths []string
+	for _, root := range []string{rawDir, extDir} {
+		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil || d == nil {
+				return nil //nolint:nilerr // best-effort directory walk
+			}
+			if d.IsDir() {
+				if d.Name() == "__MACOSX" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") {
+				return nil
+			}
+			if strings.EqualFold(filepath.Ext(p), ".cue") {
+				cuePaths = append(cuePaths, p)
+			} else if matcher.IsAudioFile(p) {
+				rawAudioPaths = append(rawAudioPaths, p)
+			}
+			return nil
+		})
+	}
+	if len(rawAudioPaths) == 1 && len(cuePaths) >= 1 {
+		splitDir := filepath.Join(extDir, "cue-split")
+		if split, sErr := worker.SplitCueImage(ctx, "", cuePaths[0], rawAudioPaths[0], splitDir); sErr == nil && len(split) > 0 {
+			rawAudioPaths = split
+		}
+	}
+	candidates := make([]uploadAudioCandidate, 0, len(rawAudioPaths))
+	for _, p := range rawAudioPaths {
+		root := extDir
+		rel, err := filepath.Rel(extDir, p)
+		if err != nil || !isSubpathRel(rel) {
+			root = rawDir
+			rel, _ = filepath.Rel(rawDir, p)
+		}
+		candidates = append(candidates, uploadAudioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
+	}
+	return candidates
+}
+
+func (b *StoreBackend) probeUploadCandidatesParallel(ctx context.Context, id string, candidates []uploadAudioCandidate, maxWorkers int, dog *idleWatchdog) []UploadTrackPreview {
+	totalCand := len(candidates)
+	tracks := make([]UploadTrackPreview, totalCand)
+	if totalCand == 0 {
+		return tracks
+	}
+	workers := min(max(1, maxWorkers), totalCand)
+	jobs := make(chan int, totalCand)
+	var doneCnt, lastCheckpoint atomic.Int64
+	startTime := time.Now()
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				c := candidates[idx]
+				tracks[idx] = b.InspectUploadedAudio(ctx, c.path, c.root, c.rel)
+				done := int(doneCnt.Add(1))
+				dog.Touch()
+				b.checkpointUploadProbeProgress(ctx, id, done, totalCand, startTime, &lastCheckpoint)
+			}
+		}()
+	}
+	for i := range candidates {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return tracks
+}
+
+func (b *StoreBackend) checkpointUploadProbeProgress(ctx context.Context, id string, done, total int, startTime time.Time, lastCheckpoint *atomic.Int64) {
+	nowNs := time.Now().UnixNano()
+	prevNs := lastCheckpoint.Load()
+	if done != 1 && done%10 != 0 && done != total && nowNs-prevNs < int64(250*time.Millisecond) {
+		return
+	}
+	if !lastCheckpoint.CompareAndSwap(prevNs, nowNs) && done != total {
+		return
+	}
+	eta := 0
+	if elapsed := time.Since(startTime).Seconds(); elapsed > 0 && done > 0 && done < total {
+		eta = int((elapsed / float64(done)) * float64(total-done))
+	}
+	b.updateUploadProgressDurable(ctx, id, "extracting", "probing", fmt.Sprintf("Probing tags (%d/%d)...", done, total), done, total, eta)
 }
 
 func (b *StoreBackend) updateUploadProgressDurable(ctx context.Context, id, status, phase, msg string, done, total, etaSec int) {

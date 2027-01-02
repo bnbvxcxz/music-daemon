@@ -27,11 +27,11 @@ func (b *StoreBackend) StartUploadImport(id string, req UploadImportRequest) {
 	if b.queue != nil {
 		rawReq, _ := json.Marshal(req)
 		payload := worker.UploadJobPayload{SessionID: id, Request: rawReq}
-		if _, err := b.queue.EnqueueIdempotent(b.bgCtxOr(context.Background()), worker.JobKindUploadImport, payload, "session_id", id, time.Now().UTC()); err == nil {
+		_, err := b.queue.EnqueueIdempotent(b.bgCtxOr(context.Background()), worker.JobKindUploadImport, payload, "session_id", id, time.Now().UTC())
+		if err == nil {
 			return
-		} else {
-			log.Printf("WARN upload[%s] enqueue upload_import failed, falling back to tracked goroutine: %v", id, err)
 		}
+		log.Printf("WARN upload[%s] enqueue upload_import failed, falling back to tracked goroutine: %v", id, err)
 	}
 	b.goTracked(context.Background(), func(ctx context.Context) {
 		domain.RunSafe("upload import", func() { b.runUploadImport(ctx, id, req) })
@@ -59,7 +59,7 @@ func CleanupOrphanPartFiles(dirs ...string) int {
 		}
 		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d == nil || d.IsDir() {
-				return nil
+				return nil //nolint:nilerr // best-effort orphan .part cleanup
 			}
 			if strings.HasSuffix(strings.ToLower(d.Name()), ".part") {
 				if rmErr := os.Remove(p); rmErr == nil {

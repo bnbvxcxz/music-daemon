@@ -19,18 +19,20 @@ func (q *uploadTestQueue) Enqueue(_ context.Context, kind string, _ any, _ time.
 	q.enqueued = append(q.enqueued, kind)
 	return int64(len(q.enqueued)), nil
 }
+
 func (q *uploadTestQueue) EnqueueIdempotent(_ context.Context, kind string, _ any, _, _ string, _ time.Time) (int64, error) {
 	q.enqueued = append(q.enqueued, kind)
 	return int64(len(q.enqueued)), nil
 }
+
 func (q *uploadTestQueue) ClaimNext(context.Context, time.Duration) (*worker.Job, error) {
 	return nil, nil
 }
-func (q *uploadTestQueue) Complete(context.Context, int64) error          { return nil }
-func (q *uploadTestQueue) Fail(context.Context, int64, error) error       { return nil }
+func (q *uploadTestQueue) Complete(context.Context, int64) error             { return nil }
+func (q *uploadTestQueue) Fail(context.Context, int64, error) error          { return nil }
 func (q *uploadTestQueue) SweepExpiredLeases(context.Context) (int64, error) { return 0, nil }
-func (q *uploadTestQueue) IsQueuePaused(context.Context) (bool, error)    { return false, nil }
-func (q *uploadTestQueue) SetQueuePaused(context.Context, bool) error     { return nil }
+func (q *uploadTestQueue) IsQueuePaused(context.Context) (bool, error)       { return false, nil }
+func (q *uploadTestQueue) SetQueuePaused(context.Context, bool) error        { return nil }
 
 func TestStartUploadExtractEnqueuesDurableJob(t *testing.T) {
 	q := &uploadTestQueue{}

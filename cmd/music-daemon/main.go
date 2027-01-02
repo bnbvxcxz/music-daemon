@@ -43,43 +43,43 @@ import (
 )
 
 type appConfig struct {
-	DatabaseURL            string
-	HTTPAddr               string
-	MusicRoot              string
-	ReadOnlyRoots          []string
-	StagingRoot            string
-	QuarantineDir          string
-	Subcommand             string
-	SlskdURL               string
-	SlskdAPIKey            string
-	SlskdDownloadRoot      string
-	SlskdLocalDownloadRoot string
-	SubsonicURL            string
-	SubsonicUser           string
-	SubsonicPass           string
-	YtdlpBin               string
-	YtdlpCookies           string
-	AcoustIDAPIKey         string
-	FetchCoverArt          bool
-	EmbedCoverArt          bool
-	TrustedProxyCIDRs      []string
-	PrometheusMetrics      bool
-	FanartTVAPIKey         string
-	DeezerARL              string
-	SettingsEncryptionKey  string
-	LogLevel               string
-	LogDedupeWindow        time.Duration
-	MonitorInterval        time.Duration
-	ScanConcurrency        int
-	DBStatementTimeout     time.Duration
-	MinFreeDiskMB          int
-	UploadSessionTTL       time.Duration
-	UploadMaxDiskBytes     int64
-	UploadMaxExtractBytes  int64
+	DatabaseURL             string
+	HTTPAddr                string
+	MusicRoot               string
+	ReadOnlyRoots           []string
+	StagingRoot             string
+	QuarantineDir           string
+	Subcommand              string
+	SlskdURL                string
+	SlskdAPIKey             string
+	SlskdDownloadRoot       string
+	SlskdLocalDownloadRoot  string
+	SubsonicURL             string
+	SubsonicUser            string
+	SubsonicPass            string
+	YtdlpBin                string
+	YtdlpCookies            string
+	AcoustIDAPIKey          string
+	FetchCoverArt           bool
+	EmbedCoverArt           bool
+	TrustedProxyCIDRs       []string
+	PrometheusMetrics       bool
+	FanartTVAPIKey          string
+	DeezerARL               string
+	SettingsEncryptionKey   string
+	LogLevel                string
+	LogDedupeWindow         time.Duration
+	MonitorInterval         time.Duration
+	ScanConcurrency         int
+	DBStatementTimeout      time.Duration
+	MinFreeDiskMB           int
+	UploadSessionTTL        time.Duration
+	UploadMaxDiskBytes      int64
+	UploadMaxExtractBytes   int64
 	UploadMaxExtractEntries int
-	UploadMinFreeMiB       int64
-	UploadProbeWorkers     int
-	Healthcheck            bool
+	UploadMinFreeMiB        int64
+	UploadProbeWorkers      int
+	Healthcheck             bool
 }
 
 func loadConfig(args []string, getenv func(string) string) (appConfig, error) {
@@ -206,6 +206,10 @@ func parseEnvOverrides(cfg *appConfig, getenv func(string) string) {
 			cfg.MinFreeDiskMB = n
 		}
 	}
+	parseUploadEnvOverrides(cfg, getenv)
+}
+
+func parseUploadEnvOverrides(cfg *appConfig, getenv func(string) string) {
 	if raw := strings.TrimSpace(getenv("UPLOAD_SESSION_TTL")); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
 			cfg.UploadSessionTTL = d

@@ -133,7 +133,7 @@ func TestRunUploadMatchJobResumesAtCachedGetReleaseAfter503(t *testing.T) {
 	if grp.MatchPhase != "match_deferred" || !grp.CanRetry || !grp.CanImportUnmatched || grp.RetryAt == nil {
 		t.Fatalf("unexpected deferred group state: %+v", grp)
 	}
-	if grp.RetryAt.Sub(time.Now()) > 3*time.Minute {
+	if time.Until(*grp.RetryAt) > 3*time.Minute {
 		t.Fatalf("expected short active-upload deferral <= 2m, got retry_at=%v", grp.RetryAt)
 	}
 

@@ -409,7 +409,10 @@ func (r *pgUploadRepo) ListAlbumGroups(ctx context.Context, sessionID string) ([
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate upload album groups %s: %w", sessionID, err)
+	}
+	return out, nil
 }
 
 func (r *pgUploadRepo) GetAlbumGroup(ctx context.Context, sessionID, groupKey string) (UploadAlbumGroupRow, bool, error) {
@@ -567,7 +570,10 @@ func scanUploadSessionTracks(rows *sql.Rows) ([]UploadSessionTrackRow, error) {
 		}
 		out = append(out, tr)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate upload session tracks: %w", err)
+	}
+	return out, nil
 }
 
 func (r *pgUploadRepo) ListSessionTracks(ctx context.Context, sessionID string) ([]UploadSessionTrackRow, error) {
