@@ -868,9 +868,6 @@ func execute(cfg appConfig) error {
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
-	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(10)
-	db.SetConnMaxLifetime(30 * time.Minute)
 	defer func() {
 		if cErr := db.Close(); cErr != nil {
 			log.Printf("WARN db close: %v", cErr)
