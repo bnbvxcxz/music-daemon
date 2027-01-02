@@ -27,7 +27,7 @@
       {{if .Quality}}<span class="badge">{{.Quality}}</span>{{end}}
       {{if .ReadOnly}}<span class="badge">Read-Only</span>{{end}}
     </div>
-    {{if .TrackID}}{{if gt .TrackID 0}}<button type="button" class="card-play-btn" data-play-track="{{.TrackID}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-album-url="{{if .LocalDetailURL}}{{.LocalDetailURL}}{{else}}{{.Href}}{{end}}" data-cover="{{.CoverURL}}" title="Play preview" style="min-height:0;padding:0.15rem 0.45rem;">▶</button>{{end}}{{end}}
+    {{if .TrackID}}{{if gt .TrackID 0}}<button type="button" class="card-play-btn btn-compact" data-play-track="{{.TrackID}}" data-title="{{.Title}}" data-artist="{{.Artist}}" data-album-url="{{if .LocalDetailURL}}{{.LocalDetailURL}}{{else}}{{.Href}}{{end}}" data-cover="{{.CoverURL}}" title="Play preview">▶</button>{{end}}{{end}}
   </div>
 </div>
 {{end}}
@@ -39,7 +39,7 @@
     <span class="badge badge-warn">No Downloader Configured</span>
     <span class="muted" style="margin-left:0.4rem;">Acquisition jobs are paused until slskd or yt-dlp is configured and enabled.</span>
   </div>
-  <a class="btn" href="/settings?tab=downloaders" style="min-height:0;padding:0.2rem 0.55rem;font-size:0.8rem;">Configure Downloader →</a>
+  <a class="btn btn-compact" href="/settings?tab=downloaders">Configure Downloader →</a>
 </div>
 {{end}}
 {{end}}

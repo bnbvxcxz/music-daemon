@@ -393,7 +393,7 @@ body.has-bulk-bar .upload-float-pill { display: none !important; }
   .stats-breakdown-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 920px), (pointer: coarse) {
-  button, input[type=submit], .btn, details.menu > summary, .queue-row-more > summary, .ctx-menu button, .ctx-menu a { min-height: 2.5rem; }
+  button, input[type=submit], .btn, .btn-compact, details.menu > summary, .queue-row-more > summary, .ctx-menu button, .ctx-menu a { min-height: 2.5rem; }
   .album-card .card-more, .album-card .select-pill { width: 2.5rem; height: 2.5rem; }
   .flash-toast-close { min-width: 2.25rem; min-height: 2.25rem; }
 }
@@ -435,6 +435,7 @@ body.has-bulk-bar .upload-float-pill { display: none !important; }
 .stats-genres-card { grid-column: 1 / -1; }
 .stats-genre-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 .md-rule-types.is-ignored { opacity: 0.45; pointer-events: none; }
+.btn-compact { min-height: 0; padding: 0.15rem 0.45rem; font-size: 0.78rem; }
 button.is-loading {
   opacity: 0.65;
   cursor: wait;

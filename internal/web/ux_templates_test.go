@@ -234,3 +234,24 @@ func TestMobileTabBarOffsetsFloatingOverlays(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactButtonsUseClassInsteadOfInlineMinHeightZero(t *testing.T) {
+	cssData, err := staticFS.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	if !strings.Contains(string(cssData), ".btn-compact { min-height: 0;") {
+		t.Fatalf("app.css must define .btn-compact")
+	}
+	for _, tpl := range []string{"templates/layout.html", "templates/home.html", "templates/review.html", "templates/duplicates.html", "templates/health.html", "templates/library.html", "templates/_partials.html", "templates/import_sessions_rows.html", "templates/settings_downloaders.html", "templates/settings_schedule.html"} {
+		data, err := templateFS.ReadFile(tpl)
+		if err != nil {
+			t.Fatalf("read %s: %v", tpl, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if (strings.Contains(line, "<button") || strings.Contains(line, "<a ")) && strings.Contains(line, "min-height:0") {
+				t.Fatalf("%s still has inline min-height:0 on button/link: %s", tpl, strings.TrimSpace(line))
+			}
+		}
+	}
+}

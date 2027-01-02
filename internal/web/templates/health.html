@@ -153,7 +153,7 @@
     {{end}}
     <form method="post" action="/maintenance/health/slskd/refresh" class="inline" style="margin-left:0.5rem;">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
-      <button type="submit" style="min-height:0;padding:0.15rem 0.5rem;font-size:0.78rem;">Refresh</button>
+      <button type="submit" class="btn-compact">Refresh</button>
     </form>
     {{if .Health.Diagnostics.Slskd.SharesLoaded}}
       <div class="muted" style="margin-top:0.35rem;">Shares: <strong>{{.Health.Diagnostics.Slskd.SharedDirs}}</strong> directories · <strong>{{.Health.Diagnostics.Slskd.SharedFiles}}</strong> files</div>

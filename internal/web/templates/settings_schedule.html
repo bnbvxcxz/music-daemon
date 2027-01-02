@@ -44,7 +44,7 @@
       <div>
         <label><input type="checkbox" name="fetch_cover_art" value="1" {{if .Settings.HygieneConfig.FetchCoverArt}}checked{{end}}> Fetch Cover Art (CAA)</label><br>
         <label><input type="checkbox" name="embed_cover_art" value="1" {{if .Settings.HygieneConfig.EmbedCoverArt}}checked{{end}}> Embed Cover Art in Tracks</label><br>
-        <label><input type="checkbox" name="enable_replaygain" value="1" {{if .Settings.HygieneConfig.EnableReplayGain}}checked{{end}}> Enable EBU R128 ReplayGain (runs overnight during sleep window)</label> <button type="submit" formaction="/settings/replaygain/run" formmethod="post" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.78rem;margin-left:0.35rem;">Run Now</button>
+        <label><input type="checkbox" name="enable_replaygain" value="1" {{if .Settings.HygieneConfig.EnableReplayGain}}checked{{end}}> Enable EBU R128 ReplayGain (runs overnight during sleep window)</label> <button type="submit" class="btn-compact" formaction="/settings/replaygain/run" formmethod="post" style="margin-left:0.35rem;">Run Now</button>
         <details style="margin-top:0.5rem;">
           <summary class="muted" style="cursor:pointer;font-size:0.85rem;">Advanced Hygiene &amp; Release Options</summary>
           <div style="margin-top:0.4rem;padding-left:0.5rem;border-left:2px solid var(--border);">
@@ -96,8 +96,8 @@
           </div>
         </div>
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
-          <button type="button" class="lyr-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
-          <button type="button" class="lyr-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
+          <button type="button" class="lyr-move-up btn-compact" title="Move Up">▲</button>
+          <button type="button" class="lyr-move-down btn-compact" title="Move Down">▼</button>
         </div>
       </div>
       {{end}}

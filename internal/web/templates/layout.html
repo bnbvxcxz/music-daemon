@@ -14,7 +14,7 @@
           <span class="badge badge-err">slskd: banned / disconnected from Soulseek</span>
           <span class="muted" style="margin-left:0.4rem;">{{if .Footer.SlskdHealth}}{{.Footer.SlskdHealth}}{{else}}Soulseek server connection rejected or logged out — slskd searches are paused during cooldown.{{end}}</span>
         </div>
-        <a class="btn" href="/maintenance/health" style="min-height:0;padding:0.15rem 0.45rem;font-size:0.76rem;">Health →</a>
+        <a class="btn btn-compact" href="/maintenance/health">Health →</a>
       </div>
       {{end}}
       {{template "content" .}}
@@ -77,7 +77,7 @@
         <div class="player-meta-text">
           <div class="player-title-row">
             <a id="player-title-link" class="player-title-link" href="#">Preview</a>
-            <button type="button" id="player-rg-btn" class="badge" style="display:none;min-height:0;padding:0.05rem 0.35rem;font-size:0.65rem;" data-ui-action="player-rg" title="Toggle ReplayGain loudness normalization"></button>
+            <button type="button" id="player-rg-btn" class="badge btn-compact" style="display:none;font-size:0.65rem;" data-ui-action="player-rg" title="Toggle ReplayGain loudness normalization"></button>
           </div>
           <div class="player-meta-sub">
             <a id="player-artist-link" class="md-artist-link" data-artist="" href="#" title="Click: filter local library · Alt+Click: view remote artist info"></a>
@@ -89,9 +89,9 @@
       </div>
       <div class="player-transport">
         <div class="player-transport-btns">
-          <button type="button" data-ui-action="player-prev" aria-keyshortcuts="P" title="Previous (P)" style="min-height:0;padding:0.15rem 0.45rem;">⏮</button>
-          <button type="button" id="player-play-btn" data-ui-action="player-play" aria-keyshortcuts="Space" title="Play/Pause (Space)" style="min-height:0;padding:0.2rem 0.55rem;">▶</button>
-          <button type="button" data-ui-action="player-next" aria-keyshortcuts="N" title="Next (N)" style="min-height:0;padding:0.15rem 0.45rem;">⏭</button>
+          <button type="button" class="btn-compact" data-ui-action="player-prev" aria-keyshortcuts="P" title="Previous (P)">⏮</button>
+          <button type="button" id="player-play-btn" class="btn-compact" data-ui-action="player-play" aria-keyshortcuts="Space" title="Play/Pause (Space)">▶</button>
+          <button type="button" class="btn-compact" data-ui-action="player-next" aria-keyshortcuts="N" title="Next (N)">⏭</button>
         </div>
         <div class="player-transport-bar">
           <span id="player-cur-time" class="player-time">0:00</span>
@@ -103,13 +103,13 @@
       <audio id="audio-preview-b" preload="auto" style="display:none;"></audio>
       <div class="player-controls">
         <div class="player-vol-wrap">
-          <button type="button" id="player-mute-btn" data-ui-action="player-mute" aria-keyshortcuts="M" title="Mute/Unmute (M)" style="min-height:0;padding:0.15rem 0.4rem;">🔊</button>
+          <button type="button" id="player-mute-btn" class="btn-compact" data-ui-action="player-mute" aria-keyshortcuts="M" title="Mute/Unmute (M)">🔊</button>
           <input id="player-volume" class="player-volume" type="range" min="0" max="100" value="85" oninput="setPlayerVolume(this.value)" title="Volume">
         </div>
-        <button type="button" id="player-shuffle-btn" data-ui-action="player-shuffle" title="Shuffle" style="min-height:0;padding:0.15rem 0.45rem;">🔀</button>
-        <button type="button" id="player-repeat-btn" data-ui-action="player-repeat" title="Repeat: Off" style="min-height:0;padding:0.15rem 0.45rem;">🔁</button>
-        <button type="button" data-ui-action="player-queue-pop" title="Up Next Queue" style="min-height:0;padding:0.15rem 0.45rem;">☰</button>
-        <button type="button" data-ui-action="player-close" title="Close" style="min-height:0;padding:0.15rem 0.45rem;">✕</button>
+        <button type="button" id="player-shuffle-btn" class="btn-compact" data-ui-action="player-shuffle" title="Shuffle">🔀</button>
+        <button type="button" id="player-repeat-btn" class="btn-compact" data-ui-action="player-repeat" title="Repeat: Off">🔁</button>
+        <button type="button" class="btn-compact" data-ui-action="player-queue-pop" title="Up Next Queue">☰</button>
+        <button type="button" class="btn-compact" data-ui-action="player-close" title="Close">✕</button>
       </div>
       <div id="player-queue-pop" class="player-queue-pop"></div>
     </div>
@@ -651,7 +651,7 @@
     {{if .Footer.SlskdBanned}}<a href="/maintenance/health" class="badge badge-err" style="text-decoration:none;" title="{{.Footer.SlskdHealth}}">slskd: banned / disconnected from Soulseek</a>{{else if .Footer.SlskdConnecting}}<a href="/maintenance/health" class="badge badge-warn" style="text-decoration:none;" title="{{.Footer.SlskdHealth}}">slskd: connecting</a>{{else if .Footer.SlskdDown}}<span class="badge badge-err" title="{{.Footer.SlskdHealth}}">slskd: down</span>{{end}}
     {{if .Footer.SlskdUpdateAvailable}}<a href="/maintenance/health" class="badge" style="text-decoration:none;" title="slskd {{.Footer.SlskdLatestVersion}} available (running {{.Footer.SlskdVersion}})">slskd update: {{.Footer.SlskdLatestVersion}}</a>{{end}}
     <a id="footer-upload-pill" hx-boost="false" href="/import" class="badge badge-warn" style="display:none;text-decoration:none;"></a>
-    <button type="button" hx-post="/library/scan?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" style="min-height:0;padding:0.12rem 0.45rem;font-size:0.76rem;" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>
+    <button type="button" class="btn-compact" hx-post="/library/scan?inline=1" hx-target="#status-footer" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="outerHTML" {{if $.ScanDisabled}}disabled title="Configure music or read-only roots first"{{end}}>Scan Library</button>
   </div>
   <div class="actions" style="gap:0.75rem;">
     <span id="footer-rtt" class="muted" title="Client RTT and server processing time"></span>

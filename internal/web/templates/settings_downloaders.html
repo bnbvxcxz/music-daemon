@@ -37,8 +37,8 @@
         </div>
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
           <span id="conn-test-{{.}}" class="actions"></span>
-          <button type="button" class="dl-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
-          <button type="button" class="dl-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
+          <button type="button" class="dl-move-up btn-compact" title="Move Up">▲</button>
+          <button type="button" class="dl-move-down btn-compact" title="Move Down">▼</button>
           <button type="button" hx-post="/settings/test-connection?service={{.}}" hx-target="#conn-test-{{.}}" hx-select="unset" hx-disinherit="hx-select hx-target hx-swap" hx-swap="innerHTML">Test</button>
           <button type="button" class="dl-open-cfg" data-section="{{.}}">Configure</button>
         </div>
@@ -52,7 +52,7 @@
         <span class="badge badge-warn">slskd Upload Limit Tip</span>
         <span class="muted" style="margin-left:0.4rem;">Configure upload speed and upload slot throttling in <code>slskd</code> so Soulseek leeches cannot saturate your bandwidth or shares.</span>
       </div>
-      <button type="button" id="slskd-throttle-dismiss-btn" style="min-height:0;padding:0.2rem 0.5rem;font-size:0.76rem;flex-shrink:0;">Dismiss for 14 days</button>
+      <button type="button" id="slskd-throttle-dismiss-btn" class="btn-compact" style="flex-shrink:0;">Dismiss for 14 days</button>
     </div>
     {{end}}
 
@@ -223,8 +223,8 @@
           </div>
         </div>
         <div class="actions" style="gap:0.35rem;flex-shrink:0;">
-          <button type="button" class="cov-move-up" title="Move Up" style="min-height:0;padding:0.25rem 0.5rem;">▲</button>
-          <button type="button" class="cov-move-down" title="Move Down" style="min-height:0;padding:0.25rem 0.5rem;">▼</button>
+          <button type="button" class="cov-move-up btn-compact" title="Move Up">▲</button>
+          <button type="button" class="cov-move-down btn-compact" title="Move Down">▼</button>
           {{if or (eq . "fanart") (eq . "deezer")}}<button type="button" class="cov-open-cfg">Configure</button>{{end}}
         </div>
       </div>

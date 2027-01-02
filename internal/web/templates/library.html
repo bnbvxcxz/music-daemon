@@ -83,7 +83,7 @@
     {{if .Library.Query.Starred}}<span class="badge">Starred</span>{{end}}
     {{if .Library.Query.StarredCutoff}}<span class="badge">Starred &amp; Below Cutoff</span>{{end}}
     {{if .Library.Query.Dismissed}}<span class="badge">Dismissed</span>{{end}}
-    <a class="btn" href="/library?tab={{.Library.Query.Tab}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.ArtistMode}}&artist_mode={{.Library.Query.ArtistMode}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&limit={{.Library.Pagination.Limit}}" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.78rem;">× Clear</a>
+    <a class="btn btn-compact" href="/library?tab={{.Library.Query.Tab}}&sort={{.Library.Query.Sort}}&dir={{.Library.Query.Dir}}{{if .Library.Query.ArtistMode}}&artist_mode={{.Library.Query.ArtistMode}}{{end}}{{if .Library.Query.GroupByRG}}&group_rg=1{{end}}&limit={{.Library.Pagination.Limit}}">× Clear</a>
   </div>
   <div id="library-scan-status" class="actions">
     {{if .Library.Scan.Scanning}}

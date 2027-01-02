@@ -22,12 +22,12 @@
         <div class="actions" style="margin-top:0.35rem;">
           {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
           {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
-          {{if .Detail.HasAliases}}<button type="button" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles" style="min-height:0;padding:0.12rem 0.5rem;font-size:0.76rem;">Romanized / Native Titles</button>{{end}}
+          {{if .Detail.HasAliases}}<button type="button" class="btn-compact" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles">Romanized / Native Titles</button>{{end}}
           {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
           {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
             <span class="badge badge-ok">Local Cover ✓</span>
             <span class="badge badge-warn">Missing on CAA</span>
-            <a class="btn" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener noreferrer" style="min-height:0;padding:0.15rem 0.45rem;">Upload to CAA ↗</a>
+            <a class="btn btn-compact" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}/add-cover-art" target="_blank" rel="noopener noreferrer">Upload to CAA ↗</a>
           {{end}}
           {{if gt (len .Detail.Editions) 1}}
           <details class="menu" style="display:inline-block;">
@@ -59,7 +59,7 @@
             </div>
           </details>
           {{else if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}
-          <a class="btn" href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}" style="min-height:0;padding:0.15rem 0.5rem;font-size:0.78rem;">All Pressings</a>
+          <a class="btn btn-compact" href="/release-groups/mbz/{{.Detail.ReleaseGroupMBID}}">All Pressings</a>
           {{end}}
         </div>
       </div>
