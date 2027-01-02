@@ -52,8 +52,8 @@ Every top-level page (`/`, `/library`, `/import`, `/maintenance/health` / `/heal
    - Use `tagger.AtomicWriteFile` / `tagger.AtomicWriteFileExclusive` / `tagger.AtomicReplaceFile` for audio files, covers, `.lrc` sidecars, config/session JSON, and exported assets.
    - Sequence: create sibling temp file in the same directory -> write -> `Chmod` -> `f.Sync()` -> `f.Close()` -> atomic `os.Rename` -> `tagger.SyncDir(parentDir)`.
    - `tagger.SyncDir` treats `EINVAL`, `ENOTSUP`, `EOPNOTSUPP`, `EBADF`, and `EROFS` gracefully so SMB/FUSE/NTFS mounts work cleanly without masking real I/O failures.
-2. **Crash-Safe Two-Step Renames**:
-   - Case-changing or normalized renames use `tagger.TwoStepRename` (`old -> .__mdtmp_mv_<id> -> new`) with an adjacent `.intent` record and parent `SyncDir`, plus startup/scan recovery in `tagger.CleanupOrphanedTempFiles`.
+2. **Crash-Safe Two-Step Renames & Orphan Cleanup**:
+   - Case-changing or normalized renames use `tagger.TwoStepRename` (`old -> .__mdtmp_mv_<id> -> new`) with an adjacent `.intent` record and parent `SyncDir`, plus startup/scan recovery in `tagger.CleanupOrphanedTempFiles` and upload `.part` cleanup via `app.CleanupOrphanPartFiles`.
 3. **Database Transactions**:
    - Wrap multi-row state transitions (multi-artist indexing, audit record creation alongside mutations, batch job updates, batch track/album edits) in explicit PostgreSQL transactions via `Store.withTx`.
 4. **Reversible Staged Backups / Audit Undo**:
@@ -72,12 +72,14 @@ Every top-level page (`/`, `/library`, `/import`, `/maintenance/health` / `/heal
 
 ## 8. UX Structure Guide
 
-1. **Unified View & Mode Toggles**:
+1. **Unified View, Discography Taxonomy & Edition Switcher**:
    - Local vs. Remote MusicBrainz views on detail pages (`/artists/*`, `/releases/*`, `/albums/local/*`) use a single-button toggle inside `<div class="btn-group view-toggle" role="group" aria-label="View mode">` (`Remote MBZ View` when viewing local state, `Local View` when viewing remote MBZ state) instead of split/divergent dual-button groups.
+   - Artist pages use the same ordered release-group taxonomy (`Albums`, `EPs`, `Singles`, `Compilations`, `Live`, `Remixes`, `Soundtracks`, `Appears On`, hiding empty sections) and specific type badges (`Live`, `Remix`, `Soundtrack`, `Compilation`) on both `?tab=discography` and In Library tabs.
+   - Release detail pages render compact external `MB ↗` and `LB ↗` links beside the MBID badge (falling back to `release-group/<rgid>`) and group the edition dropdown into two tiers by `(disc_count, track_count)` with nested collapsed `Pressings (N)` disclosures.
 2. **Upload & Import Ergonomics (`/import`)**:
    - Present a single clear dropzone and action bar without orphaned step numbers.
    - Validate dropped/selected files inline (`#import-validation-error`) before creating an upload session (flagging unsupported `.rar`/`.7z` archives or empty selections immediately).
-   - Provide live byte/track progress (`#upload-progress-wrap`) and disable upload controls cleanly with a reason when `RootsReadOnlyMode` is active.
+   - Provide live byte/track progress (`#upload-progress-wrap`) backed by durable Postgres state (`upload_sessions`, `upload_album_groups`, `upload_session_tracks`), returning HTTP `202 Accepted` when queueing `upload_extract`/`upload_import` jobs (with zero MusicBrainz calls on the critical path to `ready_for_review` and CUE pre-split during extraction), surfacing `match_deferred` (`can_retry` / `can_import_unmatched`) on upstream 503s and `partial_failed` for isolated track failures, and disabling upload controls cleanly with a reason when `RootsReadOnlyMode` is active.
 3. **Popup, Modal & Toast Placement**:
    - `#flash-toast-stack` renders at `top: 4rem; right: 1.25rem; z-index: 90` on desktop and `top: 5.5rem; left: 0.65rem; right: 0.65rem` on mobile (`<= 640px`) so it never overlaps the wrapped mobile topbar or bottom dock.
    - `.floating-bulk-bar` (`z-index: 45`) and `.upload-float-pill` (`z-index: 52`) shift upward when `body.has-audio-preview` is active (desktop and `<= 920px` two-row dock) so floating controls never overlap `.bottom-dock`, sidebars, or action bars.
