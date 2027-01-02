@@ -38,6 +38,7 @@ var (
 	bilingualParenRe = regexp.MustCompile(`[\(（\[【]([^\)）\]】]+)[\)）\]】]`)
 	unambigSepRe     = regexp.MustCompile(`(?i)\s*(?:;| / | • |\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s+vs\.?\s+)\s*`)
 	ambigSepRe       = regexp.MustCompile(`(?i)(?:\s*\+\s*|\s*,\s*|\s*&\s*|\s+and\s+|\s*_\s*)`)
+	collabSplitRe    = regexp.MustCompile(`(?i)(?:\s*;\s*|\s*•\s*|\s*/\s*|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s+vs\.?\s+|\s+with\s+|\s+and\s+|\s+[x×]\s+|\s*×\s*|\s*&\s*|\s*,\s*)`)
 )
 
 // ArtistExactFoldKey returns a Unicode NFKC, dash-normalized, case-folded representation
@@ -365,6 +366,17 @@ func compactUniqueNames(items []string) []string {
 		out = append(out, trimmed)
 	}
 	return out
+}
+
+// SplitCollabArtistTerms splits a collaborative artist credit into unique constituent
+// artist names for UI/search fallbacks after a full-name lookup returned no exact match.
+func SplitCollabArtistTerms(artist string) []string {
+	trimmed := strings.TrimSpace(norm.NFKC.String(artist))
+	if trimmed == "" {
+		return nil
+	}
+	raw := collabSplitRe.Split(trimmed, -1)
+	return compactUniqueNames(raw)
 }
 
 func splitUnambiguousSeparators(s string) []string {

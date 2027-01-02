@@ -580,25 +580,32 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
           return;
         }
         const items = (data && data.artists) || [];
-        if (!items.length) {
-          resEl.innerHTML = "<span class='muted'>No MusicBrainz artist matches found.</span>";
-          return;
-        }
-        resEl.innerHTML = "";
-        if (opts && opts.autoFill && data.unambiguous && items[0]) {
-          const mbEl = document.getElementById(mbidInputId);
-          if (mbEl) mbEl.value = items[0].mbid || "";
-          if (nameInputId) {
-            const nEl = document.getElementById(nameInputId);
-            if (nEl && items[0].name) nEl.value = items[0].name;
-          }
-          const note = document.createElement("div");
-          note.className = "badge badge-ok";
-          note.style.marginBottom = "0.4rem";
-          note.textContent = "Auto-matched best candidate" + (items[0].matched_albums ? " (" + items[0].matched_albums + " local album match)" : "") + " — select below to override";
-          resEl.appendChild(note);
-        }
-        items.slice(0, 6).forEach((a) => {
+        const splitTerms = (data && Array.isArray(data.split_terms)) ? data.split_terms : [];
+        const groups = (data && Array.isArray(data.groups)) ? data.groups : [];
+        const appendSplitChips = () => {
+          if (splitTerms.length <= 1) return;
+          const wrap = document.createElement("div");
+          wrap.className = "mb-split-chips";
+          wrap.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:0.35rem;margin-bottom:0.5rem;";
+          const lbl = document.createElement("span");
+          lbl.className = "muted";
+          lbl.style.fontSize = "0.78rem";
+          lbl.textContent = "Search individual artist:";
+          wrap.appendChild(lbl);
+          splitTerms.forEach((term) => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "btn btn-compact";
+            chip.textContent = term;
+            chip.addEventListener("click", () => {
+              qEl.value = term;
+              searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId, Object.assign({}, opts, { attempt: 0, debounceMs: 50 }));
+            });
+            wrap.appendChild(chip);
+          });
+          resEl.appendChild(wrap);
+        };
+        const renderArtistRow = (a) => {
           const row = document.createElement("div");
           row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:0.65rem;padding:0.4rem 0;border-bottom:1px solid var(--border);";
           const left = document.createElement("div");
@@ -670,7 +677,52 @@ function searchArtistForModal(queryInputId, resultsId, mbidInputId, nameInputId,
           });
           row.append(left, btn);
           resEl.appendChild(row);
-        });
+        };
+        if (!items.length) {
+          resEl.innerHTML = "";
+          appendSplitChips();
+          const empty = document.createElement("span");
+          empty.className = "muted";
+          empty.textContent = splitTerms.length > 1
+            ? "No exact match for the full credit. Pick a constituent artist above to search."
+            : "No MusicBrainz artist matches found.";
+          resEl.appendChild(empty);
+          return;
+        }
+        resEl.innerHTML = "";
+        appendSplitChips();
+        if (opts && opts.autoFill && data.unambiguous && items[0]) {
+          const mbEl = document.getElementById(mbidInputId);
+          if (mbEl) mbEl.value = items[0].mbid || "";
+          if (nameInputId) {
+            const nEl = document.getElementById(nameInputId);
+            if (nEl && items[0].name) nEl.value = items[0].name;
+          }
+          const note = document.createElement("div");
+          note.className = "badge badge-ok";
+          note.style.marginBottom = "0.4rem";
+          note.textContent = "Auto-matched best candidate" + (items[0].matched_albums ? " (" + items[0].matched_albums + " local album match)" : "") + " — select below to override";
+          resEl.appendChild(note);
+        }
+        if (groups.length > 0) {
+          groups.forEach((g) => {
+            const hdr = document.createElement("div");
+            hdr.className = "muted";
+            hdr.style.cssText = "font-size:0.78rem;font-weight:600;margin:0.45rem 0 0.15rem 0;";
+            hdr.textContent = g.term || "";
+            resEl.appendChild(hdr);
+            if (g.error) {
+              const gErr = document.createElement("span");
+              gErr.className = "badge badge-err";
+              gErr.textContent = g.error;
+              resEl.appendChild(gErr);
+            } else if (Array.isArray(g.artists)) {
+              g.artists.slice(0, 4).forEach(renderArtistRow);
+            }
+          });
+        } else {
+          items.slice(0, 6).forEach(renderArtistRow);
+        }
       })
       .catch((err) => {
         if ((err && err.name === "AbortError") || resEl.dataset.mdArtistSeq !== String(seq)) return;

@@ -257,6 +257,7 @@ func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWri
 		}
 	}
 	if ctx.Err() != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search timed out. Please retry.")
 		return
 	}
 	if err != nil {
@@ -275,51 +276,101 @@ func (s *Server) handleMatchArtistSearch(ctx context.Context, w http.ResponseWri
 	s.writeArtistMatchResponse(ctx, w, q, view.Result, albumSet)
 }
 
+type artistMatchGroup struct {
+	Term    string                 `json:"term"`
+	Artists []artistMatchCandidate `json:"artists"`
+	Error   string                 `json:"error,omitempty"`
+}
+
 func (s *Server) writeArtistMatchResponse(ctx context.Context, w http.ResponseWriter, q string, res app.MBCatalogSearchResult, albumSet map[string]struct{}) {
 	candidates, unambiguous := scoreArtistMatchCandidates(q, res, albumSet)
+	var splitTerms []string
+	var groups []artistMatchGroup
 	if !unambiguous && (len(candidates) == 0 || candidates[0].Score < 100) {
-		candidates, unambiguous = s.mergeSplitArtistFallback(ctx, q, albumSet, candidates, unambiguous)
+		var allFailed bool
+		var firstErr string
+		candidates, unambiguous, splitTerms, groups, allFailed, firstErr = s.mergeSplitArtistFallback(ctx, q, albumSet, candidates, unambiguous)
+		if allFailed && len(candidates) == 0 && firstErr != "" {
+			writeJSONError(w, http.StatusServiceUnavailable, "MusicBrainz search unavailable: "+firstErr)
+			return
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"status":      "ready",
 		"artists":     candidates,
 		"unambiguous": unambiguous,
-	})
+	}
+	if len(splitTerms) > 1 {
+		resp["split_terms"] = splitTerms
+	}
+	if len(groups) > 0 {
+		resp["groups"] = groups
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) mergeSplitArtistFallback(ctx context.Context, q string, albumSet map[string]struct{}, candidates []artistMatchCandidate, unambiguous bool) ([]artistMatchCandidate, bool) {
-	parts := matcher.SplitCreditedArtists(matcher.WithSplitterDebugLog(ctx), q, nil, nil, nil)
+func (s *Server) mergeSplitArtistFallback(ctx context.Context, q string, albumSet map[string]struct{}, candidates []artistMatchCandidate, unambiguous bool) ([]artistMatchCandidate, bool, []string, []artistMatchGroup, bool, string) {
+	parts := matcher.SplitCollabArtistTerms(q)
 	if len(parts) <= 1 || strings.EqualFold(parts[0], q) {
-		return candidates, unambiguous
+		return candidates, unambiguous, nil, nil, false, ""
 	}
-	var pRes app.MBCatalogSearchResult
-	pView, pErr := s.backend.GetSearch(ctx, parts[0])
-	if pErr == nil && len(pView.Result.Artists) > 0 {
-		pRes = pView.Result
-	} else if as, ok := s.backend.(artistCandidateSearcher); ok {
-		hits, sErr := as.SearchArtistCandidates(ctx, parts[0], 8)
-		if sErr != nil || len(hits) == 0 {
-			return candidates, unambiguous
-		}
-		pRes = app.MBCatalogSearchResult{Query: parts[0], Artists: hits}
-	} else {
-		return candidates, unambiguous
+	const maxSplitTerms = 4
+	limit := len(parts)
+	if limit > maxSplitTerms {
+		limit = maxSplitTerms
 	}
-	pCands, pUnamb := scoreArtistMatchCandidates(parts[0], pRes, albumSet)
 	seen := make(map[string]bool, len(candidates))
 	for _, c := range candidates {
 		seen[c.MBID] = true
 	}
-	for _, c := range pCands {
-		if !seen[c.MBID] {
-			candidates = append(candidates, c)
+	groups := make([]artistMatchGroup, 0, limit)
+	failCount := 0
+	var firstErr string
+	anyNew := false
+	for i := 0; i < limit; i++ {
+		term := parts[i]
+		var pRes app.MBCatalogSearchResult
+		pView, pErr := s.backend.GetSearch(ctx, term)
+		if pErr == nil && len(pView.Result.Artists) > 0 {
+			pRes = pView.Result
+		} else if as, ok := s.backend.(artistCandidateSearcher); ok {
+			hits, sErr := as.SearchArtistCandidates(ctx, term, 6)
+			if sErr != nil {
+				failCount++
+				msg := FormatUserError(sErr)
+				if firstErr == "" {
+					firstErr = msg
+				}
+				groups = append(groups, artistMatchGroup{Term: term, Error: msg})
+				continue
+			}
+			pRes = app.MBCatalogSearchResult{Query: term, Artists: hits}
+		} else {
+			continue
+		}
+		pCands, pUnamb := scoreArtistMatchCandidates(term, pRes, albumSet)
+		if len(pCands) > 4 {
+			pCands = pCands[:4]
+		}
+		if len(pCands) > 0 {
+			groups = append(groups, artistMatchGroup{Term: term, Artists: pCands})
+		}
+		for _, c := range pCands {
+			if !seen[c.MBID] {
+				seen[c.MBID] = true
+				candidates = append(candidates, c)
+				anyNew = true
+			}
+		}
+		if i == 0 && pUnamb && len(pCands) > 0 && pCands[0].Score >= 100 && len(candidates) == len(pCands) {
+			unambiguous = true
 		}
 	}
-	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].Score > candidates[j].Score })
-	if pUnamb && len(candidates) > 0 && candidates[0].Score >= 100 {
-		unambiguous = true
+	if anyNew {
+		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].Score > candidates[j].Score })
 	}
-	return candidates, unambiguous
+	allFailed := failCount == limit && limit > 0
+	return candidates, unambiguous, parts, groups, allFailed, firstErr
 }
 
 func scoreArtistMatchCandidates(q string, res app.MBCatalogSearchResult, albumSet map[string]struct{}) ([]artistMatchCandidate, bool) {
