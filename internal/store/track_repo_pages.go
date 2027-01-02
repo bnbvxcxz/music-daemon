@@ -234,6 +234,12 @@ func (r *pgTrackRepo) ListTracksPageWithCursor(ctx context.Context, q TrackPageQ
 	if whereSQL == "" {
 		return r.listUnfilteredTracksPage(ctx, q, orderSQL, limit, offset)
 	}
+	if whereSQL == "WHERE lt.ignore_mb_matching = FALSE" {
+		var hasDismissed bool
+		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library_tracks WHERE ignore_mb_matching = TRUE)`).Scan(&hasDismissed); err == nil && !hasDismissed {
+			return r.listUnfilteredTracksPage(ctx, q, orderSQL, limit, offset)
+		}
+	}
 
 	var total int
 	countFrom := "FROM library_tracks lt"
