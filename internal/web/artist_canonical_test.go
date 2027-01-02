@@ -510,3 +510,56 @@ func TestArtistMismatchedDedupAndCollapsibleAndNoLiteralLoadingPill(t *testing.T
 		t.Fatalf("artist header rendered literal loading badge on discography tab")
 	}
 }
+
+func TestArtistDeleteTwoStepModalAndRejectUnconfirmedPost(t *testing.T) {
+	const artistMBID = "77777777-7777-4777-8777-777777777777"
+	b := &canonicalArtistTestBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		artistDetail: ArtistDetailView{
+			Artist:         ArtistRow{MBID: artistMBID, Name: "Bladee", Monitored: true},
+			ArtistTracked:  true,
+			TrackCount:     12,
+			TotalSizeBytes: 5 * 1024 * 1024,
+			LocalAlbums: []app.LibraryAlbumRow{
+				{Title: "Eversince", FirstTrackID: 1, DetailURL: "/albums/local/1"},
+				{Title: "Red Light", FirstTrackID: 2, DetailURL: "/albums/local/2"},
+			},
+		},
+	}
+	srv, err := NewServer(b, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+artistMBID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET artist detail = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`data-ui-action="open-delete-artist-modal"`,
+		`id="delete-artist-modal"`,
+		`id="delete-artist-step-1"`,
+		`id="delete-artist-step-2"`,
+		`data-ui-action="delete-artist-step-2"`,
+		`name="confirm_delete" value="1"`,
+		`name="confirm_step" value="2"`,
+		`Yes, Delete Artist &amp; 2 Albums`,
+		`5.0 MiB`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("artist detail missing %q in 2-step delete modal", want)
+		}
+	}
+
+	// Unconfirmed POST must return 400.
+	badRec := httptest.NewRecorder()
+	badReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/mbz/"+artistMBID+"/delete", strings.NewReader("redirect=/artists"))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("unconfirmed POST delete = %d, want 400", badRec.Code)
+	}
+}

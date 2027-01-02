@@ -104,8 +104,17 @@ func TestArtistsPaginationFilterAndDelete(t *testing.T) {
 		t.Fatalf("artist detail owned filter failed")
 	}
 
-	// Delete artist
+	// Unconfirmed delete artist must be rejected server-side
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/"+mbid+"/delete", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || be.deletedMBID != "" {
+		t.Fatalf("unconfirmed POST /artists/{mbid}/delete status=%d deleted=%q, want 400 and empty", rec.Code, be.deletedMBID)
+	}
+
+	// Confirmed step-2 delete artist
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/artists/"+mbid+"/delete", strings.NewReader("confirm_delete=1&confirm_step=2"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || be.deletedMBID != mbid {

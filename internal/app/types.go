@@ -429,6 +429,7 @@ type ArtistDetailView struct {
 	MismatchedAlbums     []ArtistMismatchedAlbum
 	PhotoURL             string
 	TrackCount           int
+	TotalSizeBytes       int64
 	IsLocalOnly          bool
 	ArtistTracked        bool
 	ShowRemoteMB         bool
@@ -448,6 +449,7 @@ type TrackRow struct {
 	AlbumTitle       string
 	ArtistCredit     string
 	DurationMS       int
+	SizeBytes        int64
 	QualityLabel     string
 	NeedsUpgrade     bool
 	IgnoreCutoff     bool

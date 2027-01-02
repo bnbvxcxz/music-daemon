@@ -846,8 +846,10 @@ func (b *StoreBackend) populateArtistLocalAlbumsWithTracks(ctx context.Context, 
 	}
 	agg := NewLibraryAggregator()
 	view.TrackCount = 0
+	view.TotalSizeBytes = 0
 	for _, tr := range tracks {
 		view.TrackCount++
+		view.TotalSizeBytes += tr.SizeBytes
 		ak := ComputeLibraryAlbumKey(tr, false, releaseRGMap)
 		agg.addAlbumTrack(tr, ak, nil)
 	}

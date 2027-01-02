@@ -1692,6 +1692,23 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "close-cover-lightbox" && typeof window.closeCoverLightbox === "function") window.closeCoverLightbox();
     else if (act === "clear-album-sel" && typeof window.clearAlbumSelection === "function") window.clearAlbumSelection();
     else if (act === "select-all-albums" && typeof window.selectAllAlbums === "function") window.selectAllAlbums();
+    else if (act === "open-delete-artist-modal") {
+      for (const d of document.querySelectorAll("details.menu[open]")) d.removeAttribute("open");
+      const modal = document.getElementById("delete-artist-modal");
+      const step1 = document.getElementById("delete-artist-step-1");
+      const step2 = document.getElementById("delete-artist-step-2");
+      if (step1) step1.style.display = "";
+      if (step2) step2.style.display = "none";
+      if (modal) {
+        if (window.OverlayManager) window.OverlayManager.openModal(modal);
+        else modal.classList.add("open");
+      }
+    } else if (act === "delete-artist-step-2") {
+      const step1 = document.getElementById("delete-artist-step-1");
+      const step2 = document.getElementById("delete-artist-step-2");
+      if (step1) step1.style.display = "none";
+      if (step2) step2.style.display = "";
+    }
     else if (act === "open-merge-modal" && typeof window.openMergeModal === "function") window.openMergeModal();
     else if (act === "open-merge-candidate" && typeof window.openMergeModalForIDs === "function") {
       const ids = (actBtn.dataset.albumIds || "").split(",").filter(Boolean);

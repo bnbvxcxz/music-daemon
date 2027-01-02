@@ -89,6 +89,7 @@ func mapStoreTracksToWeb(ctx context.Context, dbRows []store.LibraryTrackRow, pr
 				Title:            tr.TrackTitle,
 				ArtistCredit:     tr.ArtistCredit,
 				DurationMS:       tr.DurationMS,
+				SizeBytes:        tr.SizeBytes,
 				ReleaseMBID:      tr.ReleaseMBID,
 				RecordingMBID:    tr.RecordingMBID,
 				LyricStatus:      tr.LyricStatus,

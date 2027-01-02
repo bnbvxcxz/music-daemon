@@ -890,13 +890,55 @@ func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) domain.Mo
 	return rule
 }
 
-// DeleteArtist implements DeleteArtist.
+// DeleteArtist deletes an artist's monitoring/DB records and safely removes
+// all writable owned local tracks belonging to the artist.
 func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	mbid = domain.NormalizeMBID(mbid)
 	if !domain.IsValidMBID(mbid) {
 		return fmt.Errorf("invalid artist MBID")
 	}
-	if b.st.HasDB() {
+
+	var nameCandidates []string
+	if cached, ok := b.cat.artists.Get(mbid); ok {
+		nameCandidates = append(nameCandidates, cached.Artist.Name, cached.Profile.Name)
+		nameCandidates = append(nameCandidates, cached.Profile.Aliases...)
+	}
+	if b.st != nil && b.st.HasDB() {
+		if a, ok, err := b.st.Artists().GetArtist(ctx, mbid); err == nil && ok {
+			nameCandidates = append(nameCandidates, a.Name)
+		}
+	}
+	nameCandidates = uniqueNonEmptyStrings(nameCandidates...)
+
+	deletedTracks := 0
+	skippedReadOnly := 0
+	if b.st != nil && b.st.HasDB() && len(nameCandidates) > 0 {
+		tracks, _, err := b.loadArtistTracksAndRGMap(ctx, nameCandidates)
+		if err != nil {
+			return err
+		}
+		for _, tr := range tracks {
+			if tr.ReadOnly {
+				skippedReadOnly++
+				continue
+			}
+			resolved := tr.Path
+			if b.guard != nil {
+				gPath, gErr := b.guard.AssertWritablePath(tr.Path)
+				if gErr != nil {
+					skippedReadOnly++
+					continue
+				}
+				resolved = gPath
+			}
+			if err := b.deleteTrackFileWithAudit(ctx, tr.ID, resolved, "delete_track", "deleted track during artist deletion"); err != nil {
+				return fmt.Errorf("delete track %d (%s): %w", tr.ID, tr.Title, err)
+			}
+			deletedTracks++
+		}
+	}
+
+	if b.st != nil && b.st.HasDB() {
 		if err := b.st.Artists().DeleteArtist(ctx, mbid); err != nil {
 			return err
 		}
@@ -905,7 +947,16 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	delete(b.artistAssignments, mbid)
 	b.mu.Unlock()
 	b.cat.artists.Delete(mbid)
-	b.recordAudit(ctx, "artist_delete", mbid, "removed artist from monitoring")
+	if deletedTracks > 0 {
+		b.InvalidateCatalogCaches()
+		b.diag.invalidateDups()
+		b.triggerSubsonicScan(ctx)
+	}
+	detail := fmt.Sprintf("removed artist and deleted %d local track(s)", deletedTracks)
+	if skippedReadOnly > 0 {
+		detail = fmt.Sprintf("%s (%d read-only skipped)", detail, skippedReadOnly)
+	}
+	b.recordAudit(ctx, "artist_delete", mbid, detail)
 	return nil
 }
 

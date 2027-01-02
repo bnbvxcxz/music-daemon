@@ -918,6 +918,18 @@ func (s *Server) handleDeleteArtist(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := r.ParseForm(); err != nil {
+		writeUserError(w, http.StatusBadRequest, err)
+		return
+	}
+	if r.FormValue("confirm_delete") != "1" || r.FormValue("confirm_step") != "2" {
+		if wantsJSON(r) {
+			writeJSONError(w, http.StatusBadRequest, "Artist deletion requires step-2 confirmation")
+			return
+		}
+		http.Error(w, "Artist deletion requires two-step confirmation", http.StatusBadRequest)
+		return
+	}
 	if err := s.backend.DeleteArtist(r.Context(), mbid); err != nil {
 		if isIdempotentNotFoundErr(err) {
 			redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Artist already removed")
@@ -926,7 +938,7 @@ func (s *Server) handleDeleteArtist(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Stopped monitoring artist")
+	redirectWithFlash(w, r, redirectTarget(r, "/artists"), "Deleted artist and local albums")
 }
 
 func normalizeArtistFilter(filter string) string {

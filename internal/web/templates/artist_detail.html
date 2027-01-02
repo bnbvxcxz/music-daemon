@@ -51,11 +51,8 @@
         <form method="post" action="/artists/mbz/{{$mbid}}/check" class="inline">
           <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Check Now</button>
         </form>
-        {{if or .Detail.Artist.Monitored .Detail.ArtistTracked}}
-        <form method="post" action="/artists/mbz/{{$mbid}}/delete" class="inline" data-confirm="Delete this artist monitoring record completely? Owned files on disk will not be deleted.">
-          <input type="hidden" name="redirect" value="/artists">
-          <button type="submit" class="btn-danger">Delete Artist</button>
-        </form>
+        {{if or .Detail.Artist.Monitored .Detail.ArtistTracked (gt (len .Detail.LocalAlbums) 0)}}
+        <button type="button" class="btn-danger" data-ui-action="open-delete-artist-modal">Delete Artist</button>
         {{end}}
         {{else}}
         <a class="btn" href="/search?scope=remote&q={{urlquery $artName}}">Search MusicBrainz ↗</a>
@@ -219,6 +216,50 @@
     <h3 style="margin:0 0 0.45rem 0;">Artist Biography</h3>
     <div style="font-size:0.9rem;line-height:1.5;white-space:pre-wrap;">{{.Detail.Profile.Bio}}</div>
   </div>
+{{end}}
+{{if and $isMatched (or .Detail.Artist.Monitored .Detail.ArtistTracked (gt (len .Detail.LocalAlbums) 0))}}
+<div id="delete-artist-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-artist-modal-title">
+  <div class="modal-box" style="width:min(520px, 100%);">
+    <div id="delete-artist-step-1">
+      <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+        <strong id="delete-artist-modal-title">Delete Artist?</strong>
+        <button type="button" data-modal-close="delete-artist-modal" aria-label="Close" title="Close">✕</button>
+      </div>
+      <div class="banner-warn" style="padding:0.65rem 0.75rem;border:1px solid var(--warn);border-radius:var(--radius);margin-bottom:0.8rem;">
+        This will remove <strong>{{$artName}}</strong> and all of their owned local albums and tracks.
+      </div>
+      <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:0.5rem;margin-bottom:0.9rem;">
+        <div class="grid-card" style="padding:0.55rem 0.7rem;"><span class="muted">Artist</span><strong>{{$artName}}</strong></div>
+        <div class="grid-card" style="padding:0.55rem 0.7rem;"><span class="muted">Local Albums</span><strong class="tabular-nums">{{len .Detail.LocalAlbums}}</strong></div>
+        <div class="grid-card" style="padding:0.55rem 0.7rem;"><span class="muted">Tracks</span><strong class="tabular-nums">{{.Detail.TrackCount}}</strong></div>
+        <div class="grid-card" style="padding:0.55rem 0.7rem;"><span class="muted">Total Size</span><strong class="tabular-nums">{{if gt .Detail.TotalSizeBytes 0}}{{formatBytes .Detail.TotalSizeBytes}}{{else}}0 B{{end}}</strong></div>
+      </div>
+      <div class="actions" style="justify-content:flex-end;">
+        <button type="button" data-modal-close="delete-artist-modal">Cancel</button>
+        <button type="button" class="btn-danger" data-ui-action="delete-artist-step-2">Continue</button>
+      </div>
+    </div>
+    <div id="delete-artist-step-2" style="display:none;">
+      <div class="actions" style="justify-content:space-between;margin-bottom:0.75rem;">
+        <strong>Final Confirmation</strong>
+        <button type="button" data-modal-close="delete-artist-modal" aria-label="Close" title="Close">✕</button>
+      </div>
+      <p style="margin:0 0 0.9rem 0;line-height:1.5;">
+        You are about to permanently remove <strong>{{$artName}}</strong>, unmonitor and clear their database records, and delete
+        <strong>{{.Detail.TrackCount}} local {{if eq .Detail.TrackCount 1}}track{{else}}tracks{{end}}</strong>
+        across <strong>{{len .Detail.LocalAlbums}} {{if eq (len .Detail.LocalAlbums) 1}}album{{else}}albums{{end}}</strong>{{if gt .Detail.TotalSizeBytes 0}} ({{formatBytes .Detail.TotalSizeBytes}}){{end}}.
+        Files on read-only mounts are never deleted.
+      </p>
+      <form method="post" action="/artists/mbz/{{$mbid}}/delete" class="actions" style="justify-content:flex-end;">
+        <input type="hidden" name="redirect" value="/artists">
+        <input type="hidden" name="confirm_delete" value="1">
+        <input type="hidden" name="confirm_step" value="2">
+        <button type="button" data-modal-close="delete-artist-modal">Cancel</button>
+        <button type="submit" class="btn-danger">Yes, Delete Artist &amp; {{len .Detail.LocalAlbums}} {{if eq (len .Detail.LocalAlbums) 1}}Album{{else}}Albums{{end}}</button>
+      </form>
+    </div>
+  </div>
+</div>
 {{end}}
 {{end}}
 
