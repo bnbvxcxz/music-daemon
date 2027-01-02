@@ -1079,12 +1079,13 @@ func buildEditionGroups(editions []domain.Release, inLib map[string]bool, primar
 		if inLib[ed.MBID] {
 			g.Owned = true
 		}
-		if ed.MBID == currentMBID {
+		switch {
+		case ed.MBID == currentMBID:
 			g.IsCurrent = true
 			g.Representative = ed
-		} else if !g.IsCurrent && inLib[ed.MBID] && !inLib[g.Representative.MBID] {
+		case !g.IsCurrent && inLib[ed.MBID] && !inLib[g.Representative.MBID]:
 			g.Representative = ed
-		} else if !g.IsCurrent && !inLib[g.Representative.MBID] && ed.MBID == primaryMBID {
+		case !g.IsCurrent && !inLib[g.Representative.MBID] && ed.MBID == primaryMBID:
 			g.Representative = ed
 		}
 		if ed.MBID == primaryMBID {
