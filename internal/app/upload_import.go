@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/url"
@@ -15,15 +16,60 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
-// StartUploadImport runs RunUploadImport asynchronously under StoreBackend's tracked lifecycle.
+// StartUploadImport enqueues a durable upload_import job when a queue is attached,
+// falling back to a tracked goroutine only when running without a job queue.
 func (b *StoreBackend) StartUploadImport(id string, req UploadImportRequest) {
+	if b.queue != nil {
+		rawReq, _ := json.Marshal(req)
+		payload := worker.UploadJobPayload{SessionID: id, Request: rawReq}
+		if _, err := b.queue.EnqueueIdempotent(b.bgCtxOr(context.Background()), worker.JobKindUploadImport, payload, "session_id", id, time.Now().UTC()); err == nil {
+			return
+		} else {
+			log.Printf("WARN upload[%s] enqueue upload_import failed, falling back to tracked goroutine: %v", id, err)
+		}
+	}
 	b.goTracked(context.Background(), func(ctx context.Context) {
 		domain.RunSafe("upload import", func() { b.runUploadImport(ctx, id, req) })
 	})
+}
+
+// RunUploadImportJob executes a durable upload_import job from its JSON request payload.
+func (b *StoreBackend) RunUploadImportJob(ctx context.Context, id string, rawReq json.RawMessage) error {
+	var req UploadImportRequest
+	if len(rawReq) > 0 {
+		if err := json.Unmarshal(rawReq, &req); err != nil {
+			return fmt.Errorf("decode upload import request: %w", err)
+		}
+	}
+	b.runUploadImport(ctx, id, req)
+	return nil
+}
+
+// CleanupOrphanPartFiles removes stale .part temporary files left behind by interrupted copies.
+func CleanupOrphanPartFiles(dirs ...string) int {
+	removed := 0
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d == nil || d.IsDir() {
+				return nil
+			}
+			if strings.HasSuffix(strings.ToLower(d.Name()), ".part") {
+				if rmErr := os.Remove(p); rmErr == nil {
+					removed++
+				}
+			}
+			return nil
+		})
+	}
+	return removed
 }
 
 // RunUploadImport implements RunUploadImport.
@@ -32,7 +78,7 @@ func (b *StoreBackend) RunUploadImport(id string, req UploadImportRequest) {
 }
 
 func (b *StoreBackend) runUploadImport(parent context.Context, id string, req UploadImportRequest) {
-	ctx, cancel := context.WithTimeout(b.bgCtxOr(parent), 15*time.Minute)
+	ctx, cancel := context.WithCancel(b.bgCtxOr(parent))
 	unreg := b.registerUploadCancel(id, cancel)
 	defer unreg()
 	defer cancel()
@@ -43,6 +89,7 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	sessDir := filepath.Join(b.UploadRoot(ctx), id)
 	rawDir := filepath.Join(sessDir, "raw")
 	extDir := filepath.Join(sessDir, "extracted")
+	CleanupOrphanPartFiles(rawDir, extDir)
 
 	log.Printf("upload[%s] stage=import_start mode=%q albums=%d", id, req.Mode, len(req.Albums))
 	audioPaths, coverSrc, cleanupSplit := collectUploadMedia(ctx, sessDir, rawDir, extDir)
@@ -123,6 +170,21 @@ func (b *StoreBackend) runUploadImport(parent context.Context, id string, req Up
 	resultURL, resultLabel := b.resolveUploadResultLink(ctx, req.Mode, scanned)
 	if targetedTotal == 0 {
 		targetedTotal = len(audioPaths)
+	}
+	if b.st != nil && b.st.HasDB() && len(importErrs) > 0 && imported > 0 {
+		_ = b.st.Uploads().UpsertSession(ctx, store.UploadSessionRow{
+			ID:                 id,
+			Status:             "partial_failed",
+			Phase:              "partial_failed",
+			Message:            fmt.Sprintf("Imported %d of %d track(s); %d failed", imported, targetedTotal, len(importErrs)),
+			LastError:          errSummary,
+			ImportedCount:      imported,
+			TotalTracks:        targetedTotal,
+			Done:               imported,
+			Total:              targetedTotal,
+			CanRetry:           true,
+			CanImportUnmatched: true,
+		})
 	}
 	b.finishUploadSession(ctx, id, imported, targetedTotal, errSummary, partialTargets, importedRelSet, resultURL, resultLabel)
 }
@@ -296,7 +358,7 @@ func (b *StoreBackend) importUploadTargetWithSession(
 	if len(tgtGenres) == 0 {
 		tgtGenres = defaultGenres
 	}
-	multiDisc := b.detectUploadMultiDisc(ctx, grpPaths, sessDir, overrides)
+	multiDisc := b.detectUploadMultiDisc(ctx, grpPaths, rawDir, extDir, sessDir, sessTrackByRel, overrides)
 
 	var scanned []scanner.ScannedTrack
 	var grpAlbumDir string
@@ -305,17 +367,26 @@ func (b *StoreBackend) importUploadTargetWithSession(
 	imported := 0
 	for i, src := range grpPaths {
 		var sessPrev UploadTrackPreview
-		if relP, ok := uploadRelForSrc(src, rawDir, extDir); ok && sessTrackByRel != nil {
+		relP, hasRel := uploadRelForSrc(src, rawDir, extDir)
+		if hasRel && sessTrackByRel != nil {
 			sessPrev = sessTrackByRel[relP]
 		}
 		*progressIdx++
-		tr, dstDir, errMsg := b.ImportSingleUploadTrackWithSession(ctx, sessID, req.Mode, tgt, src, i, len(grpPaths), multiDisc, tgtMBID, tgtGenres, rawDir, extDir, sessDir, overrides, dirs, rules, qv, sessPrev, *progressIdx, *totalImported, targetedTotal)
+		trCtx, trCancel := context.WithTimeout(ctx, b.effectiveUploadConfig().ImportTrackTimeout)
+		tr, dstDir, errMsg := b.ImportSingleUploadTrackWithSession(trCtx, sessID, req.Mode, tgt, src, i, len(grpPaths), multiDisc, tgtMBID, tgtGenres, rawDir, extDir, sessDir, overrides, dirs, rules, qv, sessPrev, *progressIdx, *totalImported, targetedTotal)
+		trCancel()
 		if errMsg != "" {
+			if hasRel && b.st != nil && b.st.HasDB() {
+				_ = b.st.Uploads().UpdateTrackImportState(ctx, sessID, relP, "failed", "", errMsg)
+			}
 			errs = append(errs, errMsg)
 			continue
 		}
 		if dstDir == "" {
 			continue
+		}
+		if hasRel && b.st != nil && b.st.HasDB() {
+			_ = b.st.Uploads().UpdateTrackImportState(ctx, sessID, relP, "moved", tr.Path, "")
 		}
 		if grpAlbumDir == "" {
 			grpAlbumDir = dstDir
@@ -335,8 +406,16 @@ func (b *StoreBackend) importUploadTargetWithSession(
 	return scanned, imported, succeeded, errs
 }
 
-func (b *StoreBackend) detectUploadMultiDisc(ctx context.Context, grpPaths []string, sessDir string, overrides map[string]UploadTrackOverride) bool {
+func (b *StoreBackend) detectUploadMultiDisc(ctx context.Context, grpPaths []string, rawDir, extDir, sessDir string, sessTrackByRel map[string]UploadTrackPreview, overrides map[string]UploadTrackOverride) bool {
 	for _, p := range grpPaths {
+		if relP, ok := uploadRelForSrc(p, rawDir, extDir); ok && sessTrackByRel != nil {
+			if prev, found := sessTrackByRel[relP]; found && prev.Title != "" {
+				if prev.Disc > 1 {
+					return true
+				}
+				continue
+			}
+		}
 		if b.InspectUploadedAudio(ctx, p, sessDir, filepath.Base(p)).Disc > 1 {
 			return true
 		}
@@ -389,7 +468,12 @@ func (b *StoreBackend) ImportSingleUploadTrackWithSession(
 			return scanner.ScannedTrack{}, "", fmt.Sprintf("Validation failed (%s): %v", filepath.Base(src), err)
 		}
 	}
-	prev := b.InspectUploadedAudio(ctx, src, sessDir, filepath.Base(src))
+	prev := sessPrev
+	if prev.Title == "" && prev.DurationMS == 0 {
+		prev = b.InspectUploadedAudio(ctx, src, sessDir, filepath.Base(src))
+	} else {
+		prev.FullPath = src
+	}
 	ov := findUploadOverride(src, rawDir, extDir, overrides)
 	// Trust the uploaded file's own embedded ReleaseMBID/tags ahead of group autofill
 	// unless the user explicitly confirmed/edited the release MBID in the wizard.

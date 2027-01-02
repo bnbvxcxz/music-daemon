@@ -147,3 +147,28 @@ func TestRunUploadExtractZeroMBCallsAndReadyForReview(t *testing.T) {
 		t.Fatalf("expected 1 probed track with SizeBytes=4, got %+v", sess.Tracks)
 	}
 }
+
+func TestStartUploadImportEnqueuesDurableJobAndCleansPartFiles(t *testing.T) {
+	q := &uploadTestQueue{}
+	b := NewStoreBackend(context.Background(), nil, q, nil, nil)
+	b.StartUploadImport("deadbeef12340002", UploadImportRequest{Mode: "library"})
+	if len(q.enqueued) != 1 || q.enqueued[0] != worker.JobKindUploadImport {
+		t.Fatalf("enqueued = %v, want [%s]", q.enqueued, worker.JobKindUploadImport)
+	}
+
+	dir := t.TempDir()
+	part := filepath.Join(dir, "01 - Track.flac.part")
+	keep := filepath.Join(dir, "01 - Track.flac")
+	_ = os.WriteFile(part, []byte("partial"), 0o644)
+	_ = os.WriteFile(keep, []byte("real"), 0o644)
+	removed := CleanupOrphanPartFiles(dir)
+	if removed != 1 {
+		t.Fatalf("CleanupOrphanPartFiles = %d, want 1", removed)
+	}
+	if _, err := os.Stat(part); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan .part file removed")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("expected real audio file preserved: %v", err)
+	}
+}
