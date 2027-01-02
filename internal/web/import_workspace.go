@@ -287,63 +287,48 @@ func buildBatchCard(sess UploadSession, grp app.UploadAlbumGroup, groupIdx int) 
 	}
 }
 
-func buildImportWorkspaceView(sessions []UploadSession) importWorkspaceView {
-	var v importWorkspaceView
-	for _, sess := range sessions {
-		switch sess.Status {
-		case "uploading", "paused", "extracting":
-			v.StagedSessions = append(v.StagedSessions, sess)
-			if sess.Status == "paused" {
-				v.ErrCount++
-			}
-		case "ready", "partial_failed":
-			groups := sess.AlbumGroups
-			if len(groups) == 0 && len(sess.Tracks) > 0 {
-				groups = []app.UploadAlbumGroup{{
-					Key:         "default",
-					AlbumTitle:  sess.Tracks[0].Album,
-					AlbumArtist: sess.Tracks[0].AlbumArtist,
-					Year:        sess.Tracks[0].Year,
-					Genres:      sess.Tracks[0].Genres,
-					Tracks:      sess.Tracks,
-				}}
-			}
-			if len(groups) == 0 {
-				v.ReviewCards = append(v.ReviewCards, buildBatchCard(sess, app.UploadAlbumGroup{
-					Key:        "default",
-					AlbumTitle: sess.ID,
-				}, 0))
-				continue
-			}
-			start := len(v.ReviewCards)
-			for idx, grp := range groups {
-				v.ReviewCards = append(v.ReviewCards, buildBatchCard(sess, grp, idx))
-			}
-			if len(groups) > 1 {
-				for i := start; i < len(v.ReviewCards); i++ {
-					var others []importBatchRef
-					for j := start; j < len(v.ReviewCards); j++ {
-						if i == j {
-							continue
-						}
-						others = append(others, importBatchRef{
-							SessionID: v.ReviewCards[j].SessionID,
-							GroupKey:  v.ReviewCards[j].GroupKey,
-							Label:     v.ReviewCards[j].AlbumTitle,
-						})
-					}
-					v.ReviewCards[i].OtherBatches = others
+func buildReviewCardsForSession(sess UploadSession) []importBatchCard {
+	groups := sess.AlbumGroups
+	if len(groups) == 0 && len(sess.Tracks) > 0 {
+		groups = []app.UploadAlbumGroup{{
+			Key:         "default",
+			AlbumTitle:  sess.Tracks[0].Album,
+			AlbumArtist: sess.Tracks[0].AlbumArtist,
+			Year:        sess.Tracks[0].Year,
+			Genres:      sess.Tracks[0].Genres,
+			Tracks:      sess.Tracks,
+		}}
+	}
+	if len(groups) == 0 {
+		return []importBatchCard{buildBatchCard(sess, app.UploadAlbumGroup{
+			Key:        "default",
+			AlbumTitle: sess.ID,
+		}, 0)}
+	}
+	cards := make([]importBatchCard, 0, len(groups))
+	for idx, grp := range groups {
+		cards = append(cards, buildBatchCard(sess, grp, idx))
+	}
+	if len(cards) > 1 {
+		for i := range cards {
+			var others []importBatchRef
+			for j := range cards {
+				if i == j {
+					continue
 				}
+				others = append(others, importBatchRef{
+					SessionID: cards[j].SessionID,
+					GroupKey:  cards[j].GroupKey,
+					Label:     cards[j].AlbumTitle,
+				})
 			}
-		case "importing":
-			v.ActiveImports = append(v.ActiveImports, sess)
-		case "error":
-			v.ErrCount++
-			v.HistorySessions = append(v.HistorySessions, sess)
-		default:
-			v.HistorySessions = append(v.HistorySessions, sess)
+			cards[i].OtherBatches = others
 		}
 	}
+	return cards
+}
+
+func summarizeImportWorkspace(v *importWorkspaceView) {
 	v.StagedCount = len(v.StagedSessions)
 	v.ReviewCount = len(v.ReviewCards)
 	v.ImportingCount = len(v.ActiveImports)
@@ -371,16 +356,39 @@ func buildImportWorkspaceView(sessions []UploadSession) importWorkspaceView {
 	if len(parts) == 0 {
 		v.StatusSummary = "Idle"
 		v.StatusKind = ""
-	} else {
-		v.StatusSummary = strings.Join(parts, " · ")
-		switch {
-		case v.ErrCount > 0:
-			v.StatusKind = "err"
-		case v.ReviewCount > 0 || v.StagedCount > 0 || v.ImportingCount > 0:
-			v.StatusKind = "warn"
+		return
+	}
+	v.StatusSummary = strings.Join(parts, " · ")
+	switch {
+	case v.ErrCount > 0:
+		v.StatusKind = "err"
+	case v.ReviewCount > 0 || v.StagedCount > 0 || v.ImportingCount > 0:
+		v.StatusKind = "warn"
+	default:
+		v.StatusKind = "ok"
+	}
+}
+
+func buildImportWorkspaceView(sessions []UploadSession) importWorkspaceView {
+	var v importWorkspaceView
+	for _, sess := range sessions {
+		switch sess.Status {
+		case "uploading", "paused", "extracting":
+			v.StagedSessions = append(v.StagedSessions, sess)
+			if sess.Status == "paused" {
+				v.ErrCount++
+			}
+		case "ready", "partial_failed":
+			v.ReviewCards = append(v.ReviewCards, buildReviewCardsForSession(sess)...)
+		case "importing":
+			v.ActiveImports = append(v.ActiveImports, sess)
+		case "error":
+			v.ErrCount++
+			v.HistorySessions = append(v.HistorySessions, sess)
 		default:
-			v.StatusKind = "ok"
+			v.HistorySessions = append(v.HistorySessions, sess)
 		}
 	}
+	summarizeImportWorkspace(&v)
 	return v
 }
