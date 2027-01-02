@@ -143,54 +143,68 @@ func (r *pgArtistRepo) ListArtists(ctx context.Context, query string) ([]ArtistR
 		return nil, nil
 	}
 	q := strings.TrimSpace(query)
-	var rows *sql.Rows
-	var err error
-	if q != "" {
-		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
-		rows, err = r.db.QueryContext(ctx, `
-			SELECT mbid::text, name, monitored, last_checked_at
-			FROM artists
-			WHERE name ILIKE $1 ESCAPE '\'
-			ORDER BY LOWER(name) ASC`, "%"+escaped+"%")
-	} else {
-		rows, err = r.db.QueryContext(ctx, `
-			SELECT mbid::text, name, monitored, last_checked_at
-			FROM artists
-			ORDER BY LOWER(name) ASC`)
-	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mbid::text, name, monitored, last_checked_at
+		FROM artists
+		ORDER BY LOWER(name) ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list artists: %w", err)
 	}
 	defer rows.Close()
-	return scanArtistRows(rows)
+	all, err := scanArtistRows(rows)
+	if err != nil || q == "" {
+		return all, err
+	}
+	qFold := domain.FoldSearchText(q)
+	qLow := strings.ToLower(q)
+	out := make([]ArtistRow, 0, len(all))
+	for _, a := range all {
+		if (qFold != "" && strings.Contains(domain.FoldSearchText(a.Name), qFold)) ||
+			strings.Contains(strings.ToLower(a.Name), qLow) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (r *pgArtistRepo) ListArtistsByNames(ctx context.Context, names []string) ([]ArtistRow, error) {
 	if r.db == nil || len(names) == 0 {
 		return nil, nil
 	}
-	seen := make(map[string]bool, len(names))
-	lowerNames := make([]string, 0, len(names))
+	wantLow := make(map[string]bool, len(names))
+	wantFold := make(map[string]bool, len(names))
 	for _, n := range names {
-		ln := strings.ToLower(strings.TrimSpace(n))
-		if ln != "" && !seen[ln] {
-			seen[ln] = true
-			lowerNames = append(lowerNames, ln)
+		t := strings.TrimSpace(n)
+		if t == "" {
+			continue
+		}
+		wantLow[strings.ToLower(t)] = true
+		if f := domain.FoldSearchText(t); f != "" {
+			wantFold[f] = true
 		}
 	}
-	if len(lowerNames) == 0 {
+	if len(wantLow) == 0 {
 		return nil, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT mbid::text, name, monitored, last_checked_at
 		FROM artists
-		WHERE LOWER(name) = ANY($1)
-		ORDER BY LOWER(name) ASC`, pq.Array(lowerNames))
+		ORDER BY LOWER(name) ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list artists by names: %w", err)
 	}
 	defer rows.Close()
-	return scanArtistRows(rows)
+	all, err := scanArtistRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	var out []ArtistRow
+	for _, a := range all {
+		if wantLow[strings.ToLower(strings.TrimSpace(a.Name))] || wantFold[domain.FoldSearchText(a.Name)] {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (r *pgArtistRepo) ListMonitoredArtists(ctx context.Context) ([]ArtistRow, error) {

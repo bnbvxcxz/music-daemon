@@ -39,7 +39,7 @@ func (b *StoreBackend) GetSearch(ctx context.Context, rawQuery string) (SearchVi
 		view.LocalArtists = libView.Artists
 		view.LocalTracks = libView.Tracks
 	}
-	if len(view.LocalArtists) == 0 && (strings.Contains(q, " ") || matcher.CrossScriptArtistKey(q) != strings.ReplaceAll(domain.FoldSearchText(q), " ", "")) {
+	if len(view.LocalArtists) == 0 && q != "" {
 		view.LocalArtists = b.fuzzyMatchLocalArtists(qCtx, q)
 	}
 	view.Query = q

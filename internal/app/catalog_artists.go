@@ -215,10 +215,63 @@ func (b *StoreBackend) resolveLocalArtistIdentityWithTracks(ctx context.Context,
 		return canonName, resolvedMBID, nil, nil, false
 	}
 	candidateTracks, releaseRGMap, err := b.loadArtistTracksAndRGMap(ctx, uniqueNonEmptyStrings(name, canonName))
+	if promoted := canonicalArtistNameFromTracks(canonName, candidateTracks); promoted != "" {
+		canonName = promoted
+	}
 	if trackMBID := b.resolveArtistMBIDFromLocalTracks(ctx, canonName, candidateTracks, triggerRemote); domain.IsValidMBID(trackMBID) {
-		return canonName, domain.NormalizeMBID(trackMBID), candidateTracks, releaseRGMap, err == nil
+		normMBID := domain.NormalizeMBID(trackMBID)
+		if b.st != nil && b.st.HasDB() {
+			if a, ok, aErr := b.st.Artists().GetArtist(ctx, normMBID); aErr == nil && ok && strings.TrimSpace(a.Name) != "" {
+				canonName = strings.TrimSpace(a.Name)
+			}
+		}
+		return canonName, normMBID, candidateTracks, releaseRGMap, err == nil
 	}
 	return canonName, "", candidateTracks, releaseRGMap, err == nil
+}
+
+func canonicalArtistNameFromTracks(queryName string, tracks []LibraryTrackRow) string {
+	wantFold := domain.FoldSearchText(queryName)
+	if wantFold == "" || len(tracks) == 0 {
+		return queryName
+	}
+	counts := make(map[string]int)
+	for _, tr := range tracks {
+		aa := strings.TrimSpace(tr.AlbumArtist)
+		ac := strings.TrimSpace(tr.ArtistCredit)
+		switch {
+		case aa != "" && domain.FoldSearchText(aa) == wantFold:
+			counts[aa]++
+		case ac != "" && domain.FoldSearchText(ac) == wantFold:
+			counts[ac]++
+		}
+	}
+	if len(counts) == 0 {
+		return queryName
+	}
+	bestName := queryName
+	bestCount := 0
+	bestNonASCII := hasNonASCII(queryName)
+	for spelling, cnt := range counts {
+		nonASCII := hasNonASCII(spelling)
+		if cnt > bestCount ||
+			(cnt == bestCount && nonASCII && !bestNonASCII) ||
+			(cnt == bestCount && nonASCII == bestNonASCII && spelling < bestName) {
+			bestName = spelling
+			bestCount = cnt
+			bestNonASCII = nonASCII
+		}
+	}
+	return bestName
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveFromIdentityIndex(idx *matcher.ArtistIdentityIndex, name string) (string, string) {
