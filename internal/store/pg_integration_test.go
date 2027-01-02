@@ -2333,3 +2333,57 @@ func TestPostgresNoOrphansOnTrackMetaAndArtistDelete(t *testing.T) {
 		t.Fatalf("expected artist_monitoring_rules deleted with artist, got %d", c)
 	}
 }
+
+func TestPostgresJobsNonNumericWantedIDDoesNotCrash(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	var id int64
+	if err := st.DB().QueryRowContext(ctx, `
+		INSERT INTO jobs (kind, payload, status, run_at)
+		VALUES ('release_acquire', '{"wanted_id":"not-a-number"}'::jsonb, 'pending', NOW())
+		RETURNING id`).Scan(&id); err != nil {
+		t.Fatalf("insert job with non-numeric wanted_id failed: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		UPDATE jobs SET status = 'running', payload = '{"wanted_id":"still-not-numeric"}'::jsonb
+		WHERE id = $1`, id); err != nil {
+		t.Fatalf("update job with non-numeric wanted_id failed: %v", err)
+	}
+
+	// Verify the renamed/new indexes exist and dropped indexes are gone.
+	for _, wantIdx := range []string{
+		"idx_track_lyrics_meta_upgrade_path",
+		"idx_slskd_transfer_history_created_at",
+		"idx_jobs_completed_updated_at",
+		"idx_jobs_failed_updated_at",
+		"idx_jobs_active_wanted_id",
+	} {
+		var exists bool
+		if err := st.DB().QueryRowContext(ctx, `
+			SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1)`, wantIdx).Scan(&exists); err != nil {
+			t.Fatalf("check index %s: %v", wantIdx, err)
+		}
+		if !exists {
+			t.Errorf("expected index %s to exist", wantIdx)
+		}
+	}
+	for _, dropIdx := range []string{
+		"idx_library_tracks_lower_artist_credit",
+		"idx_library_tracks_lower_album_title",
+		"idx_library_tracks_cutoff_active",
+		"idx_wanted_items_status",
+	} {
+		var exists bool
+		if err := st.DB().QueryRowContext(ctx, `
+			SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1)`, dropIdx).Scan(&exists); err != nil {
+			t.Fatalf("check dropped index %s: %v", dropIdx, err)
+		}
+		if exists {
+			t.Errorf("expected index %s to be dropped", dropIdx)
+		}
+	}
+}
