@@ -431,6 +431,51 @@ func appendSkipReason(base, next string) string {
 	return base + "," + next
 }
 
+func (w *Worker) hydrateCandidateReleases(ctx context.Context, grp localAlbumGroup, editions []domain.Release) ([]domain.Release, error) {
+	if len(editions) == 0 {
+		return nil, nil
+	}
+	var out []domain.Release
+	var needHydrate []domain.Release
+	for _, ed := range editions {
+		if len(ed.Tracks) > 0 {
+			out = append(out, ed)
+			continue
+		}
+		if !domain.IsValidMBID(ed.MBID) {
+			continue
+		}
+		if ed.TrackCount > 0 && len(grp.tracks) > 0 && ed.TrackCount != len(grp.tracks) {
+			continue
+		}
+		needHydrate = append(needHydrate, ed)
+	}
+	if len(out) > 0 || len(needHydrate) == 0 {
+		return out, nil
+	}
+	sort.SliceStable(needHydrate, func(i, j int) bool {
+		iExact := len(grp.tracks) > 0 && needHydrate[i].TrackCount == len(grp.tracks)
+		jExact := len(grp.tracks) > 0 && needHydrate[j].TrackCount == len(grp.tracks)
+		if iExact != jExact {
+			return iExact
+		}
+		return false
+	})
+	for i := 0; i < len(needHydrate) && len(out) < metadataMatchMaxCandidates; i++ {
+		rel, err := w.cachedGetRelease(ctx, needHydrate[i].MBID, releaseCacheTTL)
+		if err != nil {
+			if isUpstreamBreakerErr(JobKindMetadataMatch, err) {
+				return nil, err
+			}
+			continue
+		}
+		if len(rel.Tracks) > 0 {
+			out = append(out, rel)
+		}
+	}
+	return out, nil
+}
+
 func (w *Worker) findMatchViaExistingRG(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
 	if !domain.IsValidMBID(grp.rgMBID) {
 		return metadataMatchCandidate{}, false, "", nil
@@ -443,7 +488,11 @@ func (w *Worker) findMatchViaExistingRG(ctx context.Context, grp localAlbumGroup
 	if err != nil {
 		return metadataMatchCandidate{}, false, skipReasonLookupError, err
 	}
-	best, ok, reason := selectStrictBestCandidateWithReason(grp, editions, false, 0)
+	candidates, hErr := w.hydrateCandidateReleases(ctx, grp, editions)
+	if hErr != nil {
+		return metadataMatchCandidate{}, false, skipReasonLookupError, hErr
+	}
+	best, ok, reason := selectStrictBestCandidateWithReason(grp, candidates, false, 0)
 	return best, ok, reason, nil
 }
 
@@ -549,7 +598,11 @@ func (w *Worker) matchSingleISRCHit(ctx context.Context, grp localAlbumGroup, tr
 	if gErr != nil {
 		return metadataMatchCandidate{}, false, gErr
 	}
-	cand, matched, _ := selectStrictBestCandidateWithReason(grp, editions, false, 0)
+	candidates, hErr := w.hydrateCandidateReleases(ctx, grp, editions)
+	if hErr != nil {
+		return metadataMatchCandidate{}, false, hErr
+	}
+	cand, matched, _ := selectStrictBestCandidateWithReason(grp, candidates, false, 0)
 	return cand, matched, nil
 }
 
