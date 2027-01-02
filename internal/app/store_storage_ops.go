@@ -165,7 +165,7 @@ func FilterAndSortStorageAlbums(rows []StorageAlbumRow, q StorageQuery, playCoun
 				continue
 			}
 		case "dead_weight":
-			if !(isLarge && isNever) {
+			if !isLarge || !isNever {
 				continue
 			}
 		}
@@ -438,8 +438,11 @@ func boundedDirSize(ctx context.Context, root string, maxEntries int) int64 {
 	var total int64
 	seen := 0
 	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || ctx.Err() != nil {
-			return nil
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return nil //nolint:nilerr // skip unreadable directory entries while computing approximate size
 		}
 		seen++
 		if seen > maxEntries {

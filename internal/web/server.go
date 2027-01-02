@@ -220,6 +220,16 @@ func formatReadableError(raw string) string {
 	}
 }
 
+func formatPercent(v float64) string {
+	if v <= 0 {
+		return "0.0%"
+	}
+	if v < 0.1 {
+		return "<0.1%"
+	}
+	return fmt.Sprintf("%.1f%%", v)
+}
+
 func templateFuncs() template.FuncMap {
 	return template.FuncMap{
 		"formatGenreAliases": func(m map[string]string) string {
@@ -246,17 +256,9 @@ func templateFuncs() template.FuncMap {
 		"editionGroups":       buildEditionGroups,
 		"hasPrefix":           strings.HasPrefix,
 		"formatReadableError": formatReadableError,
-		"formatPercent": func(v float64) string {
-			if v <= 0 {
-				return "0.0%"
-			}
-			if v < 0.1 {
-				return "<0.1%"
-			}
-			return fmt.Sprintf("%.1f%%", v)
-		},
-		"sub":      func(a, b int) int { return a - b },
-		"thumbURL": thumbURLForCover,
+		"formatPercent":       formatPercent,
+		"sub":                 func(a, b int) int { return a - b },
+		"thumbURL":            thumbURLForCover,
 		"eqFold": func(a, b string) bool {
 			return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 		},
