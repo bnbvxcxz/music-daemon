@@ -30,6 +30,7 @@ const (
 	StateKeySlskdHealth      = "slskd_health"
 	StateKeyCadenceState     = "cadence_state"
 	StateKeyHealthCounts     = "health_counts_cache"
+	StateKeyImportDefaults   = "import_defaults"
 )
 
 // StateRepo manages key-value JSON configuration and cache entries in daemon_state,

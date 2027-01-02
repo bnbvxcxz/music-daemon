@@ -240,6 +240,7 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/directories", s.handleSaveDirectories)
 	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
 	mux.HandleFunc("GET /import", s.handleImportPage)
+	mux.HandleFunc("POST /import/defaults", s.handleSaveImportDefaults)
 	mux.HandleFunc("GET /import/sessions", s.handleImportSessionsPartial)
 	mux.HandleFunc("GET /import/sessions/{id}", s.handleImportSessionPage)
 	mux.HandleFunc("GET /upload/sessions", s.handleListUploadSessions)

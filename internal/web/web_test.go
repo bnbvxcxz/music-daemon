@@ -1263,6 +1263,12 @@ func (nopExtendedServices) ResolveUploadTrackPath(string, string) string       {
 func (nopExtendedServices) StartUploadImport(string, UploadImportRequest)      {}
 func (nopExtendedServices) RunUploadImport(string, UploadImportRequest)        {}
 func (nopExtendedServices) CancelUploadSession(string)                         {}
+func (nopExtendedServices) GetImportDefaults(context.Context) app.ImportDefaults {
+	return app.NormalizeImportDefaults(app.ImportDefaults{})
+}
+func (nopExtendedServices) SaveImportDefaults(context.Context, app.ImportDefaults) error {
+	return nil
+}
 func (nopExtendedServices) LookupAcoustIDFile(context.Context, string) ([]worker.AcoustIDMatch, error) {
 	return nil, nil
 }

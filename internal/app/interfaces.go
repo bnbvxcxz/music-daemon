@@ -206,6 +206,8 @@ type UploadService interface {
 	RunUploadImport(id string, req UploadImportRequest)
 	CancelUploadSession(id string)
 	LookupAcoustIDFile(ctx context.Context, path string) ([]worker.AcoustIDMatch, error)
+	GetImportDefaults(ctx context.Context) ImportDefaults
+	SaveImportDefaults(ctx context.Context, d ImportDefaults) error
 }
 
 // Backend composes all domain-scoped web backend interfaces.

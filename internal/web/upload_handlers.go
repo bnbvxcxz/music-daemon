@@ -30,6 +30,7 @@ func hasActiveUploadSessions(sessions []UploadSession) bool {
 func (s *Server) handleImportPage(w http.ResponseWriter, r *http.Request) {
 	sessions := s.backend.ListUploadSessions(r.Context())
 	settings, _ := s.backend.GetSettings(r.Context())
+	defaults := s.backend.GetImportDefaults(r.Context())
 	ws := buildImportWorkspaceView(sessions)
 	s.renderPage(w, r, "import", map[string]any{
 		"Title":             "Import",
@@ -38,9 +39,37 @@ func (s *Server) handleImportPage(w http.ResponseWriter, r *http.Request) {
 		"Sessions":          sessions,
 		"Workspace":         ws,
 		"Settings":          settings,
+		"ImportDefaults":    defaults,
 		"HasActiveSessions": hasActiveUploadSessions(sessions),
 		"PrefillArtist":     strings.TrimSpace(r.URL.Query().Get("artist")),
 	})
+}
+
+func (s *Server) handleSaveImportDefaults(w http.ResponseWriter, r *http.Request) {
+	var d app.ImportDefaults
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.Contains(ct, "application/json") {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&d); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	} else {
+		if err := r.ParseForm(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid form body")
+			return
+		}
+		autoRaw := strings.ToLower(strings.TrimSpace(r.FormValue("auto_import")))
+		d.AutoImport = autoRaw == "1" || autoRaw == "true" || autoRaw == "on"
+		d.Duplicates = r.FormValue("duplicates")
+		d.CoverArt = r.FormValue("cover_art")
+		d.TargetRoot = r.FormValue("target_root")
+	}
+	norm := app.NormalizeImportDefaults(d)
+	if err := s.backend.SaveImportDefaults(r.Context(), norm); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, norm)
 }
 
 func (s *Server) handleImportSessionsPartial(w http.ResponseWriter, r *http.Request) {

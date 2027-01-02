@@ -823,3 +823,56 @@ func (b *StoreBackend) applySlskdRefreshSnapshot(st slskd.ApplicationStatus, stE
 	}
 	b.health.SetSlskd(snap)
 }
+
+// ImportDefaults stores the /import Defaults Strip settings in daemon_state so
+// desktop and mobile browsers share the same preferences.
+type ImportDefaults struct {
+	AutoImport bool   `json:"auto_import"`
+	Duplicates string `json:"duplicates"`  // "skip" | "replace" | "edition"
+	CoverArt   string `json:"cover_art"`   // "mb" | "local"
+	TargetRoot string `json:"target_root"` // "promote" | "staging"
+}
+
+// NormalizeImportDefaults fills missing or invalid fields with safe defaults.
+func NormalizeImportDefaults(d ImportDefaults) ImportDefaults {
+	switch strings.ToLower(strings.TrimSpace(d.Duplicates)) {
+	case "replace":
+		d.Duplicates = "replace"
+	case "edition":
+		d.Duplicates = "edition"
+	default:
+		d.Duplicates = "skip"
+	}
+	switch strings.ToLower(strings.TrimSpace(d.CoverArt)) {
+	case "local":
+		d.CoverArt = "local"
+	default:
+		d.CoverArt = "mb"
+	}
+	switch strings.ToLower(strings.TrimSpace(d.TargetRoot)) {
+	case "staging":
+		d.TargetRoot = "staging"
+	default:
+		d.TargetRoot = "promote"
+	}
+	return d
+}
+
+// GetImportDefaults returns the persisted /import Defaults Strip settings, or
+// graceful defaults when unset or when no database is attached.
+func (b *StoreBackend) GetImportDefaults(ctx context.Context) ImportDefaults {
+	var d ImportDefaults
+	if b.st != nil && b.st.HasDB() {
+		_, _ = b.st.State().GetJSON(ctx, store.StateKeyImportDefaults, &d)
+	}
+	return NormalizeImportDefaults(d)
+}
+
+// SaveImportDefaults normalizes and persists /import Defaults Strip settings
+// in daemon_state.
+func (b *StoreBackend) SaveImportDefaults(ctx context.Context, d ImportDefaults) error {
+	if b.st == nil || !b.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	return b.st.State().SetJSON(ctx, store.StateKeyImportDefaults, NormalizeImportDefaults(d))
+}

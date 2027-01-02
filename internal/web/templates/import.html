@@ -21,29 +21,29 @@
   <button type="button" id="import-defaults-toggle" class="btn-compact import-defaults-toggle" aria-expanded="false" aria-controls="import-defaults-strip">Defaults ▾</button>
   <div id="import-defaults-strip" class="import-defaults-strip" aria-label="Import defaults">
     <label class="import-default-item">
-      <input type="checkbox" id="imp-def-auto" data-imp-pref="auto_import">
+      <input type="checkbox" id="imp-def-auto" name="auto_import" data-imp-pref="auto_import"{{if .ImportDefaults.AutoImport}} checked{{end}}>
       <span>Auto-Import</span>
     </label>
     <label class="import-default-item">
       <span class="muted">Duplicates</span>
-      <select id="imp-def-dups" data-imp-pref="duplicates">
-        <option value="skip">Skip</option>
-        <option value="replace">Replace</option>
-        <option value="edition">Keep Edition</option>
+      <select id="imp-def-dups" name="duplicates" data-imp-pref="duplicates">
+        <option value="skip"{{if eq .ImportDefaults.Duplicates "skip"}} selected{{end}}>Skip</option>
+        <option value="replace"{{if eq .ImportDefaults.Duplicates "replace"}} selected{{end}}>Replace</option>
+        <option value="edition"{{if eq .ImportDefaults.Duplicates "edition"}} selected{{end}}>Keep Edition</option>
       </select>
     </label>
     <label class="import-default-item">
       <span class="muted">Cover Art</span>
-      <select id="imp-def-cover" data-imp-pref="cover_art">
-        <option value="mb">Prefer MB</option>
-        <option value="local">Keep Local</option>
+      <select id="imp-def-cover" name="cover_art" data-imp-pref="cover_art">
+        <option value="mb"{{if eq .ImportDefaults.CoverArt "mb"}} selected{{end}}>Prefer MB</option>
+        <option value="local"{{if eq .ImportDefaults.CoverArt "local"}} selected{{end}}>Keep Local</option>
       </select>
     </label>
     <label class="import-default-item">
       <span class="muted">Target Root</span>
-      <select id="imp-def-root" data-imp-pref="target_root">
-        <option value="promote">Music Library</option>
-        <option value="staging">Staging</option>
+      <select id="imp-def-root" name="target_root" data-imp-pref="target_root">
+        <option value="promote"{{if eq .ImportDefaults.TargetRoot "promote"}} selected{{end}}>Music Library</option>
+        <option value="staging"{{if eq .ImportDefaults.TargetRoot "staging"}} selected{{end}}>Staging</option>
       </select>
     </label>
     <a href="/settings" class="import-defaults-more muted">More in Settings →</a>
@@ -84,7 +84,6 @@
 <script>
 (function() {
   const URL_SESSION_ID = "{{.SessionID}}";
-  const DEFAULTS_KEY = "md_import_defaults";
   const state = window.__mdUploadState = window.__mdUploadState || {
     id: "",
     uploading: false,
@@ -108,23 +107,17 @@
     state.id = URL_SESSION_ID;
   }
 
-  function loadDefaults() {
-    try {
-      const raw = localStorage.getItem(DEFAULTS_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return {
-        auto_import: !!parsed.auto_import,
-        duplicates: parsed.duplicates || "skip",
-        cover_art: parsed.cover_art || "mb",
-        target_root: parsed.target_root || "promote"
-      };
-    } catch (_) {
-      return { auto_import: false, duplicates: "skip", cover_art: "mb", target_root: "promote" };
-    }
-  }
-
-  function saveDefaults(d) {
-    try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(d)); } catch (_) {}
+  function readDefaultsFromDOM() {
+    const autoEl = document.getElementById("imp-def-auto");
+    const dupEl = document.getElementById("imp-def-dups");
+    const covEl = document.getElementById("imp-def-cover");
+    const rootEl = document.getElementById("imp-def-root");
+    return {
+      auto_import: !!(autoEl && autoEl.checked),
+      duplicates: (dupEl && dupEl.value) || "skip",
+      cover_art: (covEl && covEl.value) || "mb",
+      target_root: (rootEl && rootEl.value) || "promote"
+    };
   }
 
   function wireDefaultsStrip() {
@@ -140,21 +133,20 @@
     }
     if (!strip || strip.dataset.wired) return;
     strip.dataset.wired = "1";
-    const defs = loadDefaults();
-    const autoEl = document.getElementById("imp-def-auto");
-    const dupEl = document.getElementById("imp-def-dups");
-    const covEl = document.getElementById("imp-def-cover");
-    const rootEl = document.getElementById("imp-def-root");
-    if (autoEl) autoEl.checked = !!defs.auto_import;
-    if (dupEl) dupEl.value = defs.duplicates;
-    if (covEl) covEl.value = defs.cover_art;
-    if (rootEl) rootEl.value = defs.target_root;
     strip.addEventListener("change", () => {
-      saveDefaults({
-        auto_import: !!(autoEl && autoEl.checked),
-        duplicates: dupEl ? dupEl.value : "skip",
-        cover_art: covEl ? covEl.value : "mb",
-        target_root: rootEl ? rootEl.value : "promote"
+      const payload = readDefaultsFromDOM();
+      fetch("/import/defaults", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(payload)
+      }).then((r) => {
+        if (!r.ok && typeof showFlashToast === "function") {
+          showFlashToast("Failed to save import defaults", true);
+        }
+      }).catch(() => {
+        if (typeof showFlashToast === "function") {
+          showFlashToast("Failed to save import defaults", true);
+        }
       });
     });
   }
@@ -849,7 +841,7 @@
     const groupKey = card.dataset.groupKey;
     const titleInp = card.querySelector('[data-field="album_title"]');
     const mbidInp = card.querySelector('[data-field="release_mbid"]');
-    const defs = loadDefaults();
+    const defs = readDefaultsFromDOM();
     const mode = modeOverride || defs.target_root || "promote";
     const relPaths = Array.from(card.querySelectorAll("tr[data-relpath]")).map(tr => tr.dataset.relpath).filter(Boolean);
     const body = {
