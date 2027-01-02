@@ -411,11 +411,7 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 			wrk.SetSecretKey(mk)
 		}
 	}
-	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
-	wrk.SetManualAlbumMatchFn(webBackend.MatchAlbumPathsToRelease)
-	wrk.SetLibraryOrganizeFn(webBackend.RunOrganizeJob)
-	wrk.SetReplayGainPassFn(webBackend.RunReplayGainPass)
-	wrk.SetImportListSyncFn(webBackend.RunImportListSync)
+	wireWorkerHooks(wrk, webBackend)
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
 	var probeWG sync.WaitGroup
@@ -443,6 +439,14 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 		stopSub:     stopSub,
 		probeWG:     &probeWG,
 	}, nil
+}
+
+func wireWorkerHooks(wrk *worker.Worker, webBackend *app.StoreBackend) {
+	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
+	wrk.SetManualAlbumMatchFn(webBackend.MatchAlbumPathsToRelease)
+	wrk.SetLibraryOrganizeFn(webBackend.RunOrganizeJob)
+	wrk.SetReplayGainPassFn(webBackend.RunReplayGainPass)
+	wrk.SetImportListSyncFn(webBackend.RunImportListSync)
 }
 
 func makeDownloaderChangeHook(ctx context.Context, probeWG *sync.WaitGroup, subMu *sync.Mutex, subNotifier **subsonic.DebouncedScanner, wrk *worker.Worker, webBackend *app.StoreBackend) func(app.DownloaderConfig) {

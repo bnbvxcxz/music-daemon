@@ -184,6 +184,17 @@ func (c *AcoustIDClient) now() time.Time {
 	return time.Now()
 }
 
+// ClearCache clears all cached AcoustID fingerprint lookup results.
+func (c *AcoustIDClient) ClearCache() {
+	if c == nil {
+		return
+	}
+	c.cacheMu.Lock()
+	c.cache = make(map[string]acoustIDCacheEntry)
+	c.cacheOrder = nil
+	c.cacheMu.Unlock()
+}
+
 func (c *AcoustIDClient) getCachedMatches(key string) ([]AcoustIDMatch, bool) {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()

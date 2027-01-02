@@ -67,11 +67,11 @@ func (q *dedupRecordingQueue) EnqueueIdempotent(_ context.Context, kind string, 
 func (q *dedupRecordingQueue) ClaimNext(context.Context, time.Duration) (*worker.Job, error) {
 	return nil, nil
 }
-func (q *dedupRecordingQueue) Complete(context.Context, int64) error          { return nil }
-func (q *dedupRecordingQueue) Fail(context.Context, int64, error) error         { return nil }
+func (q *dedupRecordingQueue) Complete(context.Context, int64) error             { return nil }
+func (q *dedupRecordingQueue) Fail(context.Context, int64, error) error          { return nil }
 func (q *dedupRecordingQueue) SweepExpiredLeases(context.Context) (int64, error) { return 0, nil }
-func (q *dedupRecordingQueue) IsQueuePaused(context.Context) (bool, error)      { return false, nil }
-func (q *dedupRecordingQueue) SetQueuePaused(context.Context, bool) error       { return nil }
+func (q *dedupRecordingQueue) IsQueuePaused(context.Context) (bool, error)       { return false, nil }
+func (q *dedupRecordingQueue) SetQueuePaused(context.Context, bool) error        { return nil }
 
 func TestManualTriggersEnqueueIdempotentManualJobs(t *testing.T) {
 	ctx := domain.WithActor(context.Background(), "admin")

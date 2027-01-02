@@ -997,6 +997,7 @@ func TestVerifyYtdlpAcoustIDAndMultiPressingAcquire(t *testing.T) {
 	}
 
 	// 2. Matching target recording passes.
+	cli.ClearCache()
 	goodFile := filepath.Join(stg, "good.m4a")
 	_ = os.WriteFile(goodFile, []byte("m4a"), 0o644)
 	mode.Store(2)
@@ -1005,6 +1006,7 @@ func TestVerifyYtdlpAcoustIDAndMultiPressingAcquire(t *testing.T) {
 	}
 
 	// 3. Transient AcoustID error must not block valid track.
+	cli.ClearCache()
 	mode.Store(3)
 	if err := w.verifyYtdlpAcoustID(context.Background(), goodFile, payload, quarantineDir); err != nil {
 		t.Fatalf("expected transient AcoustID outage not to block track, got %v", err)

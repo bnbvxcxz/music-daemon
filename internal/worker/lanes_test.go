@@ -22,12 +22,15 @@ type laneTestQueue struct {
 func (q *laneTestQueue) Enqueue(context.Context, string, any, time.Time) (int64, error) {
 	return 0, nil
 }
+
 func (q *laneTestQueue) EnqueueIdempotent(context.Context, string, any, string, string, time.Time) (int64, error) {
 	return 0, nil
 }
+
 func (q *laneTestQueue) ClaimNext(ctx context.Context, d time.Duration) (*Job, error) {
 	return q.ClaimNextByKinds(ctx, d, nil)
 }
+
 func (q *laneTestQueue) ClaimNextByKinds(_ context.Context, _ time.Duration, kinds []string) (*Job, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -39,6 +42,7 @@ func (q *laneTestQueue) ClaimNextByKinds(_ context.Context, _ time.Duration, kin
 	}
 	return nil, nil
 }
+
 func (q *laneTestQueue) Complete(_ context.Context, jobID int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
