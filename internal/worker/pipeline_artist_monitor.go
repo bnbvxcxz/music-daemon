@@ -325,6 +325,13 @@ func (w *Worker) isReleaseGroupCompleteInLibrary(ctx context.Context, rgMBID str
 	if !w.st.HasDB() || !domain.IsValidMBID(rgMBID) {
 		return true
 	}
+	paths, err := w.st.Tracks().ListPathsByReleaseGroupMBID(ctx, rgMBID)
+	if err != nil {
+		return true
+	}
+	if len(paths) == 0 {
+		return false
+	}
 	if w.mb == nil {
 		return true
 	}
@@ -339,10 +346,6 @@ func (w *Worker) isReleaseGroupCompleteInLibrary(ctx context.Context, rgMBID str
 		}
 	}
 	if expected == 0 {
-		return true
-	}
-	paths, err := w.st.Tracks().ListPathsByReleaseGroupMBID(ctx, rgMBID)
-	if err != nil {
 		return true
 	}
 	return len(paths) >= expected

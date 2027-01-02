@@ -31,34 +31,86 @@ func (w *Worker) coverHTTPClient() *http.Client {
 	return w.coverHTTP
 }
 
-func (w *Worker) buildCoverCandidates(ctx context.Context, baseURL string, rel domain.Release) []string {
+func (w *Worker) buildPrimaryCoverCandidates(baseURL string, rel domain.Release) ([]string, map[string]bool) {
 	var candidates []string
 	seenRel := make(map[string]bool)
-	if lister, ok := w.mb.(ReleaseGroupLister); ok && lister != nil && domain.IsValidMBID(rel.ReleaseGroupMBID) {
-		rgCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		rels, err := w.cachedGetReleaseGroupReleases(rgCtx, lister, rel.ReleaseGroupMBID, releaseGroupCacheTTL)
-		cancel()
-		if err == nil {
-			for _, r := range mb.SortReleasesForCoverArt(rels) {
-				id := domain.NormalizeMBID(r.MBID)
-				if !domain.IsValidMBID(id) || seenRel[id] {
-					continue
-				}
-				seenRel[id] = true
-				candidates = append(candidates, fmt.Sprintf("%s/release/%s/front", baseURL, id))
-				if len(seenRel) >= 5 {
-					break
-				}
-			}
-		}
-	}
-	if normRel := domain.NormalizeMBID(rel.MBID); domain.IsValidMBID(normRel) && !seenRel[normRel] {
+	if normRel := domain.NormalizeMBID(rel.MBID); domain.IsValidMBID(normRel) {
+		seenRel[normRel] = true
 		candidates = append(candidates, fmt.Sprintf("%s/release/%s/front", baseURL, normRel))
 	}
 	if domain.IsValidMBID(rel.ReleaseGroupMBID) {
 		candidates = append(candidates, fmt.Sprintf("%s/release-group/%s/front", baseURL, domain.NormalizeMBID(rel.ReleaseGroupMBID)))
 	}
+	return candidates, seenRel
+}
+
+func (w *Worker) buildFallbackCoverCandidates(ctx context.Context, baseURL string, rel domain.Release, seenRel map[string]bool) []string {
+	lister, ok := w.mb.(ReleaseGroupLister)
+	if !ok || lister == nil || !domain.IsValidMBID(rel.ReleaseGroupMBID) {
+		return nil
+	}
+	rgCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	rels, err := w.cachedGetReleaseGroupReleases(rgCtx, lister, rel.ReleaseGroupMBID, releaseGroupCacheTTL)
+	cancel()
+	if err != nil {
+		return nil
+	}
+	var candidates []string
+	added := 0
+	for _, r := range mb.SortReleasesForCoverArt(rels) {
+		id := domain.NormalizeMBID(r.MBID)
+		if !domain.IsValidMBID(id) || seenRel[id] {
+			continue
+		}
+		seenRel[id] = true
+		candidates = append(candidates, fmt.Sprintf("%s/release/%s/front", baseURL, id))
+		added++
+		if added >= 5 {
+			break
+		}
+	}
 	return candidates
+}
+
+func tryFetchCoverEndpoints(ctx context.Context, hc *http.Client, budget httpclient.ProviderBudget, endpoints []string) ([]byte, string, bool, error) {
+	var lastErr error
+	allNotFound := true
+	for _, endpoint := range endpoints {
+		body, err := httpclient.DoBytes(ctx, hc, httpclient.JSONRequest{
+			URL:      endpoint,
+			MaxBytes: 10 << 20,
+			Budget:   budget,
+			Provider: "caa",
+			Spacing:  500 * time.Millisecond,
+		})
+		if err != nil {
+			lastErr = err
+			var co *httpclient.CircuitOpenError
+			if errors.As(err, &co) {
+				return nil, "", false, lastErr
+			}
+			var se *httpclient.HTTPStatusError
+			if errors.As(err, &se) {
+				if se.IsForbidden() || se.IsRateLimited() || se.StatusCode >= 500 {
+					return nil, "", false, lastErr
+				}
+				if se.StatusCode != http.StatusNotFound {
+					allNotFound = false
+				}
+			} else {
+				allNotFound = false
+			}
+			continue
+		}
+		if len(body) == 0 {
+			lastErr = fmt.Errorf("cover art %s returned empty body", endpoint)
+			allNotFound = false
+			continue
+		}
+		ext := coverart.DetectImageExt(body, http.DetectContentType(body))
+		return body, ext, false, nil
+	}
+	return nil, "", allNotFound, lastErr
 }
 
 func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte, string, error) {
@@ -72,38 +124,28 @@ func (w *Worker) fetchCoverArt(ctx context.Context, rel domain.Release) ([]byte,
 		budget = w.st.ProviderBudget()
 	}
 
-	candidates := w.buildCoverCandidates(ctx, baseURL, rel)
-	if len(candidates) == 0 {
+	primary, seenRel := w.buildPrimaryCoverCandidates(baseURL, rel)
+	if len(primary) == 0 {
 		return nil, "", fmt.Errorf("no valid release or release-group mbid for cover art")
 	}
 
-	var lastErr error
-	for _, endpoint := range candidates {
-		body, err := httpclient.DoBytes(ctx, hc, httpclient.JSONRequest{
-			URL:      endpoint,
-			MaxBytes: 10 << 20,
-			Budget:   budget,
-			Provider: "caa",
-			Spacing:  500 * time.Millisecond,
-		})
-		if err != nil {
-			lastErr = err
-			var co *httpclient.CircuitOpenError
-			if errors.As(err, &co) {
-				break
-			}
-			var se *httpclient.HTTPStatusError
-			if errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited() || se.StatusCode >= 500) {
-				break
-			}
-			continue
-		}
-		if len(body) == 0 {
-			lastErr = fmt.Errorf("cover art %s returned empty body", endpoint)
-			continue
-		}
-		ext := coverart.DetectImageExt(body, http.DetectContentType(body))
+	body, ext, allNotFound, lastErr := tryFetchCoverEndpoints(ctx, hc, budget, primary)
+	if len(body) > 0 {
 		return body, ext, nil
+	}
+	if !allNotFound {
+		return nil, "", lastErr
+	}
+	fallbacks := w.buildFallbackCoverCandidates(ctx, baseURL, rel, seenRel)
+	if len(fallbacks) == 0 {
+		return nil, "", lastErr
+	}
+	body, ext, _, fbErr := tryFetchCoverEndpoints(ctx, hc, budget, fallbacks)
+	if len(body) > 0 {
+		return body, ext, nil
+	}
+	if fbErr != nil {
+		return nil, "", fbErr
 	}
 	return nil, "", lastErr
 }
@@ -138,17 +180,30 @@ func (w *Worker) ensureAlbumCoverBytes(ctx context.Context, rel domain.Release, 
 }
 
 func (w *Worker) applyLoosieCoverArt(ctx context.Context, rel domain.Release, trackPath string, hyg HygieneConfig) {
-	coverData, ext, fErr := w.fetchCoverArt(ctx, rel)
-	if fErr != nil || len(coverData) == 0 {
-		return
+	var coverData []byte
+	var ext string
+	if existingPath, existingExt := tagger.FindLoosieSidecarCover(trackPath); existingPath != "" {
+		if info, err := os.Stat(existingPath); err == nil && info.Size() > 0 {
+			if data, rErr := os.ReadFile(existingPath); rErr == nil && len(data) > 0 {
+				coverData = data
+				ext = domain.FirstNonEmpty(existingExt, coverart.DetectImageExt(data, ".jpg"))
+			}
+		}
 	}
-	if ext == "" {
-		ext = ".jpg"
-	}
-	sidecarPath := tagger.LoosieSidecarCoverPath(trackPath, ext)
-	if _, err := os.Stat(sidecarPath); os.IsNotExist(err) {
-		if wErr := tagger.AtomicWriteFile(ctx, sidecarPath, coverData, 0o644, w.guard); wErr != nil {
-			log.Printf("WARN write loosie cover %s: %v", sidecarPath, wErr)
+	if len(coverData) == 0 {
+		var fErr error
+		coverData, ext, fErr = w.fetchCoverArt(ctx, rel)
+		if fErr != nil || len(coverData) == 0 {
+			return
+		}
+		if ext == "" {
+			ext = ".jpg"
+		}
+		sidecarPath := tagger.LoosieSidecarCoverPath(trackPath, ext)
+		if _, err := os.Stat(sidecarPath); os.IsNotExist(err) {
+			if wErr := tagger.AtomicWriteFile(ctx, sidecarPath, coverData, 0o644, w.guard); wErr != nil {
+				log.Printf("WARN write loosie cover %s: %v", sidecarPath, wErr)
+			}
 		}
 	}
 	if !hyg.EmbedCoverArt || w.tagger == nil {
