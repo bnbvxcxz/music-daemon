@@ -690,6 +690,9 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 	libScanning := b.diag.scanRunning
 	hasCached := b.diag.dup.valid
 	running := b.diag.dupRunning
+	scanStage := b.diag.scanStage
+	scanDone := b.diag.scanDone
+	scanTotal := b.diag.scanTotal
 	groups := append([]scanner.DuplicateGroup(nil), b.diag.dup.val.groups...)
 	crossGroups := append([]scanner.DuplicateGroup(nil), b.diag.dup.val.cross...)
 	lastAt := b.diag.dup.cachedAt
@@ -699,12 +702,27 @@ func (b *StoreBackend) GetDuplicatesView(ctx context.Context) (DuplicatesView, e
 	if !hasCached && !running && !libScanning && b.scanner != nil {
 		_ = b.TriggerDuplicatesRescan(ctx)
 		running = true
+		if scanStage == "" {
+			scanStage = "scanning"
+		}
 	}
 
+	pct := 0
+	if scanTotal > 0 {
+		pct = scanDone * 100 / scanTotal
+		if pct > 100 {
+			pct = 100
+		}
+	}
 	view := DuplicatesView{
 		Groups:             groups,
 		CrossReleaseGroups: crossGroups,
 		Scanning:           running || libScanning,
+		HasCached:          hasCached,
+		ScanPhase:          scanStage,
+		ScanProcessed:      scanDone,
+		ScanTotal:          scanTotal,
+		ScanPercent:        pct,
 		LastError:          lastErr,
 	}
 	if !lastAt.IsZero() {

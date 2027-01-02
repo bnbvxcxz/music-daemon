@@ -94,6 +94,74 @@ func (s *Server) handleBulkDeleteDuplicates(w http.ResponseWriter, r *http.Reque
 	redirectWithFlash(w, r, redirectTarget(r, "/duplicates"), fmt.Sprintf("Deleted %d duplicate(s)", deleted))
 }
 
+type failedReasonCount struct {
+	Label string
+	Count int
+}
+
+type failedGrabSummary struct {
+	Total   int
+	Shown   int
+	Reasons []failedReasonCount
+}
+
+func classifyFailureReason(raw string) string {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case low == "":
+		return "Unknown"
+	case strings.Contains(low, "503") || strings.Contains(low, "429") || strings.Contains(low, "rate limit") || strings.Contains(low, "temporarily busy") || strings.Contains(low, "circuit breaker") || strings.Contains(low, "paused"):
+		return "MB 503/429"
+	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out") || strings.Contains(low, "deadline exceeded"):
+		return "Timeout"
+	case strings.Contains(low, "invalid") && strings.Contains(low, "mbid"):
+		return "Invalid MBID"
+	case strings.Contains(low, "no match") || strings.Contains(low, "not found") || strings.Contains(low, "no results") || strings.Contains(low, "0 results") || strings.Contains(low, "no eligible"):
+		return "No Match"
+	case strings.Contains(low, "peer") || strings.Contains(low, "transfer") || strings.Contains(low, "aborted") || strings.Contains(low, "rejected") || strings.Contains(low, "denied") || strings.Contains(low, "disconnected"):
+		return "Peer Error"
+	default:
+		return "Other"
+	}
+}
+
+func buildFailedGrabSummary(all []WantedRow, shownCount int) failedGrabSummary {
+	counts := make(map[string]int)
+	for _, it := range all {
+		counts[classifyFailureReason(it.LastError)]++
+	}
+	reasons := make([]failedReasonCount, 0, len(counts))
+	for k, v := range counts {
+		reasons = append(reasons, failedReasonCount{Label: k, Count: v})
+	}
+	sort.Slice(reasons, func(i, j int) bool {
+		if reasons[i].Count != reasons[j].Count {
+			return reasons[i].Count > reasons[j].Count
+		}
+		return reasons[i].Label < reasons[j].Label
+	})
+	return failedGrabSummary{
+		Total:   len(all),
+		Shown:   shownCount,
+		Reasons: reasons,
+	}
+}
+
+func (s *Server) handleReviewCleanupStatus(w http.ResponseWriter, r *http.Request) {
+	dupView, _ := s.backend.GetDuplicatesView(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"scanning":     dupView.Scanning,
+		"phase":        dupView.ScanPhase,
+		"processed":    dupView.ScanProcessed,
+		"total":        dupView.ScanTotal,
+		"percent":      dupView.ScanPercent,
+		"same_count":   len(dupView.Groups),
+		"cross_count":  len(dupView.CrossReleaseGroups),
+		"last_scan_at": dupView.LastScanAt,
+		"last_error":   dupView.LastError,
+	})
+}
+
 func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	tab := strings.TrimSpace(r.URL.Query().Get("tab"))
 	if tab != "quarantine" && tab != "cleanup" {
@@ -104,6 +172,7 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	allFailed := items
 	qItems, _ := s.backend.ListQuarantine(r.Context())
 	itemsTotal := len(items)
 	quarantineTotal := len(qItems)
@@ -112,6 +181,8 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 	var dupView DuplicatesView
 	var dupShown any
 	var mergeCandidates []app.MergeCandidateGroup
+	cleanupTotal := 0
+	cleanupKnown := false
 	dupTab := strings.TrimSpace(r.URL.Query().Get("duptab"))
 	if dupTab != "cross" {
 		dupTab = "same"
@@ -132,9 +203,14 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 		}
 		libView, _ := s.backend.GetLibrary(r.Context(), LibraryQuery{Tab: "merge_candidates"})
 		mergeCandidates = libView.MergeCandidates
+		if !dupView.Scanning {
+			cleanupTotal = len(dupView.Groups) + len(dupView.CrossReleaseGroups) + len(mergeCandidates)
+			cleanupKnown = true
+		}
 	default:
 		items, pg = PaginateSlice(items, page, limit, 50)
 	}
+	failedSummary := buildFailedGrabSummary(allFailed, len(items))
 	s.renderPage(w, r, "review", map[string]any{
 		"Title":           "Manual Review",
 		"Nav":             "review",
@@ -147,6 +223,9 @@ func (s *Server) handleReviewPage(w http.ResponseWriter, r *http.Request) {
 		"MergeCandidates": mergeCandidates,
 		"ItemsTotal":      itemsTotal,
 		"QuarantineTotal": quarantineTotal,
+		"CleanupTotal":    cleanupTotal,
+		"CleanupKnown":    cleanupKnown,
+		"FailedSummary":   failedSummary,
 		"Pagination":      pg,
 		"Message":         r.URL.Query().Get("msg"),
 		"Error":           r.URL.Query().Get("err"),

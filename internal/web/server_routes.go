@@ -181,6 +181,7 @@ func (s *Server) registerCatalogRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /duplicates/delete", s.requireWritable(s.handleDeleteDuplicate))
 	mux.HandleFunc("POST /duplicates/bulk-delete", s.requireWritable(s.handleBulkDeleteDuplicates))
 	mux.HandleFunc("GET /review", s.handleReviewPage)
+	mux.HandleFunc("GET /review/cleanup/status", s.handleReviewCleanupStatus)
 	mux.HandleFunc("POST /quarantine/fingerprint", s.handleFingerprintQuarantine)
 
 	// Covers, Streams & Diagnostics

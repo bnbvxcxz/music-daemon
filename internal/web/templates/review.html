@@ -11,20 +11,33 @@
 <div class="tabs">
   <a href="/review?tab=failed" {{if and (ne .Tab "quarantine") (ne .Tab "cleanup")}}class="active"{{end}}>Failed Grabs ({{.ItemsTotal}})</a>
   <a href="/review?tab=quarantine" {{if eq .Tab "quarantine"}}class="active"{{end}}>Quarantined Files ({{.QuarantineTotal}})</a>
-  <a href="/review?tab=cleanup" {{if eq .Tab "cleanup"}}class="active"{{end}}>Cleanup (Duplicates &amp; Merges)</a>
+  <a href="/review?tab=cleanup" {{if eq .Tab "cleanup"}}class="active"{{end}}>Cleanup (Duplicates &amp; Merges){{if .DupView.Scanning}} (Scanning…){{else if .CleanupKnown}} ({{.CleanupTotal}}){{end}}</a>
 </div>
 
 {{if eq .Tab "cleanup"}}
-<div class="card" style="justify-content:space-between;">
-  <div class="muted">Within-release ({{len .DupView.Groups}}) &amp; cross-release ({{len .DupView.CrossReleaseGroups}}) duplicates, plus split/duplicate album merge candidates ({{len .MergeCandidates}}).</div>
+<div id="review-cleanup-container" {{if .DupView.Scanning}}hx-get="/review?tab=cleanup&duptab={{.DupTab}}" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-select="#review-cleanup-container" hx-target="#review-cleanup-container" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+<div class="card" style="justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+  <div style="flex:1;min-width:220px;">
+    {{if .DupView.Scanning}}
+    <div class="actions" style="gap:0.5rem;margin-bottom:0.35rem;">
+      <span class="badge badge-warn"><span class="md-spinner"></span>Scanning…{{if .DupView.ScanPhase}} {{.DupView.ScanPhase}}{{end}}</span>
+      {{if gt .DupView.ScanTotal 0}}<span class="muted">Scanning {{.DupView.ScanProcessed}} / {{.DupView.ScanTotal}} tracks ({{.DupView.ScanPercent}}%)</span>{{else if gt .DupView.ScanProcessed 0}}<span class="muted">Processed {{.DupView.ScanProcessed}} tracks</span>{{end}}
+    </div>
+    <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"{{if gt .DupView.ScanTotal 0}} aria-valuenow="{{.DupView.ScanPercent}}"{{end}} style="height:8px;background:var(--border);border-radius:4px;overflow:hidden;max-width:420px;">
+      <div style="height:100%;background:var(--accent);width:{{if gt .DupView.ScanTotal 0}}{{.DupView.ScanPercent}}{{else}}35{{end}}%;"></div>
+    </div>
+    {{else}}
+    <div class="muted">Within-release ({{len .DupView.Groups}}) &amp; cross-release ({{len .DupView.CrossReleaseGroups}}) duplicates, plus split/duplicate album merge candidates ({{len .MergeCandidates}}).</div>
+    {{end}}
+  </div>
   <form method="post" action="/duplicates/rescan" class="inline">
     <input type="hidden" name="redirect" value="/review?tab=cleanup">
-    <button type="submit">Rescan Duplicates</button>
+    <button type="submit"{{if .DupView.Scanning}} disabled{{end}}>Rescan Duplicates</button>
   </form>
 </div>
 <div class="tabs" style="margin-bottom:0.75rem;">
-  <a class="btn{{if ne .DupTab "cross"}} active{{end}}" href="/review?tab=cleanup&duptab=same">Within-Release Duplicates ({{len .DupView.Groups}})</a>
-  <a class="btn{{if eq .DupTab "cross"}} active{{end}}" href="/review?tab=cleanup&duptab=cross">Cross-Release Shared Recordings ({{len .DupView.CrossReleaseGroups}})</a>
+  <a class="btn{{if ne .DupTab "cross"}} active{{end}}" href="/review?tab=cleanup&duptab=same">Within-Release Duplicates ({{if .DupView.Scanning}}Scanning…{{else}}{{len .DupView.Groups}}{{end}})</a>
+  <a class="btn{{if eq .DupTab "cross"}} active{{end}}" href="/review?tab=cleanup&duptab=cross">Cross-Release Shared Recordings ({{if .DupView.Scanning}}Scanning…{{else}}{{len .DupView.CrossReleaseGroups}}{{end}})</a>
 </div>
 <form id="bulk-delete-form" method="post" action="/duplicates/bulk-delete">
 <input type="hidden" name="redirect" value="/review?tab=cleanup&duptab={{.DupTab}}&page={{.Pagination.Page}}&limit={{.Pagination.Limit}}">
@@ -108,9 +121,16 @@
 </div>
 {{end}}
 {{end}}
+</div>
 {{else if ne .Tab "quarantine"}}
-<div class="card">
-  <div class="muted">Failed acquisitions awaiting retry, MBID override, or removal.</div>
+<div class="card" style="justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+  <div class="actions" style="flex-wrap:wrap;gap:0.4rem;align-items:center;">
+    <strong>{{.FailedSummary.Total}} failed</strong>
+    <span class="muted">· Showing {{.FailedSummary.Shown}} on this page</span>
+    {{range .FailedSummary.Reasons}}
+    <span class="badge{{if eq .Label "MB 503/429"}} badge-warn{{else if eq .Label "Invalid MBID"}} badge-err{{end}}">{{.Label}}: {{.Count}}</span>
+    {{end}}
+  </div>
   <div class="actions">
     <form method="post" action="/queue/retry-failed" class="inline" data-confirm="Retry {{.ItemsTotal}} failed item(s)?">
       <input type="hidden" name="redirect" value="/review?tab=failed">
@@ -122,8 +142,9 @@
   <thead>
     <tr>
       <th>Item</th>
-      <th>Reason / Error</th>
-      <th>Blocked Peers</th>
+      <th>Reason</th>
+      <th>Attempts</th>
+      <th>Last Attempt</th>
       <th class="col-actions">Actions</th>
     </tr>
   </thead>
@@ -131,8 +152,9 @@
     {{range .Items}}
     <tr>
       <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}} — {{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="badge">{{.Kind}}</span></td>
-      <td>{{if .LastError}}<span class="badge badge-err" title="{{.LastError}}">{{formatReadableError .LastError}}</span>{{else}}—{{end}}</td>
-      <td class="muted">{{.FailedPeersJoined}}</td>
+      <td>{{if .LastError}}<details class="review-err-details"><summary class="badge badge-err" style="cursor:pointer;">{{formatReadableError .LastError}}</summary><div class="muted" style="font-size:0.78rem;margin-top:0.25rem;max-width:340px;white-space:normal;">{{.LastError}}{{if .FailedPeersJoined}}<br>Peers: {{.FailedPeersJoined}}{{end}}</div></details>{{else}}—{{end}}</td>
+      <td class="muted">{{len .FailedPeers}}</td>
+      <td class="muted">{{if .UpdatedAt}}{{.UpdatedAt}}{{else}}—{{end}}</td>
       <td class="col-actions">
         <div class="actions">
           <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry" hx-vals='{"redirect":"/review?tab=failed"}' hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">{{.RetryButtonLabel}}</button>
@@ -163,7 +185,7 @@
       </td>
     </tr>
     {{else}}
-    <tr><td colspan="4" class="muted">No failed acquisition items awaiting manual review.</td></tr>
+    <tr><td colspan="5" class="muted">No failed acquisition items awaiting manual review.</td></tr>
     {{end}}
   </tbody>
 </table></div>

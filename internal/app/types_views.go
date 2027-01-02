@@ -287,6 +287,11 @@ type DuplicatesView struct {
 	Groups             []scanner.DuplicateGroup
 	CrossReleaseGroups []scanner.DuplicateGroup
 	Scanning           bool
+	HasCached          bool
+	ScanPhase          string
+	ScanProcessed      int
+	ScanTotal          int
+	ScanPercent        int
 	LastScanAt         string
 	LastError          string
 	Message            string
