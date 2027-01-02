@@ -8,6 +8,9 @@ import (
 func TestGetLibraryStatsSummaryUsesRollupAndTruncateRebuild(t *testing.T) {
 	st := openTestPostgres(t)
 	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
 
 	// Insert 1 writable and 1 read-only track.
 	if _, err := st.DB().ExecContext(ctx, `
