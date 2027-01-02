@@ -20,12 +20,12 @@ var (
 	}
 	laneMetadataMB = workerLane{
 		name:            "metadata",
-		kinds:           []string{JobKindArtistMonitor, JobKindArtistSync, JobKindMetadataMatch, JobKindManualAlbumMatch},
+		kinds:           []string{JobKindArtistMonitor, JobKindArtistSync, JobKindMetadataMatch, JobKindManualAlbumMatch, JobKindUploadMatch},
 		honorsMBBreaker: true,
 	}
 	laneMaintenance = workerLane{
 		name:            "maintenance",
-		kinds:           []string{JobKindLibraryScan, JobKindLibraryOrganize, JobKindLyricsBackfill, JobKindReplayGainPass, JobKindUpgradePass, JobKindImportListSync},
+		kinds:           []string{JobKindLibraryScan, JobKindLibraryOrganize, JobKindLyricsBackfill, JobKindReplayGainPass, JobKindUpgradePass, JobKindImportListSync, JobKindUploadExtract, JobKindUploadImport},
 		honorsMBBreaker: false,
 	}
 	defaultWorkerLanes = []workerLane{laneAcquisition, laneMetadataMB, laneMaintenance}

@@ -259,6 +259,9 @@ type Worker struct {
 	probe               probeState
 	onHygieneWrite      func()
 	upgradePassFn       func(context.Context) error
+	uploadExtractFn     func(context.Context, string) error
+	uploadImportFn      func(context.Context, string, json.RawMessage) error
+	uploadMatchFn       func(context.Context, string, string) error
 	manualAlbumMatchFn  func(context.Context, []string, string) error
 	libraryOrganizeFn   func(context.Context, string) (int, error)
 	replayGainPassFn    func(context.Context) error
@@ -1092,15 +1095,71 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 			return fmt.Errorf("decode manual_album_match payload: %w", err)
 		}
 		return w.handleManualAlbumMatch(ctx, p)
+	case JobKindUploadExtract:
+		var p UploadJobPayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode upload_extract payload: %w", err)
+		}
+		w.mu.RLock()
+		fn := w.uploadExtractFn
+		w.mu.RUnlock()
+		if fn == nil {
+			return fmt.Errorf("upload extract handler not configured")
+		}
+		return fn(ctx, p.SessionID)
+	case JobKindUploadImport:
+		var p UploadJobPayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode upload_import payload: %w", err)
+		}
+		w.mu.RLock()
+		fn := w.uploadImportFn
+		w.mu.RUnlock()
+		if fn == nil {
+			return fmt.Errorf("upload import handler not configured")
+		}
+		return fn(ctx, p.SessionID, p.Request)
+	case JobKindUploadMatch:
+		var p UploadJobPayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode upload_match payload: %w", err)
+		}
+		w.mu.RLock()
+		fn := w.uploadMatchFn
+		w.mu.RUnlock()
+		if fn == nil {
+			return fmt.Errorf("upload match handler not configured")
+		}
+		return fn(ctx, p.SessionID, p.GroupKey)
 	default:
 		return fmt.Errorf("unknown job kind %q", job.Kind)
 	}
+}
+
+// UploadJobPayload carries durable upload pipeline job arguments.
+type UploadJobPayload struct {
+	SessionID string          `json:"session_id"`
+	GroupKey  string          `json:"group_key,omitempty"`
+	Request   json.RawMessage `json:"request,omitempty"`
 }
 
 // SetUpgradePassFn configures the callback executed by JobKindUpgradePass.
 func (w *Worker) SetUpgradePassFn(fn func(context.Context) error) {
 	w.mu.Lock()
 	w.upgradePassFn = fn
+	w.mu.Unlock()
+}
+
+// SetUploadHandlers configures callbacks executed by upload_extract, upload_import, and upload_match jobs.
+func (w *Worker) SetUploadHandlers(
+	extractFn func(context.Context, string) error,
+	importFn func(context.Context, string, json.RawMessage) error,
+	matchFn func(context.Context, string, string) error,
+) {
+	w.mu.Lock()
+	w.uploadExtractFn = extractFn
+	w.uploadImportFn = importFn
+	w.uploadMatchFn = matchFn
 	w.mu.Unlock()
 }
 

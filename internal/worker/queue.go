@@ -30,6 +30,9 @@ const (
 	JobKindImportListSync   = "import_list_sync"
 	JobKindMetadataMatch    = "metadata_match"
 	JobKindManualAlbumMatch = "manual_album_match"
+	JobKindUploadExtract    = "upload_extract"
+	JobKindUploadImport     = "upload_import"
+	JobKindUploadMatch      = "upload_match"
 
 	defaultLeaseDuration = 5 * time.Minute
 	defaultBaseBackoff   = 30 * time.Second
