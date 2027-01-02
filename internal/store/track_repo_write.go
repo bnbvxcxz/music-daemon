@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -295,13 +296,17 @@ func (r *pgTrackRepo) scheduleSummaryRefresh(ctx context.Context) {
 		bgRepo := &pgTrackRepo{db: r.rawDB, rawDB: r.rawDB, librarySeq: r.librarySeq}
 		baseCtx := context.WithoutCancel(ctx)
 		r.summarySched.schedule(func() {
-			bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			bgCtx, cancel := context.WithTimeout(baseCtx, defaultSummaryRefreshTimeout)
 			defer cancel()
-			_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+			if err := bgRepo.RefreshLibrarySummaries(bgCtx); err != nil {
+				log.Printf("WARN background library summary refresh failed: %v", err)
+			}
 		})
 		return
 	}
-	_ = r.RefreshLibrarySummaries(ctx)
+	if err := r.RefreshLibrarySummaries(ctx); err != nil {
+		log.Printf("WARN library summary refresh failed: %v", err)
+	}
 }
 
 func (r *pgTrackRepo) DeleteTrackByPath(ctx context.Context, path string) error {

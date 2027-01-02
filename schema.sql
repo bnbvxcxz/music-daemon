@@ -571,7 +571,8 @@ CREATE TABLE IF NOT EXISTS library_stats_rollup (
     lossy_tracks      INTEGER NOT NULL DEFAULT 0,
     synced_lyrics     INTEGER NOT NULL DEFAULT 0,
     plain_lyrics      INTEGER NOT NULL DEFAULT 0,
-    starred_tracks    INTEGER NOT NULL DEFAULT 0
+    starred_tracks    INTEGER NOT NULL DEFAULT 0,
+    read_only_tracks  INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT INTO library_quality_summaries (format, bitrate_kbps, bit_depth, sample_rate, ignore_cutoff, track_count, total_bytes)
@@ -592,7 +593,7 @@ ON CONFLICT (format, bitrate_kbps, bit_depth, sample_rate, ignore_cutoff) DO UPD
 
 INSERT INTO library_stats_rollup (
     id, total_tracks, total_bytes, total_duration_ms,
-    lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks
+    lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks, read_only_tracks
 )
 SELECT
     1,
@@ -603,7 +604,8 @@ SELECT
     COUNT(*) FILTER (WHERE LOWER(COALESCE(m.format, '')) NOT IN ('', 'flac', 'wav', 'alac'))::int,
     COUNT(*) FILTER (WHERE lt.lyric_status = 'synced')::int,
     COUNT(*) FILTER (WHERE lt.lyric_status = 'plain')::int,
-    COUNT(*) FILTER (WHERE lt.starred = TRUE)::int
+    COUNT(*) FILTER (WHERE lt.starred = TRUE)::int,
+    COUNT(*) FILTER (WHERE lt.read_only = TRUE)::int
 FROM library_tracks lt
 LEFT JOIN library_track_meta m ON m.path = lt.path
 ON CONFLICT (id) DO UPDATE SET
@@ -614,7 +616,8 @@ ON CONFLICT (id) DO UPDATE SET
     lossy_tracks = EXCLUDED.lossy_tracks,
     synced_lyrics = EXCLUDED.synced_lyrics,
     plain_lyrics = EXCLUDED.plain_lyrics,
-    starred_tracks = EXCLUDED.starred_tracks;
+    starred_tracks = EXCLUDED.starred_tracks,
+    read_only_tracks = EXCLUDED.read_only_tracks;
 -- Performance indexes for artist lookup, keyset track sorting, cutoff filtering, and entity cache pruning.
 
 CREATE INDEX IF NOT EXISTS idx_artists_lower_name

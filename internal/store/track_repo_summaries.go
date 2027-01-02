@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 )
+
+const defaultSummaryRefreshTimeout = 2 * time.Minute
 
 func (r *pgTrackRepo) GetStatsSummary(ctx context.Context) (StatsSummaryRow, error) {
 	if r.db == nil {
@@ -220,14 +223,28 @@ func (r *pgTrackRepo) GetLibraryStatsSummary(ctx context.Context) (LibraryStatsS
 	var s LibraryStatsSummary
 	err := r.db.QueryRowContext(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM library_tracks),
-			(SELECT COUNT(*) FROM library_tracks WHERE read_only),
-			(SELECT COUNT(*) FROM library_tracks WHERE NOT read_only),
+			r.total_tracks,
+			r.read_only_tracks,
+			GREATEST(0, r.total_tracks - r.read_only_tracks),
 			(SELECT COUNT(*) FROM library_album_summaries),
 			(SELECT COUNT(*) FROM library_artist_summaries),
-			(SELECT COUNT(*) FROM library_genre_summaries)`).Scan(
+			(SELECT COUNT(*) FROM library_genre_summaries)
+		FROM library_stats_rollup r
+		WHERE r.id = 1`).Scan(
 		&s.TrackCount, &s.ReadOnlyCnt, &s.WritableCnt, &s.AlbumCount, &s.ArtistCount, &s.GenreCount,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT
+				(SELECT COUNT(*) FROM library_tracks),
+				(SELECT COUNT(*) FROM library_tracks WHERE read_only),
+				(SELECT COUNT(*) FROM library_tracks WHERE NOT read_only),
+				(SELECT COUNT(*) FROM library_album_summaries),
+				(SELECT COUNT(*) FROM library_artist_summaries),
+				(SELECT COUNT(*) FROM library_genre_summaries)`).Scan(
+			&s.TrackCount, &s.ReadOnlyCnt, &s.WritableCnt, &s.AlbumCount, &s.ArtistCount, &s.GenreCount,
+		)
+	}
 	if err != nil {
 		return s, fmt.Errorf("GetLibraryStatsSummary: %w", err)
 	}
@@ -257,9 +274,11 @@ func (r *pgTrackRepo) refreshSummariesIfStandalone(ctx context.Context) error {
 			bgRepo := &pgTrackRepo{db: r.rawDB, rawDB: r.rawDB, librarySeq: r.librarySeq}
 			baseCtx := context.WithoutCancel(ctx)
 			r.summarySched.schedule(func() {
-				bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+				bgCtx, cancel := context.WithTimeout(baseCtx, defaultSummaryRefreshTimeout)
 				defer cancel()
-				_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+				if err := bgRepo.RefreshLibrarySummaries(bgCtx); err != nil {
+					log.Printf("WARN background library summary refresh failed: %v", err)
+				}
 			})
 			return nil
 		}
@@ -300,16 +319,14 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 		LEFT JOIN library_track_meta m ON m.path = lt.path`); err != nil {
 		return fmt.Errorf("build summary base temp table: %w", err)
 	}
-	for _, tbl := range []string{
-		"library_album_summaries",
-		"library_artist_summaries",
-		"library_genre_summaries",
-		"library_quality_summaries",
-		"library_stats_rollup",
-	} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+tbl); err != nil {
-			return fmt.Errorf("clear %s: %w", tbl, err)
-		}
+	if _, err := tx.ExecContext(ctx, `
+		TRUNCATE TABLE
+			library_album_summaries,
+			library_artist_summaries,
+			library_genre_summaries,
+			library_quality_summaries,
+			library_stats_rollup`); err != nil {
+		return fmt.Errorf("truncate library summary tables: %w", err)
 	}
 	if err := refreshAlbumSummariesTx(ctx, tx); err != nil {
 		return err
@@ -356,7 +373,7 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO library_stats_rollup (
 			id, total_tracks, total_bytes, total_duration_ms,
-			lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks
+			lossless_tracks, lossy_tracks, synced_lyrics, plain_lyrics, starred_tracks, read_only_tracks
 		)
 		SELECT
 			1,
@@ -367,7 +384,8 @@ func refreshLibrarySummariesTx(ctx context.Context, tx dbConn) error {
 			COUNT(*) FILTER (WHERE LOWER(format) NOT IN ('', 'flac', 'wav', 'alac'))::int,
 			COUNT(*) FILTER (WHERE lyric_status = 'synced')::int,
 			COUNT(*) FILTER (WHERE lyric_status = 'plain')::int,
-			COUNT(*) FILTER (WHERE starred = TRUE)::int
+			COUNT(*) FILTER (WHERE starred = TRUE)::int,
+			COUNT(*) FILTER (WHERE read_only = TRUE)::int
 		FROM _lib_summary_base`); err != nil {
 		return fmt.Errorf("refresh library_stats_rollup: %w", err)
 	}

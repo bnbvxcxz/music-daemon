@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/url"
 	"path"
 	"sort"
@@ -230,9 +231,11 @@ func (s *Store) InTx(ctx context.Context, op string, fn func(txStore *Store) err
 		bgRepo := &pgTrackRepo{db: s.db, rawDB: s.db, librarySeq: s.librarySeq}
 		baseCtx := context.WithoutCancel(ctx)
 		s.summarySched.schedule(func() {
-			bgCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			bgCtx, cancel := context.WithTimeout(baseCtx, defaultSummaryRefreshTimeout)
 			defer cancel()
-			_ = bgRepo.RefreshLibrarySummaries(bgCtx)
+			if err := bgRepo.RefreshLibrarySummaries(bgCtx); err != nil {
+				log.Printf("WARN background library summary refresh failed: %v", err)
+			}
 		})
 	}
 	return nil
