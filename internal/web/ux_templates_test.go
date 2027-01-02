@@ -255,3 +255,29 @@ func TestCompactButtonsUseClassInsteadOfInlineMinHeightZero(t *testing.T) {
 		}
 	}
 }
+
+func TestResponsiveTableAndDropdownViewportGuards(t *testing.T) {
+	cssData, err := staticFS.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	css := string(cssData)
+	for _, want := range []string{
+		`max-width: calc(100vw - 1.5rem)`,
+		`.activity-queue-table th:nth-child(3)`,
+		`.activity-mbz-log-table th:nth-child(5)`,
+		`.health-corrupt-table th:nth-child(3)`,
+		`.health-missing-tags-table th:nth-child(4)`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("app.css missing responsive guard %q", want)
+		}
+	}
+	rdData, err := templateFS.ReadFile("templates/release_detail.html")
+	if err != nil {
+		t.Fatalf("read release_detail.html: %v", err)
+	}
+	if !strings.Contains(string(rdData), `max-width:calc(100vw - 1.5rem)`) {
+		t.Fatalf("release_detail.html edition switcher menu-pop must clamp width to viewport")
+	}
+}

@@ -34,7 +34,7 @@
             <summary style="padding:0.2rem 0.55rem;font-size:0.8rem;">
               {{if .Detail.SelectedEditionLabel}}{{.Detail.SelectedEditionLabel}}{{else}}{{if eq .Detail.Release.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Detail.Release.Disambiguation}}{{.Detail.Release.Disambiguation}}{{else}}Standard{{end}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}{{end}} ▾
             </summary>
-            <div class="menu-pop" style="left:0;right:auto;min-width:19rem;max-height:320px;overflow-y:auto;">
+            <div class="menu-pop" style="left:0;right:auto;min-width:min(19rem, calc(100vw - 1.5rem));max-width:calc(100vw - 1.5rem);max-height:320px;overflow-y:auto;">
               {{range .Detail.Editions}}
               {{$rowDict := dict "Edition" . "PrimaryMBID" $.Detail.PrimaryEditionMBID "InLibrary" $.Detail.InLibraryEditions "CurrentMBID" $.Detail.Release.MBID}}
               {{if $.Detail.IsReleaseGroupView}}
