@@ -53,6 +53,7 @@ type importBatchCard struct {
 	TotalBytes         int64
 	BestQuality        string
 	RelPaths           []string
+	FailedTracks       map[string]bool
 	OtherBatches       []importBatchRef
 	CoverURL           string
 }
@@ -211,11 +212,15 @@ func buildBatchCard(sess UploadSession, grp app.UploadAlbumGroup, groupIdx int) 
 	var totalBytes int64
 	bestQual := ""
 	relPaths := make([]string, 0, len(tracks))
+	failedTracks := make(map[string]bool)
 	dupCount := grp.DuplicateCount
 	for _, tr := range tracks {
 		totalBytes += tr.SizeBytes
 		if tr.RelPath != "" {
 			relPaths = append(relPaths, tr.RelPath)
+		}
+		if tr.ImportState == "failed" {
+			failedTracks[tr.RelPath] = true
 		}
 		if bestQual == "" && strings.TrimSpace(tr.Quality) != "" {
 			bestQual = strings.TrimSpace(tr.Quality)
@@ -284,6 +289,7 @@ func buildBatchCard(sess UploadSession, grp app.UploadAlbumGroup, groupIdx int) 
 		TotalBytes:         totalBytes,
 		BestQuality:        bestQual,
 		RelPaths:           relPaths,
+		FailedTracks:       failedTracks,
 	}
 }
 

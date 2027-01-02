@@ -2,7 +2,7 @@
 {{$ws := .Workspace}}
 <div class="import-nav-shell" data-all-empty="{{if $ws.AllEmpty}}1{{else}}0{{end}}" data-status-summary="{{$ws.StatusSummary}}" data-status-kind="{{$ws.StatusKind}}" data-has-active="{{if $ws.HasActive}}1{{else}}0{{end}}">
   <nav id="import-stage-nav" class="import-stage-nav" aria-label="Import stages">
-    <a href="#import-stage-staged" class="import-stage-link" data-stage-target="staged">
+    <a href="#import-stage-staged" class="import-stage-link" data-stage-target="queue">
       <span>1. Staged</span>
       <span class="badge{{if gt $ws.StagedCount 0}} badge-warn{{end}} tabular-nums">{{$ws.StagedCount}}</span>
     </a>
@@ -19,13 +19,13 @@
   </nav>
 
   <div id="import-mobile-tabs" class="import-mobile-tabs" role="tablist" aria-label="Import stage tabs">
-    <button type="button" role="tab" class="import-mobile-tab active" data-mobile-stage="staged" aria-selected="true">Staged <span class="badge tabular-nums">{{$ws.StagedCount}}</span></button>
+    <button type="button" role="tab" class="import-mobile-tab active" data-mobile-stage="queue" aria-selected="true">Staged <span class="badge tabular-nums">{{$ws.StagedCount}}</span></button>
     <button type="button" role="tab" class="import-mobile-tab" data-mobile-stage="review" aria-selected="false">Review <span class="badge tabular-nums">{{$ws.ReviewCount}}</span></button>
     <button type="button" role="tab" class="import-mobile-tab" data-mobile-stage="history" aria-selected="false">History <span class="badge tabular-nums">{{$ws.HistoryCount}}</span></button>
   </div>
 </div>
 
-<section id="import-stage-staged" class="import-stage-section is-mobile-active" data-stage="staged" hx-disinherit="hx-select hx-target hx-swap">
+<section id="import-stage-staged" class="import-stage-section is-mobile-active" data-stage="queue" hx-disinherit="hx-select hx-target hx-swap">
   <div class="import-stage-header">
     <h3>1. Staged &amp; Uploading <span class="badge tabular-nums">{{$ws.StagedCount}}</span></h3>
     <span class="muted">Active chunked uploads, inbox drops, and extraction progress.</span>
@@ -185,7 +185,7 @@
                   <td class="tabular-nums muted">{{formatDuration $tr.DurationMS}}</td>
                   <td>
                     {{if $tr.Duplicate}}<span class="badge badge-warn">Dup</span>
-                    {{else if eq $tr.ImportState "failed"}}<span class="badge badge-err">Failed</span>
+                    {{else if index $card.FailedTracks $tr.RelPath}}<span class="badge badge-err">Failed</span>
                     {{else if $tr.RecordingMBID}}<span class="badge badge-ok">Matched</span>
                     {{else}}<span class="badge">Local</span>{{end}}
                   </td>

@@ -934,8 +934,6 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
     message             TEXT NOT NULL DEFAULT '',
     last_error          TEXT NOT NULL DEFAULT '',
     mode                TEXT NOT NULL DEFAULT 'library',
-    source              TEXT NOT NULL DEFAULT 'browser',
-    source_path         TEXT NOT NULL DEFAULT '',
     actor               TEXT NOT NULL DEFAULT '',
     total_bytes         BIGINT NOT NULL DEFAULT 0,
     received_bytes      BIGINT NOT NULL DEFAULT 0,
@@ -1036,3 +1034,11 @@ CREATE INDEX IF NOT EXISTS idx_upload_session_tracks_session_state
 
 CREATE INDEX IF NOT EXISTS idx_upload_session_tracks_group
     ON upload_session_tracks (session_id, group_key);
+-- Add source origin tracking ("browser" | "inbox") and optional source_path
+-- so browser uploads and inbox directory drops render identically in /import.
+
+ALTER TABLE upload_sessions
+    ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'browser';
+
+ALTER TABLE upload_sessions
+    ADD COLUMN IF NOT EXISTS source_path TEXT NOT NULL DEFAULT '';
