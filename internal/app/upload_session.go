@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -171,7 +172,166 @@ type UploadImportRequest struct {
 
 const (
 	uploadCompletedRetention = 48 * time.Hour
+	uploadCacheFlushInterval = 2500 * time.Millisecond
+	uploadCacheFlushBytes    = 32 << 20
 )
+
+type uploadCacheEntry struct {
+	sess       *UploadSession
+	dirty      bool
+	dirtyBytes int64
+	lastFlush  time.Time
+}
+
+type uploadSessionCache struct {
+	mu         sync.Mutex
+	entries    map[string]*uploadCacheEntry
+	flushCount atomic.Int64
+}
+
+func cloneUploadSession(src *UploadSession) *UploadSession {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.Files != nil {
+		cp.Files = make([]UploadFileEntry, len(src.Files))
+		for i, f := range src.Files {
+			fcp := f
+			if f.Ranges != nil {
+				fcp.Ranges = make([]UploadByteRange, len(f.Ranges))
+				copy(fcp.Ranges, f.Ranges)
+			}
+			cp.Files[i] = fcp
+		}
+	}
+	if src.Tracks != nil {
+		cp.Tracks = make([]UploadTrackPreview, len(src.Tracks))
+		copy(cp.Tracks, src.Tracks)
+	}
+	if src.AlbumGroups != nil {
+		cp.AlbumGroups = make([]UploadAlbumGroup, len(src.AlbumGroups))
+		for i, g := range src.AlbumGroups {
+			gcp := g
+			if g.Tracks != nil {
+				gcp.Tracks = make([]UploadTrackPreview, len(g.Tracks))
+				copy(gcp.Tracks, g.Tracks)
+			}
+			cp.AlbumGroups[i] = gcp
+		}
+	}
+	return &cp
+}
+
+func (c *uploadSessionCache) get(id string) (*UploadSession, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.entries[id]
+	if !ok || ent == nil || ent.sess == nil {
+		return nil, false
+	}
+	return cloneUploadSession(ent.sess), true
+}
+
+func (c *uploadSessionCache) getDirty(id string) (*UploadSession, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.entries[id]
+	if !ok || ent == nil || !ent.dirty || ent.sess == nil {
+		return nil, false
+	}
+	return cloneUploadSession(ent.sess), true
+}
+
+func (c *uploadSessionCache) putClean(sess *UploadSession) {
+	if sess == nil || sess.ID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]*uploadCacheEntry)
+	}
+	c.entries[sess.ID] = &uploadCacheEntry{
+		sess:      cloneUploadSession(sess),
+		dirty:     false,
+		lastFlush: sess.UpdatedAt,
+	}
+}
+
+func (c *uploadSessionCache) putDirty(sess *UploadSession, deltaBytes int64, now time.Time) bool {
+	if sess == nil || sess.ID == "" {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]*uploadCacheEntry)
+	}
+	ent := c.entries[sess.ID]
+	if ent == nil {
+		ent = &uploadCacheEntry{lastFlush: now}
+		c.entries[sess.ID] = ent
+	}
+	ent.sess = cloneUploadSession(sess)
+	ent.dirty = true
+	if deltaBytes > 0 {
+		ent.dirtyBytes += deltaBytes
+	}
+	return ent.dirtyBytes >= uploadCacheFlushBytes ||
+		ent.lastFlush.IsZero() ||
+		now.Sub(ent.lastFlush) >= uploadCacheFlushInterval
+}
+
+func (c *uploadSessionCache) dirtyIDs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ids []string
+	for id, ent := range c.entries {
+		if ent != nil && ent.dirty {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (c *uploadSessionCache) delete(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, id)
+}
+
+// UploadSessionFlushCount returns the number of session.json atomic flushes performed by this backend.
+func (b *StoreBackend) UploadSessionFlushCount() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.uploadCache.flushCount.Load()
+}
+
+// EvictUploadSessionCache removes id from the in-memory upload session cache.
+func (b *StoreBackend) EvictUploadSessionCache(id string) {
+	if b == nil {
+		return
+	}
+	b.uploadCache.delete(id)
+}
+
+// FlushUploadSessionCache persists all dirty cached upload sessions to session.json.
+func (b *StoreBackend) FlushUploadSessionCache(ctx context.Context) {
+	if b == nil {
+		return
+	}
+	for _, id := range b.uploadCache.dirtyIDs() {
+		unlock := LockUploadSession(id)
+		if sess, ok := b.uploadCache.getDirty(id); ok {
+			if err := b.writeUploadSessionDisk(ctx, sess); err != nil {
+				log.Printf("WARN upload[%s] flush session cache: %v", id, err)
+			}
+		}
+		unlock()
+	}
+}
 
 var (
 	// UploadMu guards active upload sessions.
@@ -249,8 +409,8 @@ func (b *StoreBackend) UpdateUploadSessionProgress(ctx context.Context, id, stat
 		return
 	}
 	domain.Debugf("upload[%s] %s: %s", id, status, message)
-	UploadMu.Lock()
-	defer UploadMu.Unlock()
+	unlock := LockUploadSession(id)
+	defer unlock()
 	sess, err := b.LoadUploadSession(ctx, id)
 	if err != nil {
 		return
@@ -270,9 +430,7 @@ func (b *StoreBackend) UpdateUploadSessionProgress(ctx context.Context, id, stat
 	_ = b.SaveUploadSession(ctx, sess)
 }
 
-// SaveUploadSession implements SaveUploadSession.
-func (b *StoreBackend) SaveUploadSession(ctx context.Context, sess *UploadSession) error {
-	sess.UpdatedAt = UploadNowFn()
+func (b *StoreBackend) writeUploadSessionDisk(ctx context.Context, sess *UploadSession) error {
 	dir := filepath.Join(b.UploadRoot(ctx), sess.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("mkdir session dir: %w", err)
@@ -284,11 +442,82 @@ func (b *StoreBackend) SaveUploadSession(ctx context.Context, sess *UploadSessio
 	if err := tagger.AtomicWriteFile(ctx, filepath.Join(dir, "session.json"), data, 0o644, nil); err != nil {
 		return fmt.Errorf("commit upload session: %w", err)
 	}
+	b.uploadCache.flushCount.Add(1)
+	b.uploadCache.putClean(sess)
 	return nil
 }
 
-// LoadUploadSession implements LoadUploadSession.
-func (b *StoreBackend) LoadUploadSession(ctx context.Context, id string) (*UploadSession, error) {
+// SaveUploadSession persists sess atomically to session.json and refreshes the in-memory cache.
+func (b *StoreBackend) SaveUploadSession(ctx context.Context, sess *UploadSession) error {
+	sess.UpdatedAt = UploadNowFn()
+	return b.writeUploadSessionDisk(ctx, sess)
+}
+
+// RecordUploadChunkProgress updates byte ranges in memory and batches session.json flushes
+// (at most every 2.5s, every 32 MiB, on file Done, or on manifest size changes).
+func (b *StoreBackend) RecordUploadChunkProgress(ctx context.Context, id, rel string, offset, newEnd, total, maxSessionBytes int64) (int64, int, string) {
+	unlock := LockUploadSession(id)
+	defer unlock()
+	sess, err := b.LoadUploadSession(ctx, id)
+	if err != nil || sess == nil {
+		return 0, 404, "session not found"
+	}
+	if sess.Status != "uploading" {
+		return 0, 409, "upload session is not accepting chunks"
+	}
+	var sumRecv int64
+	var deltaBytes int64
+	found := false
+	shouldFlush := false
+	for i := range sess.Files {
+		if sess.Files[i].RelPath == rel {
+			found = true
+			if total > 0 && sess.Files[i].Size == 0 {
+				if sess.TotalBytes+total > maxSessionBytes {
+					return 0, 413, "upload session exceeds maximum allowed size"
+				}
+				needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
+				if spaceErr := CheckFreeDiskSpace(b.UploadRoot(ctx), needSpace); spaceErr != nil {
+					return 0, 507, spaceErr.Error()
+				}
+				sess.Files[i].Size = total
+				sess.TotalBytes += total
+				shouldFlush = true
+			}
+			prevCovered := sess.Files[i].ReceivedBytes
+			merged, covered := MergeUploadByteRange(sess.Files[i].Ranges, offset, newEnd)
+			sess.Files[i].Ranges = merged
+			sess.Files[i].ReceivedBytes = covered
+			if covered > prevCovered {
+				deltaBytes = covered - prevCovered
+			}
+			sess.Files[i].Done = sess.Files[i].Size == 0 ||
+				(len(merged) == 1 && merged[0].Start == 0 && merged[0].End >= sess.Files[i].Size)
+			if sess.Files[i].Done {
+				shouldFlush = true
+			}
+		}
+		sumRecv += sess.Files[i].ReceivedBytes
+	}
+	if !found {
+		return 0, 400, "file is not part of this upload session"
+	}
+	now := UploadNowFn()
+	sess.ReceivedBytes = sumRecv
+	sess.UpdatedAt = now
+	if b.uploadCache.putDirty(sess, deltaBytes, now) {
+		shouldFlush = true
+	}
+	if shouldFlush {
+		if err := b.writeUploadSessionDisk(ctx, sess); err != nil {
+			log.Printf("ERROR upload[%s] save chunk progress: %v", id, err)
+			return 0, 500, err.Error()
+		}
+	}
+	return sumRecv, 0, ""
+}
+
+func (b *StoreBackend) loadUploadSessionDisk(ctx context.Context, id string) (*UploadSession, error) {
 	if !isSafeSessionID(id) {
 		return nil, fmt.Errorf("invalid session id")
 	}
@@ -302,6 +531,22 @@ func (b *StoreBackend) LoadUploadSession(ctx context.Context, id string) (*Uploa
 		return nil, fmt.Errorf("decode upload session: %w", err)
 	}
 	return &sess, nil
+}
+
+// LoadUploadSession returns a snapshot of the session from the in-memory cache or disk.
+func (b *StoreBackend) LoadUploadSession(ctx context.Context, id string) (*UploadSession, error) {
+	if !isSafeSessionID(id) {
+		return nil, fmt.Errorf("invalid session id")
+	}
+	if sess, ok := b.uploadCache.get(id); ok {
+		return sess, nil
+	}
+	sess, err := b.loadUploadSessionDisk(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	b.uploadCache.putClean(sess)
+	return cloneUploadSession(sess), nil
 }
 
 func (b *StoreBackend) registerUploadCancel(id string, cancel context.CancelFunc) func() {
@@ -381,10 +626,11 @@ func (b *StoreBackend) cleanupOneUploadSession(ctx context.Context, root string,
 	if b.hasActiveUploadJob(e.Name()) {
 		return false
 	}
-	sess, err := b.LoadUploadSession(ctx, e.Name())
+	sess, err := b.uploadCacheGetDirtyOrDisk(ctx, e.Name())
 	if err != nil {
 		if info, serr := e.Info(); serr == nil && info.ModTime().Before(cutoff) {
 			b.CancelUploadSession(e.Name())
+			b.uploadCache.delete(e.Name())
 			return os.RemoveAll(dir) == nil
 		}
 		return false
@@ -402,9 +648,17 @@ func (b *StoreBackend) cleanupOneUploadSession(ctx context.Context, root string,
 	}
 	if !ts.IsZero() && ts.Before(expCutoff) {
 		b.CancelUploadSession(e.Name())
+		b.uploadCache.delete(e.Name())
 		return os.RemoveAll(dir) == nil
 	}
 	return false
+}
+
+func (b *StoreBackend) uploadCacheGetDirtyOrDisk(ctx context.Context, id string) (*UploadSession, error) {
+	if sess, ok := b.uploadCache.getDirty(id); ok {
+		return sess, nil
+	}
+	return b.loadUploadSessionDisk(ctx, id)
 }
 
 // ListUploadSessions implements ListUploadSessions.
@@ -545,9 +799,9 @@ func mergeTrackIntoAlbumGroup(grp *UploadAlbumGroup, t UploadTrackPreview) {
 }
 
 func (b *StoreBackend) loadUploadSessionTrackMap(ctx context.Context, id string) map[string]UploadTrackPreview {
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, err := b.LoadUploadSession(ctx, id)
-	UploadMu.Unlock()
+	unlock()
 	if err != nil || len(sess.Tracks) == 0 {
 		return nil
 	}
@@ -562,8 +816,8 @@ func (b *StoreBackend) loadUploadSessionTrackMap(ctx context.Context, id string)
 
 func (b *StoreBackend) failUploadSession(ctx context.Context, id, msg string) {
 	log.Printf("ERROR upload[%s] stage=fail: %s", id, msg)
-	UploadMu.Lock()
-	defer UploadMu.Unlock()
+	unlock := LockUploadSession(id)
+	defer unlock()
 	if sess, err := b.LoadUploadSession(ctx, id); err == nil {
 		sess.Status = "error"
 		sess.Error = msg
@@ -572,8 +826,8 @@ func (b *StoreBackend) failUploadSession(ctx context.Context, id, msg string) {
 }
 
 func (b *StoreBackend) finishUploadSession(ctx context.Context, id string, imported, total int, lastImportErr string, partialTargets bool, importedRelSet map[string]bool, resultURL, resultLabel string) {
-	UploadMu.Lock()
-	defer UploadMu.Unlock()
+	unlock := LockUploadSession(id)
+	defer unlock()
 	if sess, err := b.LoadUploadSession(ctx, id); err == nil {
 		sess.ImportedCount += imported
 		if partialTargets && imported > 0 {

@@ -77,6 +77,7 @@ type StoreBackend struct {
 
 	uploadCancelsMu sync.Mutex
 	uploadCancels   map[string]context.CancelFunc
+	uploadCache     uploadSessionCache
 
 	cover coverService
 
@@ -166,11 +167,12 @@ func (b *StoreBackend) goTracked(ctx context.Context, fn func(ctx context.Contex
 	}()
 }
 
-// Shutdown cancels background StoreBackend tasks and waits for them to exit before ctx expires.
+// Shutdown cancels background StoreBackend tasks, flushes dirty upload sessions, and waits for exit before ctx expires.
 func (b *StoreBackend) Shutdown(ctx context.Context) error {
 	if b == nil {
 		return nil
 	}
+	b.FlushUploadSessionCache(ctx)
 	if b.bgCancel != nil {
 		b.bgCancel()
 	}

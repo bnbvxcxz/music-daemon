@@ -130,10 +130,10 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusInsufficientStorage, FormatUserError(err))
 		return
 	}
-	UploadMu.Lock()
 	s.backend.CleanupExpiredUploadSessions(r.Context())
+	unlock := LockUploadSession(sess.ID)
 	err := s.backend.SaveUploadSession(r.Context(), sess)
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		log.Printf("ERROR upload[%s] save session: %v", sess.ID, err)
 		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
@@ -213,6 +213,33 @@ func parseUploadChunkRequest(w http.ResponseWriter, r *http.Request) (id, rel st
 	return id, rel, offset, total, true
 }
 
+func writeChunkAt(f *os.File, r io.Reader, offset, maxBytes int64) (int64, error) {
+	buf := make([]byte, 256<<10)
+	var written int64
+	for {
+		nr, rErr := r.Read(buf)
+		if nr > 0 {
+			if written+int64(nr) > maxBytes {
+				return written + int64(nr), nil
+			}
+			nw, wErr := f.WriteAt(buf[:nr], offset+written)
+			written += int64(nw)
+			if wErr != nil {
+				return written, fmt.Errorf("write chunk at offset %d: %w", offset+written, wErr)
+			}
+			if nw != nr {
+				return written, io.ErrShortWrite
+			}
+		}
+		if rErr == io.EOF {
+			return written, nil
+		}
+		if rErr != nil {
+			return written, fmt.Errorf("read chunk body: %w", rErr)
+		}
+	}
+}
+
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	extendUploadDeadlines(w)
 	id, rel, offset, total, ok := parseUploadChunkRequest(w, r)
@@ -267,22 +294,16 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
 		return
 	}
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		_ = f.Close()
-		log.Printf("ERROR upload[%s] seek %s: %v", id, dst, err)
-		writeJSONError(w, http.StatusInternalServerError, FormatUserError(err))
-		return
-	}
-	n, copyErr := io.Copy(f, limited)
+	n, writeErr := writeChunkAt(f, limited, offset, maxUploadChunkBytes)
 	closeErr := f.Close()
 	if n > maxUploadChunkBytes || offset+n > maxUploadFileBytes {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "chunk exceeds size limit")
 		return
 	}
-	if copyErr != nil || closeErr != nil {
-		writeErr := errors.Join(copyErr, closeErr)
-		log.Printf("ERROR upload[%s] write chunk %s: %v", id, dst, writeErr)
-		writeJSONError(w, http.StatusInternalServerError, FormatUserError(writeErr))
+	if writeErr != nil || closeErr != nil {
+		errAll := errors.Join(writeErr, closeErr)
+		log.Printf("ERROR upload[%s] write chunk %s: %v", id, dst, errAll)
+		writeJSONError(w, http.StatusInternalServerError, FormatUserError(errAll))
 		return
 	}
 
@@ -300,6 +321,9 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, offset, newEnd, total int64) (int64, int, string) {
+	if sb, ok := s.backend.(*app.StoreBackend); ok {
+		return sb.RecordUploadChunkProgress(ctx, id, rel, offset, newEnd, total, maxUploadSessionBytes)
+	}
 	unlock := LockUploadSession(id)
 	defer unlock()
 	sess, err := s.backend.LoadUploadSession(ctx, id)
@@ -347,13 +371,13 @@ func (s *Server) recordUploadChunkProgress(ctx context.Context, id, rel string, 
 func (s *Server) resolveOrAddUploadSessionFile(ctx context.Context, id string, sess *UploadSession, rel string, total int64) (*UploadSession, UploadFileEntry, int, string) {
 	if fileEntry, ok := findUploadSessionFile(sess, rel); ok {
 		if sess.Status == "ready" {
-			UploadMu.Lock()
+			unlock := LockUploadSession(id)
 			if sess2, err2 := s.backend.LoadUploadSession(ctx, id); err2 == nil && sess2 != nil {
 				sess2.Status = "uploading"
 				_ = s.backend.SaveUploadSession(ctx, sess2)
 				sess = sess2
 			}
-			UploadMu.Unlock()
+			unlock()
 		}
 		return sess, fileEntry, 0, ""
 	}
@@ -367,7 +391,7 @@ func (s *Server) resolveOrAddUploadSessionFile(ctx context.Context, id string, s
 	if err := CheckFreeDiskSpace(s.backend.UploadRoot(ctx), needSpace); err != nil {
 		return sess, UploadFileEntry{}, http.StatusInsufficientStorage, FormatUserError(err)
 	}
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	if sess2, err2 := s.backend.LoadUploadSession(ctx, id); err2 == nil && sess2 != nil {
 		if _, exists := findUploadSessionFile(sess2, rel); !exists {
 			sess2.Status = "uploading"
@@ -377,7 +401,7 @@ func (s *Server) resolveOrAddUploadSessionFile(ctx context.Context, id string, s
 		}
 		sess = sess2
 	}
-	UploadMu.Unlock()
+	unlock()
 	fileEntry, ok := findUploadSessionFile(sess, rel)
 	if !ok {
 		return sess, UploadFileEntry{}, http.StatusBadRequest, "file is not part of this upload session"
@@ -391,7 +415,7 @@ func (s *Server) handleExtractUploadSession(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid upload session id")
 		return
 	}
-	UploadMu.Lock()
+	unlock := LockUploadSession(id)
 	sess, err := s.backend.LoadUploadSession(r.Context(), id)
 	alreadyDone := err == nil && sess.Status == "done"
 	if err == nil && !alreadyDone {
@@ -400,7 +424,7 @@ func (s *Server) handleExtractUploadSession(w http.ResponseWriter, r *http.Reque
 		sess.Error = ""
 		_ = s.backend.SaveUploadSession(r.Context(), sess)
 	}
-	UploadMu.Unlock()
+	unlock()
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
@@ -607,6 +631,9 @@ func (s *Server) handleDeleteUploadSession(w http.ResponseWriter, r *http.Reques
 	s.backend.CancelUploadSession(id)
 	unlock := LockUploadSession(id)
 	err := os.RemoveAll(sessDir)
+	if sb, ok := s.backend.(*app.StoreBackend); ok {
+		sb.EvictUploadSessionCache(id)
+	}
 	unlock()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -688,6 +715,9 @@ func (s *Server) removeUploadAlbum(ctx context.Context, id, key string, relpaths
 	if len(sess.AlbumGroups) == 0 {
 		if err := os.RemoveAll(sessDir); err != nil && !os.IsNotExist(err) {
 			domain.Debugf("upload[%s] remove discarded session dir %s: %v", id, sessDir, err)
+		}
+		if sb, ok := s.backend.(*app.StoreBackend); ok {
+			sb.EvictUploadSessionCache(id)
 		}
 		log.Printf("upload[%s] stage=discarded: 0 albums remaining", id)
 		return true, 0, nil
