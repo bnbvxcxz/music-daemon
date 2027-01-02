@@ -41,6 +41,13 @@ func TestStorageRollupsOrderingAndEmptyLibrary(t *testing.T) {
 		artBig   = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	)
 
+	// Seed referenced releases to satisfy library_tracks_release_mbid_fkey.
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO releases (mbid, title) VALUES ($1, 'Big Album'), ($2, 'Small Album')`,
+		relBig, relSmall); err != nil {
+		t.Fatalf("insert releases: %v", err)
+	}
+
 	// Insert artist/album rows with distinct sizes and formats.
 	rows := []struct {
 		path, artist, artistMBID, album, relMBID, format string
