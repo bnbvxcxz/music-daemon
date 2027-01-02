@@ -29,11 +29,15 @@ func hasActiveUploadSessions(sessions []UploadSession) bool {
 
 func (s *Server) handleImportPage(w http.ResponseWriter, r *http.Request) {
 	sessions := s.backend.ListUploadSessions(r.Context())
+	settings, _ := s.backend.GetSettings(r.Context())
+	ws := buildImportWorkspaceView(sessions)
 	s.renderPage(w, r, "import", map[string]any{
-		"Title":             "Import & Upload",
+		"Title":             "Import",
 		"Nav":               "import",
 		"SessionID":         strings.TrimSpace(r.URL.Query().Get("session")),
 		"Sessions":          sessions,
+		"Workspace":         ws,
+		"Settings":          settings,
 		"HasActiveSessions": hasActiveUploadSessions(sessions),
 		"PrefillArtist":     strings.TrimSpace(r.URL.Query().Get("artist")),
 	})
@@ -41,9 +45,13 @@ func (s *Server) handleImportPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleImportSessionsPartial(w http.ResponseWriter, r *http.Request) {
 	sessions := s.backend.ListUploadSessions(r.Context())
+	settings, _ := s.backend.GetSettings(r.Context())
+	ws := buildImportWorkspaceView(sessions)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = s.importSessionsTmpl.Execute(w, map[string]any{
 		"Sessions":          sessions,
+		"Workspace":         ws,
+		"Settings":          settings,
 		"HasActiveSessions": hasActiveUploadSessions(sessions),
 	})
 }

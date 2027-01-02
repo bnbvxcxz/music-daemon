@@ -258,7 +258,7 @@ function renderUploadFloatPopup(data) {
       ? (data.totalTracks > 0 ? Math.min(100, Math.round(((data.importedCount || 0) / data.totalTracks) * 100)) : 50)
       : (data.total > 0 ? Math.min(100, Math.round(((data.received || 0) / data.total) * 100)) : (isDone ? 100 : 0)));
   const badgeCls = isDone ? "badge-ok" : (isErr ? "badge-err" : "badge-warn");
-  const href = isDone && data.resultUrl ? data.resultUrl : (status === "ready" ? ("/import/sessions/" + encodeURIComponent(data.id)) : "/import");
+  const href = isDone && data.resultUrl ? data.resultUrl : (status === "ready" ? "/import#import-stage-review" : "/import");
   const linkText = isDone && data.resultLabel ? ("Open " + data.resultLabel) : (isDone ? "View Import" : (status === "ready" ? "Open Review" : "Open Upload"));
   const sub = isErr
     ? (data.label || "Upload failed")
@@ -332,7 +332,7 @@ function refreshUploadStatusPill() {
       return;
     }
     renderUploadFloatPopup(st);
-    if (pill) pill.href = st.status === "ready" ? ("/import/sessions/" + encodeURIComponent(st.id)) : "/import";
+    if (pill) pill.href = st.status === "ready" ? "/import#import-stage-review" : "/import";
     fetch("/upload/session/" + encodeURIComponent(st.id))
       .then(r => {
         if (r.status === 404) {
@@ -349,7 +349,7 @@ function refreshUploadStatusPill() {
         const err = s.status === "error";
         if (pill) {
           if (done || err) {
-            pill.href = done && s.result_url ? s.result_url : (s.status === "ready" ? ("/import/sessions/" + encodeURIComponent(st.id)) : "/import");
+            pill.href = done && s.result_url ? s.result_url : (s.status === "ready" ? "/import#import-stage-review" : "/import");
             pill.textContent = done ? ("Upload: " + (s.message || "Done")) : ("Upload: " + (s.error || "Finished"));
             pill.className = done ? "badge badge-ok" : "badge badge-err";
           } else {

@@ -1,52 +1,94 @@
 {{define "content"}}
 <div class="page-header page-header-card">
   <div class="page-header-text">
-    <h2>Import &amp; Upload</h2>
-    <p class="page-subtitle">Upload folders, multi-album directories, or archives (.zip, .tar, .tar.gz, .tgz) with automatic chunked resume.</p>
+    <h2>Import</h2>
+    <p class="page-subtitle">Upload, match, and promote albums in one workspace without interrupting playback.</p>
   </div>
   <div id="upload-status-pill" class="actions page-header-actions">
-    <span class="badge" id="wiz-status-badge">Idle</span>
+    <span class="badge tabular-nums{{if eq .Workspace.StatusKind "err"}} badge-err{{else if eq .Workspace.StatusKind "warn"}} badge-warn{{else if eq .Workspace.StatusKind "ok"}} badge-ok{{end}}" id="wiz-status-badge">{{.Workspace.StatusSummary}}</span>
+    <details class="menu" id="import-upload-menu">
+      <summary class="btn-primary" {{if .RootsReadOnlyMode}}aria-disabled="true" title="Configure writable roots first"{{end}}>Upload…</summary>
+      <div class="menu-pop">
+        <button type="button" id="import-choose-folder-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Folder</button>
+        <button type="button" id="import-choose-files-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Archive / Files</button>
+        <button type="button" id="import-resume-btn" style="display:none;">Resume Interrupted Upload</button>
+      </div>
+    </details>
   </div>
 </div>
 
-<div class="card" style="flex-direction:column;align-items:stretch;">
-  <strong>Upload Audio or Archives</strong>
-  <div id="import-dropzone" class="dropzone" style="margin-top:0.5rem;">
-    <div><strong>Drop a folder, artist directory, archive (.zip / .tar.gz), or audio files here</strong></div>
-    <div class="muted" style="margin-top:0.25rem;">Uploads with adaptive chunks (1–16 MiB), automatically retries/resumes within a 24-hour window, and queues each batch for review.</div>
-    <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">Note: <code>.rar</code> and <code>.7z</code> archives are not supported directly—extract locally or re-pack as <code>.zip</code> / <code>.tar.gz</code>.</div>
-    <div class="actions" style="justify-content:center;margin-top:0.75rem;">
-      <button type="button" id="import-choose-folder-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Folder</button>
-      <button type="button" id="import-choose-files-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Archive / Files</button>
-      <button type="button" id="import-resume-btn" style="display:none;">Resume Interrupted Upload</button>
+<div class="import-defaults-wrap">
+  <button type="button" id="import-defaults-toggle" class="btn-compact import-defaults-toggle" aria-expanded="false" aria-controls="import-defaults-strip">Defaults ▾</button>
+  <div id="import-defaults-strip" class="import-defaults-strip" aria-label="Import defaults">
+    <label class="import-default-item">
+      <input type="checkbox" id="imp-def-auto" data-imp-pref="auto_import">
+      <span>Auto-Import</span>
+    </label>
+    <label class="import-default-item">
+      <span class="muted">Duplicates</span>
+      <select id="imp-def-dups" data-imp-pref="duplicates">
+        <option value="skip">Skip</option>
+        <option value="replace">Replace</option>
+        <option value="edition">Keep Edition</option>
+      </select>
+    </label>
+    <label class="import-default-item">
+      <span class="muted">Cover Art</span>
+      <select id="imp-def-cover" data-imp-pref="cover_art">
+        <option value="mb">Prefer MB</option>
+        <option value="local">Keep Local</option>
+      </select>
+    </label>
+    <label class="import-default-item">
+      <span class="muted">Target Root</span>
+      <select id="imp-def-root" data-imp-pref="target_root">
+        <option value="promote">Music Library</option>
+        <option value="staging">Staging</option>
+      </select>
+    </label>
+    <a href="/settings" class="import-defaults-more muted">More in Settings →</a>
+  </div>
+</div>
+
+<div id="import-dropbar" class="import-dropbar{{if .Workspace.AllEmpty}} is-expanded{{else}} is-collapsed{{end}}">
+  <div id="import-dropzone" class="dropzone import-dropzone">
+    <div class="import-drop-slim-row">
+      <span class="muted">Drop a folder, archive (.zip, .tar.gz), or audio files here to stage a new batch.</span>
+      <button type="button" id="import-drop-expand-btn" class="btn-compact">Expand Dropzone</button>
+    </div>
+    <div class="import-drop-full-body">
+      <div><strong>Drop a folder, artist directory, archive (.zip / .tar.gz), or audio files here</strong></div>
+      <div class="muted" style="margin-top:0.25rem;">Uploads with adaptive chunks (1–16 MiB), resumes within 24 hours, and stages directly into the Match Inbox.</div>
+      <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">Note: <code>.rar</code> and <code>.7z</code> archives are not supported directly—extract locally or re-pack as <code>.zip</code> / <code>.tar.gz</code>.</div>
     </div>
     <input id="import-folder-input" type="file" webkitdirectory directory multiple style="display:none;">
     <input id="import-file-input" type="file" multiple accept=".zip,.tar,.gz,.tgz,.flac,.mp3,.opus,.ogg,.m4a,.wav,.jpg,.jpeg,.png,.lrc" style="display:none;">
   </div>
   <div id="import-validation-error" class="badge badge-err" style="display:none;margin-top:0.5rem;" role="alert"></div>
-
   <div id="upload-queue-list" class="muted" style="display:none;margin-top:0.5rem;font-size:0.84rem;"></div>
-  <div id="upload-progress-wrap" style="display:none;margin-top:0.75rem;">
+  <div id="upload-progress-wrap" style="display:none;margin-top:0.6rem;">
     <div class="actions" style="justify-content:space-between;margin-bottom:0.25rem;">
       <span id="upload-progress-label" class="muted">Preparing...</span>
-      <span id="upload-progress-pct" class="badge">0%</span>
+      <span id="upload-progress-pct" class="badge tabular-nums">0%</span>
     </div>
-    <div style="width:100%;height:8px;background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
-      <div id="upload-progress-bar" style="width:0%;height:100%;background:var(--accent);transition:width 0.15s ease;"></div>
+    <div class="import-row-progress">
+      <div id="upload-progress-bar" class="import-row-progress-fill" style="width:0%;"></div>
     </div>
   </div>
 </div>
 
-<div id="upload-sessions-container" data-has-active="{{if .HasActiveSessions}}1{{else}}0{{end}}">
+<div id="upload-sessions-container" data-has-active="{{if .HasActiveSessions}}1{{else}}0{{end}}" hx-disinherit="hx-select hx-target hx-swap">
   {{template "import_sessions_rows" .}}
 </div>
 
 <script>
 (function() {
   const URL_SESSION_ID = "{{.SessionID}}";
+  const DEFAULTS_KEY = "md_import_defaults";
   const state = window.__mdUploadState = window.__mdUploadState || {
     id: "",
     uploading: false,
+    paused: false,
     pollToken: 0,
     statusText: "",
     statusCls: "",
@@ -56,11 +98,65 @@
     pendingFiles: [],
     queue: [],
     canResumeBtn: false,
-    sessionsPollTimer: null
+    sessionsPollTimer: null,
+    activeMobileStage: "staged",
+    inboxFilter: "all",
+    rateSamples: []
   };
   const MAX_UPLOAD_SESSIONS = 3;
   if (URL_SESSION_ID && !state.uploading) {
     state.id = URL_SESSION_ID;
+  }
+
+  function loadDefaults() {
+    try {
+      const raw = localStorage.getItem(DEFAULTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return {
+        auto_import: !!parsed.auto_import,
+        duplicates: parsed.duplicates || "skip",
+        cover_art: parsed.cover_art || "mb",
+        target_root: parsed.target_root || "promote"
+      };
+    } catch (_) {
+      return { auto_import: false, duplicates: "skip", cover_art: "mb", target_root: "promote" };
+    }
+  }
+
+  function saveDefaults(d) {
+    try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(d)); } catch (_) {}
+  }
+
+  function wireDefaultsStrip() {
+    const strip = document.getElementById("import-defaults-strip");
+    const toggle = document.getElementById("import-defaults-toggle");
+    if (toggle && strip && !toggle.dataset.wired) {
+      toggle.dataset.wired = "1";
+      toggle.addEventListener("click", () => {
+        const open = strip.classList.toggle("is-open");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.textContent = open ? "Defaults ▴" : "Defaults ▾";
+      });
+    }
+    if (!strip || strip.dataset.wired) return;
+    strip.dataset.wired = "1";
+    const defs = loadDefaults();
+    const autoEl = document.getElementById("imp-def-auto");
+    const dupEl = document.getElementById("imp-def-dups");
+    const covEl = document.getElementById("imp-def-cover");
+    const rootEl = document.getElementById("imp-def-root");
+    if (autoEl) autoEl.checked = !!defs.auto_import;
+    if (dupEl) dupEl.value = defs.duplicates;
+    if (covEl) covEl.value = defs.cover_art;
+    if (rootEl) rootEl.value = defs.target_root;
+    strip.addEventListener("change", () => {
+      saveDefaults({
+        auto_import: !!(autoEl && autoEl.checked),
+        duplicates: dupEl ? dupEl.value : "skip",
+        cover_art: covEl ? covEl.value : "mb",
+        target_root: rootEl ? rootEl.value : "promote"
+      });
+    });
   }
 
   function setWizStatus(text, cls) {
@@ -68,8 +164,51 @@
     state.statusCls = cls || "";
     const b = document.getElementById("wiz-status-badge");
     if (!b) return;
-    b.className = "badge " + (cls || "");
+    b.className = "badge tabular-nums " + (cls || "");
     b.textContent = text;
+  }
+
+  function syncDropbarState() {
+    const dropbar = document.getElementById("import-dropbar");
+    const shell = document.querySelector("#upload-sessions-container .import-nav-shell");
+    if (!dropbar || !shell) return;
+    const allEmpty = shell.dataset.allEmpty === "1";
+    if (allEmpty) {
+      dropbar.classList.add("is-expanded");
+      dropbar.classList.remove("is-collapsed");
+    } else if (!dropbar.dataset.userExpanded) {
+      dropbar.classList.remove("is-expanded");
+      dropbar.classList.add("is-collapsed");
+    }
+  }
+
+  function applyMobileStage(stage) {
+    if (!stage) return;
+    state.activeMobileStage = stage;
+    document.querySelectorAll("#import-mobile-tabs .import-mobile-tab").forEach((btn) => {
+      const active = btn.dataset.mobileStage === stage;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll(".import-stage-section").forEach((sec) => {
+      sec.classList.toggle("is-mobile-active", sec.dataset.stage === stage);
+    });
+  }
+
+  function applyInboxFilter(filter) {
+    state.inboxFilter = filter || "all";
+    document.querySelectorAll(".import-filter-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.inboxFilter === state.inboxFilter);
+    });
+    document.querySelectorAll(".import-batch-card").forEach((card) => {
+      const src = card.dataset.source || "browser";
+      const attn = card.dataset.needsAttention === "1";
+      let show = true;
+      if (state.inboxFilter === "browser") show = src === "browser";
+      else if (state.inboxFilter === "inbox") show = src === "inbox";
+      else if (state.inboxFilter === "attention") show = attn;
+      card.style.display = show ? "" : "none";
+    });
   }
 
   function syncActiveUploadStorage(id, status, received, total, label, resultUrl, resultLabel) {
@@ -103,7 +242,7 @@
   function hasActiveRowsInTable() {
     const c = document.getElementById("upload-sessions-container");
     if (!c) return false;
-    return !!c.querySelector('tr[data-session-status="uploading"], tr[data-session-status="extracting"], tr[data-session-status="importing"]');
+    return !!c.querySelector('[data-session-status="uploading"], [data-session-status="extracting"], [data-session-status="importing"]');
   }
 
   function ensureSessionsPolling() {
@@ -116,17 +255,33 @@
         return;
       }
       refreshUploadSessionsTable();
-    }, 1000);
+    }, 1500);
   }
 
   function refreshUploadSessionsTable() {
     const c = document.getElementById("upload-sessions-container");
     if (!c) return Promise.resolve();
+    // Skip DOM replacement while user is actively editing an input or menu inside Match Inbox.
+    const active = document.activeElement;
+    if (active && c.contains(active) && (active.tagName === "INPUT" || active.tagName === "SELECT")) {
+      return Promise.resolve();
+    }
+    if (c.querySelector("details.menu[open]")) {
+      return Promise.resolve();
+    }
     return fetch("/import/sessions")
       .then(r => r.ok ? r.text() : "")
       .then(html => {
-        if (html !== undefined) {
+        if (html) {
           c.innerHTML = html;
+          syncDropbarState();
+          applyMobileStage(state.activeMobileStage);
+          applyInboxFilter(state.inboxFilter);
+          const shell = c.querySelector(".import-nav-shell");
+          if (shell && !state.uploading && shell.dataset.statusSummary) {
+            const k = shell.dataset.statusKind;
+            setWizStatus(shell.dataset.statusSummary, k === "err" ? "badge-err" : (k === "warn" ? "badge-warn" : (k === "ok" ? "badge-ok" : "")));
+          }
           if (state.uploading || hasActiveRowsInTable()) {
             ensureSessionsPolling();
           }
@@ -139,16 +294,8 @@
     hideResumeBtn();
     try { localStorage.removeItem("md_last_upload_session"); } catch (_) {}
     const msg = sess.message || "Import complete";
-    const pctLbl = document.getElementById("upload-progress-label");
     updateProgress(sess.total_bytes || state.total, sess.total_bytes || state.total, msg);
-    if (pctLbl && sess.result_url) {
-      pctLbl.innerHTML = escHtml(msg) + ' · <a href="' + escHtml(sess.result_url) + '"><strong>' + escHtml(sess.result_label || "Open Imported") + '</strong></a>';
-    }
-    const badge = document.getElementById("wiz-status-badge");
     setWizStatus(msg, "badge-ok");
-    if (badge && sess.result_url) {
-      badge.innerHTML = escHtml(msg) + ' · <a href="' + escHtml(sess.result_url) + '" style="color:inherit;text-decoration:underline;">' + escHtml(sess.result_label || "View") + '</a>';
-    }
     syncActiveUploadStorage(sess.id, "done", sess.total_bytes, sess.total_bytes, msg, sess.result_url, sess.result_label);
     refreshUploadSessionsTable();
   }
@@ -204,6 +351,22 @@
     if (label) lbl.textContent = label;
   }
 
+  function updateLiveRate(sessionId, sent, total) {
+    const now = Date.now();
+    state.rateSamples = (state.rateSamples || []).filter(s => now - s.t < 8000);
+    state.rateSamples.push({ t: now, b: sent });
+    if (state.rateSamples.length < 2) return;
+    const first = state.rateSamples[0];
+    const dt = (now - first.t) / 1000;
+    if (dt <= 0.2) return;
+    const bps = Math.max(0, (sent - first.b) / dt);
+    const el = document.querySelector('.import-live-rate[data-rate-session="' + CSS.escape(sessionId) + '"]');
+    if (el && bps > 0) {
+      const eta = total > sent ? Math.ceil((total - sent) / bps) : 0;
+      el.textContent = " · " + fmtBytes(bps) + "/s" + (eta > 0 ? (" · ETA " + eta + "s") : "");
+    }
+  }
+
   async function traverseEntry(entry, prefix, out) {
     if (entry.isFile) {
       await new Promise((resolve) => {
@@ -227,6 +390,7 @@
 
   async function resumeLastUpload() {
     if (state.uploading) return;
+    state.paused = false;
     const savedId = state.id || URL_SESSION_ID || localStorage.getItem("md_last_upload_session") || "";
     if (!savedId) return;
     if (state.pendingFiles.length) {
@@ -237,9 +401,7 @@
       if (!r.ok) {
         localStorage.removeItem("md_last_upload_session");
         localStorage.removeItem("md_active_upload");
-        state.canResumeBtn = false;
-        const rb = document.getElementById("import-resume-btn");
-        if (rb) rb.style.display = "none";
+        hideResumeBtn();
         return;
       }
       const sess = await r.json();
@@ -258,7 +420,7 @@
         hideResumeBtn();
         pollSession(sess.id);
       } else {
-        setWizStatus("Re-drop the same folder/archive to resume (" + fmtBytes(sess.received_bytes || 0) + " / " + fmtBytes(sess.total_bytes || 0) + ")", "badge-warn");
+        setWizStatus("Re-drop folder to resume (" + fmtBytes(sess.received_bytes || 0) + " / " + fmtBytes(sess.total_bytes || 0) + ")", "badge-warn");
         updateProgress(sess.received_bytes || 0, sess.total_bytes || 0, "Re-drop or choose the same folder to resume remaining chunks.");
       }
     } catch (_) {}
@@ -306,6 +468,8 @@
     }
     state.pendingFiles = items;
     state.uploading = true;
+    state.paused = false;
+    state.rateSamples = [];
     state.pollToken++;
     setWizStatus("Creating session...", "badge-warn");
 
@@ -331,7 +495,10 @@
         const r = await fetch("/upload/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ files: items.map(x => ({ relpath: x.relpath, size: x.file.size })) })
+          body: JSON.stringify({
+            source: "browser",
+            files: items.map(x => ({ relpath: x.relpath, size: x.file.size }))
+          })
         });
         if (!r.ok) {
           const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : "Failed to create session";
@@ -410,20 +577,20 @@
     }
 
     async function runWorker(workerIdx) {
-      while (!fatalError && !pausedOut) {
+      while (!fatalError && !pausedOut && !state.paused) {
         if (workerIdx >= ctrl.workers) break;
         const task = nextSliceTask();
         if (!task) break;
         const { item, start, end } = task;
         let uploaded = false;
         let attempt = 0;
-        while (!uploaded && !fatalError && !pausedOut) {
+        while (!uploaded && !fatalError && !pausedOut && !state.paused) {
           if (sched.isNetworkOrHiddenPause()) {
             await sched.waitForOnlineAndVisible((reason) => {
               setWizStatus(reason, "badge-warn");
               syncActiveUploadStorage(sess.id, "paused", totalSent, totalBytes, reason);
             });
-            if (fatalError || pausedOut) break;
+            if (fatalError || pausedOut || state.paused) break;
             setWizStatus("Resuming upload...", "badge-warn");
           }
           const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -468,7 +635,6 @@
             if (stallTimer) clearTimeout(stallTimer);
           }
           if (!transient || fatalError) break;
-          // Do not burn the retry counter when offline or backgrounded.
           if (sched.isNetworkOrHiddenPause()) {
             ctrl.recordError();
             continue;
@@ -485,6 +651,7 @@
         }
         if (!uploaded) break;
         updateProgress(totalSent, totalBytes, "Uploaded " + item.relpath);
+        updateLiveRate(sess.id, totalSent, totalBytes);
         syncActiveUploadStorage(sess.id, "uploading", totalSent, totalBytes, item.relpath);
       }
     }
@@ -496,14 +663,13 @@
 
     await wakeLock.start();
     try {
-      const initialWorkers = Math.max(1, ctrl.workers);
       const pool = [];
+      const initialWorkers = Math.max(1, ctrl.workers);
       for (let i = 0; i < initialWorkers; i++) {
         pool.push(runWorker(i));
       }
       await Promise.all(pool);
-      // If a worker exited early after lowering ctrl.workers on error, drain any remaining gaps with worker 0.
-      if (!fatalError && !pausedOut && pendingGaps.length) {
+      if (!fatalError && !pausedOut && !state.paused && pendingGaps.length) {
         await runWorker(0);
       }
     } finally {
@@ -517,10 +683,10 @@
       syncActiveUploadStorage(sess.id, "error", totalSent, totalBytes, fatalError);
       return;
     }
-    if (pausedOut) {
+    if (pausedOut || state.paused) {
       state.uploading = false;
       state.canResumeBtn = true;
-      setWizStatus("Paused (connection dropped) — re-drop folder within 24h to resume", "badge-err");
+      setWizStatus("Paused — re-drop folder within 24h to resume", "badge-err");
       const rb = document.getElementById("import-resume-btn");
       if (rb) rb.style.display = "inline-block";
       syncActiveUploadStorage(sess.id, "paused", totalSent, totalBytes, "Paused");
@@ -573,25 +739,17 @@
           updateProgress(sess.received_bytes, sess.total_bytes, msg, sess.status, sess.imported_count || 0, sess.total_tracks || 0);
           syncActiveUploadStorage(id, sess.status, sess.received_bytes, sess.total_bytes, msg);
           refreshUploadSessionsTable();
-          await new Promise(res => setTimeout(res, 800));
+          await new Promise(res => setTimeout(res, 1000));
           continue;
         }
         if (sess.status === "ready") {
           state.canResumeBtn = false;
-          const readyMsg = sess.message || "Uploaded — ready for review";
+          const readyMsg = sess.message || "Ready for review";
           setWizStatus(readyMsg, "badge-ok");
-          const badge = document.getElementById("wiz-status-badge");
-          if (badge) {
-            badge.textContent = readyMsg + " · ";
-            const a = document.createElement("a");
-            a.href = "/import/sessions/" + encodeURIComponent(sess.id);
-            a.style.cssText = "color:inherit;text-decoration:underline;";
-            a.textContent = "Open";
-            badge.appendChild(a);
-          }
           updateProgress(sess.total_bytes || state.total, sess.total_bytes || state.total, readyMsg);
           syncActiveUploadStorage(id, "ready", sess.total_bytes, sess.total_bytes, readyMsg);
-          refreshUploadSessionsTable();
+          await refreshUploadSessionsTable();
+          if (window.innerWidth <= 1024) applyMobileStage("review");
           break;
         }
         if (sess.status === "done") {
@@ -612,8 +770,6 @@
             continue;
           }
           state.canResumeBtn = true;
-          setWizStatus("Waiting to resume upload...", "badge-warn");
-          updateProgress(sess.received_bytes, sess.total_bytes, "Re-drop the folder/archive within 24h to resume from " + fmtBytes(sess.received_bytes || 0) + ".");
           const rb = document.getElementById("import-resume-btn");
           if (rb) rb.style.display = "inline-block";
           break;
@@ -623,6 +779,232 @@
     }
   }
 
+  function extractMBIDFromInput(raw) {
+    const s = String(raw || "").trim();
+    const m = s.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    return m ? m[0].toLowerCase() : "";
+  }
+
+  async function runBatchMBSearch(card, query) {
+    if (!card) return;
+    if (card.dataset.matchLock === "acoustid") {
+      if (typeof showFlashToast === "function") showFlashToast("Match locked by AcoustID fingerprint.", false);
+      return;
+    }
+    const resultsEl = card.querySelector(".import-mb-results");
+    if (!resultsEl) return;
+    if (card._mbAbort) {
+      try { card._mbAbort.abort(); } catch (_) {}
+    }
+    const ac = new AbortController();
+    card._mbAbort = ac;
+    const seq = String((Number(card.dataset.mdSearchSeq || "0") || 0) + 1);
+    card.dataset.mdSearchSeq = seq;
+    resultsEl.style.display = "block";
+    resultsEl.innerHTML = '<span class="muted">Searching MusicBrainz…</span>';
+    try {
+      const r = await fetch("/api/mb/search?type=release&q=" + encodeURIComponent(query), { signal: ac.signal });
+      if (card.dataset.mdSearchSeq !== seq || card.dataset.matchLock === "acoustid") return;
+      if (!r.ok) {
+        resultsEl.innerHTML = '<span class="badge badge-warn">MusicBrainz unavailable — retry or keep local tags</span>';
+        return;
+      }
+      const data = await r.json();
+      if (card.dataset.mdSearchSeq !== seq || card.dataset.matchLock === "acoustid") return;
+      const items = Array.isArray(data.releases) ? data.releases : (Array.isArray(data.results) ? data.results : []);
+      if (!items.length) {
+        resultsEl.innerHTML = '<span class="muted">No matching releases found.</span>';
+        return;
+      }
+      resultsEl.innerHTML = items.slice(0, 5).map(rel => {
+        const rid = escHtml(rel.id || rel.mbid || "");
+        const ttl = escHtml(rel.title || "");
+        const art = escHtml(rel.artist || rel["artist-credit"]?.[0]?.name || "");
+        const dt = escHtml((rel.date || "").slice(0, 4));
+        return '<button type="button" class="btn-compact import-mb-pick" data-mbid="' + rid + '">' + ttl + (art ? " — " + art : "") + (dt ? " (" + dt + ")" : "") + '</button>';
+      }).join(" ");
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      if (card.dataset.mdSearchSeq === seq) {
+        resultsEl.innerHTML = '<span class="badge badge-warn">Search failed — check connection</span>';
+      }
+    }
+  }
+
+  function setCardStatus(card, text, cls) {
+    if (!card) return;
+    const el = card.querySelector("[data-batch-status]");
+    if (el) el.textContent = text || "";
+    if (cls) {
+      const b = card.querySelector(".import-conf-badge");
+      if (b) {
+        b.className = "badge " + cls + " import-conf-badge";
+        b.textContent = text;
+      }
+    }
+  }
+
+  async function importBatchCard(card, modeOverride) {
+    const sessId = card.dataset.sessionId;
+    const groupKey = card.dataset.groupKey;
+    const titleInp = card.querySelector('[data-field="album_title"]');
+    const mbidInp = card.querySelector('[data-field="release_mbid"]');
+    const defs = loadDefaults();
+    const mode = modeOverride || defs.target_root || "promote";
+    const relPaths = Array.from(card.querySelectorAll("tr[data-relpath]")).map(tr => tr.dataset.relpath).filter(Boolean);
+    const body = {
+      mode,
+      albums: [{
+        key: groupKey,
+        album_title: titleInp ? titleInp.value.trim() : "",
+        release_mbid: mbidInp ? extractMBIDFromInput(mbidInp.value) : "",
+        release_mbid_explicit: !!(mbidInp && extractMBIDFromInput(mbidInp.value)),
+        relpaths: relPaths
+      }]
+    };
+    setCardStatus(card, "Queueing import…", "badge-warn");
+    try {
+      const r = await fetch("/upload/session/" + encodeURIComponent(sessId) + "/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : "Import failed";
+        setCardStatus(card, msg, "badge-err");
+        if (typeof showFlashToast === "function") showFlashToast(msg, true);
+        return;
+      }
+      setCardStatus(card, "Import queued", "badge-ok");
+      ensureSessionsPolling();
+      refreshUploadSessionsTable();
+      pollSession(sessId);
+    } catch (e) {
+      setCardStatus(card, (e && e.message) || "Network error", "badge-err");
+    }
+  }
+
+  async function discardBatchCard(card) {
+    const sessId = card.dataset.sessionId;
+    const groupKey = card.dataset.groupKey;
+    const relPaths = Array.from(card.querySelectorAll("tr[data-relpath]")).map(tr => tr.dataset.relpath).filter(Boolean);
+    try {
+      const r = await fetch("/upload/session/" + encodeURIComponent(sessId) + "/remove-album", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: groupKey, relpaths: relPaths })
+      });
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : "Discard failed";
+        if (typeof showFlashToast === "function") showFlashToast(msg, true);
+        return;
+      }
+      refreshUploadSessionsTable();
+    } catch (_) {}
+  }
+
+  async function fingerprintBatchCard(card) {
+    const sessId = card.dataset.sessionId;
+    setCardStatus(card, "Fingerprinting with AcoustID…", "badge-warn");
+    try {
+      const r = await fetch("/upload/session/" + encodeURIComponent(sessId) + "/fingerprint", { method: "POST" });
+      if (!r.ok) {
+        const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(r) : "Fingerprint failed";
+        setCardStatus(card, msg, "badge-err");
+        return;
+      }
+      const data = await r.json();
+      if (data.identified > 0) {
+        card.dataset.matchLock = "acoustid";
+        setCardStatus(card, "AcoustID matched " + data.identified + " track(s)", "badge-ok");
+        refreshUploadSessionsTable();
+      } else {
+        setCardStatus(card, data.error || "No confident AcoustID match", "badge-warn");
+      }
+    } catch (e) {
+      setCardStatus(card, (e && e.message) || "Fingerprint error", "badge-err");
+    }
+  }
+
+  function wireWorkspaceDelegation() {
+    const container = document.getElementById("upload-sessions-container");
+    if (!container || container.dataset.delegatedWired) return;
+    container.dataset.delegatedWired = "1";
+
+    container.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-mobile-stage]");
+      if (tab) {
+        applyMobileStage(tab.dataset.mobileStage);
+        return;
+      }
+      const filter = e.target.closest("[data-inbox-filter]");
+      if (filter) {
+        applyInboxFilter(filter.dataset.inboxFilter);
+        return;
+      }
+      const pick = e.target.closest(".import-mb-pick");
+      if (pick) {
+        const card = pick.closest(".import-batch-card");
+        if (card && card.dataset.matchLock !== "acoustid") {
+          const inp = card.querySelector('[data-field="release_mbid"]');
+          if (inp) inp.value = pick.dataset.mbid || "";
+          const res = card.querySelector(".import-mb-results");
+          if (res) res.style.display = "none";
+          setCardStatus(card, "Selected MB release " + (pick.dataset.mbid || ""), "badge-ok");
+        }
+        return;
+      }
+      const actBtn = e.target.closest("[data-import-action]");
+      if (!actBtn) return;
+      const action = actBtn.dataset.importAction;
+      const menu = actBtn.closest("details.menu");
+      if (menu) menu.removeAttribute("open");
+      const card = actBtn.closest(".import-batch-card");
+      if (action === "pause-session") {
+        state.paused = true;
+        setWizStatus("Pausing upload…", "badge-warn");
+      } else if (action === "resume-session") {
+        resumeLastUpload();
+      } else if (action === "import-batch" && card) {
+        importBatchCard(card, "");
+      } else if (action === "stage-only" && card) {
+        importBatchCard(card, "staging");
+      } else if (action === "keep-local-tags" && card) {
+        const inp = card.querySelector('[data-field="release_mbid"]');
+        if (inp) inp.value = "";
+        card.dataset.matchLock = "";
+        setCardStatus(card, "Keeping local tags", "badge-warn");
+      } else if (action === "search-mb" && card) {
+        const titleInp = card.querySelector('[data-field="album_title"]');
+        runBatchMBSearch(card, titleInp ? titleInp.value.trim() : "");
+      } else if (action === "apply-mbid" && card) {
+        const inp = card.querySelector('[data-field="release_mbid"]');
+        const mbid = extractMBIDFromInput(inp ? inp.value : "");
+        if (mbid) {
+          if (inp) inp.value = mbid;
+          setCardStatus(card, "MBID set: " + mbid, "badge-ok");
+        } else {
+          runBatchMBSearch(card, inp ? inp.value.trim() : "");
+        }
+      } else if (action === "fingerprint-batch" && card) {
+        fingerprintBatchCard(card);
+      } else if (action === "discard-batch" && card) {
+        if (window.confirm("Discard this album batch from the match inbox?")) {
+          discardBatchCard(card);
+        }
+      } else if (action === "merge-batch" && card) {
+        window.location.href = "/import/sessions/" + encodeURIComponent(card.dataset.sessionId);
+      }
+    });
+
+    container.addEventListener("change", (e) => {
+      const inp = e.target.closest('.import-mbid-input');
+      if (!inp) return;
+      const mbid = extractMBIDFromInput(inp.value);
+      if (mbid) inp.value = mbid;
+    });
+  }
+
   function initImportPage() {
     const dz = document.getElementById("import-dropzone");
     const folderInp = document.getElementById("import-folder-input");
@@ -630,70 +1012,56 @@
     if (!dz || !folderInp || !fileInp || dz.dataset.importWired) return;
     dz.dataset.importWired = "1";
 
+    wireDefaultsStrip();
+    wireWorkspaceDelegation();
+    syncDropbarState();
+
+    const dropbar = document.getElementById("import-dropbar");
+    const expandBtn = document.getElementById("import-drop-expand-btn");
+    if (expandBtn && dropbar) {
+      expandBtn.addEventListener("click", () => {
+        dropbar.dataset.userExpanded = "1";
+        dropbar.classList.add("is-expanded");
+        dropbar.classList.remove("is-collapsed");
+      });
+    }
+
+    const uploadMenu = document.getElementById("import-upload-menu");
+    const closeUploadMenu = () => { if (uploadMenu) uploadMenu.removeAttribute("open"); };
     const chooseFolderBtn = document.getElementById("import-choose-folder-btn");
     const chooseFilesBtn = document.getElementById("import-choose-files-btn");
     const resumeBtn = document.getElementById("import-resume-btn");
     if (chooseFolderBtn) {
-      chooseFolderBtn.addEventListener("click", () => { if (!chooseFolderBtn.disabled) folderInp.click(); });
+      chooseFolderBtn.addEventListener("click", () => { closeUploadMenu(); if (!chooseFolderBtn.disabled) folderInp.click(); });
     }
     if (chooseFilesBtn) {
-      chooseFilesBtn.addEventListener("click", () => { if (!chooseFilesBtn.disabled) fileInp.click(); });
+      chooseFilesBtn.addEventListener("click", () => { closeUploadMenu(); if (!chooseFilesBtn.disabled) fileInp.click(); });
     }
     if (resumeBtn) {
-      resumeBtn.addEventListener("click", resumeLastUpload);
-    }
-
-    let preUploadPreviewURL = null;
-    function revokePreUploadPreview() {
-      if (preUploadPreviewURL) {
-        URL.revokeObjectURL(preUploadPreviewURL);
-        preUploadPreviewURL = null;
-      }
-      const old = document.getElementById("import-preupload-preview");
-      if (old) old.remove();
-    }
-    function maybeShowPreUploadAudioPreview(items) {
-      revokePreUploadPreview();
-      if (!items || items.length !== 1 || !items[0].file) return;
-      const f = items[0].file;
-      if (!/\.(flac|mp3|opus|ogg|m4a|wav)$/i.test(f.name || "")) return;
-      preUploadPreviewURL = URL.createObjectURL(f);
-      const wrap = document.createElement("div");
-      wrap.id = "import-preupload-preview";
-      wrap.className = "actions";
-      wrap.style.cssText = "margin-top:0.5rem;align-items:center;";
-      const lbl = document.createElement("span");
-      lbl.className = "muted";
-      lbl.style.fontSize = "0.8rem";
-      lbl.textContent = "Preview: " + f.name;
-      const audio = document.createElement("audio");
-      audio.controls = true;
-      audio.src = preUploadPreviewURL;
-      audio.style.height = "32px";
-      wrap.append(lbl, audio);
-      dz.insertAdjacentElement("afterend", wrap);
-    }
-    if (!window.__mdImportPreviewCleanup) {
-      window.__mdImportPreviewCleanup = true;
-      window.addEventListener("pagehide", revokePreUploadPreview);
-      document.body.addEventListener("htmx:beforeSwap", (ev) => {
-        if (ev && ev.detail && ev.detail.target && ev.detail.target.id === "main-content") revokePreUploadPreview();
-      });
+      resumeBtn.addEventListener("click", () => { closeUploadMenu(); resumeLastUpload(); });
     }
 
     folderInp.addEventListener("change", () => {
       const items = Array.from(folderInp.files || []).map(f => ({ file: f, relpath: f.webkitRelativePath || f.name }));
       folderInp.value = "";
-      maybeShowPreUploadAudioPreview(items);
       startUploadFiles(items);
     });
     fileInp.addEventListener("change", () => {
       const items = Array.from(fileInp.files || []).map(f => ({ file: f, relpath: f.name }));
       fileInp.value = "";
-      maybeShowPreUploadAudioPreview(items);
       startUploadFiles(items);
     });
-    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+
+    const expandOnDrag = (e) => {
+      e.preventDefault();
+      if (dropbar) {
+        dropbar.classList.add("is-expanded");
+        dropbar.classList.remove("is-collapsed");
+      }
+      dz.classList.add("dragover");
+    };
+    dz.addEventListener("dragenter", expandOnDrag);
+    dz.addEventListener("dragover", expandOnDrag);
     dz.addEventListener("dragleave", (e) => { if (!dz.contains(e.relatedTarget)) dz.classList.remove("dragover"); });
     document.addEventListener("submit", (e) => {
       const f = e.target.closest && e.target.closest("form[data-discard-session]");
