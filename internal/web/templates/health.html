@@ -72,11 +72,11 @@
   <h3 style="margin:0;">Failed &amp; Stale Background Jobs ({{index .HealthCounts "jobs"}})</h3>
   {{if .Health.Jobs}}
   <div class="actions">
-    <form method="post" action="/maintenance/health/jobs/retry-all" class="inline" hx-boost="false" data-confirm="Re-queue all failed and stale jobs?">
+    <form method="post" action="/maintenance/health/jobs/retry-all" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" data-confirm="Re-queue all failed and stale jobs?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
       <button type="submit">Retry All Failed</button>
     </form>
-    <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-boost="false" data-confirm="Dismiss all failed and stale jobs from the queue?">
+    <form method="post" action="/maintenance/health/jobs/clear" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" data-confirm="Dismiss all failed and stale jobs from the queue?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
       <button type="submit" class="btn-danger">Dismiss All Failed / Stale</button>
     </form>
@@ -112,11 +112,11 @@
       </td>
       <td class="col-actions">
         <div class="actions">
-          <form method="post" action="/maintenance/health/jobs/{{.ID}}/retry" class="inline" hx-boost="false">
+          <form method="post" action="/maintenance/health/jobs/{{.ID}}/retry" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
             <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
             <button type="submit">Retry</button>
           </form>
-          <form method="post" action="/maintenance/health/jobs/{{.ID}}/dismiss" class="inline" hx-boost="false">
+          <form method="post" action="/maintenance/health/jobs/{{.ID}}/dismiss" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
             <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
             <button type="submit" class="btn-danger">Dismiss</button>
           </form>
@@ -204,7 +204,7 @@
   <h3 style="margin:0;">Corrupt / Zero-Duration Files ({{index .HealthCounts "corrupt"}})</h3>
   {{if gt (index .HealthCounts "corrupt") 0}}
   <div class="actions">
-    <form method="post" action="/maintenance/health/corrupt/retry-all" class="inline" hx-boost="false" data-confirm="Retry all corrupt / zero-duration tracks?">
+    <form method="post" action="/maintenance/health/corrupt/retry-all" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" data-confirm="Retry all corrupt / zero-duration tracks?">
       <input type="hidden" name="redirect" value="{{.HealthReturnURL}}">
       <button type="submit">Retry All</button>
     </form>
@@ -225,13 +225,13 @@
       <td><div class="track-path" title="{{.Path}}">{{.Path}}</div></td>
       <td class="col-actions">
         <div class="actions">
-          <form method="post" action="/maintenance/health/corrupt/{{.ID}}/retry" class="inline" hx-boost="false">
+          <form method="post" action="/maintenance/health/corrupt/{{.ID}}/retry" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">
             <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
             <button type="submit">Retry</button>
           </form>
           <button type="button" data-inspect-track="{{.ID}}">Inspect</button>
           <button type="button" data-ui-action="transcode-modal" data-track-id="{{.ID}}" data-title="{{.Title}}">Spectrogram</button>
-          <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-boost="false" data-confirm="Delete this track from disk and library?">
+          <form method="post" action="/tracks/{{.ID}}/delete" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" data-confirm="Delete this track from disk and library?">
             <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
             <button type="submit" class="btn-danger" {{if .ReadOnly}}disabled title="Read-only mount"{{end}}>Delete</button>
           </form>

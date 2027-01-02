@@ -194,3 +194,25 @@ func TestTemplatesPreserveFilterSortAndPaginationState(t *testing.T) {
 		t.Fatalf("home.html Failed Download(s) link must include filter=failed")
 	}
 }
+
+func TestHealthActionsUseTargetedHTMXWithoutBoostFalse(t *testing.T) {
+	data, err := templateFS.ReadFile("templates/health.html")
+	if err != nil {
+		t.Fatalf("read health.html: %v", err)
+	}
+	src := string(data)
+	if strings.Contains(src, `hx-boost="false"`) {
+		t.Fatalf("health.html should not use hx-boost=\"false\" on job/corrupt actions")
+	}
+	for _, want := range []string{
+		`/maintenance/health/jobs/retry-all" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML"`,
+		`/maintenance/health/jobs/{{.ID}}/retry" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML"`,
+		`/maintenance/health/jobs/{{.ID}}/dismiss" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML"`,
+		`/maintenance/health/corrupt/{{.ID}}/retry" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML"`,
+		`/tracks/{{.ID}}/delete" class="inline" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML"`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("health.html missing targeted HTMX swap %q", want)
+		}
+	}
+}
