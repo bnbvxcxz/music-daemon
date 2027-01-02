@@ -32,6 +32,56 @@ func (b *StoreBackend) ListWanted(ctx context.Context, statusFilter string) ([]W
 	return out, nil
 }
 
+// LookupQueuedRelease checks wanted_items in Postgres (no external HTTP calls)
+// to report whether a release, release group, or any of its recordings is queued.
+func (b *StoreBackend) LookupQueuedRelease(ctx context.Context, releaseMBID, rgMBID string, recMBIDs []string) (bool, string, map[string]bool) {
+	if b.st == nil || !b.st.HasDB() {
+		return false, "", nil
+	}
+	rows, err := b.st.Wanted().ListWanted(ctx, "")
+	if err != nil || len(rows) == 0 {
+		return false, "", nil
+	}
+	rel := domain.NormalizeMBID(releaseMBID)
+	rg := domain.NormalizeMBID(rgMBID)
+	recSet := make(map[string]bool, len(recMBIDs))
+	for _, id := range recMBIDs {
+		if norm := domain.NormalizeMBID(id); norm != "" {
+			recSet[norm] = true
+		}
+	}
+	queuedTracks := make(map[string]bool)
+	releaseQueued := false
+	releaseStatus := ""
+	for _, w := range rows {
+		st := strings.ToLower(strings.TrimSpace(w.Status))
+		switch st {
+		case "wanted", "pending", "queued", "searching", "downloading":
+		default:
+			continue
+		}
+		wRel := domain.NormalizeMBID(w.ReleaseMBID)
+		wRG := domain.NormalizeMBID(w.ReleaseGroupMBID)
+		wRec := domain.NormalizeMBID(w.RecordingMBID)
+		if (rel != "" && wRel == rel) || (rg != "" && wRG == rg) {
+			releaseQueued = true
+			if releaseStatus == "" || st == "downloading" || st == "searching" {
+				releaseStatus = st
+			}
+		}
+		if wRec != "" && recSet[wRec] {
+			queuedTracks[wRec] = true
+		}
+	}
+	if !releaseQueued && len(queuedTracks) > 0 {
+		releaseStatus = "queued"
+	}
+	if len(queuedTracks) == 0 {
+		queuedTracks = nil
+	}
+	return releaseQueued, releaseStatus, queuedTracks
+}
+
 // AttachSlskdProgress enriches wanted rows with live slskd transfer progress.
 func (b *StoreBackend) AttachSlskdProgress(ctx context.Context, items []WantedRow) {
 	hasActive := false

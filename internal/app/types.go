@@ -496,6 +496,12 @@ type ReleaseDetailView struct {
 	NavidromeURL           string
 	HasAliases             bool
 	TracklistSeed          *worker.TracklistSeed
+	OwnedTrackCount        int
+	MissingTrackCount      int
+	TotalDurationMS        int
+	Queued                 bool
+	QueuedStatus           string
+	QueuedTracks           map[string]bool
 }
 
 // AlbumTagUpdate represents AlbumTagUpdate data.

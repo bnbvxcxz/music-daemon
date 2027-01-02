@@ -84,7 +84,11 @@
           <input type="hidden" name="artist_name" value="{{.Artist}}">
           <input type="hidden" name="title" value="{{.Title}}">
           <input type="hidden" name="redirect" value="{{.Redirect}}">
+          {{if .Queued}}
+          <button type="submit" disabled title="Already queued for download — view progress in Activity Queue">Queued</button>
+          {{else}}
           <button type="submit" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Grab</button>
+          {{end}}
         </form>
         {{else}}
         <button type="button" data-ui-action="play-row" title="Play preview">▶</button>

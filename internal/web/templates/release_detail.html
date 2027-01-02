@@ -17,11 +17,13 @@
           {{if .Detail.Release.Label}}Label: {{if .Detail.Release.LabelMBID}}<a href="/labels/{{.Detail.Release.LabelMBID}}">{{.Detail.Release.Label}}</a>{{else}}{{.Detail.Release.Label}}{{end}} · {{end}}
           {{if .Detail.Release.CatalogNumber}}Cat#: {{.Detail.Release.CatalogNumber}} · {{end}}
           {{if .Detail.Barcode}}Barcode: {{.Detail.Barcode}} · {{end}}
-          {{if .Detail.Release.Format}}Format: {{.Detail.Release.Format}}{{end}}
+          {{if .Detail.Release.Format}}Format: {{.Detail.Release.Format}} · {{end}}
+          {{if gt (len .Detail.Tracks) 0}}<span class="release-track-summary">{{.Detail.OwnedTrackCount}} / {{len .Detail.Tracks}} tracks owned · {{.Detail.MissingTrackCount}} missing{{if gt .Detail.TotalDurationMS 0}} · {{formatDuration .Detail.TotalDurationMS}}{{end}}</span>{{end}}
         </div>
         <div class="actions" style="margin-top:0.35rem;">
           {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
-          {{if .Detail.Release.MBID}}<code>{{.Detail.Release.MBID}}</code>{{else if .Detail.ReleaseGroupMBID}}<code>{{.Detail.ReleaseGroupMBID}}</code>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
+          {{if .Detail.Release.MBID}}<button type="button" class="btn-compact copy-mbid-btn" data-copy-mbid="{{.Detail.Release.MBID}}" title="Click to copy Release MBID" style="font-family:monospace;">{{.Detail.Release.MBID}}</button>{{else if .Detail.ReleaseGroupMBID}}<button type="button" class="btn-compact copy-mbid-btn" data-copy-mbid="{{.Detail.ReleaseGroupMBID}}" title="Click to copy Release Group MBID" style="font-family:monospace;">{{.Detail.ReleaseGroupMBID}}</button>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
+          {{if .Detail.Queued}}<a href="/activity?tab=queue" class="badge badge-warn" style="text-decoration:none;" title="View queued download progress in Activity Queue">Queued{{if and .Detail.QueuedStatus (ne .Detail.QueuedStatus "queued")}} ({{.Detail.QueuedStatus}}){{end}} →</a>{{end}}
           {{if .Detail.HasAliases}}<button type="button" class="btn-compact" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles">Romanized / Native Titles</button>{{end}}
           {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
           {{if and .Detail.LocalHasCover .Detail.CAAKnownMissing (not .Detail.CAAHasCover) .Detail.Release.MBID}}
@@ -75,26 +77,40 @@
   </div>
   <div class="actions">
     {{if .Detail.Syncing}}<span class="badge badge-warn" hx-get="{{$curURL}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-select="#release-detail-sync-wrap" hx-target="#release-detail-sync-wrap" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"><span class="md-spinner"></span>Syncing MB metadata...</span>{{end}}
-    {{if and (not .Detail.Release.MBID) .Detail.ReleaseGroupMBID}}
+    {{$hasLocalTracks := gt .Detail.OwnedTrackCount 0}}
+    {{$isUnownedOrMissing := or (eq .Detail.OwnedTrackCount 0) (gt .Detail.MissingTrackCount 0) (not .Detail.Release.MBID)}}
+    {{$albumRO := and (not .Detail.HasWritable) (gt .Detail.FirstTrackID 0)}}
+    {{if $albumRO}}<span class="badge">Read-Only</span>{{end}}
+    {{if and $isUnownedOrMissing (or .Detail.Release.MBID .Detail.ReleaseGroupMBID)}}
     <form method="post" action="/wanted" class="inline">
+      {{if .Detail.Release.MBID}}
+      <input type="hidden" name="kind" value="release">
+      <input type="hidden" name="mbid" value="{{.Detail.Release.MBID}}">
+      {{else}}
       <input type="hidden" name="kind" value="release_group">
       <input type="hidden" name="mbid" value="{{.Detail.ReleaseGroupMBID}}">
+      {{end}}
       <input type="hidden" name="artist_name" value="{{.Detail.Release.ArtistCredit}}">
       <input type="hidden" name="title" value="{{.Detail.Release.Title}}">
       <input type="hidden" name="mode" value="grab_now">
       <input type="hidden" name="redirect" value="{{$curURL}}">
-      <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Add to Library / Grab Release</button>
+      {{if .Detail.Queued}}
+      <button type="submit" class="btn-primary" disabled title="Already queued for download — view progress in Activity Queue">Queued</button>
+      {{else}}
+      <button type="submit" class="btn-primary" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>{{if $hasLocalTracks}}Grab Missing{{else}}Add to Library / Grab Release{{end}}</button>
+      {{end}}
     </form>
     {{end}}
-    {{$albumRO := and (not .Detail.HasWritable) (gt .Detail.FirstTrackID 0)}}
-    {{if $albumRO}}<span class="badge">Read-Only</span>{{end}}
-    {{if or .Detail.LocalAlbum .Detail.Release.MBID}}
+    {{if $isUnownedOrMissing}}
+    <button type="button" data-ui-action="replace-album-modal" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Manual Search (slskd)</button>
+    {{end}}
+    {{if and $hasLocalTracks (or .Detail.LocalAlbum .Detail.Release.MBID)}}
     <button type="button" data-ui-action="edit-album-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/tags{{else}}/releases/mbz/{{.Detail.Release.MBID}}/tags{{end}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Edit Album</button>
     {{end}}
     {{if not .Detail.Release.MBID}}
     <button type="button" data-ui-action="match-album-modal">Match to MB</button>
     {{end}}
-    {{if or .Detail.LocalAlbum .Detail.Release.MBID}}
+    {{if and $hasLocalTracks (or .Detail.LocalAlbum .Detail.Release.MBID)}}
     <button type="button" data-ui-action="cover-modal" data-action="{{if .Detail.LocalAlbum}}/albums/local/{{.Detail.FirstTrackID}}/cover{{else}}/releases/mbz/{{.Detail.Release.MBID}}/cover{{end}}" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Change Artwork</button>
     {{end}}
     {{if gt .Detail.FirstTrackID 0}}
@@ -109,21 +125,21 @@
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/refresh" style="margin:0;">
           <button type="submit">Sync MB</button>
         </form>
+        {{if $hasLocalTracks}}
+        <button type="button" data-ui-action="edit-album-modal" data-action="/releases/mbz/{{.Detail.Release.MBID}}/tags" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Edit Album</button>
+        <button type="button" data-ui-action="cover-modal" data-action="/releases/mbz/{{.Detail.Release.MBID}}/cover" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" {{if $albumRO}}disabled title="Album files are on a read-only mount"{{end}}>Change Artwork</button>
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/lyrics" style="margin:0;">
           <button type="submit">Backfill Lyrics</button>
         </form>
+        {{else}}
+        <button type="button" data-ui-action="edit-album-modal" data-action="/releases/mbz/{{.Detail.Release.MBID}}/tags" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" data-date="{{.Detail.Release.ReleaseDate}}" data-orig-date="{{.Detail.OriginalDate}}" data-label="{{.Detail.Release.Label}}" data-catno="{{.Detail.Release.CatalogNumber}}" data-barcode="{{.Detail.Barcode}}" data-type="{{.Detail.ReleaseType}}" data-discs="{{.Detail.TotalDiscs}}" disabled title="No local tracks owned yet">Edit Album</button>
+        <button type="button" data-ui-action="cover-modal" data-action="/releases/mbz/{{.Detail.Release.MBID}}/cover" data-cover="{{.Detail.CoverURL}}" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" disabled title="No local tracks owned yet">Change Artwork</button>
+        {{end}}
         <div class="ctx-divider"></div>
         <div class="muted" style="font-size:0.7rem;text-transform:uppercase;padding:0.2rem 0.5rem;">Files &amp; Audio</div>
-        <form method="post" action="/wanted" style="margin:0;">
-          <input type="hidden" name="kind" value="release">
-          <input type="hidden" name="mbid" value="{{.Detail.Release.MBID}}">
-          <input type="hidden" name="artist_name" value="{{.Detail.Release.ArtistCredit}}">
-          <input type="hidden" name="title" value="{{.Detail.Release.Title}}">
-          <input type="hidden" name="mode" value="grab_now">
-          <input type="hidden" name="redirect" value="{{$curURL}}">
-          <button type="submit" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>{{if .Detail.FirstTrackID}}Grab Missing{{else}}Add to Library / Grab Release{{end}}</button>
-        </form>
+        {{if $hasLocalTracks}}
         <a class="btn" href="/export/playlist.m3u?release_mbid={{.Detail.Release.MBID}}" hx-boost="false">Export M3U</a>
+        {{end}}
         {{if .Detail.HasWritable}}
         <button type="button" data-modal-open="reassign-tracks-modal" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Reassign Track Files</button>
         <button type="button" data-ui-action="replace-album-modal" data-mbid="{{.Detail.Release.MBID}}" data-track-id="{{.Detail.FirstTrackID}}" data-title="{{.Detail.Release.Title}}" data-artist="{{.Detail.Release.ArtistCredit}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Replace / Upgrade Album...</button>
@@ -135,6 +151,7 @@
           <button type="submit">MB Seed</button>
         </form>
         <a class="btn" href="https://harmony.pulsewidth.org.uk/release/actions?release_mbid={{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer">Harmony Actions ↗</a>
+        {{if $hasLocalTracks}}
         <div class="ctx-divider"></div>
         <div class="muted" style="font-size:0.7rem;text-transform:uppercase;padding:0.2rem 0.5rem;">Danger</div>
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/unmatch" style="margin:0;" data-confirm="Clear MusicBrainz Release MBID from all local tracks on this album?">
@@ -144,6 +161,7 @@
         <form method="post" action="/releases/mbz/{{.Detail.Release.MBID}}/delete" style="margin:0;" data-confirm="Delete writable files for this release?">
           <button type="submit" class="btn-danger">Delete Files</button>
         </form>
+        {{end}}
         {{end}}
         {{else if .Detail.FirstTrackID}}
         <form method="post" action="/albums/local/{{.Detail.FirstTrackID}}/toggle-ignore-mb" style="margin:0;">
@@ -217,7 +235,9 @@
     {{$singleArtist := isSingleArtistAlbum .Detail.Release.ArtistCredit .Detail.Tracks}}
     {{range .Detail.Tracks}}
     {{if .ShowDiscHeader}}<tr class="disc-header-row"><td colspan="7"><strong>Disc {{.DiscNumber}}</strong></td></tr>{{end}}
-    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "IgnoreMB" .IgnoreMBMatching "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "AlbumHref" $curURL)}}
+    {{$trQueued := $.Detail.Queued}}
+    {{if and (not $trQueued) $.Detail.QueuedTracks .RecordingMBID}}{{$trQueued = index $.Detail.QueuedTracks .RecordingMBID}}{{end}}
+    {{template "track_row" (dict "Mode" "release" "ID" .ID "DiscNumber" .DiscNumber "TrackNumber" .TrackNumber "Title" .Title "AliasTitle" .AliasTitle "Artist" .ArtistCredit "ArtistMBID" $artMBID "HideArtistLink" $singleArtist "Album" $.Detail.Release.Title "ReleaseMBID" .ReleaseMBID "ReleaseGroupMBID" $.Detail.ReleaseGroupMBID "RecordingMBID" .RecordingMBID "Path" .Path "DurationMS" .DurationMS "QualityLabel" .QualityLabel "Owned" .Owned "ReadOnly" .ReadOnly "IgnoreCutoff" .IgnoreCutoff "IgnoreMB" .IgnoreMBMatching "MismatchNote" .MismatchNote "Redirect" $curURL "RootsReadOnlyMode" $.RootsReadOnlyMode "AlbumHref" $curURL "Queued" $trQueued)}}
     {{else}}
     <tr><td colspan="7" class="muted">No tracks indexed for this release yet.</td></tr>
     {{end}}

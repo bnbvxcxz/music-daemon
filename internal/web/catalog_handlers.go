@@ -1112,6 +1112,43 @@ func (s *Server) handleCheckArtist(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, redirectTarget(r, canonicalArtistURL(mbid, "")), "Queued artist check")
 }
 
+func (s *Server) populateReleasePageState(ctx context.Context, detail *ReleaseDetailView) {
+	if detail == nil {
+		return
+	}
+	owned := 0
+	missing := 0
+	var totalMS int
+	recMBIDs := make([]string, 0, len(detail.Tracks))
+	for _, tr := range detail.Tracks {
+		if tr.Owned {
+			owned++
+		} else {
+			missing++
+			if norm := domain.NormalizeMBID(tr.RecordingMBID); norm != "" {
+				recMBIDs = append(recMBIDs, norm)
+			}
+		}
+		if tr.DurationMS > 0 {
+			totalMS += tr.DurationMS
+		}
+	}
+	detail.OwnedTrackCount = owned
+	detail.MissingTrackCount = missing
+	detail.TotalDurationMS = totalMS
+	if detail.Queued {
+		return
+	}
+	if qLookup, ok := s.backend.(interface {
+		LookupQueuedRelease(context.Context, string, string, []string) (bool, string, map[string]bool)
+	}); ok {
+		relQueued, relStatus, qTracks := qLookup.LookupQueuedRelease(ctx, detail.Release.MBID, detail.ReleaseGroupMBID, recMBIDs)
+		detail.Queued = relQueued
+		detail.QueuedStatus = relStatus
+		detail.QueuedTracks = qTracks
+	}
+}
+
 func (s *Server) handleReleaseGroupDetailPage(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {
@@ -1123,6 +1160,7 @@ func (s *Server) handleReleaseGroupDetailPage(w http.ResponseWriter, r *http.Req
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.populateReleasePageState(r.Context(), &detail)
 	title := detail.Release.Title
 	if title == "" {
 		title = "Album Detail"
@@ -1146,6 +1184,7 @@ func (s *Server) handleReleaseDetailPage(w http.ResponseWriter, r *http.Request)
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.populateReleasePageState(r.Context(), &detail)
 	title := detail.Release.Title
 	if title == "" {
 		title = "Release Detail"

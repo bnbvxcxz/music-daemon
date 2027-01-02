@@ -2,6 +2,30 @@
   if (window.__mdReleaseDetailInit) return;
   window.__mdReleaseDetailInit = true;
 
+  document.addEventListener("click", (ev) => {
+    const copyBtn = ev.target.closest("[data-copy-mbid]");
+    if (!copyBtn) return;
+    const val = copyBtn.dataset.copyMbid || "";
+    if (!val) return;
+    const orig = copyBtn.textContent;
+    const markCopied = () => {
+      copyBtn.textContent = "Copied ✓";
+      setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(val).then(markCopied).catch(() => {});
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); markCopied(); } catch (_) {}
+      ta.remove();
+    }
+  });
+
   let matchAlbumAidSeq = window.mdMatchAlbumAidSeq || 0;
   let matchAlbumAidCtrl = window.mdMatchAlbumAidCtrl || null;
 
