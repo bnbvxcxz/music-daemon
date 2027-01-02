@@ -36,15 +36,23 @@ func TestStorageRollupsOrderingAndEmptyLibrary(t *testing.T) {
 	}
 
 	const (
+		rgBig    = "33333333-3333-3333-3333-333333333333"
+		rgSmall  = "44444444-4444-4444-4444-444444444444"
 		relBig   = "11111111-1111-1111-1111-111111111111"
 		relSmall = "22222222-2222-2222-2222-222222222222"
 		artBig   = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	)
 
-	// Seed referenced releases to satisfy library_tracks_release_mbid_fkey.
+	// Seed referenced release_groups and releases to satisfy library_tracks_release_mbid_fkey.
 	if _, err := st.DB().ExecContext(ctx, `
-		INSERT INTO releases (mbid, title) VALUES ($1, 'Big Album'), ($2, 'Small Album')`,
-		relBig, relSmall); err != nil {
+		INSERT INTO release_groups (mbid, title) VALUES ($1, 'Big Album'), ($2, 'Small Album')`,
+		rgBig, rgSmall); err != nil {
+		t.Fatalf("insert release_groups: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		INSERT INTO releases (mbid, release_group_mbid, title, artist_credit)
+		VALUES ($1, $2, 'Big Album', 'Big Artist'), ($3, $4, 'Small Album', 'Small Artist')`,
+		relBig, rgBig, relSmall, rgSmall); err != nil {
 		t.Fatalf("insert releases: %v", err)
 	}
 
