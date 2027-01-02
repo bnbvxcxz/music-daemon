@@ -1303,6 +1303,17 @@ func artistMatchesTrackCached(ctx context.Context, tr LibraryTrackRow, candidate
 	return false
 }
 
+func mismatchedAlbumDedupKey(alb LibraryAlbumRow, actualRG string) string {
+	group := domain.NormalizeMBID(alb.ReleaseMBID)
+	if group == "" {
+		group = actualRG
+	}
+	if group == "" {
+		group = domain.NormalizeMBID(alb.ReleaseGroupMBID)
+	}
+	return matcher.NormalizeText(alb.Title) + "\x00" + group
+}
+
 // DetectArtistMismatchedAlbums finds local albums whose verified release group differs from the artist profile.
 func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailView, releaseRGMap, trackRGMap map[string]string) []ArtistMismatchedAlbum {
 	expectedRGs := make(map[string]domain.ReleaseGroup)
@@ -1332,52 +1343,35 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 
 	var out []ArtistMismatchedAlbum
 	seen := make(map[string]bool)
-	dedupKey := func(alb LibraryAlbumRow, actualRG string) string {
-		normTitle := matcher.NormalizeText(alb.Title)
-		group := domain.NormalizeMBID(alb.ReleaseMBID)
-		if group == "" {
-			group = actualRG
+	appendUnique := func(alb LibraryAlbumRow, actualRG, expHint, reason string) {
+		key := mismatchedAlbumDedupKey(alb, actualRG)
+		if seen[key] {
+			return
 		}
-		if group == "" {
-			group = domain.NormalizeMBID(alb.ReleaseGroupMBID)
-		}
-		return normTitle + "\x00" + group
+		seen[key] = true
+		out = append(out, ArtistMismatchedAlbum{
+			Album:      alb,
+			ActualRG:   actualRG,
+			ExpectedRG: expHint,
+			Reason:     reason,
+		})
 	}
 	for _, alb := range albums {
 		relMBID := domain.NormalizeMBID(alb.ReleaseMBID)
 		actualRG := resolvedAlbumRG(alb, releaseRGMap, trackRGMap)
 		if actualRG != "" {
 			if _, ok := expectedRGs[actualRG]; !ok {
-				key := dedupKey(alb, actualRG)
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
 				expHint := ""
 				if expRG, titleHit := rgByTitle[matcher.NormalizeText(alb.Title)]; titleHit {
 					expHint = fmt.Sprintf("%s (%s)", expRG.Title, expRG.MBID)
 				}
-				out = append(out, ArtistMismatchedAlbum{
-					Album:      alb,
-					ActualRG:   actualRG,
-					ExpectedRG: expHint,
-					Reason:     "Filed under a different MusicBrainz release group (" + actualRG + ")",
-				})
+				appendUnique(alb, actualRG, expHint, "Filed under a different MusicBrainz release group ("+actualRG+")")
 			}
 			continue
 		}
 		if relMBID == "" {
 			if expRG, titleHit := rgByTitle[matcher.NormalizeText(alb.Title)]; titleHit {
-				key := dedupKey(alb, "")
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-				out = append(out, ArtistMismatchedAlbum{
-					Album:      alb,
-					ExpectedRG: fmt.Sprintf("%s (%s)", expRG.Title, expRG.MBID),
-					Reason:     "Unmatched local album matches remote release group " + expRG.Title,
-				})
+				appendUnique(alb, "", fmt.Sprintf("%s (%s)", expRG.Title, expRG.MBID), "Unmatched local album matches remote release group "+expRG.Title)
 			}
 		}
 	}

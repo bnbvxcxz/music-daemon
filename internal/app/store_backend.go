@@ -890,6 +890,36 @@ func (b *StoreBackend) getArtistRule(ctx context.Context, mbid string) domain.Mo
 	return rule
 }
 
+func (b *StoreBackend) deleteArtistLocalTracks(ctx context.Context, nameCandidates []string) (deleted, skippedReadOnly int, err error) {
+	if b.st == nil || !b.st.HasDB() || len(nameCandidates) == 0 {
+		return 0, 0, nil
+	}
+	tracks, _, err := b.loadArtistTracksAndRGMap(ctx, nameCandidates)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, tr := range tracks {
+		if tr.ReadOnly {
+			skippedReadOnly++
+			continue
+		}
+		resolved := tr.Path
+		if b.guard != nil {
+			gPath, gErr := b.guard.AssertWritablePath(tr.Path)
+			if gErr != nil {
+				skippedReadOnly++
+				continue
+			}
+			resolved = gPath
+		}
+		if err := b.deleteTrackFileWithAudit(ctx, tr.ID, resolved, "delete_track", "deleted track during artist deletion"); err != nil {
+			return deleted, skippedReadOnly, fmt.Errorf("delete track %d (%s): %w", tr.ID, tr.Title, err)
+		}
+		deleted++
+	}
+	return deleted, skippedReadOnly, nil
+}
+
 // DeleteArtist deletes an artist's monitoring/DB records and safely removes
 // all writable owned local tracks belonging to the artist.
 func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
@@ -910,32 +940,9 @@ func (b *StoreBackend) DeleteArtist(ctx context.Context, mbid string) error {
 	}
 	nameCandidates = uniqueNonEmptyStrings(nameCandidates...)
 
-	deletedTracks := 0
-	skippedReadOnly := 0
-	if b.st != nil && b.st.HasDB() && len(nameCandidates) > 0 {
-		tracks, _, err := b.loadArtistTracksAndRGMap(ctx, nameCandidates)
-		if err != nil {
-			return err
-		}
-		for _, tr := range tracks {
-			if tr.ReadOnly {
-				skippedReadOnly++
-				continue
-			}
-			resolved := tr.Path
-			if b.guard != nil {
-				gPath, gErr := b.guard.AssertWritablePath(tr.Path)
-				if gErr != nil {
-					skippedReadOnly++
-					continue
-				}
-				resolved = gPath
-			}
-			if err := b.deleteTrackFileWithAudit(ctx, tr.ID, resolved, "delete_track", "deleted track during artist deletion"); err != nil {
-				return fmt.Errorf("delete track %d (%s): %w", tr.ID, tr.Title, err)
-			}
-			deletedTracks++
-		}
+	deletedTracks, skippedReadOnly, err := b.deleteArtistLocalTracks(ctx, nameCandidates)
+	if err != nil {
+		return err
 	}
 
 	if b.st != nil && b.st.HasDB() {
