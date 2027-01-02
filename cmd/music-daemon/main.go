@@ -75,6 +75,10 @@ type appConfig struct {
 	MinFreeDiskMB          int
 	UploadSessionTTL       time.Duration
 	UploadMaxDiskBytes     int64
+	UploadMaxExtractBytes  int64
+	UploadMaxExtractEntries int
+	UploadMinFreeMiB       int64
+	UploadProbeWorkers     int
 	Healthcheck            bool
 }
 
@@ -210,6 +214,26 @@ func parseEnvOverrides(cfg *appConfig, getenv func(string) string) {
 	if raw := strings.TrimSpace(getenv("UPLOAD_MAX_DISK_BYTES")); raw != "" {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
 			cfg.UploadMaxDiskBytes = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("UPLOAD_MAX_EXTRACT_BYTES")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			cfg.UploadMaxExtractBytes = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("UPLOAD_MAX_EXTRACT_ENTRIES")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			cfg.UploadMaxExtractEntries = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("UPLOAD_MIN_FREE_MIB")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+			cfg.UploadMinFreeMiB = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("UPLOAD_PROBE_WORKERS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			cfg.UploadProbeWorkers = n
 		}
 	}
 }
@@ -460,6 +484,11 @@ func wireWorkerHooks(wrk *worker.Worker, webBackend *app.StoreBackend) {
 	wrk.SetLibraryOrganizeFn(webBackend.RunOrganizeJob)
 	wrk.SetReplayGainPassFn(webBackend.RunReplayGainPass)
 	wrk.SetImportListSyncFn(webBackend.RunImportListSync)
+	wrk.SetUploadHandlers(
+		webBackend.RunUploadExtractJob,
+		webBackend.RunUploadImportJob,
+		webBackend.RunUploadMatchJob,
+	)
 }
 
 func makeDownloaderChangeHook(ctx context.Context, probeWG *sync.WaitGroup, subMu *sync.Mutex, subNotifier **subsonic.DebouncedScanner, wrk *worker.Worker, webBackend *app.StoreBackend) func(app.DownloaderConfig) {
@@ -543,6 +572,12 @@ func configureWebBackend(wb *app.StoreBackend, cfg appConfig, readOnlyRoots []st
 		app.UploadSessionTTL = cfg.UploadSessionTTL
 	}
 	wb.SetUploadMaxDiskBytes(cfg.UploadMaxDiskBytes)
+	wb.SetUploadPipelineConfig(app.UploadPipelineConfig{
+		MaxExtractBytes:   cfg.UploadMaxExtractBytes,
+		MaxExtractEntries: cfg.UploadMaxExtractEntries,
+		MinFreeMiB:        cfg.UploadMinFreeMiB,
+		ProbeWorkers:      cfg.UploadProbeWorkers,
+	})
 }
 
 func buildWebServer(_ context.Context, cfg appConfig, wb *app.StoreBackend, guard *tagger.PathGuard) (*web.Server, error) {
