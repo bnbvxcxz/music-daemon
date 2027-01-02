@@ -135,45 +135,50 @@ func (s *Server) handleDeleteWanted(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
 		setHXToastHeader(w, "Removed wanted item", false, nil)
-		tab, filter := "queue", ""
-		if curURL := r.Header.Get("HX-Current-URL"); curURL != "" {
-			if u, err := url.Parse(curURL); err == nil {
-				if t := u.Query().Get("tab"); t != "" {
-					tab = t
-				}
-				filter = u.Query().Get("filter")
-			}
-		}
-		if act, err := s.backend.GetActivity(r.Context(), tab, filter); err == nil {
-			escapedFilter := url.QueryEscape(act.Filter)
-			activeCls := func(name string) string {
-				if act.Tab == name {
-					return ` class="active"`
-				}
-				return ""
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusOK)
-			_, _ = fmt.Fprintf(w,
-				`<div id="activity-tabs" class="tabs" hx-swap-oob="outerHTML">`+
-					`<a href="/activity?tab=queue&filter=%s"%s>Queue (%d)</a>`+
-					`<a href="/activity?tab=history&filter=%s"%s>History (%d)</a>`+
-					`<a href="/activity?tab=missing&filter=%s"%s>Missing (%d)</a>`+
-					`<a href="/activity?tab=cutoff&filter=%s"%s>Cutoff Unmet (%d)</a>`+
-					`<a href="/activity?tab=mbz_sync&filter=%s"%s>MBZ Activity (%d)</a>`+
-					`</div>`,
-				escapedFilter, activeCls("queue"), act.QueueCount,
-				escapedFilter, activeCls("history"), act.HistoryCount,
-				escapedFilter, activeCls("missing"), act.MissingCount,
-				escapedFilter, activeCls("cutoff"), act.CutoffCount,
-				escapedFilter, activeCls("mbz_sync"), act.MBZSyncCount,
-			)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
+		s.writeActivityTabsOOB(w, r)
 		return
 	}
 	redirectWithFlash(w, r, redirectTarget(r, "/activity"), "")
+}
+
+func (s *Server) writeActivityTabsOOB(w http.ResponseWriter, r *http.Request) {
+	tab, filter := "queue", ""
+	if curURL := r.Header.Get("HX-Current-URL"); curURL != "" {
+		if u, err := url.Parse(curURL); err == nil {
+			if t := u.Query().Get("tab"); t != "" {
+				tab = t
+			}
+			filter = u.Query().Get("filter")
+		}
+	}
+	act, err := s.backend.GetActivity(r.Context(), tab, filter)
+	if err != nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	escapedFilter := url.QueryEscape(act.Filter)
+	activeCls := func(name string) string {
+		if act.Tab == name {
+			return ` class="active"`
+		}
+		return ""
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(w,
+		`<div id="activity-tabs" class="tabs" hx-swap-oob="outerHTML">`+
+			`<a href="/activity?tab=queue&filter=%s"%s>Queue (%d)</a>`+
+			`<a href="/activity?tab=history&filter=%s"%s>History (%d)</a>`+
+			`<a href="/activity?tab=missing&filter=%s"%s>Missing (%d)</a>`+
+			`<a href="/activity?tab=cutoff&filter=%s"%s>Cutoff Unmet (%d)</a>`+
+			`<a href="/activity?tab=mbz_sync&filter=%s"%s>MBZ Activity (%d)</a>`+
+			`</div>`,
+		escapedFilter, activeCls("queue"), act.QueueCount,
+		escapedFilter, activeCls("history"), act.HistoryCount,
+		escapedFilter, activeCls("missing"), act.MissingCount,
+		escapedFilter, activeCls("cutoff"), act.CutoffCount,
+		escapedFilter, activeCls("mbz_sync"), act.MBZSyncCount,
+	)
 }
 
 func (s *Server) handleClearWanted(w http.ResponseWriter, r *http.Request) {
@@ -459,20 +464,10 @@ func (s *Server) handleSearchResults(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if scope != "local" && q != "" && view.ExactTargetURL == "" && isDirectMBIDQuery(q) {
-		if res, ok := s.backend.(searchMBIDResolver); ok {
-			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
-				view = rv
-				if view.ExactTargetURL != "" && r.Header.Get("HX-Request") == "true" {
-					w.Header().Set("HX-Redirect", view.ExactTargetURL)
-					w.WriteHeader(http.StatusOK)
-					return
-				}
-			} else if len(view.LocalArtists) == 0 && len(view.LocalAlbums) == 0 && len(view.LocalTracks) == 0 {
-				view.Status = "not_found"
-				view.Error = "MBID not found on MusicBrainz"
-			}
-		}
+	if redirectURL := s.resolveSearchMBIDForPoll(ctx, r, q, scope, &view); redirectURL != "" {
+		w.Header().Set("HX-Redirect", redirectURL)
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 	if scope != "local" && q != "" && view.Status == "idle" {
 		_ = s.backend.RefreshSearch(ctx, q)
@@ -489,6 +484,29 @@ func (s *Server) handleSearchResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	renderPartialTemplate(w, t, "search_results", view)
+}
+
+func (s *Server) resolveSearchMBIDForPoll(ctx context.Context, r *http.Request, q, scope string, view *SearchView) string {
+	if scope == "local" || q == "" || view.ExactTargetURL != "" || !isDirectMBIDQuery(q) {
+		return ""
+	}
+	res, ok := s.backend.(searchMBIDResolver)
+	if !ok {
+		return ""
+	}
+	rv, found := res.ResolveSearchMBIDRemote(ctx, q)
+	if !found {
+		if len(view.LocalArtists) == 0 && len(view.LocalAlbums) == 0 && len(view.LocalTracks) == 0 {
+			view.Status = "not_found"
+			view.Error = "MBID not found on MusicBrainz"
+		}
+		return ""
+	}
+	*view = rv
+	if view.ExactTargetURL != "" && r.Header.Get("HX-Request") == "true" {
+		return view.ExactTargetURL
+	}
+	return ""
 }
 
 func paginateSearchView(view *SearchView, r *http.Request) {
