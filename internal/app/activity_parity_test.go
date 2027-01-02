@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,10 +96,13 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 
 func TestGetActivityQueueUsesStatusScopedQuery(t *testing.T) {
 	now := time.Now().UTC()
+	var seenMu sync.Mutex
 	var seenQueries []string
 	st := openAppStubStore(t, &appStubState{
 		onQuery: func(q string) ([]string, [][]driver.Value) {
+			seenMu.Lock()
 			seenQueries = append(seenQueries, q)
+			seenMu.Unlock()
 			switch {
 			case strings.Contains(q, "FROM daemon_state"):
 				return []string{"key", "value_json"}, nil
