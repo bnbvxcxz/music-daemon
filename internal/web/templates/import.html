@@ -13,7 +13,7 @@
   <strong>Upload Audio or Archives</strong>
   <div id="import-dropzone" class="dropzone" style="margin-top:0.5rem;">
     <div><strong>Drop a folder, artist directory, archive (.zip / .tar.gz), or audio files here</strong></div>
-    <div class="muted" style="margin-top:0.25rem;">Uploads in 2 MB chunks, automatically retries/resumes within a 10-minute grace window, and queues each batch for review.</div>
+    <div class="muted" style="margin-top:0.25rem;">Uploads with adaptive chunks (1–16 MiB), automatically retries/resumes within a 24-hour window, and queues each batch for review.</div>
     <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">Note: <code>.rar</code> and <code>.7z</code> archives are not supported directly—extract locally or re-pack as <code>.zip</code> / <code>.tar.gz</code>.</div>
     <div class="actions" style="justify-content:center;margin-top:0.75rem;">
       <button type="button" id="import-choose-folder-btn" {{if .RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Choose Folder</button>
@@ -43,7 +43,6 @@
 
 <script>
 (function() {
-  const CHUNK_SIZE = 2 * 1024 * 1024;
   const URL_SESSION_ID = "{{.SessionID}}";
   const state = window.__mdUploadState = window.__mdUploadState || {
     id: "",
@@ -311,14 +310,16 @@
     setWizStatus("Creating session...", "badge-warn");
 
     let sess = null;
+    const sched = window.mdUploadSched;
+    const itemsSig = sched.manifestSignature(items);
     const savedId = state.id || URL_SESSION_ID || localStorage.getItem("md_last_upload_session") || "";
     if (savedId) {
       try {
         const r = await fetch("/upload/session/" + encodeURIComponent(savedId));
         if (r.ok) {
           const existing = await r.json();
-          if (existing && existing.status === "uploading" && existing.files && existing.files.length === items.length &&
-              existing.files.map(f => f.relpath).join("\n") === items.map(x => x.relpath).join("\n")) {
+          if (existing && existing.status === "uploading" && existing.files &&
+              sched.manifestSignature(existing.files) === itemsSig) {
             sess = existing;
           }
         }
@@ -361,33 +362,94 @@
     ensureSessionsPolling();
 
     const totalBytes = items.reduce((a, b) => a + b.file.size, 0);
-    const recvMap = new Map((sess.files || []).map(f => [f.relpath, f.received_bytes || 0]));
-    let totalSent = Array.from(recvMap.values()).reduce((a, b) => a + b, 0);
-    state.canResumeBtn = false;
-    setWizStatus("Uploading...", "badge-warn");
-    updateProgress(totalSent, totalBytes, "Uploading...");
-    syncActiveUploadStorage(sess.id, "uploading", totalSent, totalBytes, "Uploading...");
-
+    const fileEntryMap = new Map((sess.files || []).map(f => [f.relpath, f]));
+    const fileRangesMap = new Map();
+    const pendingGaps = [];
+    let totalSent = 0;
     for (const item of items) {
-      let offset = recvMap.get(item.relpath) || 0;
-      while (offset < item.file.size || (item.file.size === 0 && offset === 0)) {
-        const end = Math.min(item.file.size, offset + CHUNK_SIZE);
-        const blob = item.file.slice(offset, end);
+      const fEntry = fileEntryMap.get(item.relpath) || {};
+      const existingRanges = sched.mergeRanges(fEntry.ranges || []);
+      fileRangesMap.set(item.relpath, existingRanges);
+      totalSent += sched.coveredBytes(existingRanges);
+      const gaps = sched.computeMissingRanges(item.file.size, existingRanges, !!fEntry.done);
+      for (const gap of gaps) {
+        pendingGaps.push({ item, start: gap.start, end: gap.end });
+      }
+    }
+
+    const ctrl = sched.createAdaptiveChunkController(sched.detectUploadProfile(navigator));
+    const wakeLock = sched.createWakeLockManager();
+    const MAX_TRANSIENT_RETRIES = 8;
+    let fatalError = null;
+    let pausedOut = false;
+
+    function nextSliceTask() {
+      while (pendingGaps.length) {
+        const gap = pendingGaps[0];
+        if (gap.item.file.size === 0) {
+          pendingGaps.shift();
+          return { item: gap.item, start: 0, end: 0 };
+        }
+        const chunkLen = Math.min(ctrl.chunkBytes, gap.end - gap.start);
+        const start = gap.start;
+        const end = start + chunkLen;
+        gap.start = end;
+        if (gap.start >= gap.end) pendingGaps.shift();
+        return { item: gap.item, start, end };
+      }
+      return null;
+    }
+
+    function recordUploadedRange(relpath, start, end) {
+      const cur = fileRangesMap.get(relpath) || [];
+      const prev = sched.coveredBytes(cur);
+      const merged = sched.mergeRanges(cur.concat([{ start, end }]));
+      fileRangesMap.set(relpath, merged);
+      const nowCov = sched.coveredBytes(merged);
+      if (nowCov > prev) totalSent += (nowCov - prev);
+    }
+
+    async function runWorker(workerIdx) {
+      while (!fatalError && !pausedOut) {
+        if (workerIdx >= ctrl.workers) break;
+        const task = nextSliceTask();
+        if (!task) break;
+        const { item, start, end } = task;
         let uploaded = false;
-        for (let attempt = 0; attempt < 6; attempt++) {
+        let attempt = 0;
+        while (!uploaded && !fatalError && !pausedOut) {
+          if (sched.isNetworkOrHiddenPause()) {
+            await sched.waitForOnlineAndVisible((reason) => {
+              setWizStatus(reason, "badge-warn");
+              syncActiveUploadStorage(sess.id, "paused", totalSent, totalBytes, reason);
+            });
+            if (fatalError || pausedOut) break;
+            setWizStatus("Resuming upload...", "badge-warn");
+          }
+          const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const stallTimer = abortCtrl ? setTimeout(() => abortCtrl.abort(), ctrl.stallMs) : null;
+          const t0 = Date.now();
           let transient = false;
+          let errStatus = 0;
           try {
-            const url = "/upload/session/" + encodeURIComponent(sess.id) + "/chunk?relpath=" + encodeURIComponent(item.relpath) + "&offset=" + offset + "&total=" + item.file.size;
-            const cr = await fetch(url, { method: "PUT", body: blob });
+            const url = "/upload/session/" + encodeURIComponent(sess.id) + "/chunk?relpath=" + encodeURIComponent(item.relpath) + "&offset=" + start + "&total=" + item.file.size;
+            const slice = item.file.slice(start, end);
+            const cr = await fetch(url, {
+              method: "PUT",
+              body: slice,
+              signal: abortCtrl ? abortCtrl.signal : undefined
+            });
             if (cr.ok) {
-              const res = await cr.json();
-              const delta = (res.received_bytes || end) - offset;
-              totalSent += Math.max(0, delta);
-              offset = res.received_bytes || end;
+              const elapsed = Date.now() - t0;
+              if (end > start) {
+                ctrl.recordSuccess(end - start, elapsed);
+                recordUploadedRange(item.relpath, start, end);
+              }
               uploaded = true;
               break;
             }
-            if (cr.status === 429 || cr.status >= 500) {
+            errStatus = cr.status;
+            if (sched.isRetryableUploadError(cr.status, null)) {
               transient = true;
             } else {
               const errMsg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(cr) : ("Upload failed (HTTP " + cr.status + ")");
@@ -397,32 +459,72 @@
                   localStorage.removeItem("md_active_upload");
                 } catch (_) {}
               }
-              state.uploading = false;
-              setImportValidationError(errMsg);
-              setWizStatus(errMsg, "badge-err");
-              syncActiveUploadStorage(sess.id, "error", totalSent, totalBytes, errMsg);
-              return;
+              fatalError = errMsg;
+              break;
             }
-          } catch (_) {
-            transient = true;
+          } catch (e) {
+            transient = sched.isRetryableUploadError(errStatus, e || new Error("network error"));
+          } finally {
+            if (stallTimer) clearTimeout(stallTimer);
           }
-          if (!transient) break;
-          setWizStatus("Connection lost — retrying (" + (attempt + 1) + "/6)...", "badge-warn");
-          await new Promise(res => setTimeout(res, 1000 * Math.pow(2, attempt)));
+          if (!transient || fatalError) break;
+          // Do not burn the retry counter when offline or backgrounded.
+          if (sched.isNetworkOrHiddenPause()) {
+            ctrl.recordError();
+            continue;
+          }
+          ctrl.recordError();
+          attempt++;
+          if (attempt > MAX_TRANSIENT_RETRIES) {
+            pausedOut = true;
+            break;
+          }
+          const delayMs = sched.computeBackoffMs(attempt - 1);
+          setWizStatus("Connection lost — retrying (" + attempt + "/" + MAX_TRANSIENT_RETRIES + ") in " + Math.round(delayMs / 1000) + "s...", "badge-warn");
+          await new Promise(res => setTimeout(res, delayMs));
         }
-        if (!uploaded) {
-          state.uploading = false;
-          state.canResumeBtn = true;
-          setWizStatus("Paused (connection dropped) — re-drop folder within 10m to resume", "badge-err");
-          const rb = document.getElementById("import-resume-btn");
-          if (rb) rb.style.display = "inline-block";
-          syncActiveUploadStorage(sess.id, "paused", totalSent, totalBytes, "Paused");
-          return;
-        }
+        if (!uploaded) break;
         updateProgress(totalSent, totalBytes, "Uploaded " + item.relpath);
         syncActiveUploadStorage(sess.id, "uploading", totalSent, totalBytes, item.relpath);
-        if (item.file.size === 0) break;
       }
+    }
+
+    state.canResumeBtn = false;
+    setWizStatus("Uploading...", "badge-warn");
+    updateProgress(totalSent, totalBytes, "Uploading...");
+    syncActiveUploadStorage(sess.id, "uploading", totalSent, totalBytes, "Uploading...");
+
+    await wakeLock.start();
+    try {
+      const initialWorkers = Math.max(1, ctrl.workers);
+      const pool = [];
+      for (let i = 0; i < initialWorkers; i++) {
+        pool.push(runWorker(i));
+      }
+      await Promise.all(pool);
+      // If a worker exited early after lowering ctrl.workers on error, drain any remaining gaps with worker 0.
+      if (!fatalError && !pausedOut && pendingGaps.length) {
+        await runWorker(0);
+      }
+    } finally {
+      await wakeLock.stop();
+    }
+
+    if (fatalError) {
+      state.uploading = false;
+      setImportValidationError(fatalError);
+      setWizStatus(fatalError, "badge-err");
+      syncActiveUploadStorage(sess.id, "error", totalSent, totalBytes, fatalError);
+      return;
+    }
+    if (pausedOut) {
+      state.uploading = false;
+      state.canResumeBtn = true;
+      setWizStatus("Paused (connection dropped) — re-drop folder within 24h to resume", "badge-err");
+      const rb = document.getElementById("import-resume-btn");
+      if (rb) rb.style.display = "inline-block";
+      syncActiveUploadStorage(sess.id, "paused", totalSent, totalBytes, "Paused");
+      return;
     }
 
     state.uploading = false;
@@ -511,7 +613,7 @@
           }
           state.canResumeBtn = true;
           setWizStatus("Waiting to resume upload...", "badge-warn");
-          updateProgress(sess.received_bytes, sess.total_bytes, "Re-drop the folder/archive within 10m to resume from " + fmtBytes(sess.received_bytes || 0) + ".");
+          updateProgress(sess.received_bytes, sess.total_bytes, "Re-drop the folder/archive within 24h to resume from " + fmtBytes(sess.received_bytes || 0) + ".");
           const rb = document.getElementById("import-resume-btn");
           if (rb) rb.style.display = "inline-block";
           break;
