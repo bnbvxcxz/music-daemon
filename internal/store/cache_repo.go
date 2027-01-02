@@ -26,6 +26,8 @@ const (
 	EntityCacheKindRelease EntityCacheKind = "release"
 	// EntityCacheKindCAAMissing stores negative Cover Art Archive lookups with a TTL.
 	EntityCacheKindCAAMissing EntityCacheKind = "caa_missing"
+	// EntityCacheKindISRC stores MusicBrainz /ws/2/isrc lookup results (including negative hits).
+	EntityCacheKindISRC EntityCacheKind = "isrc"
 )
 
 // AllEntityCacheKinds returns every defined EntityCacheKind value.
@@ -36,6 +38,7 @@ func AllEntityCacheKinds() []EntityCacheKind {
 		EntityCacheKindReleaseGroup,
 		EntityCacheKindRelease,
 		EntityCacheKindCAAMissing,
+		EntityCacheKindISRC,
 	}
 }
 

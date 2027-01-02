@@ -457,6 +457,7 @@ func (w *Worker) pruneDBTables(ctx context.Context, now time.Time) {
 		store.EntityCacheKindReleaseGroup: 7 * 24 * time.Hour,
 		store.EntityCacheKindRelease:      30 * 24 * time.Hour,
 		store.EntityCacheKindCAAMissing:   7 * 24 * time.Hour,
+		store.EntityCacheKindISRC:         7 * 24 * time.Hour,
 	}, 48*time.Hour); err != nil {
 		log.Printf("WARN prune mb_entity_cache: %v", err)
 	}

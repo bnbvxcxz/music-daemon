@@ -574,12 +574,8 @@ func (w *Worker) findMatchViaEmbeddedISRC(ctx context.Context, grp localAlbumGro
 		if normISRC == "" {
 			continue
 		}
-		hits, lErr := lookup.LookupISRC(ctx, normISRC)
+		hits, lErr := w.cachedLookupISRC(ctx, lookup, normISRC, releaseGroupCacheTTL)
 		if lErr != nil {
-			var apiErr *mb.APIError
-			if errors.As(lErr, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-				continue
-			}
 			return metadataMatchCandidate{}, false, skipReasonLookupError, lErr
 		}
 		for _, hit := range hits {
@@ -706,10 +702,39 @@ func selectAcoustIDSamples(tracks []store.LibraryTrackRow) []store.LibraryTrackR
 	}
 }
 
-func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []store.LibraryTrackRow) ([]acoustIDVotedRelease, int) {
+func isTransientAcoustIDErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var co *httpclient.CircuitOpenError
+	if errors.As(err, &co) {
+		return true
+	}
+	var se *httpclient.HTTPStatusError
+	if errors.As(err, &se) {
+		return se.IsRateLimited() || se.StatusCode >= 500 || se.StatusCode == http.StatusRequestTimeout
+	}
+	var apiErr *mb.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= 500
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "rate limit") ||
+		strings.Contains(msg, "429") ||
+		strings.Contains(msg, "503") ||
+		strings.Contains(msg, "unconfigured") ||
+		strings.Contains(msg, "api key")
+}
+
+func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []store.LibraryTrackRow) ([]acoustIDVotedRelease, int, error) {
 	releaseScores := make(map[string]float64)
 	releaseVotes := make(map[string]int)
 	samplesWithHits := 0
+	var transientErr error
 	recordVote := func(rawID string, score float64, seen map[string]bool) {
 		id := domain.NormalizeMBID(rawID)
 		if !domain.IsValidMBID(id) || seen[id] {
@@ -724,6 +749,9 @@ func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []stor
 	for _, s := range samples {
 		matches, err := w.acoustid.LookupFile(ctx, s.Path)
 		if err != nil {
+			if isTransientAcoustIDErr(err) && transientErr == nil {
+				transientErr = err
+			}
 			continue
 		}
 		seen := make(map[string]bool)
@@ -750,7 +778,7 @@ func (w *Worker) collectAcoustIDReleaseVotes(ctx context.Context, samples []stor
 		}
 		return ranked[i].score > ranked[j].score
 	})
-	return ranked, samplesWithHits
+	return ranked, samplesWithHits, transientErr
 }
 
 func acoustIDConsensusAccepted(sampleCount, samplesWithHits int, cand acoustIDVotedRelease) bool {
@@ -765,7 +793,7 @@ func acoustIDConsensusAccepted(sampleCount, samplesWithHits int, cand acoustIDVo
 
 func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
 	samples := selectAcoustIDSamples(grp.tracks)
-	ranked, samplesWithHits := w.collectAcoustIDReleaseVotes(ctx, samples)
+	ranked, samplesWithHits, transientErr := w.collectAcoustIDReleaseVotes(ctx, samples)
 	var full []domain.Release
 	var bestAcoust float64
 	for i := 0; i < len(ranked) && len(full) < metadataMatchMaxCandidates; i++ {
@@ -785,6 +813,9 @@ func (w *Worker) findMatchViaAcoustID(ctx context.Context, grp localAlbumGroup) 
 		full = append(full, rel)
 	}
 	if len(full) == 0 {
+		if transientErr != nil {
+			return metadataMatchCandidate{}, false, skipReasonLookupError, transientErr
+		}
 		return metadataMatchCandidate{}, false, skipReasonAcoustIDNoMatch, nil
 	}
 	cand, ok, reason := selectStrictBestCandidateWithReason(grp, full, true, bestAcoust)

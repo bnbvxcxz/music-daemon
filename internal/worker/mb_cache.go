@@ -112,6 +112,42 @@ func (w *Worker) cachedGetReleaseGroupReleases(ctx context.Context, lister Relea
 	return rels, nil
 }
 
+type cachedISRCLookup struct {
+	Hits     []mb.RecordingSearchHit `json:"hits,omitempty"`
+	NotFound bool                    `json:"not_found,omitempty"`
+}
+
+func (w *Worker) cachedLookupISRC(ctx context.Context, lookup ISRCLookup, normISRC string, maxAge time.Duration) ([]mb.RecordingSearchHit, error) {
+	if lookup == nil || normISRC == "" {
+		return nil, nil
+	}
+	var cached cachedISRCLookup
+	found, stale := store.GetEntityCacheJSON(ctx, w.st, store.EntityCacheKindISRC, normISRC, maxAge, &cached)
+	if found && !stale {
+		mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "isrc/" + normISRC, Outcome: "cache_hit"})
+		return cached.Hits, nil
+	}
+	hits, err := lookup.LookupISRC(ctx, normISRC)
+	if err != nil {
+		var apiErr *mb.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			if w.st != nil && w.st.HasDB() {
+				_ = store.PutEntityCacheJSON(ctx, w.st, store.EntityCacheKindISRC, normISRC, cachedISRCLookup{NotFound: true})
+			}
+			return nil, nil
+		}
+		if found && isTransientMBStaleFallbackErr(err) {
+			mb.RecordRequestLog(mb.RequestLogEntry{Method: "CACHE", Path: "isrc/" + normISRC, Outcome: "stale_fallback", Error: err.Error()})
+			return cached.Hits, nil
+		}
+		return nil, err
+	}
+	if w.st != nil && w.st.HasDB() {
+		_ = store.PutEntityCacheJSON(ctx, w.st, store.EntityCacheKindISRC, normISRC, cachedISRCLookup{Hits: hits})
+	}
+	return hits, nil
+}
+
 func (w *Worker) cachedGetRelease(ctx context.Context, releaseMBID string, maxAge time.Duration) (domain.Release, error) {
 	norm := domain.NormalizeMBID(releaseMBID)
 	var cached cachedReleasePayload
