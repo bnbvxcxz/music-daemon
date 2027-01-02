@@ -18,7 +18,7 @@
 | `cmd/music-daemon` | Process entrypoint, env/flag loading, dependency wiring, CLI subcommands |
 | `internal/domain` | Pure domain types, `TypedMBID` validation, `MonitoringRule` evaluation, search normalization, health registry, panic recovery, actor context (zero `database/sql`, `net/http`, or `os` imports) |
 | `internal/httpclient` | Shared pooled HTTP client, `DefaultUserAgent`, interactive priority context, SSRF `ValidateExternalURL` / `NewSafeClient`, and `ProviderBudget` interface |
-| `internal/store` | PostgreSQL pool (`statement_timeout` ceiling), advisory-locked transactional SQL migrations (`001_init.sql`..`038_upload_pipeline.sql`), `pg_trgm` & scale indexes, and domain repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `EntityCacheRepo`) |
+| `internal/store` | PostgreSQL pool (`statement_timeout` ceiling), advisory-locked transactional SQL migrations (`001_init.sql`..`038_upload_pipeline.sql`), `pg_trgm` & scale indexes, and domain repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `EntityCacheRepo`, `UploadRepo`) |
 | `internal/mb` | MusicBrainz API client, `singleflight` deduplication, and release/label/artist lookup |
 | `internal/slskd` | `slskd` search, download queue, and error classification |
 | `internal/ytdlp` | `yt-dlp` fallback search and download wrapper |
@@ -41,4 +41,5 @@
 - **Search & ISRC matching**: `SearchReleases` and `SearchRecordings` fall back to `dismax=true` only for non-fielded queries containing Lucene special characters when the primary query returns empty or HTTP 400 (never on 429/5xx). In `metadata_match`, embedded `ISRC` tags trigger `/ws/2/isrc/<ISRC>?inc=artist-credits` before text search, with duration-tolerance and title-similarity checks rejecting bad tags.
 - **Stale-cache fallback (`internal/worker/mb_cache.go`)**: Expired `mb_entity_cache` entries are served as stale fallbacks only on HTTP 503, HTTP 429, or `ErrUpstreamPaused`. HTTP 404, invalid MBIDs, and uncached misses always propagate errors.
 - **Background auto-match visibility**: `metadata_match` logs a heartbeat summary when a batch processes zero eligible albums (`eligible=0 cooldown=N dismissed=N`) and logs cadence interval skips at `DEBUG`.
+- **Durable upload pipeline (`internal/store/upload_repo.go`, `internal/app/upload_*.go`, `internal/worker`)**: Upload extraction (`upload_extract`) and import (`upload_import`) run on the `maintenance` lane (`honorsMBBreaker: false`), while multi-disc AcoustID/MusicBrainz matching (`upload_match`) runs on the `metadata` lane (`honorsMBBreaker: true`) with persisted partial match state and short `match_deferred` 503 retries. Archive budgets and probe concurrency are configured via `UPLOAD_MAX_EXTRACT_BYTES`, `UPLOAD_MAX_EXTRACT_ENTRIES`, `UPLOAD_MIN_FREE_MIB`, and `UPLOAD_PROBE_WORKERS`.
 

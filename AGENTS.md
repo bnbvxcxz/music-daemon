@@ -13,7 +13,7 @@
    - `music_root` and `staging_root` must exist and pass write probes before saving in `/settings` or `/setup`.
    - When either root is missing or non-writable, mutating acquisition, scan, upload, organize, and quarantine-promotion endpoints return `409 Conflict`, worker pipelines pause, and the UI shows a setup banner.
 5. **PostgreSQL Isolation & Migrations (`internal/store/`)**:
-   - All SQL and Postgres-specific syntax lives inside `internal/store/` repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `UserRepo`, `EntityCacheRepo`). Never import `database/sql` or call `.DB().Query...` / `.DB().Exec...` from `internal/app`, `internal/web`, `internal/worker`, `internal/scanner`, or `internal/lyrics`.
+   - All SQL and Postgres-specific syntax lives inside `internal/store/` repositories (`TrackRepo`, `ArtistRepo`, `WantedRepo`, `StateRepo`, `AuditRepo`, `JobRepo`, `UserRepo`, `EntityCacheRepo`, `UploadRepo`). Never import `database/sql` or call `.DB().Query...` / `.DB().Exec...` from `internal/app`, `internal/web`, `internal/worker`, `internal/scanner`, or `internal/lyrics`.
    - Use strictly additive numbered SQL migrations (`internal/store/migrations/`) executed inside explicit transactions under a Postgres advisory lock, and keep `schema.sql` in sync.
 6. **HTTP Client & SSRF Invariant (`internal/httpclient/`)**:
    - Never instantiate raw `http.Client`, `http.Get`, `http.Post`, or `http.DefaultClient` outside `internal/httpclient/`. Use `httpclient.NewClient` or `httpclient.NewSafeClient` (SSRF-guarded) for all outbound requests.
