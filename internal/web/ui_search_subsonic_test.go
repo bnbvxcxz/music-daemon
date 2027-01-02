@@ -434,8 +434,11 @@ func TestBoostedRedirectPreservesPlayer(t *testing.T) {
 		if strings.Contains(body, "this.form.submit()") {
 			t.Fatalf("GET %s still contains raw this.form.submit() which bypasses hx-boost", path)
 		}
-		if !strings.Contains(body, `<form id="cover-modal-form" method="post" enctype="multipart/form-data" hx-boost="true"`) {
-			t.Fatalf("GET %s missing hx-boost on #cover-modal-form", path)
+		if strings.Contains(body, `id="cover-modal-form" method="post" enctype="multipart/form-data" hx-boost="true"`) {
+			t.Fatalf("GET %s must not use hx-boost on #cover-modal-form (HTMX caches empty action at init)", path)
+		}
+		if !strings.Contains(body, `<form id="cover-modal-form" method="post" enctype="multipart/form-data"`) {
+			t.Fatalf("GET %s missing #cover-modal-form", path)
 		}
 	}
 }

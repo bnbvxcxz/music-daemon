@@ -115,8 +115,12 @@ func readCoverSubmission(r *http.Request) ([]byte, string, bool, error) {
 		if readErr != nil {
 			return nil, "", embed, fmt.Errorf("read cover upload: %w", readErr)
 		}
-		ext, vErr := validateCoverImageBytes(data, filepath.Ext(hdr.Filename))
-		return data, ext, embed, vErr
+		// Browsers send an empty cover_file part when the file input is left blank.
+		// Only treat it as an upload when bytes were sent or a filename was selected.
+		if len(data) > 0 || (hdr != nil && strings.TrimSpace(hdr.Filename) != "") {
+			ext, vErr := validateCoverImageBytes(data, filepath.Ext(hdr.Filename))
+			return data, ext, embed, vErr
+		}
 	}
 	if rawURL := strings.TrimSpace(r.FormValue("cover_url")); rawURL != "" {
 		data, ext, err := fetchCoverURL(r.Context(), rawURL)
@@ -145,6 +149,9 @@ func validateCoverImageBytes(data []byte, fallbackExt string) (string, error) {
 		return ".gif", nil
 	default:
 		_ = fallbackExt
+		if strings.HasPrefix(strings.ToLower(ct), "text/html") {
+			return "", fmt.Errorf("URL returned an HTML page instead of an image (possible hotlink or anti-bot block) — download the image manually and upload it")
+		}
 		return "", fmt.Errorf("unsupported cover image type %q (must be JPEG, PNG, WebP, or GIF)", ct)
 	}
 }
@@ -174,26 +181,62 @@ func isPrivateOrLocalHost(ctx context.Context, host string) bool {
 	return false
 }
 
+var coverHTTPClientFactory = func() *http.Client {
+	return httpclient.NewSafeClient(8 * time.Second)
+}
+
+var coverHostIsBlocked = isPrivateOrLocalHost
+
 func fetchCoverURL(ctx context.Context, rawURL string) ([]byte, string, error) {
+	return fetchCoverURLWithClient(ctx, rawURL, coverHTTPClientFactory(), coverHostIsBlocked)
+}
+
+func fetchCoverURLWithClient(ctx context.Context, rawURL string, client *http.Client, hostBlocked func(context.Context, string) bool) ([]byte, string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, "", fmt.Errorf("invalid cover URL")
 	}
-	if isPrivateOrLocalHost(ctx, parsed.Host) {
+	if hostBlocked != nil && hostBlocked(ctx, parsed.Host) {
 		return nil, "", fmt.Errorf("cover URL host is not allowed")
 	}
-	client := httpclient.NewSafeClient(5 * time.Second)
+	c := *client
+	origRedirect := c.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		if hostBlocked != nil && hostBlocked(req.Context(), req.URL.Host) {
+			return fmt.Errorf("cover URL redirect host is not allowed")
+		}
+		if origRedirect != nil {
+			return origRedirect(req, via)
+		}
+		return nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("build cover url request: %w", err)
 	}
-	resp, err := client.Do(req)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; music-daemon/1.0)")
+	req.Header.Set("Accept", "image/*,*/*;q=0.8")
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetch cover url: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", fmt.Errorf("cover fetch returned HTTP %d", resp.StatusCode)
+		switch resp.StatusCode {
+		case http.StatusForbidden, http.StatusUnauthorized:
+			return nil, "", fmt.Errorf("image host rejected the request (HTTP %d) — download the image manually and upload it", resp.StatusCode)
+		case http.StatusNotFound:
+			return nil, "", fmt.Errorf("image not found at that URL (HTTP 404)")
+		default:
+			return nil, "", fmt.Errorf("cover fetch returned HTTP %d", resp.StatusCode)
+		}
+	}
+	respCT := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+	if respCT == "text/html" {
+		return nil, "", fmt.Errorf("URL returned an HTML page instead of an image (possible hotlink or anti-bot block) — download the image manually and upload it")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
@@ -201,6 +244,19 @@ func fetchCoverURL(ctx context.Context, rawURL string) ([]byte, string, error) {
 	}
 	ext, err := validateCoverImageBytes(data, "")
 	if err != nil {
+		// Extensionless image CDNs sometimes rely on Content-Type if magic sniffing is octet-stream.
+		if http.DetectContentType(data) == "application/octet-stream" {
+			switch respCT {
+			case "image/jpeg":
+				return data, ".jpg", nil
+			case "image/png":
+				return data, ".png", nil
+			case "image/webp":
+				return data, ".webp", nil
+			case "image/gif":
+				return data, ".gif", nil
+			}
+		}
 		return nil, "", err
 	}
 	return data, ext, nil

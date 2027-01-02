@@ -18,6 +18,7 @@ async function runForBrowser(browserName) {
   const failures = [];
   let expectBadDirPost = false;
   let expectBadWantedPost = false;
+  let expectBadCoverPost = false;
   const monitoredTypes = new Set(["document", "script", "stylesheet", "xhr", "fetch"]);
 
   page.on("pageerror", (err) => {
@@ -27,6 +28,7 @@ async function runForBrowser(browserName) {
     if (msg.type() === "error") {
       if (expectBadDirPost && (msg.text().includes("/settings/directories") || msg.text().includes("status of 400"))) return;
       if (expectBadWantedPost && (msg.text().includes("/wanted") || msg.text().includes("status of 400"))) return;
+      if (expectBadCoverPost && (msg.text().includes("/cover") || msg.text().includes("status of 400"))) return;
       failures.push(`[${browserName}] console.error: ${msg.text()}`);
     }
   });
@@ -34,6 +36,7 @@ async function runForBrowser(browserName) {
     const req = res.request();
     if (expectBadDirPost && res.status() === 400 && req.method() === "POST" && req.url().includes("/settings/directories")) return;
     if (expectBadWantedPost && res.status() === 400 && req.method() === "POST" && req.url().includes("/wanted")) return;
+    if (expectBadCoverPost && res.status() === 400 && req.method() === "POST" && req.url().includes("/cover")) return;
     if (res.status() >= 400) {
       failures.push(`[${browserName}] HTTP ${res.status()} on ${req.method()} ${res.url()} (${req.resourceType()})`);
     }
@@ -740,6 +743,58 @@ async function runForBrowser(browserName) {
           if ((await btn.count()) === 1 && (await btn.isEnabled())) {
             await btn.click();
             await page.locator(modalSel).waitFor({ state: "visible", timeout: 5000 });
+            if (act === "cover-modal") {
+              const formInfo = await page.evaluate(() => {
+                const f = document.getElementById("cover-modal-form");
+                return f ? { action: f.getAttribute("action") || "", hasHxBoost: f.hasAttribute("hx-boost") } : null;
+              });
+              if (!formInfo || !formInfo.action.includes("/cover") || formInfo.hasHxBoost) {
+                failures.push(`[${browserName}] #cover-modal-form invalid attributes: ${JSON.stringify(formInfo)}`);
+              }
+              // Upload a minimal valid 1x1 PNG without hitting htmx:sendError.
+              const png1x1 = Buffer.from(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+                "base64"
+              );
+              const sendErrors = [];
+              await page.evaluate(() => {
+                window.__e2eCoverSendErrors = 0;
+                document.body.addEventListener("htmx:sendError", () => { window.__e2eCoverSendErrors++; }, { once: false });
+              });
+              await page.locator("#cover-file-input").setInputFiles({
+                name: "e2e-cover.png",
+                mimeType: "image/png",
+                buffer: png1x1,
+              });
+              await page.locator('#cover-modal-form button[type="submit"]').click();
+              await page.locator("#cover-picker-modal.open").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {
+                failures.push(`[${browserName}] cover upload did not close #cover-picker-modal`);
+              });
+              await page.waitForLoadState("networkidle").catch(() => {});
+              const gotSendErr = await page.evaluate(() => window.__e2eCoverSendErrors || 0);
+              if (gotSendErr > 0) {
+                failures.push(`[${browserName}] cover upload triggered htmx:sendError (${gotSendErr})`);
+              }
+              // Re-open and test "Use an image link" submission shows real server error (no htmx:sendError).
+              await btn.click();
+              await page.locator(modalSel).waitFor({ state: "visible", timeout: 5000 });
+              expectBadCoverPost = true;
+              await page.locator("#cover-url-input").fill("http://127.0.0.1:9/no-such-cover.jpg");
+              await page.locator('#cover-modal-form button[type="submit"]').click();
+              const errBanner = page.locator("#cover-modal-form .modal-htmx-error");
+              await errBanner.waitFor({ state: "visible", timeout: 10000 }).catch(() => {
+                failures.push(`[${browserName}] cover URL error did not render .modal-htmx-error`);
+              });
+              const errTxt = (await errBanner.textContent().catch(() => "")) || "";
+              expectBadCoverPost = false;
+              if (!errTxt || errTxt.includes("Network error — request could not be sent")) {
+                failures.push(`[${browserName}] cover URL error unexpected text: ${JSON.stringify(errTxt)}`);
+              }
+              const gotSendErr2 = await page.evaluate(() => window.__e2eCoverSendErrors || 0);
+              if (gotSendErr2 > 0) {
+                failures.push(`[${browserName}] cover URL submit triggered htmx:sendError (${gotSendErr2})`);
+              }
+            }
             await page.keyboard.press("Escape");
             await page.waitForTimeout(100);
           }

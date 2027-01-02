@@ -848,6 +848,72 @@ window.openBatchTrackModal = openBatchTrackModal;
 window.openTranscodeModal = openTranscodeModal;
 
 document.addEventListener("DOMContentLoaded", () => {
+  const coverForm = document.getElementById("cover-modal-form");
+  if (coverForm && !coverForm.dataset.submitBound) {
+    coverForm.dataset.submitBound = "1";
+    coverForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const actionUrl = coverForm.getAttribute("action") || coverForm.action;
+      if (!actionUrl) return;
+      const oldErr = coverForm.querySelector(".modal-htmx-error");
+      if (oldErr) oldErr.remove();
+      const submitBtn = coverForm.querySelector('button[type="submit"]');
+      const origLabel = submitBtn ? submitBtn.textContent : "";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Saving...";
+      }
+      try {
+        const resp = await fetch(actionUrl, {
+          method: "POST",
+          body: new FormData(coverForm),
+          credentials: "same-origin",
+        });
+        if (!resp.ok) {
+          const msg = typeof mdExtractFetchError === "function" ? await mdExtractFetchError(resp) : ("HTTP " + resp.status);
+          const errBanner = document.createElement("div");
+          errBanner.className = "modal-htmx-error banner-warn";
+          errBanner.style.cssText = "padding:0.45rem 0.65rem;border:1px solid var(--danger);border-radius:var(--radius);margin:0.5rem 0.85rem 0;font-size:0.84rem;color:var(--danger);";
+          errBanner.textContent = msg;
+          coverForm.prepend(errBanner);
+          if (typeof showFlashToast === "function") showFlashToast(msg, true);
+          return;
+        }
+        const bust = "t=" + Date.now();
+        const prevSrc = (activeCoverCtx && activeCoverCtx.currentSrc) || "";
+        closeCoverModal();
+        if (typeof showFlashToast === "function") showFlashToast("Artwork updated.", false);
+        if (prevSrc) {
+          const baseSrc = prevSrc.split("?")[0];
+          for (const img of document.querySelectorAll("img")) {
+            const raw = img.getAttribute("src") || "";
+            if (raw && raw.split("?")[0] === baseSrc) {
+              img.src = raw + (raw.includes("?") ? "&" : "?") + bust;
+            }
+          }
+        }
+        const refreshUrl = window.location.pathname + window.location.search;
+        if (window.htmx && typeof window.htmx.ajax === "function") {
+          window.htmx.ajax("GET", refreshUrl, { target: "#main-content", select: "#main-content", swap: "outerHTML" });
+        } else {
+          window.location.reload();
+        }
+      } catch (err) {
+        const msg = (err && err.message) ? ("Could not save artwork: " + err.message) : "Could not reach server to save artwork.";
+        const errBanner = document.createElement("div");
+        errBanner.className = "modal-htmx-error banner-warn";
+        errBanner.style.cssText = "padding:0.45rem 0.65rem;border:1px solid var(--danger);border-radius:var(--radius);margin:0.5rem 0.85rem 0;font-size:0.84rem;color:var(--danger);";
+        errBanner.textContent = msg;
+        coverForm.prepend(errBanner);
+        if (typeof showFlashToast === "function") showFlashToast(msg, true);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = origLabel || "Save Artwork";
+        }
+      }
+    });
+  }
   const dz = document.getElementById("cover-dropzone");
   const fi = document.getElementById("cover-file-input");
   const lbl = document.getElementById("cover-file-label");
