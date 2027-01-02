@@ -824,7 +824,7 @@ func (b *StoreBackend) applySlskdRefreshSnapshot(st slskd.ApplicationStatus, stE
 	b.health.SetSlskd(snap)
 }
 
-// ImportDefaults stores the /import Defaults Strip settings in daemon_state so
+// ImportDefaults stores the /import Defaults Strip settings server-side so
 // desktop and mobile browsers share the same preferences.
 type ImportDefaults struct {
 	AutoImport bool   `json:"auto_import"`
@@ -869,7 +869,7 @@ func (b *StoreBackend) GetImportDefaults(ctx context.Context) ImportDefaults {
 }
 
 // SaveImportDefaults normalizes and persists /import Defaults Strip settings
-// in daemon_state.
+// server-side.
 func (b *StoreBackend) SaveImportDefaults(ctx context.Context, d ImportDefaults) error {
 	if b.st == nil || !b.st.HasDB() {
 		return fmt.Errorf("database unavailable")
