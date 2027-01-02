@@ -256,7 +256,7 @@ func (w *Worker) dispatchImportedSideEffects(ctx context.Context, wantedID int64
 	}
 	var err error
 	if wantedID > 0 {
-		_, err = w.queue.EnqueueIdempotent(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, "wanted_id", strconv.FormatInt(wantedID, 10), time.Now().UTC())
+		_, err = w.queue.EnqueueIdempotent(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{WantedID: wantedID, Paths: importedPaths}, "wanted_id", strconv.FormatInt(wantedID, 10), time.Now().UTC())
 	} else {
 		_, err = w.queue.Enqueue(ctx, JobKindLyricsBackfill, LyricsBackfillPayload{Paths: importedPaths}, time.Now().UTC())
 	}

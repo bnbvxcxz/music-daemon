@@ -183,8 +183,9 @@ type LibraryScanPayload struct {
 
 // LyricsBackfillPayload represents LyricsBackfillPayload data.
 type LyricsBackfillPayload struct {
-	Paths []string `json:"paths,omitempty"`
-	Limit int      `json:"limit,omitempty"`
+	WantedID int64    `json:"wanted_id,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
+	Limit    int      `json:"limit,omitempty"`
 }
 
 // Config represents Config data.

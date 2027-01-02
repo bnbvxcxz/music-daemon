@@ -2387,3 +2387,32 @@ func TestPostgresJobsNonNumericWantedIDDoesNotCrash(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresLyricsBackfillEnqueueIdempotentDedupes(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	payload := []byte(`{"wanted_id":4242,"paths":["/music/a.flac"]}`)
+	now := time.Now().UTC()
+	id1, err := st.Jobs().EnqueueIdempotent(ctx, "lyrics_backfill", payload, "wanted_id", "4242", now)
+	if err != nil {
+		t.Fatalf("first EnqueueIdempotent: %v", err)
+	}
+	id2, err := st.Jobs().EnqueueIdempotent(ctx, "lyrics_backfill", payload, "wanted_id", "4242", now)
+	if err != nil {
+		t.Fatalf("second EnqueueIdempotent: %v", err)
+	}
+	if id1 == 0 || id1 != id2 {
+		t.Fatalf("expected duplicate lyrics_backfill enqueue to return same id, got %d vs %d", id1, id2)
+	}
+	var count int
+	if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE kind = 'lyrics_backfill' AND payload->>'wanted_id' = '4242'`).Scan(&count); err != nil {
+		t.Fatalf("count lyrics_backfill jobs: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 deduplicated lyrics_backfill row, got %d", count)
+	}
+}
