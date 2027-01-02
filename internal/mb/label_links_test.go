@@ -76,3 +76,49 @@ func TestGetLabelProfileAndArtistExternalLinks(t *testing.T) {
 		t.Fatalf("unexpected label releases: %+v", lp.Releases)
 	}
 }
+
+func TestGetLabelProfileAdvancesOffsetByReturnedCount(t *testing.T) {
+	const labelMBID = "22222222-2222-4222-8222-222222222222"
+	var offsets []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/label/" + labelMBID:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": labelMBID, "name": "Warp Records"})
+		case "/release":
+			offset := r.URL.Query().Get("offset")
+			offsets = append(offsets, offset)
+			if offset == "0" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"release-count": 3,
+					"releases": []map[string]any{
+						{"id": "11111111-1111-4111-8111-111111111111", "title": "Release 1"},
+						{"id": "33333333-3333-4333-8333-333333333333", "title": "Release 2"},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"release-count": 3,
+				"releases": []map[string]any{
+					{"id": "44444444-4444-4444-8444-444444444444", "title": "Release 3"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(WithBaseURL(srv.URL))
+	lp, err := c.GetLabelProfile(context.Background(), labelMBID)
+	if err != nil {
+		t.Fatalf("GetLabelProfile: %v", err)
+	}
+	if len(lp.Releases) != 3 {
+		t.Fatalf("len(lp.Releases) = %d, want 3", len(lp.Releases))
+	}
+	if len(offsets) != 2 || offsets[0] != "0" || offsets[1] != "2" {
+		t.Fatalf("offsets = %v, want [0 2]", offsets)
+	}
+}

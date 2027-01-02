@@ -65,8 +65,8 @@ func (c *Client) GetLabelProfile(ctx context.Context, mbid string) (LabelProfile
 
 	const pageLimit = 100
 	const maxPages = 5
+	offset := 0
 	for page := 0; page < maxPages; page++ {
-		offset := page * pageLimit
 		var relList struct {
 			Count    int         `json:"release-count"`
 			Releases []mbRelease `json:"releases"`
@@ -89,7 +89,14 @@ func (c *Client) GetLabelProfile(ctx context.Context, mbid string) (LabelProfile
 			r.LabelMBID = norm
 			prof.Releases = append(prof.Releases, r)
 		}
-		if len(relList.Releases) < pageLimit || (relList.Count > 0 && offset+len(relList.Releases) >= relList.Count) {
+		if len(relList.Releases) == 0 {
+			break
+		}
+		offset += len(relList.Releases)
+		if relList.Count > 0 && offset >= relList.Count {
+			break
+		}
+		if relList.Count == 0 && len(relList.Releases) < pageLimit {
 			break
 		}
 	}
