@@ -76,6 +76,7 @@ type LibraryAlbumRow struct {
 	HasLocalCover    bool
 	HasEmbeddedCover bool
 	HasCachedCover   bool
+	TypeBadge        string
 	LastAdded        string
 	CTime            string
 }

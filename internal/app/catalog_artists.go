@@ -163,12 +163,14 @@ func classifyArtistDiscographyCards(
 			owned = locAlb.TrackCount
 		}
 		total := totalByRG[rg.MBID]
+		cat := classifyLocalRGType(rg.PrimaryType, rg.SecondaryTypes, rg.Title, total)
 		card := DiscographyCard{
 			ReleaseGroup: rg,
 			CoverURL:     "/covers/" + rg.MBID,
 			StatusLabel:  discographyCardStatus(owned, total, wantedStatusByRG[rg.MBID]),
 			OwnedTracks:  owned,
 			TotalTracks:  total,
+			TypeBadge:    ReleaseGroupTypeBadge(rg.PrimaryType, rg.SecondaryTypes, cat),
 		}
 		if hasLocal {
 			card.ReleaseMBID = locAlb.ReleaseMBID
@@ -877,31 +879,38 @@ func (b *StoreBackend) classifyLocalArtistDiscography(ctx context.Context, view 
 		}
 	}
 	for _, alb := range view.LocalAlbums {
+		rg := domain.NormalizeMBID(alb.ReleaseGroupMBID)
+		row, hasRG := rgTypes[rg]
 		if matcher.IsVariousArtists(alb.AlbumArtist) || !artistMatchesCandidates(alb.AlbumArtist, candidates) {
+			if hasRG {
+				alb.TypeBadge = ReleaseGroupTypeBadge(row.PrimaryType, row.SecondaryTypes, classifyLocalRGType(row.PrimaryType, row.SecondaryTypes, alb.Title, alb.TrackCount))
+			}
 			view.LocalAppearsOn = append(view.LocalAppearsOn, alb)
 			continue
 		}
-		rg := domain.NormalizeMBID(alb.ReleaseGroupMBID)
-		if row, ok := rgTypes[rg]; ok {
-			switch classifyLocalRGType(row.PrimaryType, row.SecondaryTypes, alb.Title, alb.TrackCount) {
-			case "compilation":
-				view.LocalCompilations = append(view.LocalCompilations, alb)
-			case "ep":
-				view.LocalEPs = append(view.LocalEPs, alb)
-			case "single":
-				view.LocalSingles = append(view.LocalSingles, alb)
-			default:
-				view.LocalAlbumsMain = append(view.LocalAlbumsMain, alb)
-			}
-			continue
+		var primary string
+		var secondary []string
+		if hasRG {
+			primary = row.PrimaryType
+			secondary = row.SecondaryTypes
 		}
-		switch classifyLocalRGType("", nil, alb.Title, alb.TrackCount) {
-		case "compilation":
-			view.LocalCompilations = append(view.LocalCompilations, alb)
+		cat := classifyLocalRGType(primary, secondary, alb.Title, alb.TrackCount)
+		alb.TypeBadge = ReleaseGroupTypeBadge(primary, secondary, cat)
+		switch cat {
 		case "ep":
 			view.LocalEPs = append(view.LocalEPs, alb)
 		case "single":
 			view.LocalSingles = append(view.LocalSingles, alb)
+		case "compilation":
+			view.LocalCompilations = append(view.LocalCompilations, alb)
+		case "live":
+			view.LocalLive = append(view.LocalLive, alb)
+		case "remix":
+			view.LocalRemixes = append(view.LocalRemixes, alb)
+		case "soundtrack":
+			view.LocalSoundtracks = append(view.LocalSoundtracks, alb)
+		case "appears_on":
+			view.LocalAppearsOn = append(view.LocalAppearsOn, alb)
 		default:
 			view.LocalAlbumsMain = append(view.LocalAlbumsMain, alb)
 		}
@@ -920,10 +929,21 @@ func artistMatchesCandidates(albumArtist string, candidates []string) bool {
 	return false
 }
 
-func classifyLocalRGType(primary string, secondary []string, title string, trackCount int) string {
+// ClassifyRGCategory maps primary/secondary release-group types into the unified
+// discography taxonomy: album, ep, single, compilation, live, remix, soundtrack, appears_on.
+func ClassifyRGCategory(primary string, secondary []string) string {
 	for _, s := range secondary {
-		if strings.EqualFold(strings.TrimSpace(s), "Compilation") {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "live", "bootleg":
+			return "live"
+		case "soundtrack":
+			return "soundtrack"
+		case "remix":
+			return "remix"
+		case "compilation":
 			return "compilation"
+		case "spokenword", "demo", "dj-mix", "interview", "audio drama", "audiobook", "mixtape/street":
+			return "appears_on"
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(primary)) {
@@ -931,8 +951,70 @@ func classifyLocalRGType(primary string, secondary []string, title string, track
 		return "ep"
 	case "single":
 		return "single"
+	case "album", "":
+		return "album"
+	default:
+		return "appears_on"
+	}
+}
+
+// ReleaseGroupTypeBadge returns the specific display badge label for a release group.
+func ReleaseGroupTypeBadge(primary string, secondary []string, category string) string {
+	for _, s := range secondary {
+		trimmed := strings.TrimSpace(s)
+		switch strings.ToLower(trimmed) {
+		case "live":
+			return "Live"
+		case "soundtrack":
+			return "Soundtrack"
+		case "remix":
+			return "Remix"
+		case "compilation":
+			return "Compilation"
+		case "spokenword", "demo", "dj-mix", "interview", "audio drama", "audiobook", "mixtape/street", "bootleg":
+			return trimmed
+		}
+	}
+	switch category {
+	case "live":
+		return "Live"
+	case "soundtrack":
+		return "Soundtrack"
+	case "remix":
+		return "Remix"
+	case "compilation":
+		return "Compilation"
+	case "ep":
+		return "EP"
+	case "single":
+		return "Single"
+	case "appears_on":
+		if p := strings.TrimSpace(primary); p != "" && !strings.EqualFold(p, "album") {
+			return p
+		}
+		return "Appears On"
+	default:
+		if p := strings.TrimSpace(primary); p != "" {
+			return p
+		}
+		return "Album"
+	}
+}
+
+func classifyLocalRGType(primary string, secondary []string, title string, trackCount int) string {
+	if len(secondary) > 0 || strings.TrimSpace(primary) != "" {
+		return ClassifyRGCategory(primary, secondary)
 	}
 	low := " " + strings.ToLower(strings.TrimSpace(title)) + " "
+	if strings.Contains(low, " soundtrack ") || strings.Contains(low, " ost ") || strings.Contains(low, "(ost)") || strings.Contains(low, "[ost]") {
+		return "soundtrack"
+	}
+	if strings.Contains(low, " remix") || strings.Contains(low, "(remix)") || strings.Contains(low, "[remix]") {
+		return "remix"
+	}
+	if strings.Contains(low, " live at ") || strings.Contains(low, " live in ") || strings.Contains(low, "(live)") || strings.Contains(low, "[live]") {
+		return "live"
+	}
 	if strings.Contains(low, " greatest hits ") || strings.Contains(low, " best of ") || strings.Contains(low, " anthology ") || strings.Contains(low, " compilation ") {
 		return "compilation"
 	}

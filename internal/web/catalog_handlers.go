@@ -797,7 +797,7 @@ func (s *Server) renderArtistDetail(w http.ResponseWriter, r *http.Request, deta
 		filter = normalizeArtistFilter(filter)
 		filterArtistDetailCards(&detail, filter)
 	}
-	hasLocal := len(detail.LocalAlbums) > 0 || detail.TrackCount > 0 || len(detail.LocalAlbumsMain) > 0 || len(detail.LocalEPs) > 0 || len(detail.LocalSingles) > 0 || len(detail.LocalCompilations) > 0 || len(detail.LocalAppearsOn) > 0
+	hasLocal := len(detail.LocalAlbums) > 0 || detail.TrackCount > 0 || len(detail.LocalAlbumsMain) > 0 || len(detail.LocalEPs) > 0 || len(detail.LocalSingles) > 0 || len(detail.LocalCompilations) > 0 || len(detail.LocalLive) > 0 || len(detail.LocalRemixes) > 0 || len(detail.LocalSoundtracks) > 0 || len(detail.LocalAppearsOn) > 0
 	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
 	if detail.IsLocalOnly {
 		tab = "library"
@@ -950,35 +950,47 @@ type DiscographySection struct {
 }
 
 func buildDiscographySections(d ArtistDetailView) []DiscographySection {
-	var albums, eps, singles, compilations, live, soundtracks, other []DiscographyCard
-	isSoundtrack := func(sec []string) bool {
-		for _, s := range sec {
-			if strings.EqualFold(strings.TrimSpace(s), "soundtrack") {
-				return true
-			}
+	var albums, eps, singles, compilations, live, remixes, soundtracks, appearsOn []DiscographyCard
+	place := func(c DiscographyCard) {
+		cat := app.ClassifyRGCategory(c.ReleaseGroup.PrimaryType, c.ReleaseGroup.SecondaryTypes)
+		if c.TypeBadge == "" {
+			c.TypeBadge = app.ReleaseGroupTypeBadge(c.ReleaseGroup.PrimaryType, c.ReleaseGroup.SecondaryTypes, cat)
 		}
-		return false
-	}
-	albums = append(albums, d.Albums...)
-	for _, c := range d.SinglesEPs {
-		switch strings.ToLower(strings.TrimSpace(c.ReleaseGroup.PrimaryType)) {
+		switch cat {
 		case "ep":
 			eps = append(eps, c)
 		case "single":
 			singles = append(singles, c)
+		case "compilation":
+			compilations = append(compilations, c)
+		case "live":
+			live = append(live, c)
+		case "remix":
+			remixes = append(remixes, c)
+		case "soundtrack":
+			soundtracks = append(soundtracks, c)
+		case "appears_on":
+			appearsOn = append(appearsOn, c)
 		default:
-			other = append(other, c)
+			albums = append(albums, c)
 		}
+	}
+	for _, c := range d.Albums {
+		place(c)
+	}
+	for _, c := range d.SinglesEPs {
+		place(c)
 	}
 	for _, c := range d.Compilations {
-		if isSoundtrack(c.ReleaseGroup.SecondaryTypes) {
-			soundtracks = append(soundtracks, c)
-		} else {
-			compilations = append(compilations, c)
-		}
+		place(c)
 	}
-	live = append(live, d.LiveBootlegs...)
-	other = append(other, d.AppearsOn...)
+	for _, c := range d.LiveBootlegs {
+		place(c)
+	}
+	for _, c := range d.AppearsOn {
+		c.TypeBadge = app.ReleaseGroupTypeBadge(c.ReleaseGroup.PrimaryType, c.ReleaseGroup.SecondaryTypes, "appears_on")
+		appearsOn = append(appearsOn, c)
+	}
 
 	raw := []DiscographySection{
 		{Title: "Albums", Items: albums},
@@ -986,8 +998,9 @@ func buildDiscographySections(d ArtistDetailView) []DiscographySection {
 		{Title: "Singles", Items: singles},
 		{Title: "Compilations", Items: compilations},
 		{Title: "Live", Items: live},
+		{Title: "Remixes", Items: remixes},
 		{Title: "Soundtracks", Items: soundtracks},
-		{Title: "Other", Items: other},
+		{Title: "Appears On", Items: appearsOn},
 	}
 	out := make([]DiscographySection, 0, len(raw))
 	for _, s := range raw {

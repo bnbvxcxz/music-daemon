@@ -392,6 +392,7 @@ type DiscographyCard struct {
 	LocalDetailURL  string
 	AlbumArtist     string
 	LocalTrackCount int
+	TypeBadge       string
 }
 
 // ArtistMismatchedAlbum highlights a local album for an artist whose MusicBrainz
@@ -420,6 +421,9 @@ type ArtistDetailView struct {
 	LocalEPs             []LibraryAlbumRow
 	LocalSingles         []LibraryAlbumRow
 	LocalCompilations    []LibraryAlbumRow
+	LocalLive            []LibraryAlbumRow
+	LocalRemixes         []LibraryAlbumRow
+	LocalSoundtracks     []LibraryAlbumRow
 	LocalAppearsOn       []LibraryAlbumRow
 	UnmatchedLocalAlbums []LibraryAlbumRow
 	MismatchedAlbums     []ArtistMismatchedAlbum

@@ -327,6 +327,26 @@ func TestClassifyLocalArtistDiscographySections(t *testing.T) {
 	if len(view.LocalAppearsOn) != 1 || view.LocalAppearsOn[0].Title != "Anime OST" {
 		t.Fatalf("LocalAppearsOn = %+v", view.LocalAppearsOn)
 	}
+	if got := ClassifyRGCategory("Album", []string{"Live"}); got != "live" {
+		t.Fatalf("Live category = %q", got)
+	}
+	if got := ClassifyRGCategory("Album", []string{"Remix"}); got != "remix" {
+		t.Fatalf("Remix category = %q", got)
+	}
+	if got := ClassifyRGCategory("Album", []string{"Soundtrack"}); got != "soundtrack" {
+		t.Fatalf("Soundtrack category = %q", got)
+	}
+	if got := ClassifyRGCategory("Album", []string{"Compilation"}); got != "compilation" {
+		t.Fatalf("Compilation category = %q", got)
+	}
+	for _, sec := range []string{"Spokenword", "Demo", "DJ-mix", "Interview"} {
+		if got := ClassifyRGCategory("Album", []string{sec}); got != "appears_on" {
+			t.Fatalf("%s category = %q, want appears_on", sec, got)
+		}
+		if badge := ReleaseGroupTypeBadge("Album", []string{sec}, "appears_on"); badge != sec {
+			t.Fatalf("%s badge = %q, want %q", sec, badge, sec)
+		}
+	}
 }
 
 type failIfCalledCatalog struct {

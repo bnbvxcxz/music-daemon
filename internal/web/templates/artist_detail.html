@@ -190,8 +190,11 @@
   {{template "local_album_section" (dict "Title" "EPs" "Items" .Detail.LocalEPs "ArtistName" $artName "ArtistMBID" $mbid)}}
   {{template "local_album_section" (dict "Title" "Singles" "Items" .Detail.LocalSingles "ArtistName" $artName "ArtistMBID" $mbid)}}
   {{template "local_album_section" (dict "Title" "Compilations" "Items" .Detail.LocalCompilations "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "Live" "Items" .Detail.LocalLive "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "Remixes" "Items" .Detail.LocalRemixes "ArtistName" $artName "ArtistMBID" $mbid)}}
+  {{template "local_album_section" (dict "Title" "Soundtracks" "Items" .Detail.LocalSoundtracks "ArtistName" $artName "ArtistMBID" $mbid)}}
   {{template "local_album_section" (dict "Title" "Appears On" "Items" .Detail.LocalAppearsOn "ArtistName" $artName "ArtistMBID" $mbid)}}
-  {{if and (not .Detail.LocalAlbumsMain) (not .Detail.LocalEPs) (not .Detail.LocalSingles) (not .Detail.LocalCompilations) (not .Detail.LocalAppearsOn) .Detail.LocalAlbums}}
+  {{if and (not .Detail.LocalAlbumsMain) (not .Detail.LocalEPs) (not .Detail.LocalSingles) (not .Detail.LocalCompilations) (not .Detail.LocalLive) (not .Detail.LocalRemixes) (not .Detail.LocalSoundtracks) (not .Detail.LocalAppearsOn) .Detail.LocalAlbums}}
   <h3>Local Albums ({{len .Detail.LocalAlbums}})</h3>
   <div class="grid">
     {{range .Detail.LocalAlbums}}
@@ -199,7 +202,7 @@
     {{$sameArtist := eqFold .AlbumArtist $artName}}
     {{$cardArtistMBID := .ArtistMBID}}
     {{if and (not $cardArtistMBID) $sameArtist}}{{$cardArtistMBID = $mbid}}{{end}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $cardArtistMBID))}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "PrimaryType" .TypeBadge "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $cardArtistMBID))}}
     {{end}}
   </div>
   {{else if not .Detail.LocalAlbums}}
@@ -262,7 +265,7 @@
       <tr class="album-row" data-ctx-type="album" data-ctx-rg-mbid="{{.ReleaseGroup.MBID}}" data-mbid="{{.ReleaseMBID}}" data-track-id="{{.FirstTrackID}}" data-href="{{$href}}"{{if .LocalDetailURL}} data-local-href="{{.LocalDetailURL}}"{{end}} data-title="{{.ReleaseGroup.Title}}" data-artist="{{.ReleaseGroup.ArtistCredit}}" data-artist-mbid="{{$.ArtistMBID}}" data-rg-mbid="{{.ReleaseGroup.MBID}}" data-cover="{{.CoverURL}}" data-ro="{{.ReadOnly}}">
         <td><a href="{{$href}}"><img class="thumb-sm" src="{{thumbURL .CoverURL}}" alt=""></a></td>
         <td><strong><a href="{{$href}}">{{.ReleaseGroup.Title}}</a></strong>{{if and .ReleaseGroup.ArtistCredit (not (eqFold .ReleaseGroup.ArtistCredit $.ArtistName))}}<div class="muted" style="font-size:0.78rem;">{{.ReleaseGroup.ArtistCredit}}</div>{{end}}</td>
-        <td class="muted">{{.ReleaseGroup.PrimaryType}}{{if .ReleaseGroup.FirstReleaseDate}} · {{.ReleaseGroup.FirstReleaseDate}}{{end}}</td>
+        <td class="muted">{{or .TypeBadge .ReleaseGroup.PrimaryType}}{{if .ReleaseGroup.FirstReleaseDate}} · {{.ReleaseGroup.FirstReleaseDate}}{{end}}</td>
         <td>
           <span class="badge {{if eq .StatusLabel "Owned"}}badge-ok{{else if or (hasPrefix .StatusLabel "Partial") (eq .StatusLabel "Downloading")}}badge-warn{{end}}">{{.StatusLabel}}</span>
           {{if gt .LocalTrackCount 0}} <span class="badge">{{.LocalTrackCount}} tracks</span>{{end}}
@@ -298,7 +301,7 @@
 <div class="grid">
   {{range .Items}}
   {{$href := printf "/release-groups/mbz/%s" .ReleaseGroup.MBID}}{{if .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroup.MBID .ReleaseMBID}}{{end}}
-  {{template "album_card" (dict "Href" $href "LocalDetailURL" .LocalDetailURL "Title" .ReleaseGroup.Title "Artist" .ReleaseGroup.ArtistCredit "ArtistCreditParts" .ReleaseGroup.ArtistCreditParts "HideArtistLink" (eqFold .ReleaseGroup.ArtistCredit $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroup.MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "Date" .ReleaseGroup.FirstReleaseDate "PrimaryType" .ReleaseGroup.PrimaryType "StatusLabel" .StatusLabel "TrackCount" .LocalTrackCount "Quality" .Quality "ReadOnly" .ReadOnly)}}
+  {{template "album_card" (dict "Href" $href "LocalDetailURL" .LocalDetailURL "Title" .ReleaseGroup.Title "Artist" .ReleaseGroup.ArtistCredit "ArtistCreditParts" .ReleaseGroup.ArtistCreditParts "HideArtistLink" (eqFold .ReleaseGroup.ArtistCredit $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroup.MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "Date" .ReleaseGroup.FirstReleaseDate "PrimaryType" (or .TypeBadge .ReleaseGroup.PrimaryType) "StatusLabel" .StatusLabel "TrackCount" .LocalTrackCount "Quality" .Quality "ReadOnly" .ReadOnly)}}
   {{end}}
 </div>
 {{end}}
@@ -344,7 +347,7 @@
   {{$sameArtist := eqFold .AlbumArtist $.ArtistName}}
   {{$cardArtistMBID := .ArtistMBID}}
   {{if and (not $cardArtistMBID) $sameArtist}}{{$cardArtistMBID = $.ArtistMBID}}{{end}}
-  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $cardArtistMBID))}}
+  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "PrimaryType" .TypeBadge "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $cardArtistMBID))}}
   {{end}}
 </div>
 {{end}}
