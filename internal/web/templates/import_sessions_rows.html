@@ -92,7 +92,7 @@
       <div class="import-batch-head">
         <div class="import-batch-cover-wrap">
           <div class="import-batch-cover" aria-label="Album cover">
-            <img src="{{if $card.CoverURL}}{{$card.CoverURL}}{{else}}/static/placeholder-cover.svg{{end}}" alt="" width="64" height="64" loading="lazy" onerror="this.onerror=null;this.style.display='none';">
+            <img src="{{if $card.CoverURL}}{{$card.CoverURL}}{{else}}/static/placeholder.svg{{end}}" alt="" width="64" height="64" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_COVER;">
           </div>
           <span class="badge import-cover-pill">{{if $card.ReleaseMBID}}MB{{else}}Local{{end}}</span>
         </div>
@@ -130,6 +130,7 @@
               {{end}}
               <button type="button" class="btn-compact" data-import-action="keep-local-tags" data-session-id="{{$card.SessionID}}" data-group-key="{{$card.GroupKey}}">Keep Local Tags</button>
               <button type="button" class="btn-compact" data-import-action="stage-only" data-session-id="{{$card.SessionID}}" data-group-key="{{$card.GroupKey}}" {{if $.RootsReadOnlyMode}}disabled title="Configure writable roots first"{{end}}>Stage Only</button>
+              <a class="btn btn-compact" href="/import/sessions/{{$card.SessionID}}">Open Full View</a>
               <button type="button" class="btn-danger btn-compact" data-import-action="discard-batch" data-session-id="{{$card.SessionID}}" data-group-key="{{$card.GroupKey}}">Discard</button>
             </div>
           </details>

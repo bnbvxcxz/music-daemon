@@ -227,6 +227,9 @@ func buildBatchCard(sess UploadSession, grp app.UploadAlbumGroup, groupIdx int) 
 
 	confBadge := "warn"
 	confLabel := "Unmatched — review or import local tags"
+	if strings.TrimSpace(sess.Message) != "" {
+		confLabel = strings.TrimSpace(sess.Message)
+	}
 	switch {
 	case grp.LastError != "" || sess.Status == "partial_failed":
 		confBadge = "err"

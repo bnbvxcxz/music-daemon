@@ -197,6 +197,13 @@ func TestImportWorkspaceThreeStagesAndBatchCardAnatomy(t *testing.T) {
 	if strings.Contains(body, `<details class="import-disc-accordion" open`) {
 		t.Fatalf("expected disc accordions to be collapsed by default")
 	}
+	// Cover placeholder must reference an existing static asset.
+	if strings.Contains(body, `/static/placeholder-cover.svg`) {
+		t.Fatalf("unexpected missing asset /static/placeholder-cover.svg")
+	}
+	if !strings.Contains(body, `/static/placeholder.svg`) {
+		t.Fatalf("expected /static/placeholder.svg fallback cover")
+	}
 
 	// Enforce max 2 visible header controls per batch card (1 Import button + 1 overflow menu).
 	idx := strings.Index(body, `class="import-batch-actions actions"`)
