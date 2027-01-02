@@ -1356,6 +1356,7 @@ func (r *pgTrackRepo) UpdateTrackDuration(ctx context.Context, id int64, duratio
 		WHERE id = $1`, id, durationMS); err != nil {
 		return fmt.Errorf("update track duration %d: %w", id, err)
 	}
+	r.bumpSeq()
 	return nil
 }
 

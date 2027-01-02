@@ -324,3 +324,63 @@ func TestReadTagsFFprobeEmptyStderrIncludesDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestParseFFprobeOutputFallsBackToStreamDuration(t *testing.T) {
+	var parsed ffprobeOutput
+	parsed.Format.Duration = ""
+	parsed.Streams = []struct {
+		CodecType     string            `json:"codec_type"`
+		Duration      string            `json:"duration"`
+		SampleRate    string            `json:"sample_rate"`
+		BitsPerRaw    string            `json:"bits_per_raw_sample"`
+		BitsPerSample int               `json:"bits_per_sample"`
+		Tags          map[string]string `json:"tags"`
+	}{
+		{CodecType: "audio", Duration: "12.345", SampleRate: "44100"},
+	}
+	tags := parseFFprobeOutput(parsed)
+	if tags.DurationMS != 12345 {
+		t.Fatalf("DurationMS = %d, want 12345", tags.DurationMS)
+	}
+}
+
+func TestReadTagsValidAndTruncatedM4A(t *testing.T) {
+	requireWorkerBinary(t, "ffmpeg")
+	requireWorkerBinary(t, "ffprobe")
+
+	dir := t.TempDir()
+	validM4A := filepath.Join(dir, "valid.m4a")
+	cmd := exec.CommandContext(context.Background(), "ffmpeg",
+		"-v", "error", "-y",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-c:a", "aac", "-b:a", "128k",
+		"-metadata", "title=M4A Test",
+		"-metadata", "artist=Test Artist",
+		validM4A,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate valid.m4a: %v (%s)", err, string(out))
+	}
+
+	backend := NewFFmpegTagBackend()
+	tags, err := backend.ReadTags(context.Background(), validM4A)
+	if err != nil {
+		t.Fatalf("ReadTags(valid.m4a) error: %v", err)
+	}
+	if tags.DurationMS < 1500 {
+		t.Fatalf("valid.m4a DurationMS = %d, want >= 1500", tags.DurationMS)
+	}
+
+	raw, err := os.ReadFile(validM4A)
+	if err != nil {
+		t.Fatalf("read valid.m4a: %v", err)
+	}
+	truncM4A := filepath.Join(dir, "truncated.m4a")
+	cut := min(len(raw)/3, 1024)
+	if err := os.WriteFile(truncM4A, raw[:cut], 0o600); err != nil {
+		t.Fatalf("write truncated.m4a: %v", err)
+	}
+	if badTags, badErr := backend.ReadTags(context.Background(), truncM4A); badErr == nil && badTags.DurationMS > 0 {
+		t.Fatalf("expected truncated.m4a to fail or have zero duration, got tags=%+v err=nil", badTags)
+	}
+}

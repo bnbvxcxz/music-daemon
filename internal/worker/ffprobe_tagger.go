@@ -56,6 +56,7 @@ type ffprobeOutput struct {
 	} `json:"format"`
 	Streams []struct {
 		CodecType     string            `json:"codec_type"`
+		Duration      string            `json:"duration"`
 		SampleRate    string            `json:"sample_rate"`
 		BitsPerRaw    string            `json:"bits_per_raw_sample"`
 		BitsPerSample int               `json:"bits_per_sample"`
@@ -121,39 +122,35 @@ func formatFFprobeError(path string, err error, stderr, stdout string) error {
 	return fmt.Errorf("ffprobe %s: %w (%s)", path, err, detail)
 }
 
-// ReadTags implements tagger.TagBackend.ReadTags.
-func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.AudioTags, error) {
-	if fastTags, _, complete, err := tagger.ReadTagsFast(path); err == nil && complete {
-		return fastTags, nil
-	}
-	bin := b.FFprobeBin
-	if bin == "" {
-		bin = "ffprobe"
-	}
+func (b *FFmpegTagBackend) runFFprobeRead(ctx context.Context, bin, path string, fullProbe bool) (ffprobeOutput, error) {
 	callCtx, cancel := context.WithTimeout(ctx, ffprobeCallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(callCtx, bin,
-		"-v", "error",
-		"-probesize", "32768",
-		"-analyzeduration", "100000",
+	args := []string{"-v", "error"}
+	if !fullProbe {
+		args = append(args, "-probesize", "32768", "-analyzeduration", "100000")
+	}
+	args = append(args,
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
 		"--",
 		path,
 	)
+	cmd := exec.CommandContext(callCtx, bin, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return tagger.AudioTags{}, formatFFprobeError(path, err, stderr.String(), stdout.String())
+		return ffprobeOutput{}, formatFFprobeError(path, err, stderr.String(), stdout.String())
 	}
-
 	var parsed ffprobeOutput
 	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
-		return tagger.AudioTags{}, fmt.Errorf("decode ffprobe output for %s: %w", path, err)
+		return ffprobeOutput{}, fmt.Errorf("decode ffprobe output for %s: %w", path, err)
 	}
+	return parsed, nil
+}
 
+func parseFFprobeOutput(parsed ffprobeOutput) tagger.AudioTags {
 	// Merge stream-level and format-level tags (format tags take precedence).
 	merged := make(map[string]string)
 	for _, st := range parsed.Streams {
@@ -177,6 +174,11 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 		if st.CodecType != "audio" {
 			continue
 		}
+		if tags.DurationMS <= 0 {
+			if durSec, err := strconv.ParseFloat(st.Duration, 64); err == nil && durSec > 0 {
+				tags.DurationMS = int(durSec * 1000)
+			}
+		}
 		if sr, err := strconv.Atoi(st.SampleRate); err == nil && sr > 0 {
 			tags.SampleRate = sr
 		}
@@ -187,7 +189,33 @@ func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.Au
 		}
 		break
 	}
+	return tags
+}
 
+// ReadTags implements tagger.TagBackend.ReadTags.
+func (b *FFmpegTagBackend) ReadTags(ctx context.Context, path string) (tagger.AudioTags, error) {
+	if fastTags, _, complete, err := tagger.ReadTagsFast(path); err == nil && complete {
+		return fastTags, nil
+	}
+	bin := b.FFprobeBin
+	if bin == "" {
+		bin = "ffprobe"
+	}
+	// MP4/M4A containers often place the moov atom at the end of the file or carry
+	// large cover art, so skip the tiny probesize cap to avoid zero-duration reads.
+	fullProbe := isMP4Ext(strings.ToLower(filepath.Ext(path)))
+	parsed, err := b.runFFprobeRead(ctx, bin, path, fullProbe)
+	if err != nil {
+		return tagger.AudioTags{}, err
+	}
+	tags := parseFFprobeOutput(parsed)
+	if tags.DurationMS <= 0 && !fullProbe {
+		if retryParsed, retryErr := b.runFFprobeRead(ctx, bin, path, true); retryErr == nil {
+			if retryTags := parseFFprobeOutput(retryParsed); retryTags.DurationMS > 0 {
+				return retryTags, nil
+			}
+		}
+	}
 	return tags, nil
 }
 
