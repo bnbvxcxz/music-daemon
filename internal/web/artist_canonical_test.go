@@ -433,4 +433,7 @@ func TestArtistDetailAutoMatchDisabledInReadOnlyMode(t *testing.T) {
 		}
 		t.Fatalf("expected disabled Auto Match button when RootsReadOnlyMode is true; want %q, got snippet: %q", want, snippet)
 	}
+	if !strings.Contains(body, `data-ui-action="pick-release-mbid"`) || !strings.Contains(body, `data-action="/albums/local/42/match"`) {
+		t.Fatalf("expected mismatched album row to expose inline album match trigger")
+	}
 }

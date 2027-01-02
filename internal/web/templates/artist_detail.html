@@ -168,7 +168,14 @@
         <td><a href="{{.Album.DetailURL}}"><strong>{{.Album.Title}}</strong></a></td>
         <td><span class="badge badge-warn">{{.Reason}}</span></td>
         <td class="muted">{{if .ExpectedRG}}{{.ExpectedRG}}{{else}}Review release MBID{{end}}</td>
-        <td class="col-actions"><a class="btn" href="{{.Album.DetailURL}}">Fix / Match</a></td>
+        <td class="col-actions">
+          <div class="actions">
+            {{if gt .Album.FirstTrackID 0}}
+            <button type="button" data-ui-action="pick-release-mbid" data-query="{{$artName}} {{.Album.Title}}" data-action="/albums/local/{{.Album.FirstTrackID}}/match" data-redirect="/artists/mbz/{{$mbid}}{{if eq $.Tab "discography"}}?tab=discography{{end}}"{{if $.RootsReadOnlyMode}} disabled title="Configure writable roots first"{{end}}>Fix / Match</button>
+            {{end}}
+            <a class="btn" href="{{.Album.DetailURL}}">Open</a>
+          </div>
+        </td>
       </tr>
       {{end}}
     </tbody>
