@@ -656,6 +656,7 @@
   <div class="actions" style="gap:0.75rem;">
     <span id="footer-rtt" class="muted" title="Client RTT and server processing time"></span>
     <span>{{if gt .Footer.TotalBytes 0}}Storage Free: <strong>{{formatBytes .Footer.FreeBytes}}</strong> / {{formatBytes .Footer.TotalBytes}}{{else}}Storage: configured{{end}}</span>
+    {{if .Footer.BuildVersion}}<span class="muted footer-build-version" style="font-size:0.75rem;opacity:0.78;"{{if .Footer.BuildCommit}} title="{{.Footer.BuildCommit}}"{{end}}>{{.Footer.BuildVersion}}</span>{{end}}
   </div>
 </footer>
 {{end}}

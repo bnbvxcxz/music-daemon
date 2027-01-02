@@ -538,6 +538,8 @@ func buildWebServer(_ context.Context, cfg appConfig, wb *app.StoreBackend, guar
 		webSrv.SetTrustedProxyCIDRs(cfg.TrustedProxyCIDRs)
 	}
 	webSrv.SetPrometheusMetrics(cfg.PrometheusMetrics)
+	v, c := resolveBuildMeta()
+	webSrv.SetBuildInfo(v, c)
 	return webSrv, nil
 }
 

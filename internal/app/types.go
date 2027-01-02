@@ -560,6 +560,8 @@ type FooterStatus struct {
 	HighLoad               bool
 	SaturationLabel        string
 	SaturationDetail       string
+	BuildVersion           string
+	BuildCommit            string
 }
 
 // HealthCheckItem represents HealthCheckItem data.

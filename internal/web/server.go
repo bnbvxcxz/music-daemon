@@ -52,6 +52,8 @@ type Server struct {
 	setupPrompt         bool
 	trustedProxyCIDRs   []*net.IPNet
 	prometheusMetrics   bool
+	buildVersion        string
+	buildCommit         string
 	webhookClient       *http.Client
 	assetVersion        string
 	staticAssets        map[string]staticAssetEntry
@@ -837,7 +839,40 @@ func (s *Server) applyRuntimeSaturation(ft FooterStatus) FooterStatus {
 		ft.SaturationLabel = fmt.Sprintf("Slow responses (%d)", slowCnt)
 		ft.SaturationDetail = fmt.Sprintf("Last slow: %s %s (%s) · %d goroutines · %d MiB heap", last.method, last.path, last.dur.Round(time.Millisecond), ft.Goroutines, ft.HeapAllocMB)
 	}
+	if ft.BuildVersion == "" {
+		ft.BuildVersion, ft.BuildCommit = formatBuildFooter(s.buildVersion, s.buildCommit)
+	}
 	return ft
+}
+
+// SetBuildInfo configures the daemon version tag and git commit displayed in the status footer.
+func (s *Server) SetBuildInfo(version, commit string) {
+	if s == nil {
+		return
+	}
+	s.buildVersion = strings.TrimSpace(version)
+	s.buildCommit = strings.TrimSpace(commit)
+}
+
+func formatBuildFooter(version, commit string) (display, title string) {
+	v := strings.TrimSpace(version)
+	c := strings.TrimSpace(commit)
+	hasCommit := c != "" && !strings.EqualFold(c, "unknown")
+	hasTag := v != "" && v != "dev" && v != "(devel)"
+	if hasTag {
+		if hasCommit {
+			return v, c
+		}
+		return v, ""
+	}
+	if hasCommit {
+		short := c
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		return "main@" + short, c
+	}
+	return "", ""
 }
 
 func navKeyFromURL(raw string) string {
