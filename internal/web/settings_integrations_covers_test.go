@@ -124,3 +124,67 @@ func TestMissingCoversHealthDistinguishesLocalVsCachedAndTrackCount(t *testing.T
 		t.Fatalf("expected collapsed MissingCovers badges (Cached Remote Only / No Cover), got %s", body)
 	}
 }
+
+func TestMissingCoversFilterPillsCountsAndMBIDBadge(t *testing.T) {
+	rel1 := "11111111-1111-4111-8111-111111111111"
+	hb := &batch3HealthBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		health: LibraryHealthView{
+			MissingCovers: []LibraryAlbumRow{
+				{Title: "No Art 1", AlbumArtist: "Artist A", ReleaseMBID: rel1, DetailURL: "/releases/mbz/" + rel1, TrackCount: 10},
+				{Title: "No Art 2", AlbumArtist: "Artist B", FirstTrackID: 12, DetailURL: "/albums/local/12", TrackCount: 8},
+				{Title: "Embedded Art", AlbumArtist: "Artist C", FirstTrackID: 13, DetailURL: "/albums/local/13", TrackCount: 6, HasEmbeddedCover: true},
+				{Title: "Cached Art", AlbumArtist: "Artist D", ReleaseMBID: "22222222-2222-4222-8222-222222222222", DetailURL: "/releases/mbz/22222222-2222-4222-8222-222222222222", TrackCount: 7, HasCachedCover: true},
+				{Title: "Sidecar Art", AlbumArtist: "Artist E", FirstTrackID: 15, DetailURL: "/albums/local/15", TrackCount: 5, HasLocalCover: true},
+			},
+		},
+	}
+	srv, err := NewServer(hb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default tab: shows No Cover (2) + Cached Remote Only (1) rows, pill counts for all states, and MB Linked vs Local Only.
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_covers&limit=2&page=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default missing_covers status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"No Cover (2)",
+		"Embedded Only (1)",
+		"Cached Remote Only (1)",
+		"Sidecar Only (1)",
+		"MB Linked",
+		"Local Only",
+		"Neither a local cover.jpg sidecar file nor embedded audio artwork",
+		"No Art 1",
+		"No Art 2",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("default missing_covers missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Cached Art") {
+		t.Fatalf("expected page 1 with limit=2 to exclude 3rd item (Cached Art)")
+	}
+
+	// Page 2 with limit=2 shows Cached Art.
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_covers&limit=2&page=2", nil))
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), "Cached Art") {
+		t.Fatalf("expected page 2 with limit=2 to include Cached Art (status=%d)", rec2.Code)
+	}
+
+	// Embedded Only filter shows only Embedded Art with plain-English subtitle.
+	recEmb := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recEmb, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/maintenance/health?tab=missing_covers&cover_filter=embedded_only", nil))
+	if recEmb.Code != http.StatusOK {
+		t.Fatalf("embedded_only status = %d", recEmb.Code)
+	}
+	embBody := recEmb.Body.String()
+	if !strings.Contains(embBody, "Embedded Art") || strings.Contains(embBody, "No Art 1") {
+		t.Fatalf("embedded_only filter returned unexpected rows")
+	}
+}

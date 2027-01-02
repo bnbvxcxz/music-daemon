@@ -590,6 +590,14 @@ type MissingMBIDAlbumGroup struct {
 	CooldownReason   string
 }
 
+// MissingCoverCounts summarizes cover-art states across missing-cover rows.
+type MissingCoverCounts struct {
+	NoCover      int
+	EmbeddedOnly int
+	SidecarOnly  int
+	CachedOnly   int
+}
+
 // LibraryHealthView represents LibraryHealthView data.
 type LibraryHealthView struct {
 	CorruptTracks       []LibraryTrackRow
@@ -599,7 +607,8 @@ type LibraryHealthView struct {
 	MissingMBIDView     string // albums | tracks
 	MetadataMatchStatus MetadataMatchStatusView
 	MissingCovers       []LibraryAlbumRow
-	CoverFilter         string // "" | embedded_only
+	MissingCoverCounts  MissingCoverCounts
+	CoverFilter         string // "" | embedded_only | cached_only | sidecar_only
 	CorruptTotal        int
 	MissingTagsTotal    int
 	MissingMBIDsTotal   int

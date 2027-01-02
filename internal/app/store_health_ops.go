@@ -629,23 +629,47 @@ func DeduplicateMissingCoverAlbums(rows []LibraryAlbumRow) []LibraryAlbumRow {
 
 // FilterMissingCoverAlbums filters albums for Health -> Missing Covers.
 // By default it excludes albums that already have a local sidecar or embedded cover.
+// CountMissingCoverStates tallies cover-state buckets for deduplicated rows without disk I/O.
+func CountMissingCoverStates(rows []LibraryAlbumRow) MissingCoverCounts {
+	var c MissingCoverCounts
+	for _, r := range rows {
+		switch {
+		case r.HasLocalCover:
+			c.SidecarOnly++
+		case r.HasEmbeddedCover:
+			c.EmbeddedOnly++
+		case r.HasCachedCover:
+			c.CachedOnly++
+		default:
+			c.NoCover++
+		}
+	}
+	return c
+}
+
+// FilterMissingCoverAlbums filters deduplicated missing-cover rows by cover-state bucket.
 func FilterMissingCoverAlbums(rows []LibraryAlbumRow, coverFilter string) []LibraryAlbumRow {
 	out := make([]LibraryAlbumRow, 0, len(rows))
-	embeddedOnly := strings.EqualFold(strings.TrimSpace(coverFilter), "embedded_only")
+	mode := strings.ToLower(strings.TrimSpace(coverFilter))
 	for _, r := range rows {
-		if r.HasLocalCover {
-			continue
-		}
-		if embeddedOnly {
-			if r.HasEmbeddedCover {
+		switch mode {
+		case "embedded_only":
+			if !r.HasLocalCover && r.HasEmbeddedCover {
 				out = append(out, r)
 			}
-			continue
+		case "sidecar_only":
+			if r.HasLocalCover {
+				out = append(out, r)
+			}
+		case "cached_only":
+			if !r.HasLocalCover && !r.HasEmbeddedCover && r.HasCachedCover {
+				out = append(out, r)
+			}
+		default:
+			if !r.HasLocalCover && !r.HasEmbeddedCover {
+				out = append(out, r)
+			}
 		}
-		if r.HasEmbeddedCover {
-			continue
-		}
-		out = append(out, r)
 	}
 	return out
 }
@@ -703,14 +727,21 @@ func (b *StoreBackend) buildMissingCoverRow(ctx context.Context, r store.AlbumPa
 	} else if domain.IsValidMBID(rgMBID) {
 		coverURL = "/covers/" + rgMBID
 	}
-	hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
+	hasMBID := domain.IsValidMBID(relMBID) || domain.IsValidMBID(rgMBID)
 	hasSidecar := false
 	hasEmbedded := false
+	hasCached := false
 	if r.FirstTrackPath != "" {
 		hasSidecar = hasCoverSidecar(filepath.Dir(r.FirstTrackPath))
-		if data, _ := b.extractEmbeddedCoverCached(ctx, r.FirstTrackPath); len(data) > 0 {
-			hasEmbedded = true
+		// Avoid synchronous embedded tag extraction when a sidecar file is already present.
+		if !hasSidecar {
+			if data, _ := b.extractEmbeddedCoverCached(ctx, r.FirstTrackPath); len(data) > 0 {
+				hasEmbedded = true
+			}
 		}
+	}
+	if !hasSidecar && !hasEmbedded && hasMBID {
+		hasCached = b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
 	}
 	return LibraryAlbumRow{
 		ReleaseMBID:      r.ReleaseMBID,
@@ -1229,12 +1260,15 @@ func (b *StoreBackend) collectMissingCoversAll(ctx context.Context, dirs []strin
 		} else if domain.IsValidMBID(rgMBID) {
 			coverURL = "/covers/" + rgMBID
 		}
-		hasCached := b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
 		hasEmbedded := false
 		if tr.Path != "" {
 			if data, _ := b.extractEmbeddedCoverCached(ctx, tr.Path); len(data) > 0 {
 				hasEmbedded = true
 			}
+		}
+		hasCached := false
+		if !hasEmbedded && (domain.IsValidMBID(relMBID) || domain.IsValidMBID(rgMBID)) {
+			hasCached = b.HasCachedRemoteCoverForIDs(ctx, relMBID, rgMBID)
 		}
 		allMissing = append(allMissing, LibraryAlbumRow{
 			ReleaseMBID:      tr.ReleaseMBID,

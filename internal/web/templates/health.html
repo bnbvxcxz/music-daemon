@@ -271,30 +271,50 @@
 {{end}}
 
 {{if eq .HealthTab "missing_covers"}}
-<div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;flex-wrap:wrap;">
+{{$cc := .Health.MissingCoverCounts}}
+<div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.35rem;flex-wrap:wrap;gap:0.5rem;">
   <h3 style="margin:0;">Albums Missing Cover Art ({{if .Health.MissingCoversTotal}}{{.Health.MissingCoversTotal}}{{else}}{{len .Health.MissingCovers}}{{end}})</h3>
-  <div class="actions">
-    <a href="/maintenance/health?tab=missing_covers" class="btn{{if ne .CoverFilter "embedded_only"}} btn-primary{{end}}">No Cover</a>
-    <a href="/maintenance/health?tab=missing_covers&cover_filter=embedded_only" class="btn{{if eq .CoverFilter "embedded_only"}} btn-primary{{end}}">Embedded Only (No Sidecar)</a>
+  <div class="actions" style="flex-wrap:wrap;gap:0.35rem;">
+    <a href="/maintenance/health?tab=missing_covers" class="btn{{if eq .CoverFilter ""}} btn-primary{{end}}" title="Neither a local cover.jpg sidecar file nor embedded audio artwork">No Cover ({{$cc.NoCover}})</a>
+    <a href="/maintenance/health?tab=missing_covers&cover_filter=embedded_only" class="btn{{if eq .CoverFilter "embedded_only"}} btn-primary{{end}}" title="Artwork is embedded inside audio tags, but no cover.jpg sidecar file exists on disk">Embedded Only ({{$cc.EmbeddedOnly}})</a>
+    {{if or (gt $cc.CachedOnly 0) (eq .CoverFilter "cached_only")}}
+    <a href="/maintenance/health?tab=missing_covers&cover_filter=cached_only" class="btn{{if eq .CoverFilter "cached_only"}} btn-primary{{end}}" title="Only a remote cached cover exists; no local sidecar file or embedded artwork">Cached Remote Only ({{$cc.CachedOnly}})</a>
+    {{end}}
+    {{if or (gt $cc.SidecarOnly 0) (eq .CoverFilter "sidecar_only")}}
+    <a href="/maintenance/health?tab=missing_covers&cover_filter=sidecar_only" class="btn{{if eq .CoverFilter "sidecar_only"}} btn-primary{{end}}" title="cover.jpg sidecar exists on disk">Sidecar Only ({{$cc.SidecarOnly}})</a>
+    {{end}}
   </div>
 </div>
+<p class="muted" style="margin:0 0 0.6rem 0;font-size:0.84rem;">
+  {{if eq .CoverFilter "embedded_only"}}Showing albums with artwork inside audio tags but no <code>cover.jpg</code> sidecar file on disk.
+  {{else if eq .CoverFilter "cached_only"}}Showing albums that only have a remotely cached cover (no local sidecar or embedded tag artwork).
+  {{else if eq .CoverFilter "sidecar_only"}}Showing albums with a <code>cover.jpg</code> sidecar file on disk.
+  {{else}}Showing albums without a local <code>cover.jpg</code> sidecar or embedded audio artwork. Counts reflect the current page rollup.{{end}}
+</p>
 <div class="table-wrap" style="margin-bottom:1.25rem;"><table>
-  <thead><tr><th>Album</th><th>Artist</th><th>Tracks</th><th>Cover Status</th><th>Actions</th></tr></thead>
+  <thead><tr><th>Album</th><th>Artist</th><th>MBID</th><th>Tracks</th><th>Cover Status</th><th>Actions</th></tr></thead>
   <tbody>
     {{range .Health.MissingCovers}}
     <tr>
       <td><a href="{{.DetailURL}}"><strong>{{.Title}}</strong></a></td>
       <td class="muted">{{template "artist_link" (dict "Name" .AlbumArtist)}}</td>
+      <td>
+        {{if .ReleaseMBID}}
+          <span class="badge badge-ok" title="Release MBID linked — remote cover search available">MB Linked</span>
+        {{else}}
+          <span class="badge" title="No Release MBID linked — match to MusicBrainz or upload artwork manually">Local Only</span>
+        {{end}}
+      </td>
       <td>{{.TrackCount}}</td>
       <td>
         {{if .HasLocalCover}}
-          <span class="badge badge-ok">Sidecar Only</span>
+          <span class="badge badge-ok" title="cover.jpg sidecar exists on disk">Sidecar Only</span>
         {{else if .HasEmbeddedCover}}
-          <span class="badge badge-ok">Embedded Only</span>
+          <span class="badge badge-ok" title="Artwork embedded in audio tags, no cover.jpg sidecar on disk">Embedded Only</span>
         {{else if .HasCachedCover}}
-          <span class="badge badge-warn">Cached Remote Only</span>
+          <span class="badge badge-warn" title="Remote cached cover only; no local file or embedded artwork">Cached Remote Only</span>
         {{else}}
-          <span class="badge badge-err">No Cover</span>
+          <span class="badge badge-err" title="Neither local sidecar nor embedded artwork">No Cover</span>
         {{end}}
       </td>
       <td class="actions">
@@ -302,7 +322,7 @@
       </td>
     </tr>
     {{else}}
-    <tr><td colspan="5" class="muted">All albums have cover artwork.</td></tr>
+    <tr><td colspan="6" class="muted">No albums match this cover state filter.</td></tr>
     {{end}}
   </tbody>
 </table></div>

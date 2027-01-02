@@ -22,7 +22,9 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		view = "albums"
 	}
 	coverFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("cover_filter")))
-	if coverFilter != "embedded_only" {
+	switch coverFilter {
+	case "embedded_only", "cached_only", "sidecar_only":
+	default:
 		coverFilter = ""
 	}
 	showDismissed := tab == "missing_mbids" && r.URL.Query().Get("dismissed") == "1"
@@ -57,9 +59,11 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if tab == "missing_covers" {
-		hv.MissingCovers = FilterMissingCoverAlbums(DeduplicateMissingCoverAlbums(hv.MissingCovers), coverFilter)
+		deduped := DeduplicateMissingCoverAlbums(hv.MissingCovers)
+		hv.MissingCoverCounts = CountMissingCoverStates(deduped)
+		hv.MissingCovers = FilterMissingCoverAlbums(deduped, coverFilter)
 		hv.CoverFilter = coverFilter
-		if hv.MissingCoversTotal == 0 || strings.EqualFold(strings.TrimSpace(coverFilter), "embedded_only") {
+		if hv.MissingCoversTotal == 0 || coverFilter != "" {
 			hv.MissingCoversTotal = len(hv.MissingCovers)
 		}
 	}

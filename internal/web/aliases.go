@@ -260,6 +260,11 @@ func DeduplicateMissingCoverAlbums(rows []LibraryAlbumRow) []LibraryAlbumRow {
 	return app.DeduplicateMissingCoverAlbums(rows)
 }
 
+// CountMissingCoverStates delegates to app.CountMissingCoverStates.
+func CountMissingCoverStates(rows []LibraryAlbumRow) app.MissingCoverCounts {
+	return app.CountMissingCoverStates(rows)
+}
+
 // FilterMissingCoverAlbums delegates to app.FilterMissingCoverAlbums.
 func FilterMissingCoverAlbums(rows []LibraryAlbumRow, coverFilter string) []LibraryAlbumRow {
 	return app.FilterMissingCoverAlbums(rows, coverFilter)
