@@ -2,14 +2,39 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
+
+func TestIsTransientMBStaleFallbackErr(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"mb 503", &mb.APIError{StatusCode: http.StatusServiceUnavailable}, true},
+		{"mb 429", &mb.APIError{StatusCode: http.StatusTooManyRequests}, true},
+		{"http 503", &httpclient.HTTPStatusError{StatusCode: http.StatusServiceUnavailable}, true},
+		{"http 429", &httpclient.HTTPStatusError{StatusCode: http.StatusTooManyRequests}, true},
+		{"breaker open", mb.ErrUpstreamPaused, true},
+		{"mb 404", &mb.APIError{StatusCode: http.StatusNotFound}, false},
+		{"http 404", &httpclient.HTTPStatusError{StatusCode: http.StatusNotFound}, false},
+		{"invalid mbid", errors.New("invalid mbid"), false},
+	}
+	for _, tc := range cases {
+		if got := isTransientMBStaleFallbackErr(tc.err); got != tc.want {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
 
 type countingCacheMBClient struct {
 	artistCalls int
@@ -133,6 +158,28 @@ func TestWorkerMetadataCacheHitMissAnd503NoPoison(t *testing.T) {
 	}
 	if entry, ok, err := st.EntityCache().Get(ctx, store.EntityCacheKindArtistRGs, missingArtist, artistReleaseGroupsCacheTTL); err != nil || ok || entry.PayloadJSON != "" {
 		t.Fatalf("uncached MB 503 must not write to cache: ok=%v err=%v", ok, err)
+	}
+
+	// 4. Stale entry falls back on HTTP 429 and ErrUpstreamPaused, but NOT on HTTP 404.
+	mbCli.artistErr = &mb.APIError{StatusCode: http.StatusTooManyRequests, Endpoint: "/release-group"}
+	if got, err := w.cachedListArtistReleaseGroups(ctx, artistMBID, artistReleaseGroupsCacheTTL); err != nil || len(got) != 1 {
+		t.Fatalf("artist stale 429 fallback failed: (%v, %v)", got, err)
+	}
+	mbCli.artistErr = mb.ErrUpstreamPaused
+	if got, err := w.cachedListArtistReleaseGroups(ctx, artistMBID, artistReleaseGroupsCacheTTL); err != nil || len(got) != 1 {
+		t.Fatalf("artist stale ErrUpstreamPaused fallback failed: (%v, %v)", got, err)
+	}
+	mbCli.artistErr = &mb.APIError{StatusCode: http.StatusNotFound, Endpoint: "/release-group"}
+	if _, err := w.cachedListArtistReleaseGroups(ctx, artistMBID, artistReleaseGroupsCacheTTL); err == nil {
+		t.Fatal("expected HTTP 404 to propagate instead of serving stale cache")
+	}
+	mbCli.rgErr = &mb.APIError{StatusCode: http.StatusNotFound, Endpoint: "/release"}
+	if _, err := w.cachedGetReleaseGroupReleases(ctx, mbCli, rgMBID, releaseGroupCacheTTL); err == nil {
+		t.Fatal("expected HTTP 404 on release group to propagate instead of serving stale cache")
+	}
+	mbCli.relErr = &mb.APIError{StatusCode: http.StatusNotFound, Endpoint: "/release"}
+	if _, err := w.cachedGetRelease(ctx, relMBID, releaseCacheTTL); err == nil {
+		t.Fatal("expected HTTP 404 on release to propagate instead of serving stale cache")
 	}
 }
 
