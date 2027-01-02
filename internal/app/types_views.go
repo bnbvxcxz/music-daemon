@@ -619,6 +619,93 @@ type LibraryHealthView struct {
 	Diagnostics         HealthDiagnostics
 }
 
+// StorageLargeAlbumBytes is the threshold (500 MiB) for the "Hi-Res / Large" storage filter.
+const StorageLargeAlbumBytes int64 = 500 << 20
+
+// StorageQuery holds query parameters for the Storage visualizer tab.
+type StorageQuery struct {
+	Mode   string // artists | albums
+	Sort   string // size | tracks | plays
+	Filter string // all | large | never_played | dead_weight
+}
+
+// StorageArtistRow holds display metrics for an artist in the Storage visualizer.
+type StorageArtistRow struct {
+	Name           string
+	ArtistMBID     string
+	DetailURL      string
+	TotalBytes     int64
+	Percent        float64
+	AlbumCount     int
+	TrackCount     int
+	DominantFormat string
+	QualityLabel   string
+	Color          string
+}
+
+// StorageAlbumRow holds display metrics for an album in the Storage visualizer.
+type StorageAlbumRow struct {
+	AlbumKey         string
+	Title            string
+	AlbumArtist      string
+	ArtistMBID       string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	FirstTrackID     int64
+	DetailURL        string
+	TotalBytes       int64
+	Percent          float64
+	TrackCount       int
+	QualityLabel     string
+	DirPath          string
+	ReadOnly         bool
+	PlayCount        int64
+	HasPlayCount     bool
+}
+
+// StorageBarSegment represents one slice of the horizontal stacked bar chart.
+type StorageBarSegment struct {
+	Label      string
+	DetailURL  string
+	TotalBytes int64
+	Percent    float64
+	Color      string
+	IsOther    bool
+}
+
+// StorageDirRow summarizes disk usage and free/total space for a configured directory.
+type StorageDirRow struct {
+	Label      string
+	Path       string
+	SizeBytes  int64
+	FreeBytes  uint64
+	TotalBytes uint64
+	HasDisk    bool
+	Exists     bool
+}
+
+// StorageView aggregates all data for the /maintenance/health?tab=storage tab.
+type StorageView struct {
+	Mode              string
+	Sort              string
+	Filter            string
+	TotalBytes        int64
+	TrackCount        int
+	AlbumCount        int
+	ArtistCount       int
+	Artists           []StorageArtistRow
+	Albums            []StorageAlbumRow
+	StackedSegments   []StorageBarSegment
+	Dirs              []StorageDirRow
+	DirsCachedAt      string
+	PlayCountsEnabled bool
+	PlayCountsOK      bool
+	PlayCountsStatus  string
+	LargeCount        int
+	NeverPlayedCount  int
+	DeadWeightCount   int
+}
+
 // TrackAssignment represents TrackAssignment data.
 type TrackAssignment struct {
 	TrackID          int64
