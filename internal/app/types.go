@@ -3,6 +3,7 @@
 package app
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -36,43 +37,76 @@ type WantedRow struct {
 	ProgressLabel    string
 }
 
-// ActiveMBIDKind returns the MusicBrainz entity kind matching ActiveMBID ("release", "release_group", or "recording").
-func (w WantedRow) ActiveMBIDKind() string {
+var (
+	reErrReleaseGroupMBID = regexp.MustCompile(`(?i)(?:release-group/|release_group_mbid["'\s:=]+)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+	reErrReleaseMBID      = regexp.MustCompile(`(?i)(?:release/|release_mbid["'\s:=]+)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+	reErrRecordingMBID    = regexp.MustCompile(`(?i)(?:recording/|recording_mbid["'\s:=]+)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+)
+
+func extractTypedMBIDFromText(raw string) (kind, mbid string) {
+	if raw == "" {
+		return "", ""
+	}
+	for _, pat := range []struct {
+		kind string
+		re   *regexp.Regexp
+	}{
+		{"release_group", reErrReleaseGroupMBID},
+		{"release", reErrReleaseMBID},
+		{"recording", reErrRecordingMBID},
+	} {
+		if m := pat.re.FindStringSubmatch(raw); len(m) == 2 {
+			norm := domain.NormalizeMBID(m[1])
+			if domain.IsValidMBID(norm) {
+				return pat.kind, norm
+			}
+		}
+	}
+	return "", ""
+}
+
+func (w WantedRow) resolveActiveMBID() (kind, mbid string) {
 	switch w.Kind {
 	case domain.WantedKindRelease:
 		if w.ReleaseMBID != "" {
-			return "release"
+			return "release", w.ReleaseMBID
+		}
+		if w.ReleaseGroupMBID != "" {
+			return "release_group", w.ReleaseGroupMBID
 		}
 	case domain.WantedKindReleaseGroup:
 		if w.ReleaseGroupMBID != "" {
-			return "release_group"
+			return "release_group", w.ReleaseGroupMBID
 		}
 		if w.ReleaseMBID != "" {
-			return "release"
+			return "release", w.ReleaseMBID
 		}
 	}
 	if w.RecordingMBID != "" {
-		return "recording"
+		return "recording", w.RecordingMBID
 	}
-	return string(w.Kind)
+	if w.ReleaseMBID != "" {
+		return "release", w.ReleaseMBID
+	}
+	if w.ReleaseGroupMBID != "" {
+		return "release_group", w.ReleaseGroupMBID
+	}
+	if ek, em := extractTypedMBIDFromText(w.LastError); em != "" {
+		return ek, em
+	}
+	return string(w.Kind), ""
+}
+
+// ActiveMBIDKind returns the MusicBrainz entity kind matching ActiveMBID ("release", "release_group", or "recording").
+func (w WantedRow) ActiveMBIDKind() string {
+	k, _ := w.resolveActiveMBID()
+	return k
 }
 
 // ActiveMBID implements ActiveMBID.
 func (w WantedRow) ActiveMBID() string {
-	switch w.Kind {
-	case domain.WantedKindRelease:
-		if w.ReleaseMBID != "" {
-			return w.ReleaseMBID
-		}
-	case domain.WantedKindReleaseGroup:
-		if w.ReleaseGroupMBID != "" {
-			return w.ReleaseGroupMBID
-		}
-		if w.ReleaseMBID != "" {
-			return w.ReleaseMBID
-		}
-	}
-	return w.RecordingMBID
+	_, id := w.resolveActiveMBID()
+	return id
 }
 
 // FailedPeersJoined implements FailedPeersJoined.

@@ -191,6 +191,15 @@ func formatReadableError(raw string) string {
 	}
 	low := strings.ToLower(s)
 	switch {
+	case strings.Contains(low, "503") || strings.Contains(low, "service unavailable") || strings.Contains(low, "temporarily busy"):
+		if strings.Contains(low, "musicbrainz") || strings.Contains(low, "/ws/2/") || strings.Contains(low, "mb ") {
+			return "MusicBrainz unavailable (HTTP 503) — retrying"
+		}
+		return "Upstream service unavailable (HTTP 503)"
+	case strings.Contains(low, "429") || strings.Contains(low, "rate limit") || strings.Contains(low, "too many requests"):
+		return "Rate limited (HTTP 429) — retrying"
+	case strings.Contains(low, "circuit breaker"):
+		return "Upstream temporarily paused (circuit breaker)"
 	case strings.Contains(low, "duration mismatch"):
 		return "Duration mismatch (file length differs from expected track)"
 	case strings.Contains(low, "timed out") || strings.Contains(low, "timeout") || strings.Contains(low, "stalled"):
@@ -204,6 +213,9 @@ func formatReadableError(raw string) string {
 	case strings.Contains(low, "no matching release"):
 		return "No matching release found on peers"
 	default:
+		if len(s) > 120 {
+			return s[:117] + "..."
+		}
 		return s
 	}
 }

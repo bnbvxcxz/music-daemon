@@ -12,9 +12,9 @@
     <span class="badge {{.StatusBadgeClass}}">{{.Status}}</span>
     {{if .UpdatedAt}}<div class="muted" style="font-size:0.75rem;">{{.UpdatedAt}}</div>{{end}}
   </td>
-  <td>
+  <td class="queue-mbid-cell">
     {{if .ActiveMBID}}
-      <div><code>{{.ActiveMBID}}</code> <button type="button" data-ui-action="copy-mbid" data-mbid="{{.ActiveMBID}}">Copy MBID</button></div>
+      <div class="queue-mbid-row"><code class="queue-mbid-code">{{.ActiveMBID}}</code> <button type="button" data-ui-action="copy-mbid" data-mbid="{{.ActiveMBID}}">Copy MBID</button></div>
       <div class="muted">
         {{if eq .ActiveMBIDKind "release"}}
           <a href="https://musicbrainz.org/release/{{.ActiveMBID}}" target="_blank" rel="noopener noreferrer">MusicBrainz</a><span class="caa-cover-link"> ·
@@ -39,10 +39,15 @@
     {{end}}
     {{if .FailedPeers}}<div class="muted">Blocked: {{.FailedPeersJoined}}</div>{{end}}
     {{if .LastError}}
+    {{$summary := formatReadableError .LastError}}
+    {{if eq $summary .LastError}}
+    <div class="badge-err queue-reason-summary queue-reason-single" title="{{.LastError}}">{{$summary}}</div>
+    {{else}}
     <details class="queue-reason" title="{{.LastError}}">
-      <summary class="badge-err queue-reason-summary">{{formatReadableError .LastError}}</summary>
+      <summary class="badge-err queue-reason-summary">{{$summary}}</summary>
       <div class="queue-reason-detail muted">{{.LastError}}</div>
     </details>
+    {{end}}
     {{end}}
   </td>
   <td class="col-actions">
