@@ -437,3 +437,76 @@ func TestArtistDetailAutoMatchDisabledInReadOnlyMode(t *testing.T) {
 		t.Fatalf("expected mismatched album row to expose inline album match trigger")
 	}
 }
+
+func TestArtistMismatchedDedupAndCollapsibleAndNoLiteralLoadingPill(t *testing.T) {
+	const (
+		artistMBID = "55555555-5555-4555-8555-555555555555"
+		rgExp1     = "11111111-1111-4111-8111-111111111111"
+		rgExp2     = "22222222-2222-4222-8222-222222222222"
+		rgWrong    = "99999999-9999-4999-8999-999999999999"
+		relComp1   = "aaaa1111-1111-4111-8111-111111111111"
+	)
+	view := &ArtistDetailView{
+		Compilations: []app.DiscographyCard{
+			{ReleaseGroup: domain.ReleaseGroup{MBID: rgExp1, Title: "Bladee Comp 1"}},
+			{ReleaseGroup: domain.ReleaseGroup{MBID: rgExp2, Title: "Bladee Comp 2"}},
+		},
+	}
+	localAlbums := []app.LibraryAlbumRow{
+		{Title: "Bladee Comp 1", ReleaseMBID: relComp1, FirstTrackID: 1, DetailURL: "/albums/local/1"},
+		{Title: "Bladee Comp 1", ReleaseMBID: relComp1, FirstTrackID: 2, DetailURL: "/albums/local/2"},
+		{Title: "Bladee Comp 2", ReleaseMBID: "", FirstTrackID: 3, DetailURL: "/albums/local/3"},
+		{Title: "Bladee Comp 2", ReleaseMBID: "", FirstTrackID: 4, DetailURL: "/albums/local/4"},
+	}
+	relToRG := map[string]string{relComp1: rgWrong}
+	mismatches := app.DetectArtistMismatchedAlbums(localAlbums, view, relToRG, nil)
+	if len(mismatches) != 2 {
+		t.Fatalf("expected 2 deduplicated mismatched albums, got %d: %+v", len(mismatches), mismatches)
+	}
+
+	roGuard := tagger.NewPathGuard(nil, nil)
+	b := &canonicalArtistTestBackend{
+		fakeWebBackend: &fakeWebBackend{guard: roGuard},
+		artistDetail: ArtistDetailView{
+			Artist:           ArtistRow{MBID: artistMBID, Name: "Bladee"},
+			Status:           "loading",
+			TrackCount:       10,
+			MismatchedAlbums: mismatches,
+		},
+	}
+	srv, err := NewServer(b, roGuard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	// Library tab must not show literal "loading" pill next to avatar.
+	recLib := httptest.NewRecorder()
+	h.ServeHTTP(recLib, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+artistMBID+"?tab=library", nil))
+	if recLib.Code != http.StatusOK {
+		t.Fatalf("GET library tab = %d", recLib.Code)
+	}
+	if strings.Contains(recLib.Body.String(), `<span class="badge">loading</span>`) {
+		t.Fatalf("artist header rendered literal loading badge on library tab")
+	}
+
+	// Discography tab renders Mismatched / Alternate Release Groups collapsed by default.
+	recDisc := httptest.NewRecorder()
+	h.ServeHTTP(recDisc, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+artistMBID+"?tab=discography", nil))
+	if recDisc.Code != http.StatusOK {
+		t.Fatalf("GET discography tab = %d", recDisc.Code)
+	}
+	body := recDisc.Body.String()
+	if !strings.Contains(body, `class="drawer card artist-mismatched-drawer"`) {
+		t.Fatalf("expected collapsible mismatched drawer on discography tab")
+	}
+	if strings.Contains(body, `class="drawer card artist-mismatched-drawer" open`) {
+		t.Fatalf("expected mismatched drawer to be collapsed by default")
+	}
+	if !strings.Contains(body, `Mismatched / Alternate Release Groups (2)`) {
+		t.Fatalf("expected deduplicated count (2) in mismatched drawer summary")
+	}
+	if strings.Contains(body, `<span class="badge">loading</span>`) {
+		t.Fatalf("artist header rendered literal loading badge on discography tab")
+	}
+}

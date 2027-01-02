@@ -77,7 +77,7 @@
       {{if .Detail.Profile.Aliases}}<div class="muted" style="font-size:0.8rem;margin-top:0.2rem;">Also known as: {{join .Detail.Profile.Aliases ", "}}</div>{{end}}
       <div class="actions" style="margin-top:0.4rem;">
         {{if .Detail.Artist.Monitored}}<span class="badge badge-ok">Monitored</span>{{end}}
-        <span class="badge">{{.Detail.Status}}</span>
+        {{if and $isMatched (eq .Detail.Status "loading") (eq .Tab "discography")}}<span class="badge badge-warn"><span class="md-spinner"></span>Syncing…</span>{{else if eq .Detail.Status "error"}}<span class="badge badge-err">Error</span>{{else if eq .Detail.Status "local"}}<span class="badge">Local</span>{{end}}
         {{if gt .Detail.Profile.Rating 0.0}}<span class="badge badge-ok">★ {{printf "%.1f" .Detail.Profile.Rating}} ({{.Detail.Profile.RatingVotes}})</span>{{end}}
         {{range .Detail.Profile.Genres}}<span class="badge">{{.}}</span>{{end}}
         {{range .Detail.Profile.Tags}}<span class="badge">{{.}}</span>{{end}}
@@ -150,16 +150,18 @@
 
 <div id="artist-mismatched-albums">
 {{if .Detail.MismatchedAlbums}}
-<div class="card" style="flex-direction:column;align-items:stretch;border-color:var(--warn);">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
-    <strong>Mismatched / Alternate Release Groups ({{len .Detail.MismatchedAlbums}})</strong>
-    {{if $isMatched}}
+<details class="drawer card artist-mismatched-drawer" style="flex-direction:column;align-items:stretch;border-color:var(--warn);padding:0.55rem 0.85rem;margin-top:0;">
+  <summary style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;cursor:pointer;">
+    <span><span class="badge badge-warn">Mismatched</span> <strong>Mismatched / Alternate Release Groups ({{len .Detail.MismatchedAlbums}})</strong> <span class="muted" style="font-size:0.78rem;margin-left:0.25rem;">Click to review</span></span>
+  </summary>
+  {{if $isMatched}}
+  <div style="display:flex;align-items:center;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
     <form method="post" action="/artists/mbz/{{$mbid}}/auto-match-mismatched" class="inline">
       <input type="hidden" name="redirect" value="/artists/mbz/{{$mbid}}{{if eq .Tab "discography"}}?tab=discography{{end}}">
       <button type="submit" class="btn"{{if $.RootsReadOnlyMode}} disabled title="Configure writable roots first"{{end}}>Auto Match</button>
     </form>
-    {{end}}
   </div>
+  {{end}}
   <div class="table-wrap" style="margin-top:0.45rem;"><table>
     <thead><tr><th>Local Album</th><th>Issue</th><th>Expected Release Group</th><th class="col-actions">Action</th></tr></thead>
     <tbody>
@@ -180,7 +182,7 @@
       {{end}}
     </tbody>
   </table></div>
-</div>
+</details>
 {{end}}
 </div>
 

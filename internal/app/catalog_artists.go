@@ -686,9 +686,8 @@ func (b *StoreBackend) tryResolveLocalArtistRemote(ctx context.Context, name str
 	switch sv.Status {
 	case "idle":
 		_ = b.RefreshSearch(ctx, name)
-		view.Status = "loading"
 	case "loading":
-		view.Status = "loading"
+		// Keep local profile status clean; local-only artist view does not poll discography.
 	default:
 		if sv.Error != "" {
 			view.Error = sv.Error
@@ -1330,11 +1329,28 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 	}
 
 	var out []ArtistMismatchedAlbum
+	seen := make(map[string]bool)
+	dedupKey := func(alb LibraryAlbumRow, actualRG string) string {
+		normTitle := matcher.NormalizeText(alb.Title)
+		group := domain.NormalizeMBID(alb.ReleaseMBID)
+		if group == "" {
+			group = actualRG
+		}
+		if group == "" {
+			group = domain.NormalizeMBID(alb.ReleaseGroupMBID)
+		}
+		return normTitle + "\x00" + group
+	}
 	for _, alb := range albums {
 		relMBID := domain.NormalizeMBID(alb.ReleaseMBID)
 		actualRG := resolvedAlbumRG(alb, releaseRGMap, trackRGMap)
 		if actualRG != "" {
 			if _, ok := expectedRGs[actualRG]; !ok {
+				key := dedupKey(alb, actualRG)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
 				expHint := ""
 				if expRG, titleHit := rgByTitle[matcher.NormalizeText(alb.Title)]; titleHit {
 					expHint = fmt.Sprintf("%s (%s)", expRG.Title, expRG.MBID)
@@ -1350,6 +1366,11 @@ func DetectArtistMismatchedAlbums(albums []LibraryAlbumRow, view *ArtistDetailVi
 		}
 		if relMBID == "" {
 			if expRG, titleHit := rgByTitle[matcher.NormalizeText(alb.Title)]; titleHit {
+				key := dedupKey(alb, "")
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
 				out = append(out, ArtistMismatchedAlbum{
 					Album:      alb,
 					ExpectedRG: fmt.Sprintf("%s (%s)", expRG.Title, expRG.MBID),
