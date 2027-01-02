@@ -27,6 +27,7 @@
 <div class="card">
   <form method="get" action="/activity" class="inline">
     <input type="hidden" name="tab" value="{{.Activity.Tab}}">
+    {{if and (eq .Activity.Tab "cutoff") .Activity.CutoffView}}<input type="hidden" name="view" value="{{.Activity.CutoffView}}">{{end}}
     <input type="search" name="filter" value="{{.Activity.Filter}}" placeholder="Filter artist, title, error..." size="24" hx-get="/activity" hx-trigger="input changed delay:250ms, search" hx-target="#activity-results" hx-select="#activity-results" hx-select-oob="#activity-tabs" hx-swap="outerHTML" hx-push-url="true" hx-include="closest form" hx-sync="this:replace">
     <button type="submit">Filter</button>
   </form>

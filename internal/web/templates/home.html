@@ -57,7 +57,7 @@
     <span class="muted">Actionable items requiring review</span>
   </div>
   <div class="actions">
-    {{if gt .Home.FailedWanted 0}}<a class="btn" href="/activity?tab=queue">{{.Home.FailedWanted}} Failed Download(s) →</a>{{end}}
+    {{if gt .Home.FailedWanted 0}}<a class="btn" href="/activity?tab=queue&amp;filter=failed">{{.Home.FailedWanted}} Failed Download(s) →</a>{{end}}
     {{if gt .Home.QuarantineCnt 0}}<a class="btn" href="/quarantine">{{.Home.QuarantineCnt}} Quarantined Item(s) →</a>{{end}}
     {{if gt .Home.FailedJobs 0}}<a class="btn" href="/maintenance/health">{{.Home.FailedJobs}} Failed Job(s) →</a>{{end}}
     {{if gt .Home.Footer.ReviewCnt 0}}<a class="btn" href="/review">{{.Home.Footer.ReviewCnt}} Review Item(s) →</a>{{end}}

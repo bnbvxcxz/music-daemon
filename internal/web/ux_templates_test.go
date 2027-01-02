@@ -150,3 +150,47 @@ func TestQueueRowsOmitShowWindowTopAndDeleteReturnsOOBTabs(t *testing.T) {
 		t.Fatalf("expected OOB #activity-tabs update on HTMX delete, got: %q", body)
 	}
 }
+
+func TestTemplatesPreserveFilterSortAndPaginationState(t *testing.T) {
+	libData, err := templateFS.ReadFile("templates/library.html")
+	if err != nil {
+		t.Fatalf("read library.html: %v", err)
+	}
+	lib := string(libData)
+	for _, want := range []string{
+		`name="view" value="{{.Library.Query.View}}"`,
+		`name="limit" value="{{.Library.Pagination.Limit}}"`,
+		`{{if .Library.Query.Dismissed}}&dismissed=1{{end}}`,
+	} {
+		if !strings.Contains(lib, want) {
+			t.Fatalf("library.html missing %q", want)
+		}
+	}
+
+	queueData, err := templateFS.ReadFile("templates/queue.html")
+	if err != nil {
+		t.Fatalf("read queue.html: %v", err)
+	}
+	if !strings.Contains(string(queueData), `name="view" value="{{.Activity.CutoffView}}"`) {
+		t.Fatalf("queue.html cutoff filter form must preserve view")
+	}
+
+	searchData, err := templateFS.ReadFile("templates/search.html")
+	if err != nil {
+		t.Fatalf("read search.html: %v", err)
+	}
+	search := string(searchData)
+	for _, want := range []string{`&artpage={{.ArtistPagination.Page}}`, `&apage={{.AlbumPagination.Page}}`, `&tpage={{.TrackPagination.Page}}`} {
+		if !strings.Contains(search, want) {
+			t.Fatalf("search.html polling URL missing %q", want)
+		}
+	}
+
+	homeData, err := templateFS.ReadFile("templates/home.html")
+	if err != nil {
+		t.Fatalf("read home.html: %v", err)
+	}
+	if !strings.Contains(string(homeData), `/activity?tab=queue&amp;filter=failed`) {
+		t.Fatalf("home.html Failed Download(s) link must include filter=failed")
+	}
+}

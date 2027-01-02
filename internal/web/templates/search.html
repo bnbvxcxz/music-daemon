@@ -39,7 +39,7 @@
 {{end}}
 
 {{define "search_results"}}
-<div id="search-results" {{if and .Query (ne .Scope "local") (eq .Status "loading")}}hx-get="/search/results?scope={{.Scope}}&q={{urlquery .Query}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
+<div id="search-results" {{if and .Query (ne .Scope "local") (eq .Status "loading")}}hx-get="/search/results?scope={{.Scope}}&q={{urlquery .Query}}{{if gt .ArtistPagination.Page 1}}&artpage={{.ArtistPagination.Page}}{{end}}{{if gt .AlbumPagination.Page 1}}&apage={{.AlbumPagination.Page}}{{end}}{{if gt .TrackPagination.Page 1}}&tpage={{.TrackPagination.Page}}{{end}}" hx-trigger="every 1s [document.visibilityState === 'visible']" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-disinherit="hx-select hx-target hx-swap"{{end}}>
   {{if and (ne .Scope "local") (eq .Status "loading")}}
   <div class="card">
     <span class="badge badge-warn"><span class="md-spinner"></span>Searching MusicBrainz...</span>
