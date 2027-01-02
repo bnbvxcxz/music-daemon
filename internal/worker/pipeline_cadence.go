@@ -5,6 +5,8 @@ import (
 	"log"
 	"strconv"
 	"time"
+
+	"github.com/bnbvxcxz/music-daemon/internal/domain"
 )
 
 type cadenceTracker struct {
@@ -165,7 +167,9 @@ func (w *Worker) runHeavyCadence(ctx context.Context, now time.Time, cfg SleepCo
 
 func (w *Worker) enqueueCadenceMetadataMatch(ctx context.Context, now time.Time, cfg SleepConfig, st *cadenceTracker) {
 	metaInterval := time.Duration(max(cfg.MissingHours, 6)) * time.Hour
-	if now.Sub(st.lastMetadataMatchAt) < metaInterval {
+	if elapsed := now.Sub(st.lastMetadataMatchAt); elapsed < metaInterval {
+		domain.Debugf("cadence: metadata_match skipped (interval=%s elapsed=%s next_due_in=%s)",
+			metaInterval, elapsed.Round(time.Second), (metaInterval - elapsed).Round(time.Second))
 		return
 	}
 	if _, err := w.queue.EnqueueIdempotent(ctx, JobKindMetadataMatch, MetadataMatchPayload{Limit: defaultMetadataMatchLimit, Source: "cadence"}, "source", "cadence", now); err != nil {

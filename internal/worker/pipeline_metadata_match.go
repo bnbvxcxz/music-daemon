@@ -69,6 +69,7 @@ type MetadataMatchSummary struct {
 	Matched              int
 	SkippedLowConfidence int
 	SkippedIgnored       int
+	SkippedCooldown      int
 	DeferredMBOutage     int
 	TagWriteFailures     int
 }
@@ -143,6 +144,7 @@ func (b *metadataMatchBatch) evalGroup(ctx context.Context, w *Worker, grp local
 		return true
 	}
 	if ent, ok := b.cooldowns[grp.key]; ok && ent.CooldownUntil.After(b.now) {
+		b.sum.SkippedCooldown++
 		return true
 	}
 	b.processed++
@@ -328,8 +330,13 @@ func (w *Worker) recordMetadataMatchSummary(ctx context.Context, sum MetadataMat
 			log.Printf("WARN metadata_match: save last summary: %v", err)
 		}
 	}
-	log.Printf("metadata_match batch: matched=%d skipped_low_confidence=%d skipped_ignored=%d deferred_mb_outage=%d",
-		sum.Matched, sum.SkippedLowConfidence, sum.SkippedIgnored, sum.DeferredMBOutage)
+	if sum.Matched == 0 && sum.SkippedLowConfidence == 0 && sum.DeferredMBOutage == 0 {
+		log.Printf("INFO metadata_match batch: skipped eligible=0 cooldown=%d dismissed=%d",
+			sum.SkippedCooldown, sum.SkippedIgnored)
+		return
+	}
+	log.Printf("metadata_match batch: matched=%d skipped_low_confidence=%d skipped_ignored=%d skipped_cooldown=%d deferred_mb_outage=%d",
+		sum.Matched, sum.SkippedLowConfidence, sum.SkippedIgnored, sum.SkippedCooldown, sum.DeferredMBOutage)
 }
 
 func groupUnmatchedLocalAlbums(rows []store.LibraryTrackRow) []localAlbumGroup {
