@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -184,6 +185,11 @@ func isSingleArtistAlbum(relArtist string, tracks []TrackRow) bool {
 	return ra != ""
 }
 
+var (
+	reHTTP503 = regexp.MustCompile(`\b503\b`)
+	reHTTP429 = regexp.MustCompile(`\b429\b`)
+)
+
 func formatReadableError(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -191,12 +197,12 @@ func formatReadableError(raw string) string {
 	}
 	low := strings.ToLower(s)
 	switch {
-	case strings.Contains(low, "503") || strings.Contains(low, "service unavailable") || strings.Contains(low, "temporarily busy"):
+	case reHTTP503.MatchString(low) || strings.Contains(low, "service unavailable") || strings.Contains(low, "temporarily busy"):
 		if strings.Contains(low, "musicbrainz") || strings.Contains(low, "/ws/2/") || strings.Contains(low, "mb ") {
 			return "MusicBrainz unavailable (HTTP 503) — retrying"
 		}
 		return "Upstream service unavailable (HTTP 503)"
-	case strings.Contains(low, "429") || strings.Contains(low, "rate limit") || strings.Contains(low, "too many requests"):
+	case reHTTP429.MatchString(low) || strings.Contains(low, "rate limit") || strings.Contains(low, "too many requests"):
 		return "Rate limited (HTTP 429) — retrying"
 	case strings.Contains(low, "circuit breaker"):
 		return "Upstream temporarily paused (circuit breaker)"

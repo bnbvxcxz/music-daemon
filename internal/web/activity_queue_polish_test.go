@@ -87,6 +87,9 @@ func TestActivityQueuePolish(t *testing.T) {
 	if summary503 != "MusicBrainz unavailable (HTTP 503) — retrying" {
 		t.Fatalf("unexpected 503 summary: %q", summary503)
 	}
+	if got := formatReadableError(`Post "http://slskd:5030/api/v0/searches": context deadline exceeded (Client.Timeout)`); got != "Transfer or search timed out" {
+		t.Fatalf("port 5030 must not match HTTP 503, got %q", got)
+	}
 
 	// 3. Rendered /queue/rows HTML check.
 	qb := &queuePolishBackend{

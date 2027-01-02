@@ -8,6 +8,9 @@ import (
 func TestStorageRollupsOrderingAndEmptyLibrary(t *testing.T) {
 	ctx := context.Background()
 	st := openTestPostgres(t)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
 
 	// Empty library edge case.
 	totals, err := st.Tracks().GetStorageTotals(ctx)
