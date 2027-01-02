@@ -281,3 +281,56 @@ func TestResponsiveTableAndDropdownViewportGuards(t *testing.T) {
 		t.Fatalf("release_detail.html edition switcher menu-pop must clamp width to viewport")
 	}
 }
+
+type blockingMBIDSearchBackend struct {
+	*fakeWebBackend
+	resolveCalls int
+	resolvedURL  string
+}
+
+func (b *blockingMBIDSearchBackend) GetSearch(_ context.Context, q string) (app.SearchView, error) {
+	return app.SearchView{Query: q, Status: "idle"}, nil
+}
+
+func (b *blockingMBIDSearchBackend) ResolveSearchMBIDRemote(_ context.Context, _ string) (app.SearchView, bool) {
+	b.resolveCalls++
+	return app.SearchView{Status: "ready", ExactTargetURL: b.resolvedURL}, true
+}
+
+func TestSearchPageDoesNotBlockOnRemoteMBIDLookup(t *testing.T) {
+	const mbid = "11111111-1111-4111-8111-111111111111"
+	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
+	be := &blockingMBIDSearchBackend{
+		fakeWebBackend: &fakeWebBackend{guard: guard},
+		resolvedURL:    "/artists/mbz/" + mbid,
+	}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// SSR GET /search?q=<mbid> must NOT call ResolveSearchMBIDRemote synchronously.
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q="+mbid, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /search?q=%s status=%d", mbid, rec.Code)
+	}
+	if be.resolveCalls != 0 {
+		t.Fatalf("SSR GET /search blocked on ResolveSearchMBIDRemote (%d calls)", be.resolveCalls)
+	}
+	if !strings.Contains(rec.Body.String(), `hx-get="/search/results?scope=unified&amp;q=`+mbid+`"`) && !strings.Contains(rec.Body.String(), `hx-get="/search/results?scope=unified&q=`+mbid+`"`) {
+		t.Fatalf("SSR GET /search must render polling trigger for async MBID resolution")
+	}
+
+	// Async poll GET /search/results?q=<mbid> resolves and sends HX-Redirect.
+	reqPoll := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search/results?scope=unified&q="+mbid, nil)
+	reqPoll.Header.Set("HX-Request", "true")
+	recPoll := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recPoll, reqPoll)
+	if recPoll.Code != http.StatusOK || be.resolveCalls != 1 {
+		t.Fatalf("GET /search/results status=%d resolveCalls=%d", recPoll.Code, be.resolveCalls)
+	}
+	if got := recPoll.Header().Get("HX-Redirect"); got != "/artists/mbz/"+mbid {
+		t.Fatalf("HX-Redirect = %q, want %q", got, "/artists/mbz/"+mbid)
+	}
+}

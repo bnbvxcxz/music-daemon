@@ -414,14 +414,10 @@ func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if scope != "local" && q != "" && view.ExactTargetURL == "" && isDirectMBIDQuery(q) {
-		if res, ok := s.backend.(searchMBIDResolver); ok {
-			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
-				view = rv
-			} else if len(view.LocalArtists) == 0 && len(view.LocalAlbums) == 0 && len(view.LocalTracks) == 0 {
-				view.Status = "not_found"
-				view.Error = "MBID not found on MusicBrainz"
-			}
+	mbidQuery := scope != "local" && q != "" && view.ExactTargetURL == "" && isDirectMBIDQuery(q)
+	if mbidQuery {
+		if _, ok := s.backend.(searchMBIDResolver); ok && view.Status != "ready" && view.Status != "not_found" && view.Status != "error" {
+			view.Status = "loading"
 		}
 	}
 	if view.ExactTargetURL != "" {
@@ -433,7 +429,7 @@ func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, view.ExactTargetURL, http.StatusSeeOther)
 		return
 	}
-	if scope != "local" && q != "" && view.Status == "idle" {
+	if scope != "local" && q != "" && view.Status == "idle" && !mbidQuery {
 		_ = s.backend.RefreshSearch(ctx, q)
 		view, _ = s.backend.GetSearch(ctx, q)
 	}
@@ -467,6 +463,11 @@ func (s *Server) handleSearchResults(w http.ResponseWriter, r *http.Request) {
 		if res, ok := s.backend.(searchMBIDResolver); ok {
 			if rv, found := res.ResolveSearchMBIDRemote(ctx, q); found {
 				view = rv
+				if view.ExactTargetURL != "" && r.Header.Get("HX-Request") == "true" {
+					w.Header().Set("HX-Redirect", view.ExactTargetURL)
+					w.WriteHeader(http.StatusOK)
+					return
+				}
 			} else if len(view.LocalArtists) == 0 && len(view.LocalAlbums) == 0 && len(view.LocalTracks) == 0 {
 				view.Status = "not_found"
 				view.Error = "MBID not found on MusicBrainz"
