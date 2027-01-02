@@ -216,3 +216,21 @@ func TestHealthActionsUseTargetedHTMXWithoutBoostFalse(t *testing.T) {
 		}
 	}
 }
+
+func TestMobileTabBarOffsetsFloatingOverlays(t *testing.T) {
+	data, err := staticFS.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	css := string(data)
+	for _, want := range []string{
+		`--mobile-tab-h: 48px`,
+		`height: var(--mobile-tab-h)`,
+		`bottom: calc(var(--dock-h, 2.35rem) + var(--mobile-tab-h) + 0.5rem)`,
+		`padding-bottom: calc(6.5rem + var(--mobile-tab-h))`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("app.css missing mobile tab bar offset %q", want)
+		}
+	}
+}

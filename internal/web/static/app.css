@@ -441,17 +441,29 @@ button.is-loading {
 }
 .mobile-tab-bar { display: none; }
 @media (max-width: 768px) {
+  :root { --mobile-tab-h: 48px; }
   .mobile-tab-bar {
     position: fixed;
     left: 0;
     right: 0;
     bottom: var(--dock-h, 0px);
+    height: var(--mobile-tab-h);
     z-index: 45;
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     background: var(--surface, #161b22);
     border-top: 1px solid var(--border);
-    padding: 0.25rem 0;
+    padding: 0;
+  }
+  .floating-bulk-bar,
+  .upload-float-pill {
+    bottom: calc(var(--dock-h, 2.35rem) + var(--mobile-tab-h) + 0.5rem);
+  }
+  .main-content {
+    padding-bottom: calc(6.5rem + var(--mobile-tab-h));
+  }
+  body.has-audio-preview .main-content {
+    padding-bottom: calc(9.75rem + var(--mobile-tab-h));
   }
   .mobile-tab-bar a,
   .mobile-tab-bar button {
