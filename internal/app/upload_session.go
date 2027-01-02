@@ -88,6 +88,7 @@ type UploadTrackPreview struct {
 	Genres           string   `json:"genres"`
 	DurationMS       int      `json:"duration_ms"`
 	Quality          string   `json:"quality"`
+	ISRC             string   `json:"isrc,omitempty"`
 	ReleaseMBID      string   `json:"release_mbid,omitempty"`
 	RecordingMBID    string   `json:"recording_mbid,omitempty"`
 	ReleaseGroupMBID string   `json:"release_group_mbid,omitempty"`
@@ -95,40 +96,63 @@ type UploadTrackPreview struct {
 	ArtistMBIDs      []string `json:"artist_mbids,omitempty"`
 	AlbumArtistMBIDs []string `json:"album_artist_mbids,omitempty"`
 	AcoustIDScore    float64  `json:"acoustid_score,omitempty"`
+	FPCalcHash       string   `json:"fpcalc_hash,omitempty"`
+	FPCalcDone       bool     `json:"fpcalc_done,omitempty"`
+	AcoustIDDone     bool     `json:"acoustid_done,omitempty"`
+	MatchDone        bool     `json:"match_done,omitempty"`
+	Duplicate        bool     `json:"duplicate_existing,omitempty"`
+	ImportState      string   `json:"import_state,omitempty"`
+	LastError        string   `json:"last_error,omitempty"`
 	FullPath         string   `json:"-"`
 	BitrateKbps      int      `json:"bitrate_kbps,omitempty"`
 	BitDepth         int      `json:"bit_depth,omitempty"`
 	SampleRate       int      `json:"sample_rate,omitempty"`
+	SizeBytes        int64    `json:"size_bytes,omitempty"`
+	MtimeNs          int64    `json:"mtime_ns,omitempty"`
 }
 
 // UploadAlbumGroup represents UploadAlbumGroup data.
 type UploadAlbumGroup struct {
-	Key         string               `json:"key"`
-	AlbumTitle  string               `json:"album_title"`
-	AlbumArtist string               `json:"album_artist"`
-	Year        int                  `json:"year"`
-	Genres      string               `json:"genres"`
-	ReleaseMBID string               `json:"release_mbid,omitempty"`
-	Tracks      []UploadTrackPreview `json:"tracks"`
+	Key                string               `json:"key"`
+	AlbumTitle         string               `json:"album_title"`
+	AlbumArtist        string               `json:"album_artist"`
+	Year               int                  `json:"year"`
+	Genres             string               `json:"genres"`
+	MultiDisc          bool                 `json:"multi_disc,omitempty"`
+	DuplicateCount     int                  `json:"duplicate_count,omitempty"`
+	ReleaseMBID        string               `json:"release_mbid,omitempty"`
+	MatchPhase         string               `json:"match_phase,omitempty"`
+	CanRetry           bool                 `json:"can_retry,omitempty"`
+	CanImportUnmatched bool                 `json:"can_import_unmatched,omitempty"`
+	LastError          string               `json:"last_error,omitempty"`
+	RetryAt            *time.Time           `json:"retry_at,omitempty"`
+	Tracks             []UploadTrackPreview `json:"tracks"`
 }
 
 // UploadSession represents UploadSession data.
 type UploadSession struct {
-	ID            string               `json:"id"`
-	Status        string               `json:"status"` // uploading, extracting, ready, importing, done, error
-	Message       string               `json:"message,omitempty"`
-	Error         string               `json:"error,omitempty"`
-	Files         []UploadFileEntry    `json:"files"`
-	Tracks        []UploadTrackPreview `json:"tracks,omitempty"`
-	AlbumGroups   []UploadAlbumGroup   `json:"album_groups,omitempty"`
-	TotalBytes    int64                `json:"total_bytes"`
-	ReceivedBytes int64                `json:"received_bytes"`
-	ImportedCount int                  `json:"imported_count"`
-	TotalTracks   int                  `json:"total_tracks"`
-	ResultURL     string               `json:"result_url,omitempty"`
-	ResultLabel   string               `json:"result_label,omitempty"`
-	CreatedAt     time.Time            `json:"created_at"`
-	UpdatedAt     time.Time            `json:"updated_at"`
+	ID                 string               `json:"id"`
+	Status             string               `json:"status"` // uploading, extracting, ready, importing, partial_failed, done, error
+	Phase              string               `json:"phase,omitempty"`
+	Message            string               `json:"message,omitempty"`
+	Error              string               `json:"error,omitempty"`
+	Files              []UploadFileEntry    `json:"files"`
+	Tracks             []UploadTrackPreview `json:"tracks,omitempty"`
+	AlbumGroups        []UploadAlbumGroup   `json:"album_groups,omitempty"`
+	TotalBytes         int64                `json:"total_bytes"`
+	ReceivedBytes      int64                `json:"received_bytes"`
+	Done               int                  `json:"done,omitempty"`
+	Total              int                  `json:"total,omitempty"`
+	ETASec             int                  `json:"eta_sec,omitempty"`
+	ImportedCount      int                  `json:"imported_count"`
+	TotalTracks        int                  `json:"total_tracks"`
+	CanRetry           bool                 `json:"can_retry,omitempty"`
+	CanImportUnmatched bool                 `json:"can_import_unmatched,omitempty"`
+	RetryAt            *time.Time           `json:"retry_at,omitempty"`
+	ResultURL          string               `json:"result_url,omitempty"`
+	ResultLabel        string               `json:"result_label,omitempty"`
+	CreatedAt          time.Time            `json:"created_at"`
+	UpdatedAt          time.Time            `json:"updated_at"`
 }
 
 // UploadTrackOverride holds per-track tag overrides during upload import.
@@ -676,11 +700,15 @@ func (b *StoreBackend) uploadCacheGetDirtyOrDisk(ctx context.Context, id string)
 	return b.loadUploadSessionDisk(ctx, id)
 }
 
-// ListUploadSessions lists recent upload sessions without running expiry cleanup.
+// ListUploadSessions lists upload sessions without a hardcoded 15-item cap.
 func (b *StoreBackend) ListUploadSessions(ctx context.Context) []UploadSession {
+	items, _, err := b.ListUploadSessionsPage(ctx, 200, 0)
+	if err == nil && len(items) > 0 {
+		return items
+	}
 	root := b.UploadRoot(ctx)
-	entries, err := os.ReadDir(root)
-	if err != nil {
+	entries, rErr := os.ReadDir(root)
+	if rErr != nil {
 		return nil
 	}
 	var out []UploadSession
@@ -688,15 +716,80 @@ func (b *StoreBackend) ListUploadSessions(ctx context.Context) []UploadSession {
 		if !e.IsDir() {
 			continue
 		}
-		if sess, err := b.LoadUploadSession(ctx, e.Name()); err == nil {
+		if sess, lErr := b.LoadUploadSession(ctx, e.Name()); lErr == nil {
 			out = append(out, *sess)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
-	if len(out) > 15 {
-		out = out[:15]
-	}
 	return out
+}
+
+// ListUploadSessionsPage returns a paginated list of upload sessions from Postgres
+// (or from disk when the database is unavailable).
+func (b *StoreBackend) ListUploadSessionsPage(ctx context.Context, limit, offset int) ([]UploadSession, int, error) {
+	if limit <= 0 {
+		limit = 25
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if b.st != nil && b.st.HasDB() {
+		rows, total, err := b.st.Uploads().ListSessionsPage(ctx, limit, offset)
+		if err != nil {
+			return nil, 0, err
+		}
+		out := make([]UploadSession, 0, len(rows))
+		for _, r := range rows {
+			var files []UploadFileEntry
+			if len(r.FilesJSON) > 0 {
+				_ = json.Unmarshal(r.FilesJSON, &files)
+			}
+			out = append(out, UploadSession{
+				ID:                 r.ID,
+				Status:             r.Status,
+				Phase:              r.Phase,
+				Message:            r.Message,
+				Error:              r.LastError,
+				Files:              files,
+				TotalBytes:         r.TotalBytes,
+				ReceivedBytes:      r.ReceivedBytes,
+				Done:               r.Done,
+				Total:              r.Total,
+				ETASec:             r.ETASec,
+				ImportedCount:      r.ImportedCount,
+				TotalTracks:        r.TotalTracks,
+				CanRetry:           r.CanRetry,
+				CanImportUnmatched: r.CanImportUnmatched,
+				RetryAt:            r.RetryAt,
+				ResultURL:          r.ResultURL,
+				ResultLabel:        r.ResultLabel,
+				CreatedAt:          r.CreatedAt,
+				UpdatedAt:          r.UpdatedAt,
+			})
+		}
+		return out, total, nil
+	}
+	root := b.UploadRoot(ctx)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, 0, nil
+	}
+	var all []UploadSession
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if sess, lErr := b.LoadUploadSession(ctx, e.Name()); lErr == nil {
+			all = append(all, *sess)
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
+	total := len(all)
+	if offset >= total {
+		return nil, total, nil
+	}
+	end := min(offset+limit, total)
+	return all[offset:end], total, nil
 }
 
 func isSafeSessionID(id string) bool {
@@ -726,7 +819,8 @@ func (b *StoreBackend) ResolveUploadTrackPath(sessDir, relPath string) string {
 	return ""
 }
 
-// GroupUploadTracksByAlbum groups uploaded track previews into album groups.
+// GroupUploadTracksByAlbum groups uploaded track previews into album groups,
+// stripping Disc/CD/Disk folder suffixes so multi-disc uploads stay together.
 func GroupUploadTracksByAlbum(tracks []UploadTrackPreview) []UploadAlbumGroup {
 	if len(tracks) == 0 {
 		return nil
@@ -734,7 +828,7 @@ func GroupUploadTracksByAlbum(tracks []UploadTrackPreview) []UploadAlbumGroup {
 	groupOrder := make([]string, 0)
 	byKey := make(map[string]*UploadAlbumGroup)
 	for _, t := range tracks {
-		parent := filepath.ToSlash(filepath.Dir(filepath.ToSlash(t.RelPath)))
+		parent := stripUploadDiscFolder(filepath.ToSlash(filepath.Dir(filepath.ToSlash(t.RelPath))))
 		if parent == "." || parent == "" {
 			parent = "root"
 		}
@@ -757,6 +851,12 @@ func GroupUploadTracksByAlbum(tracks []UploadTrackPreview) []UploadAlbumGroup {
 			}
 			byKey[key] = grp
 			groupOrder = append(groupOrder, key)
+		}
+		if t.Disc > 1 {
+			grp.MultiDisc = true
+		}
+		if t.Duplicate {
+			grp.DuplicateCount++
 		}
 		mergeTrackIntoAlbumGroup(grp, t)
 	}

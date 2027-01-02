@@ -435,11 +435,13 @@ func (s *Server) handleExtractUploadSession(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
 	}
+	status := http.StatusOK
 	if !alreadyDone {
 		s.backend.StartUploadExtract(id)
+		status = http.StatusAccepted
 	}
 
-	writeJSON(w, http.StatusOK, sess)
+	writeJSON(w, status, sess)
 }
 
 func (s *Server) handleFingerprintUploadSession(w http.ResponseWriter, r *http.Request) {
@@ -616,15 +618,17 @@ func (s *Server) handleImportUploadSession(w http.ResponseWriter, r *http.Reques
 	}
 	unlock()
 
+	status := http.StatusOK
 	if !alreadyDone {
 		if req.Actor == "" {
 			req.Actor = domain.ActorFromContext(r.Context())
 		}
 		log.Printf("upload[%s] stage=import_queued mode=%q albums=%d", id, req.Mode, len(req.Albums))
 		s.backend.StartUploadImport(id, req)
+		status = http.StatusAccepted
 	}
 
-	writeJSON(w, http.StatusOK, sess)
+	writeJSON(w, status, sess)
 }
 
 func (s *Server) handleDeleteUploadSession(w http.ResponseWriter, r *http.Request) {

@@ -12,19 +12,104 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/judge"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
 )
 
-// StartUploadExtract runs RunUploadExtract asynchronously under StoreBackend's tracked lifecycle.
+const (
+	// DefaultUploadMaxExtractBytes is the default extracted archive byte budget (16 GiB).
+	DefaultUploadMaxExtractBytes int64 = 16 << 30
+	// DefaultUploadMaxExtractEntries is the default extracted archive entry count budget.
+	DefaultUploadMaxExtractEntries = 10000
+	// DefaultUploadMinFreeMiB is the default minimum free disk space required before extraction (1 GiB).
+	DefaultUploadMinFreeMiB int64 = 1024
+	// DefaultUploadExtractIdleTimeout is the default stall timeout with no progress during extraction.
+	DefaultUploadExtractIdleTimeout = 5 * time.Minute
+	// DefaultUploadImportTrackTimeout is the default per-track timeout during import.
+	DefaultUploadImportTrackTimeout = 60 * time.Second
+)
+
+// UploadPipelineConfig holds configurable limits for durable upload extraction and import.
+type UploadPipelineConfig struct {
+	MaxExtractBytes    int64
+	MaxExtractEntries  int
+	MinFreeMiB         int64
+	ProbeWorkers       int
+	ExtractIdleTimeout time.Duration
+	ImportTrackTimeout time.Duration
+}
+
+// DefaultUploadPipelineConfig returns the default upload pipeline configuration.
+func DefaultUploadPipelineConfig() UploadPipelineConfig {
+	return UploadPipelineConfig{
+		MaxExtractBytes:    DefaultUploadMaxExtractBytes,
+		MaxExtractEntries:  DefaultUploadMaxExtractEntries,
+		MinFreeMiB:         DefaultUploadMinFreeMiB,
+		ProbeWorkers:       min(max(runtime.GOMAXPROCS(0), 1), 4),
+		ExtractIdleTimeout: DefaultUploadExtractIdleTimeout,
+		ImportTrackTimeout: DefaultUploadImportTrackTimeout,
+	}
+}
+
+// SetUploadPipelineConfig configures upload extraction/import budgets and worker concurrency.
+func (b *StoreBackend) SetUploadPipelineConfig(cfg UploadPipelineConfig) {
+	b.mu.Lock()
+	b.uploadCfg = cfg
+	b.mu.Unlock()
+}
+
+func (b *StoreBackend) effectiveUploadConfig() UploadPipelineConfig {
+	def := DefaultUploadPipelineConfig()
+	if b == nil {
+		return def
+	}
+	b.mu.RLock()
+	cfg := b.uploadCfg
+	b.mu.RUnlock()
+	if cfg.MaxExtractBytes <= 0 {
+		cfg.MaxExtractBytes = def.MaxExtractBytes
+	}
+	if cfg.MaxExtractEntries <= 0 {
+		cfg.MaxExtractEntries = def.MaxExtractEntries
+	}
+	if cfg.MinFreeMiB <= 0 {
+		cfg.MinFreeMiB = def.MinFreeMiB
+	}
+	if cfg.ProbeWorkers <= 0 {
+		cfg.ProbeWorkers = def.ProbeWorkers
+	}
+	if cfg.ExtractIdleTimeout <= 0 {
+		cfg.ExtractIdleTimeout = def.ExtractIdleTimeout
+	}
+	if cfg.ImportTrackTimeout <= 0 {
+		cfg.ImportTrackTimeout = def.ImportTrackTimeout
+	}
+	return cfg
+}
+
+// StartUploadExtract enqueues a durable upload_extract job when a queue is attached,
+// falling back to a tracked goroutine only when running without a job queue.
 func (b *StoreBackend) StartUploadExtract(id string) {
+	if b.queue != nil {
+		payload := worker.UploadJobPayload{SessionID: id}
+		if _, err := b.queue.EnqueueIdempotent(b.bgCtxOr(context.Background()), worker.JobKindUploadExtract, payload, "session_id", id, time.Now().UTC()); err == nil {
+			return
+		} else {
+			log.Printf("WARN upload[%s] enqueue upload_extract failed, falling back to tracked goroutine: %v", id, err)
+		}
+	}
 	b.goTracked(context.Background(), func(ctx context.Context) {
 		domain.RunSafe("upload extract", func() { b.runUploadExtract(ctx, id) })
 	})
@@ -35,31 +120,89 @@ func (b *StoreBackend) RunUploadExtract(id string) {
 	b.runUploadExtract(b.bgCtxOr(context.Background()), id)
 }
 
+// RunUploadExtractJob executes a durable upload_extract job.
+func (b *StoreBackend) RunUploadExtractJob(ctx context.Context, id string) error {
+	return b.runUploadExtractErr(ctx, id)
+}
+
+type idleWatchdog struct {
+	timeout time.Duration
+	timer   *time.Timer
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	stopped bool
+}
+
+func newIdleWatchdog(parent context.Context, timeout time.Duration) (context.Context, *idleWatchdog) {
+	ctx, cancel := context.WithCancel(parent)
+	w := &idleWatchdog{timeout: timeout, cancel: cancel}
+	w.timer = time.AfterFunc(timeout, func() {
+		w.mu.Lock()
+		stopped := w.stopped
+		w.mu.Unlock()
+		if !stopped {
+			cancel()
+		}
+	})
+	return ctx, w
+}
+
+func (w *idleWatchdog) Touch() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped && w.timer != nil {
+		w.timer.Reset(w.timeout)
+	}
+}
+
+func (w *idleWatchdog) Stop() {
+	w.mu.Lock()
+	w.stopped = true
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	w.mu.Unlock()
+	w.cancel()
+}
+
 func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
-	ctx, cancel := context.WithTimeout(b.bgCtxOr(parent), 10*time.Minute)
-	unreg := b.registerUploadCancel(id, cancel)
+	_ = b.runUploadExtractErr(parent, id)
+}
+
+func (b *StoreBackend) runUploadExtractErr(parent context.Context, id string) error {
+	cfg := b.effectiveUploadConfig()
+	ctx, dog := newIdleWatchdog(b.bgCtxOr(parent), cfg.ExtractIdleTimeout)
+	unreg := b.registerUploadCancel(id, dog.Stop)
 	defer unreg()
-	defer cancel()
+	defer dog.Stop()
 
 	sessDir := filepath.Join(b.UploadRoot(ctx), id)
 	rawDir := filepath.Join(sessDir, "raw")
 	extDir := filepath.Join(sessDir, "extracted")
 	_ = os.MkdirAll(extDir, 0o755)
 
-	b.UpdateUploadSessionProgress(ctx, id, "extracting", "Extracting archive...", 0, 0)
-	// Extract any archives found in rawDir.
-	if extractErr := extractUploadArchives(rawDir, extDir); extractErr != nil {
-		b.handleUploadExtractErr(ctx, id, extractErr)
-		return
+	if cfg.MinFreeMiB > 0 {
+		if err := tagger.CheckMinFreeSpace(extDir, uint64(cfg.MinFreeMiB)<<20); err != nil {
+			b.handleUploadExtractErr(ctx, id, err)
+			return err
+		}
 	}
 
-	// Collect all audio files from rawDir and extDir first so progress reports exact counts.
-	type audioCandidate struct {
-		path string
-		root string
-		rel  string
+	b.updateUploadProgressDurable(ctx, id, "extracting", "extracting", "Extracting archive...", 0, 0, 0)
+	// Extract any archives found in rawDir using configurable budget; keep raw archive until extraction succeeds.
+	budget := &archiveBudget{
+		remainingBytes:   cfg.MaxExtractBytes,
+		remainingEntries: cfg.MaxExtractEntries,
 	}
-	var candidates []audioCandidate
+	if extractErr := extractUploadArchivesWithBudget(rawDir, extDir, budget, dog.Touch); extractErr != nil {
+		b.handleUploadExtractErr(ctx, id, extractErr)
+		return extractErr
+	}
+	dog.Touch()
+
+	// Collect audio and CUE files across rawDir and extDir; pre-split CUE+image sheets so
+	// users review real individual tracks before import.
+	var cuePaths, rawAudioPaths []string
 	for _, root := range []string{rawDir, extDir} {
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
 			if walkErr == nil && d != nil {
@@ -69,22 +212,89 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 					}
 					return nil
 				}
-				if !strings.HasPrefix(d.Name(), ".") && matcher.IsAudioFile(p) {
-					rel, _ := filepath.Rel(root, p)
-					candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
+				if strings.HasPrefix(d.Name(), ".") {
+					return nil
+				}
+				if strings.EqualFold(filepath.Ext(p), ".cue") {
+					cuePaths = append(cuePaths, p)
+				} else if matcher.IsAudioFile(p) {
+					rawAudioPaths = append(rawAudioPaths, p)
 				}
 			}
 			return nil
 		})
 	}
-	tracks := make([]UploadTrackPreview, 0, len(candidates))
-	totalCand := len(candidates)
-	for i, c := range candidates {
-		if totalCand <= 50 || i == 0 || (i+1)%5 == 0 || i+1 == totalCand {
-			b.UpdateUploadSessionProgress(ctx, id, "extracting", fmt.Sprintf("Probing tags (%d/%d)...", i+1, totalCand), 0, totalCand)
+	if len(rawAudioPaths) == 1 && len(cuePaths) >= 1 {
+		splitDir := filepath.Join(extDir, "cue-split")
+		if split, sErr := worker.SplitCueImage(ctx, "", cuePaths[0], rawAudioPaths[0], splitDir); sErr == nil && len(split) > 0 {
+			rawAudioPaths = split
 		}
-		tracks = append(tracks, b.InspectUploadedAudio(ctx, c.path, c.root, c.rel))
 	}
+
+	type audioCandidate struct {
+		path string
+		root string
+		rel  string
+	}
+	candidates := make([]audioCandidate, 0, len(rawAudioPaths))
+	for _, p := range rawAudioPaths {
+		root := extDir
+		rel, err := filepath.Rel(extDir, p)
+		if err != nil || !isSubpathRel(rel) {
+			root = rawDir
+			rel, _ = filepath.Rel(rawDir, p)
+		}
+		candidates = append(candidates, audioCandidate{path: p, root: root, rel: filepath.ToSlash(rel)})
+	}
+
+	// Bounded parallel ffprobe/tag read pool: read once and persist full UploadTrackPreview.
+	tracks := make([]UploadTrackPreview, len(candidates))
+	totalCand := len(candidates)
+	if totalCand > 0 {
+		workers := min(cfg.ProbeWorkers, totalCand)
+		jobs := make(chan int, totalCand)
+		var doneCnt atomic.Int64
+		var lastCheckpoint atomic.Int64
+		startTime := time.Now()
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					c := candidates[idx]
+					prev := b.InspectUploadedAudio(ctx, c.path, c.root, c.rel)
+					tracks[idx] = prev
+					done := int(doneCnt.Add(1))
+					dog.Touch()
+					nowNs := time.Now().UnixNano()
+					prevNs := lastCheckpoint.Load()
+					if done == 1 || done%10 == 0 || done == totalCand || nowNs-prevNs >= int64(250*time.Millisecond) {
+						if lastCheckpoint.CompareAndSwap(prevNs, nowNs) || done == totalCand {
+							eta := 0
+							if elapsed := time.Since(startTime).Seconds(); elapsed > 0 && done > 0 && done < totalCand {
+								eta = int((elapsed / float64(done)) * float64(totalCand-done))
+							}
+							b.updateUploadProgressDurable(ctx, id, "extracting", "probing", fmt.Sprintf("Probing tags (%d/%d)...", done, totalCand), done, totalCand, eta)
+						}
+					}
+				}
+			}()
+		}
+		for i := range candidates {
+			jobs <- i
+		}
+		close(jobs)
+		wg.Wait()
+	}
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	sort.Slice(tracks, func(i, j int) bool {
 		if tracks[i].Disc != tracks[j].Disc {
 			return tracks[i].Disc < tracks[j].Disc
@@ -95,24 +305,153 @@ func (b *StoreBackend) runUploadExtract(parent context.Context, id string) {
 		return tracks[i].RelPath < tracks[j].RelPath
 	})
 
+	// Local-only duplicate pre-check against library_tracks (zero MusicBrainz calls).
+	b.markUploadDuplicatesLocal(ctx, tracks)
+
+	groups := GroupUploadTracksByAlbum(tracks)
+	b.persistExtractedUploadToDB(ctx, id, tracks, groups)
+
 	unlock := LockUploadSession(id)
 	if sess, err := b.LoadUploadSession(ctx, id); err == nil {
 		sess.Tracks = tracks
 		sess.TotalTracks = len(tracks)
+		sess.Done = len(tracks)
+		sess.Total = len(tracks)
+		sess.ETASec = 0
 		if len(tracks) == 0 {
 			log.Printf("ERROR upload[%s] stage=probe: no supported audio files found", id)
 			sess.Status = "error"
+			sess.Phase = "error"
 			sess.Message = "Probe failed"
 			sess.Error = "No supported audio files (.flac, .mp3, .opus, .ogg, .m4a, .wav) found."
 		} else {
-			sess.AlbumGroups = GroupUploadTracksByAlbum(tracks)
+			sess.AlbumGroups = groups
 			sess.Status = "ready"
+			sess.Phase = "ready_for_review"
 			sess.Message = fmt.Sprintf("Uploaded — ready for review (%d track(s) across %d album(s))", len(tracks), len(sess.AlbumGroups))
-			log.Printf("upload[%s] stage=ready: %s", id, sess.Message)
+			log.Printf("upload[%s] stage=ready_for_review: %s", id, sess.Message)
 		}
 		_ = b.SaveUploadSession(ctx, sess)
+		if b.st != nil && b.st.HasDB() {
+			_ = b.st.Uploads().UpsertSession(ctx, uploadSessionToRow(sess, ""))
+		}
 	}
 	unlock()
+	return nil
+}
+
+func (b *StoreBackend) updateUploadProgressDurable(ctx context.Context, id, status, phase, msg string, done, total, etaSec int) {
+	b.UpdateUploadSessionProgress(ctx, id, status, msg, done, total)
+	if b.st != nil && b.st.HasDB() {
+		_ = b.st.Uploads().UpdateSessionProgress(ctx, id, status, phase, msg, done, total, etaSec)
+	}
+}
+
+func (b *StoreBackend) markUploadDuplicatesLocal(ctx context.Context, tracks []UploadTrackPreview) {
+	if b.st == nil || !b.st.HasDB() || len(tracks) == 0 {
+		return
+	}
+	for i := range tracks {
+		if domain.IsValidMBID(tracks[i].RecordingMBID) {
+			if _, ok, err := b.st.Tracks().FindOwnedByRecording(ctx, tracks[i].RecordingMBID); err == nil && ok {
+				tracks[i].Duplicate = true
+			}
+		}
+	}
+}
+
+func (b *StoreBackend) persistExtractedUploadToDB(ctx context.Context, id string, tracks []UploadTrackPreview, groups []UploadAlbumGroup) {
+	if b.st == nil || !b.st.HasDB() {
+		return
+	}
+	_ = b.st.Uploads().UpsertSession(ctx, store.UploadSessionRow{
+		ID:          id,
+		Status:      "extracting",
+		Phase:       "grouping",
+		TotalTracks: len(tracks),
+		Total:       len(tracks),
+		Done:        len(tracks),
+	})
+	groupRows := make([]store.UploadAlbumGroupRow, 0, len(groups))
+	trackToGroup := make(map[string]string, len(tracks))
+	for _, g := range groups {
+		groupRows = append(groupRows, store.UploadAlbumGroupRow{
+			SessionID:      id,
+			GroupKey:       g.Key,
+			AlbumTitle:     g.AlbumTitle,
+			AlbumArtist:    g.AlbumArtist,
+			Year:           g.Year,
+			Genres:         g.Genres,
+			MultiDisc:      g.MultiDisc,
+			ReleaseMBID:    g.ReleaseMBID,
+			DuplicateCount: g.DuplicateCount,
+			MatchPhase:     g.MatchPhase,
+		})
+		for _, tr := range g.Tracks {
+			trackToGroup[tr.RelPath] = g.Key
+		}
+	}
+	_ = b.st.Uploads().ReplaceAlbumGroups(ctx, id, groupRows)
+	trackRows := make([]store.UploadSessionTrackRow, 0, len(tracks))
+	for _, tr := range tracks {
+		trackRows = append(trackRows, store.UploadSessionTrackRow{
+			SessionID:         id,
+			GroupKey:          trackToGroup[tr.RelPath],
+			RelPath:           tr.RelPath,
+			SrcPath:           tr.FullPath,
+			Title:             tr.Title,
+			Artist:            tr.Artist,
+			Album:             tr.Album,
+			AlbumArtist:       tr.AlbumArtist,
+			DiscNumber:        tr.Disc,
+			TrackNumber:       tr.Track,
+			Year:              tr.Year,
+			Genres:            tr.Genres,
+			DurationMS:        tr.DurationMS,
+			BitrateKbps:       tr.BitrateKbps,
+			BitDepth:          tr.BitDepth,
+			SampleRate:        tr.SampleRate,
+			SizeBytes:         tr.SizeBytes,
+			MtimeNs:           tr.MtimeNs,
+			Quality:           tr.Quality,
+			ISRC:              tr.ISRC,
+			ReleaseMBID:       tr.ReleaseMBID,
+			RecordingMBID:     tr.RecordingMBID,
+			ReleaseGroupMBID:  tr.ReleaseGroupMBID,
+			ReleaseTrackMBID:  tr.ReleaseTrackMBID,
+			ArtistMBIDs:       tr.ArtistMBIDs,
+			AlbumArtistMBIDs:  tr.AlbumArtistMBIDs,
+			DuplicateExisting: tr.Duplicate,
+			ImportState:       "pending",
+		})
+	}
+	_ = b.st.Uploads().UpsertSessionTracks(ctx, id, trackRows)
+}
+
+func uploadSessionToRow(sess *UploadSession, mode string) store.UploadSessionRow {
+	if mode == "" {
+		mode = "library"
+	}
+	return store.UploadSessionRow{
+		ID:                 sess.ID,
+		Status:             sess.Status,
+		Phase:              sess.Phase,
+		Message:            sess.Message,
+		LastError:          sess.Error,
+		Mode:               mode,
+		TotalBytes:         sess.TotalBytes,
+		ReceivedBytes:      sess.ReceivedBytes,
+		Done:               sess.Done,
+		Total:              sess.Total,
+		ETASec:             sess.ETASec,
+		ImportedCount:      sess.ImportedCount,
+		TotalTracks:        sess.TotalTracks,
+		ResultURL:          sess.ResultURL,
+		ResultLabel:        sess.ResultLabel,
+		CanRetry:           sess.CanRetry,
+		CanImportUnmatched: sess.CanImportUnmatched,
+		RetryAt:            sess.RetryAt,
+	}
 }
 
 // InspectUploadedAudio inspects an uploaded audio file and builds an UploadTrackPreview.
@@ -178,6 +517,11 @@ func (b *StoreBackend) InspectUploadedAudio(ctx context.Context, fullPath, _, re
 		yr = pRelYr
 	}
 	qual := string(judge.ClassifyAdvertisedQuality(fullPath, tags.BitrateKbps, tags.BitDepth, tags.SampleRate))
+	var sizeBytes, mtimeNs int64
+	if info, err := os.Stat(fullPath); err == nil {
+		sizeBytes = info.Size()
+		mtimeNs = info.ModTime().UnixNano()
+	}
 	return UploadTrackPreview{
 		RelPath:          rel,
 		Title:            title,
@@ -190,6 +534,7 @@ func (b *StoreBackend) InspectUploadedAudio(ctx context.Context, fullPath, _, re
 		Genres:           strings.Join(tags.Genres, "; "),
 		DurationMS:       tags.DurationMS,
 		Quality:          qual,
+		ISRC:             strings.TrimSpace(tags.ISRC),
 		ReleaseMBID:      domain.NormalizeMBID(tags.ReleaseMBID),
 		RecordingMBID:    domain.NormalizeMBID(tags.RecordingMBID),
 		ReleaseGroupMBID: domain.NormalizeMBID(tags.ReleaseGroupMBID),
@@ -200,6 +545,8 @@ func (b *StoreBackend) InspectUploadedAudio(ctx context.Context, fullPath, _, re
 		BitrateKbps:      tags.BitrateKbps,
 		BitDepth:         tags.BitDepth,
 		SampleRate:       tags.SampleRate,
+		SizeBytes:        sizeBytes,
+		MtimeNs:          mtimeNs,
 	}
 }
 
@@ -220,9 +567,41 @@ type archiveBudget struct {
 
 func newDefaultArchiveBudget() *archiveBudget {
 	return &archiveBudget{
-		remainingBytes:   4 << 30,
-		remainingEntries: 2000,
+		remainingBytes:   DefaultUploadMaxExtractBytes,
+		remainingEntries: DefaultUploadMaxExtractEntries,
 	}
+}
+
+func extractUploadArchivesWithBudget(rawDir, extDir string, budget *archiveBudget, onProgress func()) error {
+	if budget == nil {
+		budget = newDefaultArchiveBudget()
+	}
+	var errs []error
+	_ = filepath.WalkDir(rawDir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr == nil && d != nil {
+			if onProgress != nil {
+				onProgress()
+			}
+			return visitUploadArchiveEntry(p, d, extDir, budget, &errs)
+		}
+		return nil
+	})
+	return errors.Join(errs...)
+}
+
+func stripUploadDiscFolder(dir string) string {
+	dir = strings.TrimSpace(filepath.ToSlash(dir))
+	if dir == "" || dir == "." {
+		return dir
+	}
+	segs := strings.Split(dir, "/")
+	if len(segs) > 0 && reUploadDiscFolder.MatchString(strings.TrimSpace(segs[len(segs)-1])) {
+		segs = segs[:len(segs)-1]
+	}
+	if len(segs) == 0 {
+		return "root"
+	}
+	return strings.Join(segs, "/")
 }
 
 func extractZipSafe(zipPath, dstDir string) error {

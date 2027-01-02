@@ -78,6 +78,7 @@ type StoreBackend struct {
 	uploadCancelsMu    sync.Mutex
 	uploadCancels      map[string]context.CancelFunc
 	uploadCache        uploadSessionCache
+	uploadCfg          UploadPipelineConfig
 	uploadMaxDiskBytes int64
 
 	cover coverService
