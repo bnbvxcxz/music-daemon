@@ -229,16 +229,7 @@ func (s *Server) registerArtistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /artists/{mbid}/check", s.requireWritable(s.handleCheckArtist))
 }
 
-func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
-	// Settings, Path Rules, Organize & Backup/Restore
-	mux.HandleFunc("GET /settings", s.handleSettingsPage)
-	mux.HandleFunc("POST /settings/paths", s.handleSavePathRules)
-	mux.HandleFunc("POST /settings/upgrades", s.handleSaveUpgradePolicy)
-	mux.HandleFunc("POST /settings/downloaders", s.handleSaveDownloaders)
-	mux.HandleFunc("POST /settings/covers", s.handleSaveCoverSettings)
-	mux.HandleFunc("POST /settings/lyrics", s.handleSaveLyricsSettings)
-	mux.HandleFunc("POST /settings/directories", s.handleSaveDirectories)
-	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
+func (s *Server) registerImportRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /import", s.handleImportPage)
 	mux.HandleFunc("POST /import/defaults", s.handleSaveImportDefaults)
 	mux.HandleFunc("GET /import/sessions", s.handleImportSessionsPartial)
@@ -253,6 +244,19 @@ func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /upload/session/{id}/remove-album", s.requireWritable(s.handleRemoveUploadAlbum))
 	mux.HandleFunc("DELETE /upload/session/{id}", s.handleDeleteUploadSession)
 	mux.HandleFunc("POST /upload/session/{id}/delete", s.handleDeleteUploadSession)
+}
+
+func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
+	// Settings, Path Rules, Organize & Backup/Restore
+	mux.HandleFunc("GET /settings", s.handleSettingsPage)
+	mux.HandleFunc("POST /settings/paths", s.handleSavePathRules)
+	mux.HandleFunc("POST /settings/upgrades", s.handleSaveUpgradePolicy)
+	mux.HandleFunc("POST /settings/downloaders", s.handleSaveDownloaders)
+	mux.HandleFunc("POST /settings/covers", s.handleSaveCoverSettings)
+	mux.HandleFunc("POST /settings/lyrics", s.handleSaveLyricsSettings)
+	mux.HandleFunc("POST /settings/directories", s.handleSaveDirectories)
+	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
+	s.registerImportRoutes(mux)
 	mux.HandleFunc("GET /settings/preview", s.handlePathPreview)
 	mux.HandleFunc("POST /settings/organize/preview", s.handleOrganizePreview)
 	mux.HandleFunc("POST /settings/organize/execute", s.requireWritable(s.handleOrganizeExecute))
