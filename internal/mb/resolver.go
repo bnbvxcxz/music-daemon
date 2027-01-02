@@ -910,3 +910,71 @@ func (c *Client) GetRecording(ctx context.Context, recordingMBID string) (domain
 	}
 	return tm, nil
 }
+
+// normalizeLookupISRC strips hyphens/spaces and uppercases an ISRC, returning "" if invalid.
+func normalizeLookupISRC(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(raw)) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	code := b.String()
+	if len(code) != 12 {
+		return ""
+	}
+	for i := 0; i < 2; i++ {
+		if code[i] < 'A' || code[i] > 'Z' {
+			return ""
+		}
+	}
+	for i := 5; i < 12; i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return ""
+		}
+	}
+	return code
+}
+
+// LookupISRC queries the MusicBrainz non-MBID /ws/2/isrc/<ISRC>?inc=artist-credits endpoint.
+// Note: verified against live MusicBrainz API; responses contain recordings with id, title,
+// length, and artist-credit (no embedded releases array).
+func (c *Client) LookupISRC(ctx context.Context, isrc string) ([]RecordingSearchHit, error) {
+	code := normalizeLookupISRC(isrc)
+	if code == "" {
+		return nil, fmt.Errorf("invalid ISRC %q", isrc)
+	}
+	hits, err := doSingleflight(ctx, &c.sf, "isrc:"+code, defaultTimeout*3, func(sfCtx context.Context) ([]RecordingSearchHit, error) {
+		var raw struct {
+			ISRC       string `json:"isrc"`
+			Recordings []struct {
+				ID           string           `json:"id"`
+				Title        string           `json:"title"`
+				Length       int              `json:"length"`
+				ArtistCredit []mbArtistCredit `json:"artist-credit"`
+			} `json:"recordings"`
+		}
+		if err := c.getJSON(sfCtx, "/isrc/"+url.PathEscape(code), url.Values{"inc": {"artist-credits"}}, &raw); err != nil {
+			return nil, err
+		}
+		out := make([]RecordingSearchHit, 0, len(raw.Recordings))
+		for _, rec := range raw.Recordings {
+			credit, artistIDs := parseArtistCredit(rec.ArtistCredit)
+			hit := RecordingSearchHit{
+				MBID:       domain.NormalizeMBID(rec.ID),
+				Title:      strings.TrimSpace(rec.Title),
+				ArtistName: credit,
+				DurationMS: rec.Length,
+			}
+			if len(artistIDs) > 0 {
+				hit.ArtistMBID = artistIDs[0]
+			}
+			out = append(out, hit)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("lookup ISRC %s: %w", code, err)
+	}
+	return hits, nil
+}

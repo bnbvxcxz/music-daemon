@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -13,6 +15,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/matcher"
+	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
@@ -451,6 +454,15 @@ func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGrou
 		skipReason = rgReason
 	}
 
+	// Strategy (a2): embedded ISRC lookup (/ws/2/isrc/<ISRC>?inc=artist-credits) with duration & title checks.
+	if iBest, iOK, iReason, iErr := w.findMatchViaEmbeddedISRC(ctx, grp); iErr != nil {
+		return metadataMatchCandidate{}, false, skipReasonLookupError, iErr
+	} else if iOK {
+		return iBest, true, "", nil
+	} else if iReason != "" {
+		skipReason = appendSkipReason(skipReason, iReason)
+	}
+
 	// Strategy (b): text search MusicBrainz for candidate releases, fetch full tracklists for top 3.
 	best, ok, textReason, err := w.findMatchViaTextSearch(ctx, grp)
 	if err != nil {
@@ -482,6 +494,89 @@ func (w *Worker) findConfidentAlbumMatch(ctx context.Context, grp localAlbumGrou
 		skipReason = skipReasonNoMBHits
 	}
 	return metadataMatchCandidate{}, false, skipReason, nil
+}
+
+// ISRCLookup is an optional extension of MusicBrainzClient for non-MBID /ws/2/isrc lookups.
+type ISRCLookup interface {
+	LookupISRC(ctx context.Context, isrc string) ([]mb.RecordingSearchHit, error)
+}
+
+func isrcHitConsistent(hit mb.RecordingSearchHit, tr store.LibraryTrackRow) bool {
+	if tr.DurationMS > 0 && hit.DurationMS > 0 {
+		diff := tr.DurationMS - hit.DurationMS
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > metadataMatchDurationTolMS {
+			return false
+		}
+	}
+	if strings.TrimSpace(tr.TrackTitle) != "" && strings.TrimSpace(hit.Title) != "" {
+		if metadataNameSimilarity(tr.TrackTitle, hit.Title) < 0.75 {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *Worker) findMatchViaEmbeddedISRC(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
+	lookup, ok := w.mb.(ISRCLookup)
+	if !ok || w.tagger == nil {
+		return metadataMatchCandidate{}, false, "", nil
+	}
+	tb := w.tagger.Backend()
+	if tb == nil {
+		return metadataMatchCandidate{}, false, "", nil
+	}
+	lister, hasLister := w.mb.(ReleaseGroupLister)
+	maxSamples := min(len(grp.tracks), 2)
+	for i := 0; i < maxSamples; i++ {
+		tr := grp.tracks[i]
+		tags, err := tb.ReadTags(ctx, tr.Path)
+		if err != nil {
+			continue
+		}
+		normISRC := NormalizeISRC(tags.ISRC)
+		if normISRC == "" {
+			continue
+		}
+		hits, lErr := lookup.LookupISRC(ctx, normISRC)
+		if lErr != nil {
+			var apiErr *mb.APIError
+			if errors.As(lErr, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+				continue
+			}
+			return metadataMatchCandidate{}, false, skipReasonLookupError, lErr
+		}
+		for _, hit := range hits {
+			if !isrcHitConsistent(hit, tr) {
+				continue
+			}
+			rgID := domain.NormalizeMBID(hit.ReleaseGroupMBID)
+			if !domain.IsValidMBID(rgID) && domain.IsValidMBID(hit.ArtistMBID) {
+				if rgFinder, ok := w.mb.(interface {
+					FindTrackReleaseGroup(ctx context.Context, artistMBID, trackName, albumName string) (string, error)
+				}); ok {
+					resolved, fErr := rgFinder.FindTrackReleaseGroup(ctx, hit.ArtistMBID, hit.Title, grp.title)
+					if fErr != nil {
+						return metadataMatchCandidate{}, false, skipReasonLookupError, fErr
+					}
+					rgID = domain.NormalizeMBID(resolved)
+				}
+			}
+			if !domain.IsValidMBID(rgID) || !hasLister {
+				continue
+			}
+			editions, gErr := w.cachedGetReleaseGroupReleases(ctx, lister, rgID, releaseGroupCacheTTL)
+			if gErr != nil {
+				return metadataMatchCandidate{}, false, skipReasonLookupError, gErr
+			}
+			if cand, matched, _ := selectStrictBestCandidateWithReason(grp, editions, false, 0); matched {
+				return cand, true, "", nil
+			}
+		}
+	}
+	return metadataMatchCandidate{}, false, "", nil
 }
 
 func (w *Worker) findMatchViaTextSearch(ctx context.Context, grp localAlbumGroup) (metadataMatchCandidate, bool, string, error) {
