@@ -48,24 +48,24 @@
   <td class="col-actions">
     <div class="actions" style="flex-wrap:wrap;justify-content:flex-end;">
       {{if .ShowRetryButton}}
-      <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">{{.RetryButtonLabel}}</button>
+      <button type="button" hx-post="/wanted/{{.ID}}/blacklist-retry" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">{{.RetryButtonLabel}}</button>
       {{end}}
       {{if or .SlskdUsername (and (not .IsTerminal) (eq .Kind "recording")) (eq .Kind "release")}}
       <details class="menu">
         <summary title="More actions">⋯</summary>
         <div class="menu-pop">
           {{if .SlskdUsername}}
-          <button type="button" hx-post="/wanted/{{.ID}}/retry" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Retry (Keep Peer)</button>
+          <button type="button" hx-post="/wanted/{{.ID}}/retry" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">Retry (Keep Peer)</button>
           {{end}}
           {{if and (not .IsTerminal) (eq .Kind "recording")}}
-          <button type="button" hx-post="/wanted/{{.ID}}/ytdlp" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Grab via yt-dlp</button>
+          <button type="button" hx-post="/wanted/{{.ID}}/ytdlp" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">Grab via yt-dlp</button>
           {{end}}
           {{if eq .Kind "release"}}
           <div style="display:flex;flex-direction:column;gap:0.25rem;">
             <input type="text" name="release_mbid" placeholder="Override Release MBID" size="24">
             <div class="actions" style="gap:0.25rem;">
               <button type="button" data-ui-action="pick-release-mbid" data-query="{{.ArtistName}} {{.Title}}">Pick Release...</button>
-              <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest td" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML show:window:top">Set MBID</button>
+              <button type="button" hx-post="/wanted/{{.ID}}/release-mbid" hx-include="closest td" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML">Set MBID</button>
             </div>
           </div>
           {{end}}

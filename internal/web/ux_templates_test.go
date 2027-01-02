@@ -121,3 +121,32 @@ func TestCoreJSPausesPollingDuringUserInteraction(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueRowsOmitShowWindowTopAndDeleteReturnsOOBTabs(t *testing.T) {
+	data, err := templateFS.ReadFile("templates/queue_rows.html")
+	if err != nil {
+		t.Fatalf("read queue_rows.html: %v", err)
+	}
+	if strings.Contains(string(data), "show:window:top") {
+		t.Fatalf("queue_rows.html must not contain show:window:top on row mutations")
+	}
+
+	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
+	be := &fakeWebBackend{guard: guard}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/1/delete", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Current-URL", "http://localhost/activity?tab=queue")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /queue/1/delete status=%d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="activity-tabs"`) || !strings.Contains(body, `hx-swap-oob="outerHTML"`) {
+		t.Fatalf("expected OOB #activity-tabs update on HTMX delete, got: %q", body)
+	}
+}
