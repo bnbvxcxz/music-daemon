@@ -627,8 +627,6 @@ func DeduplicateMissingCoverAlbums(rows []LibraryAlbumRow) []LibraryAlbumRow {
 	return out
 }
 
-// FilterMissingCoverAlbums filters albums for Health -> Missing Covers.
-// By default it excludes albums that already have a local sidecar or embedded cover.
 // CountMissingCoverStates tallies cover-state buckets for deduplicated rows without disk I/O.
 func CountMissingCoverStates(rows []LibraryAlbumRow) MissingCoverCounts {
 	var c MissingCoverCounts
