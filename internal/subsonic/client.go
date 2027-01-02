@@ -55,6 +55,15 @@ type Search3Album struct {
 	SongCount int    `json:"songCount"`
 }
 
+// AlbumList2Album holds album metadata and play count returned by getAlbumList2.
+type AlbumList2Album struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Artist    string `json:"artist"`
+	SongCount int    `json:"songCount"`
+	PlayCount int64  `json:"playCount"`
+}
+
 // Search3AllResult represents Search3AllResult data.
 type Search3AllResult struct {
 	Artists []Search3Artist
@@ -190,6 +199,62 @@ func (c *Client) GetScanStatus(ctx context.Context) (ScanStatus, error) {
 		return ScanStatus{}, err
 	}
 	return env.ScanStatus, nil
+}
+
+// GetAlbumList2 fetches a page of albums from the OpenSubsonic getAlbumList2 endpoint.
+func (c *Client) GetAlbumList2(ctx context.Context, listType string, size, offset int) ([]AlbumList2Album, error) {
+	if strings.TrimSpace(listType) == "" {
+		listType = "alphabeticalByName"
+	}
+	if size <= 0 || size > 500 {
+		size = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	extra := url.Values{
+		"type":   {listType},
+		"size":   {strconv.Itoa(size)},
+		"offset": {strconv.Itoa(offset)},
+	}
+	var env struct {
+		AlbumList2 struct {
+			Album []AlbumList2Album `json:"album"`
+		} `json:"albumList2"`
+	}
+	if err := c.callWithParams(ctx, "getAlbumList2", extra, &env); err != nil {
+		return nil, err
+	}
+	return env.AlbumList2.Album, nil
+}
+
+// GetAlbumPlayCounts returns a map of normalized "artist||album" keys to Subsonic play counts.
+// It paginates alphabeticalByName up to maxAlbums so 0-play albums are accurately represented.
+func (c *Client) GetAlbumPlayCounts(ctx context.Context, maxAlbums int) (map[string]int64, error) {
+	if maxAlbums <= 0 {
+		maxAlbums = 10000
+	}
+	const pageSize = 500
+	out := make(map[string]int64)
+	for offset := 0; offset < maxAlbums; offset += pageSize {
+		albums, err := c.GetAlbumList2(ctx, "alphabeticalByName", pageSize, offset)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range albums {
+			key := strings.ToLower(strings.TrimSpace(a.Artist)) + "||" + strings.ToLower(strings.TrimSpace(a.Name))
+			if key == "||" {
+				continue
+			}
+			if prev, ok := out[key]; !ok || a.PlayCount > prev {
+				out[key] = a.PlayCount
+			}
+		}
+		if len(albums) < pageSize {
+			break
+		}
+	}
+	return out, nil
 }
 
 // GetStarred2 implements GetStarred2.
