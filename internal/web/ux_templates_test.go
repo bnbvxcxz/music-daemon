@@ -99,3 +99,25 @@ func TestHomeHealthLinksAndExpandableQueueError(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreJSPausesPollingDuringUserInteraction(t *testing.T) {
+	data, err := staticFS.ReadFile("static/core.js")
+	if err != nil {
+		t.Fatalf("read core.js: %v", err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		`window.mdCanPoll = function(el)`,
+		`.modal-backdrop.open`,
+		`details[open]`,
+		`input[type='checkbox']:checked`,
+		`target.id === "queue-rows"`,
+		`target.id === "mbz-rows"`,
+		`target.id === "release-detail-sync-wrap"`,
+		`ev.preventDefault()`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("expected %q in static/core.js polling guard", want)
+		}
+	}
+}

@@ -1758,3 +1758,27 @@ document.addEventListener("DOMContentLoaded", () => {
   syncSlskdThrottleReminder();
   wirePriorityList("lyr-priority-list", ".lyr-prio-row", "lyrics-priority-input", ".lyr-move-up", ".lyr-move-down");
 });
+
+window.mdCanPoll = function(el) {
+  if (document.visibilityState !== "visible") return false;
+  if (document.querySelector(".modal-backdrop.open")) return false;
+  if (!el) return true;
+  if (el.querySelector("details[open]")) return false;
+  const active = document.activeElement;
+  if (active && el.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
+  if (el.querySelector("input[type='checkbox']:checked")) return false;
+  return true;
+};
+
+document.addEventListener("htmx:beforeRequest", (ev) => {
+  const elt = ev.detail && ev.detail.elt;
+  if (!elt || typeof elt.getAttribute !== "function") return;
+  const trig = elt.getAttribute("hx-trigger") || "";
+  if (!trig.includes("every ")) return;
+  const target = (ev.detail && ev.detail.target) || elt;
+  if (target && (target.id === "queue-rows" || target.id === "mbz-rows" || target.id === "release-detail-sync-wrap")) {
+    if (!window.mdCanPoll(target)) {
+      ev.preventDefault();
+    }
+  }
+});
