@@ -292,26 +292,20 @@ func (b *StoreBackend) isAlreadyOwnedOrImported(ctx context.Context, kind domain
 func (b *StoreBackend) resolveWantedMetadata(ctx context.Context, kind domain.WantedKind, mbid, artistName, title string) (string, string) {
 	artistName = strings.TrimSpace(artistName)
 	title = strings.TrimSpace(title)
-	if (artistName == "" || title == "") && b.catalog != nil && domain.IsValidMBID(mbid) {
+	if (artistName == "" || title == "") && b.st != nil && b.st.HasDB() && domain.IsValidMBID(mbid) {
+		norm := domain.NormalizeMBID(mbid)
 		switch kind {
 		case domain.WantedKindRelease:
-			if rel, err := b.catalog.GetRelease(ctx, mbid); err == nil {
-				artistName = domain.FirstNonEmpty(artistName, rel.ArtistCredit)
-				title = domain.FirstNonEmpty(title, rel.Title)
+			var cached cachedReleaseMeta
+			if found, _ := store.GetEntityCacheJSON(ctx, b.st, store.EntityCacheKindRelease, norm, 0, &cached); found {
+				artistName = domain.FirstNonEmpty(artistName, cached.Release.ArtistCredit)
+				title = domain.FirstNonEmpty(title, cached.Release.Title)
 			}
 		case domain.WantedKindReleaseGroup:
-			if rel, err := b.catalog.ResolveBestRelease(ctx, mbid); err == nil {
-				artistName = domain.FirstNonEmpty(artistName, rel.ArtistCredit)
-				title = domain.FirstNonEmpty(title, rel.Title)
-			}
-		case domain.WantedKindRecording:
-			if recFetcher, ok := b.catalog.(interface {
-				GetRecording(context.Context, string) (domain.TrackManifest, error)
-			}); ok {
-				if rec, err := recFetcher.GetRecording(ctx, mbid); err == nil {
-					artistName = domain.FirstNonEmpty(artistName, rec.ArtistCredit)
-					title = domain.FirstNonEmpty(title, rec.Title)
-				}
+			var editions []domain.Release
+			if found, _ := store.GetEntityCacheJSON(ctx, b.st, store.EntityCacheKindReleaseGroup, norm, 0, &editions); found && len(editions) > 0 {
+				artistName = domain.FirstNonEmpty(artistName, editions[0].ArtistCredit)
+				title = domain.FirstNonEmpty(title, editions[0].Title)
 			}
 		}
 	}

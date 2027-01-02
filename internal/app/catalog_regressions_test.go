@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -325,5 +326,40 @@ func TestClassifyLocalArtistDiscographySections(t *testing.T) {
 	}
 	if len(view.LocalAppearsOn) != 1 || view.LocalAppearsOn[0].Title != "Anime OST" {
 		t.Fatalf("LocalAppearsOn = %+v", view.LocalAppearsOn)
+	}
+}
+
+type failIfCalledCatalog struct {
+	CatalogFetcher
+	called int
+}
+
+func (f *failIfCalledCatalog) GetRelease(context.Context, string) (domain.Release, error) {
+	f.called++
+	return domain.Release{}, errors.New("unexpected remote GetRelease")
+}
+
+func (f *failIfCalledCatalog) ResolveBestRelease(context.Context, string) (domain.Release, error) {
+	f.called++
+	return domain.Release{}, errors.New("unexpected remote ResolveBestRelease")
+}
+
+func TestResolveWantedMetadataDoesNotCallRemoteMBOnCacheMiss(t *testing.T) {
+	cat := &failIfCalledCatalog{}
+	sb := NewStoreBackend(context.Background(), nil, nil, nil, nil)
+	sb.catalog = cat
+	mbid := "11111111-2222-4333-8444-555555555555"
+	for _, kind := range []domain.WantedKind{
+		domain.WantedKindRelease,
+		domain.WantedKindReleaseGroup,
+		domain.WantedKindRecording,
+	} {
+		artist, title := sb.resolveWantedMetadata(context.Background(), kind, mbid, "", "")
+		if artist != "Unknown Artist" || title != "MBID 11111111" {
+			t.Fatalf("kind=%s got (%q, %q), want placeholder", kind, artist, title)
+		}
+	}
+	if cat.called != 0 {
+		t.Fatalf("expected 0 remote MB calls on cache miss, got %d", cat.called)
 	}
 }
