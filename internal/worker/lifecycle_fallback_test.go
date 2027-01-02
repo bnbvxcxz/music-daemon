@@ -201,3 +201,46 @@ func TestSweepAuditTrashAndUploadsRetention(t *testing.T) {
 		t.Fatalf("expected fresh quarantine file to remain: %v", err)
 	}
 }
+
+type pruneCaptureConnector struct {
+	execs []string
+}
+
+func (c *pruneCaptureConnector) Connect(context.Context) (driver.Conn, error) { return c, nil }
+func (c *pruneCaptureConnector) Driver() driver.Driver                        { return nil }
+func (c *pruneCaptureConnector) Prepare(string) (driver.Stmt, error)          { return nil, errors.New("unused") }
+func (c *pruneCaptureConnector) Close() error                                 { return nil }
+func (c *pruneCaptureConnector) Begin() (driver.Tx, error)                    { return nil, errors.New("unused") }
+func (c *pruneCaptureConnector) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
+	c.execs = append(c.execs, q)
+	return driver.RowsAffected(0), nil
+}
+func (c *pruneCaptureConnector) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+	return &auditRetentionRows{}, nil
+}
+
+func TestSweepAuditTrashAndUploadsPrunesDBWhenRootsUnwritable(t *testing.T) {
+	conn := &pruneCaptureConnector{}
+	db := sql.OpenDB(conn)
+	t.Cleanup(func() { _ = db.Close() })
+	st := store.New(db)
+	w := NewWorker(Config{}, st, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	// No directory config set => rootsWritable() is false (search-only mode).
+
+	trashRemoved, uploadsRemoved := w.SweepAuditTrashAndUploads(context.Background(), time.Now().UTC())
+	if trashRemoved != 0 || uploadsRemoved != 0 {
+		t.Fatalf("expected 0 FS removals when roots unwritable, got (%d, %d)", trashRemoved, uploadsRemoved)
+	}
+	var sawJobsPrune, sawPeerPrune bool
+	for _, q := range conn.execs {
+		if strings.Contains(q, "DELETE FROM jobs") {
+			sawJobsPrune = true
+		}
+		if strings.Contains(q, "DELETE FROM slskd_peer_reputation") {
+			sawPeerPrune = true
+		}
+	}
+	if !sawJobsPrune || !sawPeerPrune {
+		t.Fatalf("expected pruneDBTables to run in search-only mode (jobs=%v peer=%v), execs=%v", sawJobsPrune, sawPeerPrune, conn.execs)
+	}
+}

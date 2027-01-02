@@ -269,8 +269,13 @@ func (r *pgJobRepo) PruneCompleted(ctx context.Context, maxAge time.Duration) (i
 	if r.db == nil || maxAge <= 0 {
 		return 0, nil
 	}
-	cutoff := time.Now().UTC().Add(-maxAge)
-	res, err := r.db.ExecContext(ctx, `DELETE FROM jobs WHERE status = 'completed' AND updated_at < $1`, cutoff)
+	now := time.Now().UTC()
+	cutoff := now.Add(-maxAge)
+	failedCutoff := now.Add(-90 * 24 * time.Hour)
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM jobs
+		WHERE (status = 'completed' AND updated_at < $1)
+		   OR (status = 'failed' AND updated_at < $2)`, cutoff, failedCutoff)
 	if err != nil {
 		return 0, fmt.Errorf("prune completed jobs: %w", err)
 	}

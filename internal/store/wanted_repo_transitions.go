@@ -339,7 +339,15 @@ func (r *pgWantedRepo) PruneExpiredPeerCooldowns(ctx context.Context, now time.T
 		return 0, fmt.Errorf("PruneExpiredPeerCooldowns: %w", err)
 	}
 	n, _ := res.RowsAffected()
-	return n, nil
+	staleCutoff := now.Add(-180 * 24 * time.Hour)
+	delRes, err := r.db.ExecContext(ctx, `
+		DELETE FROM slskd_peer_reputation
+		WHERE cooldown_until IS NULL AND updated_at < $1`, staleCutoff)
+	if err != nil {
+		return n, fmt.Errorf("PruneExpiredPeerCooldowns delete stale: %w", err)
+	}
+	delN, _ := delRes.RowsAffected()
+	return n + delN, nil
 }
 
 func (r *pgWantedRepo) ListCooldownPeers(ctx context.Context) ([]string, error) {

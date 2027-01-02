@@ -2098,3 +2098,103 @@ func TestPostgresArtistSyncAndLeasePrune(t *testing.T) {
 		t.Fatalf("PruneExpiredMetadataRefreshLeases pruned=%d, want 1", pruned)
 	}
 }
+
+func TestPostgresPruneCompletedIncludesOldFailedJobsAndStalePeerReputation(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	now := time.Now().UTC()
+	var oldFailedID, recentFailedID, oldCompletedID, recentCompletedID int64
+	if err := st.DB().QueryRowContext(ctx, `
+		INSERT INTO jobs (kind, payload, status, run_at, updated_at)
+		VALUES ('release_acquire', '{}'::jsonb, 'failed', $1, $1) RETURNING id`,
+		now.Add(-91*24*time.Hour)).Scan(&oldFailedID); err != nil {
+		t.Fatalf("insert old failed job: %v", err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `
+		INSERT INTO jobs (kind, payload, status, run_at, updated_at)
+		VALUES ('release_acquire', '{}'::jsonb, 'failed', $1, $1) RETURNING id`,
+		now.Add(-30*24*time.Hour)).Scan(&recentFailedID); err != nil {
+		t.Fatalf("insert recent failed job: %v", err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `
+		INSERT INTO jobs (kind, payload, status, run_at, updated_at)
+		VALUES ('release_acquire', '{}'::jsonb, 'completed', $1, $1) RETURNING id`,
+		now.Add(-15*24*time.Hour)).Scan(&oldCompletedID); err != nil {
+		t.Fatalf("insert old completed job: %v", err)
+	}
+	if err := st.DB().QueryRowContext(ctx, `
+		INSERT INTO jobs (kind, payload, status, run_at, updated_at)
+		VALUES ('release_acquire', '{}'::jsonb, 'completed', $1, $1) RETURNING id`,
+		now.Add(-2*24*time.Hour)).Scan(&recentCompletedID); err != nil {
+		t.Fatalf("insert recent completed job: %v", err)
+	}
+
+	prunedJobs, err := st.Jobs().PruneCompleted(ctx, 14*24*time.Hour)
+	if err != nil {
+		t.Fatalf("PruneCompleted: %v", err)
+	}
+	if prunedJobs != 2 {
+		t.Fatalf("PruneCompleted = %d, want 2 (1 old completed + 1 old failed)", prunedJobs)
+	}
+	for id, wantCount := range map[int64]int{
+		oldFailedID:       0,
+		recentFailedID:    1,
+		oldCompletedID:    0,
+		recentCompletedID: 1,
+	} {
+		var c int
+		if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE id = $1`, id).Scan(&c); err != nil {
+			t.Fatalf("count job %d: %v", id, err)
+		}
+		if c != wantCount {
+			t.Errorf("job %d count = %d, want %d", id, c, wantCount)
+		}
+	}
+
+	// Peer reputation pruning: stale NULL cooldown deleted, recent NULL kept, active cooldown kept, expired cooldown cleared.
+	for _, stmt := range []struct {
+		user     string
+		cooldown any
+		updated  time.Time
+	}{
+		{"stale-null-peer", nil, now.Add(-181 * 24 * time.Hour)},
+		{"recent-null-peer", nil, now.Add(-30 * 24 * time.Hour)},
+		{"active-cool-peer", now.Add(2 * time.Hour), now.Add(-200 * 24 * time.Hour)},
+		{"expired-cool-peer", now.Add(-1 * time.Hour), now.Add(-200 * 24 * time.Hour)},
+	} {
+		if _, err := st.DB().ExecContext(ctx, `
+			INSERT INTO slskd_peer_reputation (username, cooldown_until, updated_at)
+			VALUES ($1, $2, $3)`, stmt.user, stmt.cooldown, stmt.updated); err != nil {
+			t.Fatalf("insert peer %s: %v", stmt.user, err)
+		}
+	}
+
+	if _, err := st.Wanted().PruneExpiredPeerCooldowns(ctx, now); err != nil {
+		t.Fatalf("PruneExpiredPeerCooldowns: %v", err)
+	}
+	for user, wantCount := range map[string]int{
+		"stale-null-peer":   0,
+		"recent-null-peer":  1,
+		"active-cool-peer":  1,
+		"expired-cool-peer": 1,
+	} {
+		var c int
+		if err := st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM slskd_peer_reputation WHERE username = $1`, user).Scan(&c); err != nil {
+			t.Fatalf("count peer %s: %v", user, err)
+		}
+		if c != wantCount {
+			t.Errorf("peer %s count = %d, want %d", user, c, wantCount)
+		}
+	}
+	var expiredCooldown sql.NullTime
+	if err := st.DB().QueryRowContext(ctx, `SELECT cooldown_until FROM slskd_peer_reputation WHERE username = 'expired-cool-peer'`).Scan(&expiredCooldown); err != nil {
+		t.Fatalf("check expired-cool-peer: %v", err)
+	}
+	if expiredCooldown.Valid {
+		t.Fatalf("expected expired-cool-peer cooldown_until to be cleared, got %v", expiredCooldown.Time)
+	}
+}
