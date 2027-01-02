@@ -465,3 +465,148 @@ func (r *pgTrackRepo) AnalyzeLibraryTables(ctx context.Context) error {
 	}
 	return nil
 }
+
+func (r *pgTrackRepo) GetStorageTotals(ctx context.Context) (StorageTotals, error) {
+	if r.db == nil {
+		return StorageTotals{}, nil
+	}
+	var out StorageTotals
+	err := r.db.QueryRowContext(ctx, `
+		WITH base AS (
+			SELECT
+				COUNT(*)::int AS track_count,
+				COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint AS total_bytes
+			FROM library_tracks lt
+			LEFT JOIN library_track_meta m ON m.path = lt.path
+		),
+		albums AS (
+			SELECT COUNT(*)::int AS album_count FROM (
+				SELECT 1
+				FROM library_tracks lt
+				GROUP BY CASE
+					WHEN lt.release_mbid IS NOT NULL THEN 'rel:' || lt.release_mbid::text
+					ELSE 'dir:' || (CASE WHEN strpos(lt.path, '/') > 0 THEN left(lt.path, length(lt.path) - strpos(reverse(lt.path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(lt.album_title, ''), 'Unknown Album'))
+				END
+			) a
+		),
+		artists AS (
+			SELECT COUNT(*)::int AS artist_count FROM (
+				SELECT 1
+				FROM library_tracks lt
+				LEFT JOIN library_track_meta m ON m.path = lt.path
+				GROUP BY LOWER(COALESCE(NULLIF(m.album_artist, ''), NULLIF(lt.artist_credit, ''), 'Unknown Artist'))
+			) ar
+		)
+		SELECT b.total_bytes, b.track_count, a.album_count, ar.artist_count
+		FROM base b, albums a, artists ar`).
+		Scan(&out.TotalBytes, &out.TrackCount, &out.AlbumCount, &out.ArtistCount)
+	if err != nil {
+		return out, fmt.Errorf("GetStorageTotals: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListTopArtistsBySize(ctx context.Context, limit int) ([]ArtistStorageRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT
+			LOWER(COALESCE(NULLIF(m.album_artist, ''), NULLIF(lt.artist_credit, ''), 'Unknown Artist')) AS artist_key,
+			MIN(COALESCE(NULLIF(m.album_artist, ''), NULLIF(lt.artist_credit, ''), 'Unknown Artist')) AS artist_name,
+			COALESCE(MAX(NULLIF(m.album_artist_mbid, '')), MAX(NULLIF(m.artist_mbid, '')), '') AS artist_mbid,
+			COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint AS total_bytes,
+			COUNT(DISTINCT CASE
+				WHEN lt.release_mbid IS NOT NULL THEN 'rel:' || lt.release_mbid::text
+				ELSE 'dir:' || (CASE WHEN strpos(lt.path, '/') > 0 THEN left(lt.path, length(lt.path) - strpos(reverse(lt.path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(lt.album_title, ''), 'Unknown Album'))
+			END)::int AS album_count,
+			COUNT(*)::int AS track_count,
+			COALESCE(MODE() WITHIN GROUP (ORDER BY LOWER(NULLIF(m.format, ''))), '') AS dominant_format,
+			COALESCE(MAX(COALESCE(m.bit_depth, 0)), 0)::int AS max_bit_depth,
+			COALESCE(MAX(COALESCE(m.sample_rate, 0)), 0)::int AS max_sample_rate,
+			COALESCE(MAX(COALESCE(m.bitrate_kbps, 0)), 0)::int AS max_bitrate_kbps
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		GROUP BY 1
+		ORDER BY total_bytes DESC, track_count DESC, artist_name ASC
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("ListTopArtistsBySize: %w", err)
+	}
+	defer rows.Close()
+	var out []ArtistStorageRow
+	for rows.Next() {
+		var row ArtistStorageRow
+		if err := rows.Scan(
+			&row.ArtistKey, &row.Name, &row.ArtistMBID,
+			&row.TotalBytes, &row.AlbumCount, &row.TrackCount,
+			&row.DominantFormat, &row.MaxBitDepth, &row.MaxSampleRate, &row.MaxBitrateKbps,
+		); err != nil {
+			return nil, fmt.Errorf("scan artist storage row: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate artist storage rows: %w", err)
+	}
+	return out, nil
+}
+
+func (r *pgTrackRepo) ListTopAlbumsBySize(ctx context.Context, limit int) ([]AlbumStorageRow, error) {
+	if r.db == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT
+			CASE
+				WHEN lt.release_mbid IS NOT NULL THEN 'rel:' || lt.release_mbid::text
+				ELSE 'dir:' || (CASE WHEN strpos(lt.path, '/') > 0 THEN left(lt.path, length(lt.path) - strpos(reverse(lt.path), '/')) ELSE '' END) || '|' || LOWER(COALESCE(NULLIF(lt.album_title, ''), 'Unknown Album'))
+			END AS album_key,
+			COALESCE(NULLIF(MAX(lt.album_title), ''), 'Unknown Album') AS title,
+			COALESCE(NULLIF(MAX(NULLIF(m.album_artist, '')), ''), NULLIF(MAX(lt.artist_credit), ''), 'Unknown Artist') AS album_artist,
+			COALESCE(MAX(NULLIF(m.album_artist_mbid, '')), MAX(NULLIF(m.artist_mbid, '')), '') AS artist_mbid,
+			COALESCE(MAX(lt.release_mbid::text), '') AS release_mbid,
+			COALESCE(MAX(NULLIF(m.release_group_mbid, '')), '') AS release_group_mbid,
+			MIN(lt.id)::bigint AS first_track_id,
+			COALESCE(SUM(COALESCE(m.size_bytes, 0)), 0)::bigint AS total_bytes,
+			COUNT(*)::int AS track_count,
+			COALESCE(MODE() WITHIN GROUP (ORDER BY LOWER(NULLIF(m.format, ''))), '') AS format,
+			COALESCE(MAX(COALESCE(m.bit_depth, 0)), 0)::int AS bit_depth,
+			COALESCE(MAX(COALESCE(m.sample_rate, 0)), 0)::int AS sample_rate,
+			COALESCE(MAX(COALESCE(m.bitrate_kbps, 0)), 0)::int AS bitrate_kbps,
+			COALESCE(MIN(CASE WHEN strpos(lt.path, '/') > 0 THEN left(lt.path, length(lt.path) - strpos(reverse(lt.path), '/')) ELSE '' END), '') AS dir_path,
+			BOOL_AND(lt.read_only) AS read_only
+		FROM library_tracks lt
+		LEFT JOIN library_track_meta m ON m.path = lt.path
+		GROUP BY 1
+		ORDER BY total_bytes DESC, track_count DESC, title ASC
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("ListTopAlbumsBySize: %w", err)
+	}
+	defer rows.Close()
+	var out []AlbumStorageRow
+	for rows.Next() {
+		var row AlbumStorageRow
+		if err := rows.Scan(
+			&row.AlbumKey, &row.Title, &row.AlbumArtist, &row.ArtistMBID,
+			&row.ReleaseMBID, &row.ReleaseGroupMBID, &row.FirstTrackID,
+			&row.TotalBytes, &row.TrackCount, &row.Format,
+			&row.BitDepth, &row.SampleRate, &row.BitrateKbps,
+			&row.DirPath, &row.ReadOnly,
+		); err != nil {
+			return nil, fmt.Errorf("scan album storage row: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate album storage rows: %w", err)
+	}
+	return out, nil
+}

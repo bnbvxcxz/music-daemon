@@ -392,9 +392,53 @@ type CutoffAlbumGroupRow struct {
 	TrackIDs         []int64
 }
 
+// ArtistStorageRow holds aggregated disk-size metrics for a single artist.
+type ArtistStorageRow struct {
+	ArtistKey      string
+	Name           string
+	ArtistMBID     string
+	TotalBytes     int64
+	AlbumCount     int
+	TrackCount     int
+	DominantFormat string
+	MaxBitDepth    int
+	MaxSampleRate  int
+	MaxBitrateKbps int
+}
+
+// AlbumStorageRow holds aggregated disk-size metrics for a single album.
+type AlbumStorageRow struct {
+	AlbumKey         string
+	Title            string
+	AlbumArtist      string
+	ArtistMBID       string
+	ReleaseMBID      string
+	ReleaseGroupMBID string
+	FirstTrackID     int64
+	TotalBytes       int64
+	TrackCount       int
+	Format           string
+	BitDepth         int
+	SampleRate       int
+	BitrateKbps      int
+	DirPath          string
+	ReadOnly         bool
+}
+
+// StorageTotals holds library-wide size and entity counts derived from size_bytes rollups.
+type StorageTotals struct {
+	TotalBytes  int64
+	TrackCount  int
+	AlbumCount  int
+	ArtistCount int
+}
+
 // TrackSummaryRepo provides library aggregate statistics, smart views, and summary maintenance.
 type TrackSummaryRepo interface {
 	GetStatsSummary(ctx context.Context) (StatsSummaryRow, error)
+	GetStorageTotals(ctx context.Context) (StorageTotals, error)
+	ListTopArtistsBySize(ctx context.Context, limit int) ([]ArtistStorageRow, error)
+	ListTopAlbumsBySize(ctx context.Context, limit int) ([]AlbumStorageRow, error)
 	ListGenreCounts(ctx context.Context) (map[string]int, error)
 	ListFormatCounts(ctx context.Context) (map[string]int, error)
 	ListQualityCounts(ctx context.Context) ([]QualityCountRow, error)
