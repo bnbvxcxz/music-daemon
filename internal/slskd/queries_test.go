@@ -232,4 +232,49 @@ func TestNormalizeFallbackTermAndTiers(t *testing.T) {
 	if !slices.Contains(gotTrack, "PinocchioP God ish") {
 		t.Fatalf("expected normalized track fallback %q in %v", "PinocchioP God ish", gotTrack)
 	}
+
+	// Real Vocaloid / Japanese punctuation failures from live logs.
+	liveCases := []struct {
+		name   string
+		artist string
+		title  string
+		want   string
+	}{
+		{
+			name:   "comma separated collaborator list",
+			artist: "かふぇり, V.C., だし巻く, 大だるみ feat. 初音ミク",
+			title:  "みっくはいる",
+			want:   "かふぇり みっくはいる",
+		},
+		{
+			name:   "full-width slash in title",
+			artist: "ナノウ feat. 初音ミク & メグッポイド",
+			title:  "ハロ／ハワユ",
+			want:   "ナノウ ハロ ハワユ",
+		},
+		{
+			name:   "rental edition suffix",
+			artist: "livetune feat. 初音ミク",
+			title:  "Tell Your World (TSUTAYA Only Rental Single)",
+			want:   "livetune Tell Your World",
+		},
+		{
+			name:   "remix parenthetical suffix",
+			artist: "粒子P feat. 初音ミク",
+			title:  "Electric Angel (Aerial Flow remix)",
+			want:   "粒子P Electric Angel",
+		},
+	}
+	for _, tc := range liveCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tiers := BuildTrackSearchTiers(TrackSearchContext{ArtistName: tc.artist, TrackName: tc.title})
+			if len(tiers) == 0 || tiers[0].Name == "normalized_track_fallback" {
+				t.Fatalf("expected primary track tier before normalized fallback, got %+v", tiers)
+			}
+			got := allTierQueries(tiers)
+			if !slices.Contains(got, tc.want) {
+				t.Fatalf("expected fallback query %q in %v", tc.want, got)
+			}
+		})
+	}
 }

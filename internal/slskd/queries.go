@@ -15,7 +15,7 @@ import (
 
 var (
 	parenRe             = regexp.MustCompile(`\(.*?\)|\[.*?\]`)
-	trailingBracketRe   = regexp.MustCompile(`\s*(?:\([^)]*\)|\[[^\]]*\]|「[^」]*」|『[^』]*』)\s*$`)
+	trailingBracketRe   = regexp.MustCompile(`\s*(?:\([^)]*\)|\[[^\]]*\]|（[^）]*）|【[^】]*】|「[^」]*」|『[^』]*』)\s*$`)
 	dashSepRe           = regexp.MustCompile(`\s+(?:-|–|—)\s+`)
 	decorativeBracketRe = regexp.MustCompile(`「[^」]*」|『[^』]*』|~[^~]*~`)
 	relSuffixRe         = regexp.MustCompile(`(?i)\s+(?:-|–|—)\s+(?:single|ep|album)\s*$|\s+[[(](?:single|ep|album)[)\]]\s*$|(?:[^\x00-\x7F])(?:ep|EP)$`)
@@ -599,6 +599,9 @@ func NormalizeFallbackTerm(s string) string {
 	if t == "" {
 		return ""
 	}
+	// Replace full-width slash inside titles (e.g. "ハロ／ハワユ") with a space so
+	// Soulseek tokenization matches both halves instead of truncating the title.
+	t = strings.ReplaceAll(t, "／", " ")
 	if idx := strings.Index(t, "/"); idx > 0 {
 		if head := strings.TrimSpace(t[:idx]); head != "" {
 			t = head
@@ -638,8 +641,28 @@ func NormalizeFallbackTerm(s string) string {
 	return strings.TrimSpace(multiSpaceRe.ReplaceAllString(SoulseekQueryText(t), " "))
 }
 
+// normalizeFallbackArtist collapses comma-separated multi-artist credits to the primary
+// artist before applying NormalizeFallbackTerm.
+func normalizeFallbackArtist(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return ""
+	}
+	if loc := featTokenRe.FindStringIndex(t); loc != nil && loc[0] > 0 {
+		if head := strings.TrimSpace(strings.TrimRight(t[:loc[0]], "([{-–— ")); head != "" {
+			t = head
+		}
+	}
+	if idx := strings.IndexAny(t, ",、"); idx > 0 {
+		if head := strings.TrimSpace(t[:idx]); head != "" {
+			t = head
+		}
+	}
+	return NormalizeFallbackTerm(t)
+}
+
 func buildNormalizedFallbackQuery(artist, title string) string {
-	na := NormalizeFallbackTerm(artist)
+	na := normalizeFallbackArtist(artist)
 	nt := NormalizeFallbackTerm(title)
 	if na == "" && nt == "" {
 		return ""
