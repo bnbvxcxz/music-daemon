@@ -154,19 +154,36 @@ type mbArtistProfileResp struct {
 
 // GetArtistProfile implements GetArtistProfile.
 func (c *Client) GetArtistProfile(ctx context.Context, mbid string) (ArtistProfile, error) {
+	return c.getArtistProfile(ctx, mbid, true)
+}
+
+// GetArtistBasic fetches artist metadata, aliases, genres, tags, and external links
+// without the 25-item release-groups lookup preview.
+func (c *Client) GetArtistBasic(ctx context.Context, mbid string) (ArtistProfile, error) {
+	return c.getArtistProfile(ctx, mbid, false)
+}
+
+func (c *Client) getArtistProfile(ctx context.Context, mbid string, includeReleaseGroups bool) (ArtistProfile, error) {
 	norm := domain.NormalizeMBID(mbid)
 	if !domain.IsValidMBID(norm) {
 		return ArtistProfile{}, fmt.Errorf("invalid artist mbid %q", mbid)
 	}
-	if c.artistProfileCache != nil {
+	if includeReleaseGroups && c.artistProfileCache != nil {
 		if cached, ok := c.artistProfileCache.Get(norm); ok {
 			return cached, nil
 		}
 	}
 
-	prof, err := doSingleflight(ctx, &c.sf, "artist_profile:"+norm, defaultTimeout*3, func(sfCtx context.Context) (ArtistProfile, error) {
+	inc := "aliases+genres+url-rels+ratings+tags"
+	sfKey := "artist_basic:" + norm
+	if includeReleaseGroups {
+		inc = "aliases+genres+url-rels+ratings+release-groups+tags"
+		sfKey = "artist_profile:" + norm
+	}
+
+	prof, err := doSingleflight(ctx, &c.sf, sfKey, defaultTimeout*3, func(sfCtx context.Context) (ArtistProfile, error) {
 		var resp mbArtistProfileResp
-		params := url.Values{"inc": {"aliases+genres+url-rels+ratings+release-groups+tags"}}
+		params := url.Values{"inc": {inc}}
 		if gErr := c.getJSON(sfCtx, "/artist/"+norm, params, &resp); gErr != nil {
 			return ArtistProfile{}, gErr
 		}
@@ -177,11 +194,14 @@ func (c *Client) GetArtistProfile(ctx context.Context, mbid string) (ArtistProfi
 			prof.Bio = bio
 			prof.BioSource = srcURL
 		}
-		appendArtistReleaseGroups(&prof, norm, resp)
-
-		domain.Debugf("musicbrainz: artist_profile=%s name=%q albums=%d singles_eps=%d bio_len=%d", norm, prof.Name, len(prof.Albums), len(prof.SinglesEPs), len(prof.Bio))
-		if c.artistProfileCache != nil {
-			c.artistProfileCache.Set(norm, prof)
+		if includeReleaseGroups {
+			appendArtistReleaseGroups(&prof, norm, resp)
+			domain.Debugf("musicbrainz: artist_profile=%s name=%q albums=%d singles_eps=%d bio_len=%d", norm, prof.Name, len(prof.Albums), len(prof.SinglesEPs), len(prof.Bio))
+			if c.artistProfileCache != nil {
+				c.artistProfileCache.Set(norm, prof)
+			}
+		} else {
+			domain.Debugf("musicbrainz: artist_basic=%s name=%q bio_len=%d", norm, prof.Name, len(prof.Bio))
 		}
 		return prof, nil
 	})

@@ -472,7 +472,17 @@ func (b *StoreBackend) resolveArtistImportQueue(parentCtx context.Context, entri
 func resolveArtistImportEntry(ctx context.Context, fetcher CatalogFetcher, e ArtistListEntry) (mbid, name string, blocked bool) {
 	mbid, name = e.MBID, e.Name
 	if mbid != "" && name == "" {
-		prof, err := fetcher.GetArtistProfile(ctx, mbid)
+		var (
+			prof mb.ArtistProfile
+			err  error
+		)
+		if bf, ok := fetcher.(interface {
+			GetArtistBasic(ctx context.Context, mbid string) (mb.ArtistProfile, error)
+		}); ok {
+			prof, err = bf.GetArtistBasic(ctx, mbid)
+		} else {
+			prof, err = fetcher.GetArtistProfile(ctx, mbid)
+		}
 		if err != nil {
 			if isMBBlockedErr(err) {
 				log.Printf("WARN artist import queue paused on upstream block: %v", err)

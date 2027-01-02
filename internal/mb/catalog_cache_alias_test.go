@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"golang.org/x/time/rate"
@@ -89,5 +90,41 @@ func TestGetRecordingAndNotFoundError(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected *APIError 404, got %T (%v)", err, err)
+	}
+}
+
+func TestGetArtistBasicOmitsReleaseGroups(t *testing.T) {
+	const artistID = "11111111-1111-4111-8111-111111111111"
+	var gotIncs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotIncs = append(gotIncs, r.URL.Query().Get("inc"))
+		_, _ = w.Write([]byte(`{"id":"` + artistID + `","name":"Test Artist","type":"Person","country":"JP"}`))
+	}))
+	defer srv.Close()
+
+	cli := NewClient(WithBaseURL(srv.URL), WithRateLimiter(rate.NewLimiter(rate.Inf, 1)))
+
+	basic, err := cli.GetArtistBasic(context.Background(), artistID)
+	if err != nil {
+		t.Fatalf("GetArtistBasic error: %v", err)
+	}
+	if basic.Name != "Test Artist" {
+		t.Fatalf("basic.Name = %q, want Test Artist", basic.Name)
+	}
+	full, err := cli.GetArtistProfile(context.Background(), artistID)
+	if err != nil {
+		t.Fatalf("GetArtistProfile error: %v", err)
+	}
+	if full.Name != "Test Artist" {
+		t.Fatalf("full.Name = %q, want Test Artist", full.Name)
+	}
+	if len(gotIncs) != 2 {
+		t.Fatalf("expected 2 requests, got %d (%v)", len(gotIncs), gotIncs)
+	}
+	if strings.Contains(gotIncs[0], "release-groups") {
+		t.Fatalf("GetArtistBasic inc must omit release-groups, got %q", gotIncs[0])
+	}
+	if !strings.Contains(gotIncs[1], "release-groups") {
+		t.Fatalf("GetArtistProfile inc must retain release-groups, got %q", gotIncs[1])
 	}
 }

@@ -274,7 +274,17 @@ func (b *StoreBackend) probeSearchMBIDKind(ctx context.Context, fetcher CatalogF
 			},
 		}, true, nil
 	case domain.MBIDKindArtist:
-		prof, err := fetcher.GetArtistProfile(ctx, typed.MBID)
+		var (
+			prof mb.ArtistProfile
+			err  error
+		)
+		if bf, ok := fetcher.(interface {
+			GetArtistBasic(ctx context.Context, mbid string) (mb.ArtistProfile, error)
+		}); ok {
+			prof, err = bf.GetArtistBasic(ctx, typed.MBID)
+		} else {
+			prof, err = fetcher.GetArtistProfile(ctx, typed.MBID)
+		}
 		if err != nil {
 			if isMBNotFound(err) {
 				return SearchView{}, false, nil
