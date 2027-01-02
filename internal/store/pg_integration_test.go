@@ -437,14 +437,12 @@ func TestPostgresMigrationsAdvisoryLockAndCoreQueries(t *testing.T) {
 	if err := st.DB().QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM pg_indexes
 		WHERE indexname IN (
-			'idx_library_tracks_lower_artist_credit',
-			'idx_library_tracks_lower_album_title',
 			'idx_library_tracks_artist_credit_trgm',
 			'idx_library_tracks_album_title_trgm',
 			'idx_library_track_meta_lower_album_artist',
 			'idx_library_track_meta_album_artist_trgm'
-		)`).Scan(&idxCnt); err != nil || idxCnt != 6 {
-		t.Fatalf("migration 015 index count = (%d, %v), want 6", idxCnt, err)
+		)`).Scan(&idxCnt); err != nil || idxCnt != 4 {
+		t.Fatalf("migration 015 remaining index count = (%d, %v), want 4 (2 dropped by 036_index_hygiene)", idxCnt, err)
 	}
 
 	// 10. Verify indexed query plans (no accidental Seq Scan regressions on seeded tables).
