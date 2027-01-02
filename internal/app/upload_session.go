@@ -459,6 +459,34 @@ func (b *StoreBackend) SaveUploadSession(ctx context.Context, sess *UploadSessio
 	return b.writeUploadSessionDisk(ctx, sess)
 }
 
+func (b *StoreBackend) applyChunkProgressToFile(ctx context.Context, sess *UploadSession, idx int, offset, newEnd, total, maxSessionBytes int64) (deltaBytes int64, shouldFlush bool, status int, msg string) {
+	fe := &sess.Files[idx]
+	if total > 0 && fe.Size == 0 {
+		if sess.TotalBytes+total > maxSessionBytes {
+			return 0, false, 413, "upload session exceeds maximum allowed size"
+		}
+		needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
+		if spaceErr := CheckFreeDiskSpace(b.UploadRoot(ctx), needSpace); spaceErr != nil {
+			return 0, false, 507, spaceErr.Error()
+		}
+		fe.Size = total
+		sess.TotalBytes += total
+		shouldFlush = true
+	}
+	prevCovered := fe.ReceivedBytes
+	merged, covered := MergeUploadByteRange(fe.Ranges, offset, newEnd)
+	fe.Ranges = merged
+	fe.ReceivedBytes = covered
+	if covered > prevCovered {
+		deltaBytes = covered - prevCovered
+	}
+	fe.Done = fe.Size == 0 || (len(merged) == 1 && merged[0].Start == 0 && merged[0].End >= fe.Size)
+	if fe.Done {
+		shouldFlush = true
+	}
+	return deltaBytes, shouldFlush, 0, ""
+}
+
 // RecordUploadChunkProgress updates byte ranges in memory and batches session.json flushes
 // (at most every 2.5s, every 32 MiB, on file Done, or on manifest size changes).
 func (b *StoreBackend) RecordUploadChunkProgress(ctx context.Context, id, rel string, offset, newEnd, total, maxSessionBytes int64) (int64, int, string) {
@@ -471,37 +499,18 @@ func (b *StoreBackend) RecordUploadChunkProgress(ctx context.Context, id, rel st
 	if sess.Status != "uploading" {
 		return 0, 409, "upload session is not accepting chunks"
 	}
-	var sumRecv int64
-	var deltaBytes int64
+	var sumRecv, deltaBytes int64
 	found := false
 	shouldFlush := false
 	for i := range sess.Files {
 		if sess.Files[i].RelPath == rel {
 			found = true
-			if total > 0 && sess.Files[i].Size == 0 {
-				if sess.TotalBytes+total > maxSessionBytes {
-					return 0, 413, "upload session exceeds maximum allowed size"
-				}
-				needSpace := uint64(64<<20) + uint64(sess.TotalBytes+total)
-				if spaceErr := CheckFreeDiskSpace(b.UploadRoot(ctx), needSpace); spaceErr != nil {
-					return 0, 507, spaceErr.Error()
-				}
-				sess.Files[i].Size = total
-				sess.TotalBytes += total
-				shouldFlush = true
+			d, flush, st, msg := b.applyChunkProgressToFile(ctx, sess, i, offset, newEnd, total, maxSessionBytes)
+			if st != 0 {
+				return 0, st, msg
 			}
-			prevCovered := sess.Files[i].ReceivedBytes
-			merged, covered := MergeUploadByteRange(sess.Files[i].Ranges, offset, newEnd)
-			sess.Files[i].Ranges = merged
-			sess.Files[i].ReceivedBytes = covered
-			if covered > prevCovered {
-				deltaBytes = covered - prevCovered
-			}
-			sess.Files[i].Done = sess.Files[i].Size == 0 ||
-				(len(merged) == 1 && merged[0].Start == 0 && merged[0].End >= sess.Files[i].Size)
-			if sess.Files[i].Done {
-				shouldFlush = true
-			}
+			deltaBytes = d
+			shouldFlush = shouldFlush || flush
 		}
 		sumRecv += sess.Files[i].ReceivedBytes
 	}
@@ -905,8 +914,11 @@ func (b *StoreBackend) effectiveUploadMaxDiskBytes(root string) int64 {
 
 func uploadDirSize(dir string) int64 {
 	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return filepath.SkipDir
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if info, iErr := d.Info(); iErr == nil {
@@ -924,6 +936,66 @@ type uploadEvictCandidate struct {
 	ts   time.Time
 }
 
+func (b *StoreBackend) classifyUploadEvictCandidate(ctx context.Context, root string, e os.DirEntry, idleCutoff time.Time) (size int64, tier int, cand uploadEvictCandidate) {
+	dir := filepath.Join(root, e.Name())
+	size = uploadDirSize(dir)
+	if b.guard != nil {
+		if ro, rErr := b.guard.IsReadOnlyPath(dir); rErr != nil || ro {
+			return size, 0, uploadEvictCandidate{}
+		}
+	}
+	if b.hasActiveUploadJob(e.Name()) {
+		return size, 0, uploadEvictCandidate{}
+	}
+	sess, sErr := b.uploadCacheGetDirtyOrDisk(ctx, e.Name())
+	var ts time.Time
+	status := ""
+	if sErr == nil && sess != nil {
+		status = sess.Status
+		ts = sess.UpdatedAt
+		if ts.IsZero() {
+			ts = sess.CreatedAt
+		}
+	}
+	if ts.IsZero() {
+		if info, iErr := e.Info(); iErr == nil {
+			ts = info.ModTime()
+		}
+	}
+	cand = uploadEvictCandidate{id: e.Name(), dir: dir, size: size, ts: ts}
+	switch status {
+	case "done", "error":
+		return size, 1, cand
+	case "uploading", "ready":
+		if !ts.IsZero() && ts.Before(idleCutoff) {
+			return size, 2, cand
+		}
+	}
+	return size, 0, uploadEvictCandidate{}
+}
+
+func (b *StoreBackend) evictUploadCandidates(cands []uploadEvictCandidate, totalUsed, neededBytes, capBytes int64) int64 {
+	sort.Slice(cands, func(i, j int) bool { return cands[i].ts.Before(cands[j].ts) })
+	for _, c := range cands {
+		if totalUsed+neededBytes <= capBytes {
+			return totalUsed
+		}
+		if b.hasActiveUploadJob(c.id) {
+			continue
+		}
+		unlock := LockUploadSession(c.id)
+		if !b.hasActiveUploadJob(c.id) {
+			b.CancelUploadSession(c.id)
+			b.uploadCache.delete(c.id)
+			if os.RemoveAll(c.dir) == nil {
+				totalUsed = max(int64(0), totalUsed-c.size)
+			}
+		}
+		unlock()
+	}
+	return totalUsed
+}
+
 // EnforceUploadDiskCap evicts oldest done/error sessions first, then oldest idle
 // uploading/ready sessions (>1h), until total used + neededBytes fits within the cap.
 // Returns an error only if active uploads still fill the disk cap.
@@ -933,86 +1005,35 @@ func (b *StoreBackend) EnforceUploadDiskCap(ctx context.Context, neededBytes int
 	if capBytes <= 0 {
 		return nil
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
+	entries, readErr := os.ReadDir(root)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return nil
+		}
+		return fmt.Errorf("read upload root %s: %w", root, readErr)
 	}
-	now := UploadNowFn()
-	idleCutoff := now.Add(-UploadIdleEvictAge)
+	idleCutoff := UploadNowFn().Add(-UploadIdleEvictAge)
 	var totalUsed int64
-	var tier1 []uploadEvictCandidate // done / error
-	var tier2 []uploadEvictCandidate // idle uploading / ready > 1h
-
+	var tier1, tier2 []uploadEvictCandidate
 	for _, e := range entries {
 		if !e.IsDir() || !isSafeSessionID(e.Name()) {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		sz := uploadDirSize(dir)
+		sz, tier, cand := b.classifyUploadEvictCandidate(ctx, root, e, idleCutoff)
 		totalUsed += sz
-		if b.guard != nil {
-			if ro, rErr := b.guard.IsReadOnlyPath(dir); rErr != nil || ro {
-				continue
-			}
-		}
-		if b.hasActiveUploadJob(e.Name()) {
-			continue
-		}
-		sess, sErr := b.uploadCacheGetDirtyOrDisk(ctx, e.Name())
-		var ts time.Time
-		status := ""
-		if sErr == nil && sess != nil {
-			status = sess.Status
-			ts = sess.UpdatedAt
-			if ts.IsZero() {
-				ts = sess.CreatedAt
-			}
-		}
-		if ts.IsZero() {
-			if info, iErr := e.Info(); iErr == nil {
-				ts = info.ModTime()
-			}
-		}
-		cand := uploadEvictCandidate{id: e.Name(), dir: dir, size: sz, ts: ts}
-		switch status {
-		case "done", "error":
+		switch tier {
+		case 1:
 			tier1 = append(tier1, cand)
-		case "uploading", "ready":
-			if !ts.IsZero() && ts.Before(idleCutoff) {
-				tier2 = append(tier2, cand)
-			}
+		case 2:
+			tier2 = append(tier2, cand)
 		}
 	}
-
 	if totalUsed+neededBytes <= capBytes {
 		return nil
 	}
-	evict := func(cands []uploadEvictCandidate) {
-		sort.Slice(cands, func(i, j int) bool { return cands[i].ts.Before(cands[j].ts) })
-		for _, c := range cands {
-			if totalUsed+neededBytes <= capBytes {
-				return
-			}
-			if b.hasActiveUploadJob(c.id) {
-				continue
-			}
-			unlock := LockUploadSession(c.id)
-			if !b.hasActiveUploadJob(c.id) {
-				b.CancelUploadSession(c.id)
-				b.uploadCache.delete(c.id)
-				if os.RemoveAll(c.dir) == nil {
-					totalUsed -= c.size
-					if totalUsed < 0 {
-						totalUsed = 0
-					}
-				}
-			}
-			unlock()
-		}
-	}
-	evict(tier1)
+	totalUsed = b.evictUploadCandidates(tier1, totalUsed, neededBytes, capBytes)
 	if totalUsed+neededBytes > capBytes {
-		evict(tier2)
+		totalUsed = b.evictUploadCandidates(tier2, totalUsed, neededBytes, capBytes)
 	}
 	if totalUsed+neededBytes > capBytes {
 		return fmt.Errorf("upload storage limit reached (%d MiB used, cap %d MiB); active uploads fill the disk", totalUsed>>20, capBytes>>20)

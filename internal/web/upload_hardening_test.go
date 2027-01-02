@@ -518,7 +518,7 @@ func TestUploadReadySessionAcceptsAddedTrackAndProgressUI(t *testing.T) {
 	impRec := httptest.NewRecorder()
 	h.ServeHTTP(impRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/import", nil))
 	impBody := impRec.Body.String()
-	if !strings.Contains(impBody, `cr.status === 429 || cr.status >= 500`) || !strings.Contains(impBody, `if (!dz.contains(e.relatedTarget))`) {
+	if !strings.Contains(impBody, `isRetryableUploadError`) || !strings.Contains(impBody, `if (!dz.contains(e.relatedTarget))`) {
 		t.Fatalf("/import missing fail-fast chunk error handling or dragleave guard")
 	}
 }
