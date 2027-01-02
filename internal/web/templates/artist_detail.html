@@ -153,10 +153,10 @@
 <div class="card" style="flex-direction:column;align-items:stretch;border-color:var(--warn);">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
     <strong>Mismatched / Alternate Release Groups ({{len .Detail.MismatchedAlbums}})</strong>
-    {{if and $isMatched (not .SearchOnlyMode)}}
+    {{if $isMatched}}
     <form method="post" action="/artists/mbz/{{$mbid}}/auto-match-mismatched" class="inline">
       <input type="hidden" name="redirect" value="/artists/mbz/{{$mbid}}{{if eq .Tab "discography"}}?tab=discography{{end}}">
-      <button type="submit" class="btn">Auto Match</button>
+      <button type="submit" class="btn"{{if $.RootsReadOnlyMode}} disabled title="Configure writable roots first"{{end}}>Auto Match</button>
     </form>
     {{end}}
   </div>

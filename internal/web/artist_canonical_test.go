@@ -378,3 +378,59 @@ func TestUnifiedArtistHeaderTabsAndLinks(t *testing.T) {
 		}
 	}
 }
+
+type roCanonicalArtistBackend struct{ *canonicalArtistTestBackend }
+
+func (roCanonicalArtistBackend) RootsWritableStatus(context.Context) (bool, string) {
+	return false, "no writable roots"
+}
+
+func TestArtistDetailAutoMatchDisabledInReadOnlyMode(t *testing.T) {
+	const matchedMBID = "55555555-5555-4555-8555-555555555555"
+	roGuard := tagger.NewPathGuard(nil, nil)
+	b := roCanonicalArtistBackend{
+		canonicalArtistTestBackend: &canonicalArtistTestBackend{
+			fakeWebBackend: &fakeWebBackend{guard: roGuard},
+			artistDetail: ArtistDetailView{
+				Artist:     ArtistRow{MBID: matchedMBID, Name: "Perfume"},
+				TrackCount: 10,
+				MismatchedAlbums: []app.ArtistMismatchedAlbum{
+					{
+						Album:      app.LibraryAlbumRow{Title: "GAME", FirstTrackID: 42, DetailURL: "/albums/local/42"},
+						Reason:     "wrong release group",
+						ExpectedRG: "66666666-6666-4666-8666-666666666666",
+					},
+				},
+			},
+		},
+	}
+	srv, err := NewServer(b, roGuard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/artists/mbz/"+matchedMBID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /artists/mbz/%s = %d", matchedMBID, rec.Code)
+	}
+	body := rec.Body.String()
+	want := `<button type="submit" class="btn" disabled title="Configure writable roots first">Auto Match</button>`
+	if !strings.Contains(body, want) {
+		idx := strings.Index(body, "Auto Match")
+		snippet := ""
+		if idx >= 0 {
+			start := idx - 120
+			if start < 0 {
+				start = 0
+			}
+			end := idx + 40
+			if end > len(body) {
+				end = len(body)
+			}
+			snippet = body[start:end]
+		}
+		t.Fatalf("expected disabled Auto Match button when RootsReadOnlyMode is true; want %q, got snippet: %q", want, snippet)
+	}
+}
