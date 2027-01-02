@@ -193,6 +193,8 @@ func (b *StoreBackend) ReplaceAlbum(ctx context.Context, ref domain.AlbumRef, in
 		PreferredDir:     strings.TrimSpace(in.Dir),
 		ForceReplace:     true,
 		FallbackTracks:   fallbackTracks,
+		Origin:           "manual",
+		Manual:           true,
 	}, time.Now().UTC())
 	if err != nil {
 		return "", err

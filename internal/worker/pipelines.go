@@ -173,6 +173,8 @@ type RecordingAcquirePayload struct {
 	ForceReplace      bool     `json:"force_replace,omitempty"`
 	PreferredPeer     string   `json:"preferred_peer,omitempty"`
 	PreferredFilename string   `json:"preferred_filename,omitempty"`
+	Origin            string   `json:"origin,omitempty"`
+	Manual            bool     `json:"manual,omitempty"`
 }
 
 // LibraryScanPayload represents LibraryScanPayload data.

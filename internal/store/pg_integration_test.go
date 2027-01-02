@@ -2416,3 +2416,39 @@ func TestPostgresLyricsBackfillEnqueueIdempotentDedupes(t *testing.T) {
 		t.Fatalf("expected 1 deduplicated lyrics_backfill row, got %d", count)
 	}
 }
+
+func TestPostgresClaimNextPrioritizesManualJobsAcrossKinds(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	now := time.Now().UTC()
+	for _, kind := range []string{"release_acquire", "recording_acquire", "artist_monitor", "library_scan", "metadata_match"} {
+		_, err := st.DB().ExecContext(ctx, `DELETE FROM jobs`)
+		if err != nil {
+			t.Fatalf("clear jobs: %v", err)
+		}
+		bgID, err := st.Jobs().Enqueue(ctx, kind, []byte(`{"origin":"auto"}`), now.Add(-10*time.Minute))
+		if err != nil {
+			t.Fatalf("enqueue bg %s: %v", kind, err)
+		}
+		manualPayload := `{"manual":true,"origin":"manual"}`
+		if kind == "metadata_match" {
+			manualPayload = `{"source":"manual"}`
+		}
+		manualID, err := st.Jobs().Enqueue(ctx, kind, []byte(manualPayload), now.Add(-1*time.Minute))
+		if err != nil {
+			t.Fatalf("enqueue manual %s: %v", kind, err)
+		}
+
+		got, ok, err := st.Jobs().ClaimNext(ctx, now, time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("ClaimNext %s: ok=%v err=%v", kind, ok, err)
+		}
+		if got.ID != manualID {
+			t.Fatalf("ClaimNext %s claimed job %d (bg=%d), want manual job %d", kind, got.ID, bgID, manualID)
+		}
+	}
+}

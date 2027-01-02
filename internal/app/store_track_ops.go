@@ -1061,6 +1061,8 @@ func (b *StoreBackend) queueTrackReplacement(ctx context.Context, row store.Libr
 		ForceReplace:      true,
 		PreferredPeer:     strings.TrimSpace(in.Peer),
 		PreferredFilename: strings.TrimSpace(in.Filename),
+		Origin:            "manual",
+		Manual:            true,
 	}, time.Now().UTC())
 	if err != nil {
 		return "", err
