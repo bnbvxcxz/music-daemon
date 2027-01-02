@@ -55,7 +55,7 @@ const noMatchRetryBackoff = 6 * time.Hour
 
 func isMBBreakerJobKind(jobKind string) bool {
 	switch jobKind {
-	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire, JobKindMetadataMatch:
+	case JobKindArtistMonitor, JobKindArtistSync, JobKindReleaseAcquire, JobKindRecordingAcquire, JobKindMetadataMatch, JobKindManualAlbumMatch:
 		return true
 	default:
 		return false

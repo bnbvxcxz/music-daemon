@@ -412,6 +412,10 @@ func buildRuntime(ctx context.Context, cfg appConfig, st *store.Store) (*daemonR
 		}
 	}
 	wrk.SetUpgradePassFn(func(ctx context.Context) error { _, err := webBackend.QueueQualityUpgrades(ctx); return err })
+	wrk.SetManualAlbumMatchFn(webBackend.MatchAlbumPathsToRelease)
+	wrk.SetLibraryOrganizeFn(webBackend.RunOrganizeJob)
+	wrk.SetReplayGainPassFn(webBackend.RunReplayGainPass)
+	wrk.SetImportListSyncFn(webBackend.RunImportListSync)
 	webBackend.SetScheduler(sched)
 	webBackend.SetSubsonicNotifier(subInterface)
 	var probeWG sync.WaitGroup

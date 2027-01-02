@@ -137,7 +137,7 @@ func (r *pgJobRepo) ClaimNext(ctx context.Context, now time.Time, leaseDuration 
 				WHERE status = 'pending' AND run_at <= $1
 				ORDER BY
 					CASE
-						WHEN kind IN ('release_acquire', 'recording_acquire', 'artist_monitor', 'library_scan', 'metadata_match')
+						WHEN kind IN ('release_acquire', 'recording_acquire', 'artist_monitor', 'library_scan', 'metadata_match', 'manual_album_match', 'library_organize', 'replaygain_pass', 'import_list_sync')
 						     AND (payload->>'source' = 'manual' OR payload->>'origin' = 'manual' OR payload->>'manual' = 'true')
 						     AND COALESCE(last_error, '') = ''
 						THEN 0

@@ -23,9 +23,13 @@ const (
 	JobKindReleaseAcquire   = "release_acquire"
 	JobKindRecordingAcquire = "recording_acquire"
 	JobKindLibraryScan      = "library_scan"
+	JobKindLibraryOrganize  = "library_organize"
 	JobKindLyricsBackfill   = "lyrics_backfill"
 	JobKindUpgradePass      = "upgrade_pass"
+	JobKindReplayGainPass   = "replaygain_pass"
+	JobKindImportListSync   = "import_list_sync"
 	JobKindMetadataMatch    = "metadata_match"
+	JobKindManualAlbumMatch = "manual_album_match"
 
 	defaultLeaseDuration = 5 * time.Minute
 	defaultBaseBackoff   = 30 * time.Second

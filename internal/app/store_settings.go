@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -226,7 +227,7 @@ func (b *StoreBackend) SaveExtendedSettings(ctx context.Context, sleepCfg worker
 	return nil
 }
 
-// TriggerReplayGainPass runs an immediate ReplayGain tagging pass for albums missing loudness cache entries.
+// TriggerReplayGainPass enqueues an idempotent manual ReplayGain tagging pass.
 func (b *StoreBackend) TriggerReplayGainPass(ctx context.Context) (int, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("database unavailable")
@@ -234,11 +235,29 @@ func (b *StoreBackend) TriggerReplayGainPass(ctx context.Context) (int, error) {
 	if b.tagBackend == nil {
 		return 0, fmt.Errorf("tagger unavailable")
 	}
+	if b.queue == nil {
+		return 0, fmt.Errorf("job queue is not configured")
+	}
+	payload := worker.ReplayGainPassPayload{Source: "manual"}
+	if _, err := b.queue.EnqueueIdempotent(ctx, worker.JobKindReplayGainPass, payload, "source", "manual", time.Now().UTC()); err != nil {
+		return 0, fmt.Errorf("enqueue replaygain pass: %w", err)
+	}
+	return 0, nil
+}
+
+// RunReplayGainPass executes a ReplayGain tagging pass directly for worker jobs.
+func (b *StoreBackend) RunReplayGainPass(ctx context.Context) error {
+	if b.st == nil || !b.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	if b.tagBackend == nil {
+		return fmt.Errorf("tagger unavailable")
+	}
 	n, err := worker.RunReplayGainPass(ctx, b.st, b.tagBackend, b.guard)
 	if err == nil && n > 0 {
 		b.triggerSubsonicScan(ctx)
 	}
-	return n, err
+	return err
 }
 
 // ToggleSleepMode implements ToggleSleepMode.
@@ -721,8 +740,30 @@ func (b *StoreBackend) DeleteImportList(ctx context.Context, id int64) error {
 	return b.st.State().DeleteImportList(ctx, id)
 }
 
-// SyncImportListNow implements SyncImportListNow.
+// SyncImportListNow verifies the import list exists and enqueues an idempotent import_list_sync job.
 func (b *StoreBackend) SyncImportListNow(ctx context.Context, id int64) (int, error) {
+	if b.st == nil || !b.st.HasDB() {
+		return 0, fmt.Errorf("store unavailable")
+	}
+	if b.queue == nil {
+		return 0, fmt.Errorf("job queue is not configured")
+	}
+	_, ok, err := b.st.State().GetImportList(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, store.ErrNotFound
+	}
+	payload := worker.ImportListSyncPayload{ListID: id, Source: "manual"}
+	if _, err := b.queue.EnqueueIdempotent(ctx, worker.JobKindImportListSync, payload, "list_id", strconv.FormatInt(id, 10), time.Now().UTC()); err != nil {
+		return 0, fmt.Errorf("enqueue import list sync: %w", err)
+	}
+	return 0, nil
+}
+
+// RunImportListSync executes a single import-list sync directly for worker jobs.
+func (b *StoreBackend) RunImportListSync(ctx context.Context, id int64) (int, error) {
 	if b.st == nil || !b.st.HasDB() {
 		return 0, fmt.Errorf("store unavailable")
 	}

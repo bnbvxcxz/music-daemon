@@ -154,45 +154,50 @@ func (b *StoreBackend) PreviewOrganize(ctx context.Context) (tagger.OrganizePlan
 	return tagger.PlanOrganize(ctx, wRoots, rules, b.tagBackend, b.guard, matcher.IsAudioFile)
 }
 
-// TriggerOrganizeAsync runs ExecuteOrganize in a tracked background goroutine with actor context preserved.
+// TriggerOrganizeAsync enqueues a manual library_organize job with actor context preserved.
 func (b *StoreBackend) TriggerOrganizeAsync(ctx context.Context) error {
-	b.diag.mu.Lock()
-	if b.diag.organizeRunning {
-		b.diag.mu.Unlock()
-		return fmt.Errorf("library organization is already running")
+	if b.queue == nil {
+		return fmt.Errorf("job queue is not configured")
 	}
+	actor := domain.ActorFromContext(ctx)
+	payload := worker.LibraryOrganizePayload{
+		Source: "manual",
+		Actor:  actor,
+	}
+	if _, err := b.queue.EnqueueIdempotent(ctx, worker.JobKindLibraryOrganize, payload, "source", "manual", time.Now().UTC()); err != nil {
+		return fmt.Errorf("enqueue library organize: %w", err)
+	}
+	log.Printf("library organize enqueued (actor=%s)", domain.FirstNonEmpty(actor, "system"))
+	return nil
+}
+
+// RunOrganizeJob executes ExecuteOrganize and updates organize status metadata for worker jobs.
+func (b *StoreBackend) RunOrganizeJob(ctx context.Context, actor string) (int, error) {
+	b.diag.mu.Lock()
 	b.diag.organizeRunning = true
 	b.diag.lastOrganizeErr = ""
 	b.diag.mu.Unlock()
-
-	actor := domain.ActorFromContext(ctx)
-	log.Printf("library organize started (actor=%s)", domain.FirstNonEmpty(actor, "system"))
-	b.goTracked(ctx, func(bgCtx context.Context) {
-		defer func() {
-			b.diag.mu.Lock()
-			b.diag.organizeRunning = false
-			b.diag.mu.Unlock()
-		}()
-		runCtx, cancel := context.WithTimeout(bgCtx, 15*time.Minute)
-		defer cancel()
-		if actor != "" {
-			runCtx = domain.WithActor(runCtx, actor)
-		}
-		moved, err := b.ExecuteOrganize(runCtx)
+	defer func() {
 		b.diag.mu.Lock()
-		b.diag.lastOrganizeAt = time.Now().UTC()
-		if err != nil {
-			b.diag.lastOrganizeErr = err.Error()
-			b.diag.mu.Unlock()
-			log.Printf("ERROR async organize failed: %v", err)
-			return
-		}
-		b.diag.lastOrganizeMoved = moved
+		b.diag.organizeRunning = false
 		b.diag.mu.Unlock()
-		log.Printf("async organize completed (%d file(s) moved)", moved)
-		b.InvalidateCatalogCaches()
-	})
-	return nil
+	}()
+	runCtx := ctx
+	if actor != "" {
+		runCtx = domain.WithActor(runCtx, actor)
+	}
+	moved, err := b.ExecuteOrganize(runCtx)
+	b.diag.mu.Lock()
+	b.diag.lastOrganizeAt = time.Now().UTC()
+	if err != nil {
+		b.diag.lastOrganizeErr = err.Error()
+		b.diag.mu.Unlock()
+		return 0, err
+	}
+	b.diag.lastOrganizeMoved = moved
+	b.diag.mu.Unlock()
+	b.InvalidateCatalogCaches()
+	return moved, nil
 }
 
 // OrganizeStatus returns the current or most recent background library organization status.

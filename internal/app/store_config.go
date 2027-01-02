@@ -12,6 +12,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/scanner"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/worker"
 	"github.com/bnbvxcxz/music-daemon/internal/ytdlp"
 )
 
@@ -411,138 +412,21 @@ func (b *StoreBackend) triggerLibraryScan(ctx context.Context, full bool) error 
 	if b.scanner == nil {
 		return fmt.Errorf("library scanner is not configured")
 	}
-	b.diag.mu.Lock()
-	if b.diag.scanRunning || b.diag.dupRunning {
-		b.diag.mu.Unlock()
-		return nil
+	if b.queue == nil {
+		return fmt.Errorf("job queue is not configured")
 	}
-	b.diag.scanRunning = true
-	b.diag.scanStage = "scanning"
-	b.diag.scanDone = 0
-	b.diag.scanTotal = 0
-	b.diag.lastScanErr = ""
-	b.diag.mu.Unlock()
-
-	log.Printf("library scan started (full=%v)", full)
-	b.goTracked(ctx, func(bgCtx context.Context) {
-		defer func() {
-			b.diag.mu.Lock()
-			b.diag.scanRunning = false
-			b.diag.scanStage = ""
-			b.diag.mu.Unlock()
-		}()
-		b.scanner.LockScan()
-		defer b.scanner.UnlockScan()
-		b.prepareScanSnapshots(bgCtx, full)
-		const scanBatchSize = 300
-		dirtyCount := 0
-		res, err := b.scanner.ScanProgressive(bgCtx, scanBatchSize, func(scanCtx context.Context, batch []scanner.ScannedTrack) error {
-			b.diag.mu.Lock()
-			b.diag.scanDone += len(batch)
-			b.diag.mu.Unlock()
-			return b.persistScanBatch(scanCtx, batch, &dirtyCount)
-		})
-		if err == nil && b.st.HasDB() {
-			b.diag.mu.Lock()
-			b.diag.scanStage = "finalizing"
-			b.diag.mu.Unlock()
-			err = b.finalizeLibraryScan(bgCtx, res, dirtyCount)
-		}
-		b.diag.mu.Lock()
-		if err == nil {
-			b.diag.dup.set(dupSnapshot{
-				groups: append([]scanner.DuplicateGroup(nil), res.Duplicates...),
-				cross:  append([]scanner.DuplicateGroup(nil), res.CrossReleaseDuplicates...),
-			}, time.Now())
-		}
-		b.diag.mu.Unlock()
-		if err == nil {
-			b.InvalidateCatalogCaches()
-		}
-
-		b.diag.mu.Lock()
-		b.diag.lastScanAt = time.Now().UTC()
-		if err != nil {
-			b.diag.lastScanErr = err.Error()
-			log.Printf("ERROR library scan failed: %v", err)
-		} else {
-			for i, se := range res.Errors {
-				if i < 10 {
-					log.Printf("WARN scan file %s: %v", se.Path, se.Err)
-				}
-			}
-			log.Printf("library scan finished: %d tracks indexed, %d duplicate groups, %d non-audio skipped, %d file errors",
-				len(res.Tracks), len(res.Duplicates), res.SkippedNonAudio, len(res.Errors))
-		}
-		b.diag.mu.Unlock()
-	})
-	return nil
-}
-
-func (b *StoreBackend) persistScanBatch(scanCtx context.Context, batch []scanner.ScannedTrack, dirtyCount *int) error {
-	if !b.st.HasDB() || len(batch) == 0 {
-		return nil
+	reason := "manual"
+	if full {
+		reason = "manual_full"
 	}
-	for _, tr := range batch {
-		if !tr.FromSnapshot {
-			*dirtyCount++
-		}
+	payload := worker.LibraryScanPayload{
+		Reason: reason,
+		Source: "manual",
+		Full:   full,
 	}
-	batchCtx, batchCancel := context.WithTimeout(scanCtx, 60*time.Second)
-	defer batchCancel()
-	return b.st.InTx(batchCtx, "persist scan batch", func(txSt *store.Store) error {
-		if pErr := scanner.PersistTracks(batchCtx, txSt, batch); pErr != nil {
-			return pErr
-		}
-		if mErr := scanner.PersistTrackMeta(batchCtx, txSt, batch); mErr != nil {
-			log.Printf("WARN persist scanned track meta: %v", mErr)
-		}
-		return nil
-	})
-}
-
-func (b *StoreBackend) finalizeLibraryScan(bgCtx context.Context, res scanner.ScanResult, dirtyCount int) error {
-	finCtx, finCancel := context.WithTimeout(bgCtx, 90*time.Second)
-	defer finCancel()
-	rc := b.scanner.Roots()
-	allRoots := append(append([]string(nil), rc.WritableRoots...), rc.ReadOnlyRoots...)
-	healthyRoots := scanner.FilterHealthyRoots(allRoots, res.Errors)
-	skipPrefixes := scanner.ErroredSubdirPrefixes(res.Errors)
-	var prunedCount int64
-	if len(healthyRoots) > 0 {
-		var err error
-		prunedCount, err = scanner.PruneMissingTracksForRootsExcluding(finCtx, b.st, healthyRoots, res.Tracks, skipPrefixes)
-		if err != nil {
-			return err
-		}
-		if len(healthyRoots) == len(allRoots) {
-			if outside, oErr := b.st.Tracks().PruneTracksOutsideRoots(finCtx, healthyRoots); oErr == nil {
-				prunedCount += outside
-			} else {
-				log.Printf("WARN prune outside roots: %v", oErr)
-			}
-		}
+	if _, err := b.queue.EnqueueIdempotent(ctx, worker.JobKindLibraryScan, payload, "source", "manual", time.Now().UTC()); err != nil {
+		return fmt.Errorf("enqueue library scan: %w", err)
 	}
-	if err := scanner.UpdateScannedAlbumCoverPresence(finCtx, b.st, res.Tracks); err != nil {
-		log.Printf("WARN update album cover presence: %v", err)
-	}
-	if dirtyCount > 0 || prunedCount > 0 {
-		if err := b.st.Tracks().RefreshLibrarySummaries(finCtx); err != nil {
-			log.Printf("WARN refresh library summaries: %v", err)
-		}
-	}
-	if dirtyCount > 100 {
-		_ = b.st.Tracks().AnalyzeLibraryTables(finCtx)
-	}
-	_, _ = b.st.EntityCache().Prune(finCtx, map[store.EntityCacheKind]time.Duration{
-		store.EntityCacheKindArtist:       artistEntityCacheTTL,
-		store.EntityCacheKindArtistRGs:    artistEntityCacheTTL,
-		store.EntityCacheKindReleaseGroup: rgEntityCacheTTL,
-		store.EntityCacheKindRelease:      releaseEntityCacheTTL,
-	}, artistEntityCacheTTL)
-	_, _ = b.st.Wanted().ReconcileWantedWithLibrary(finCtx)
-	if len(res.Tracks) > 0 {
-		b.triggerSubsonicScan(finCtx)
-	}
+	log.Printf("library scan enqueued (full=%v)", full)
 	return nil
 }

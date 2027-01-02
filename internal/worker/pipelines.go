@@ -180,7 +180,32 @@ type RecordingAcquirePayload struct {
 // LibraryScanPayload represents LibraryScanPayload data.
 type LibraryScanPayload struct {
 	Reason string `json:"reason,omitempty"`
+	Source string `json:"source,omitempty"`
 	Full   bool   `json:"full,omitempty"`
+}
+
+// ManualAlbumMatchPayload represents a queued user-initiated album match job.
+type ManualAlbumMatchPayload struct {
+	TargetReleaseMBID string   `json:"target_release_mbid"`
+	Paths             []string `json:"paths"`
+	Source            string   `json:"source,omitempty"`
+}
+
+// LibraryOrganizePayload represents a queued library organize pass.
+type LibraryOrganizePayload struct {
+	Source string `json:"source,omitempty"`
+	Actor  string `json:"actor,omitempty"`
+}
+
+// ReplayGainPassPayload represents a queued ReplayGain loudness tagging pass.
+type ReplayGainPassPayload struct {
+	Source string `json:"source,omitempty"`
+}
+
+// ImportListSyncPayload represents a queued single import-list sync job.
+type ImportListSyncPayload struct {
+	ListID int64  `json:"list_id"`
+	Source string `json:"source,omitempty"`
 }
 
 // LyricsBackfillPayload represents LyricsBackfillPayload data.
@@ -234,6 +259,10 @@ type Worker struct {
 	probe               probeState
 	onHygieneWrite      func()
 	upgradePassFn       func(context.Context) error
+	manualAlbumMatchFn  func(context.Context, []string, string) error
+	libraryOrganizeFn   func(context.Context, string) (int, error)
+	replayGainPassFn    func(context.Context) error
+	importListSyncFn    func(context.Context, int64) (int, error)
 	albumLockMu         sync.Mutex
 	albumLocks          map[string]*albumLockEntry
 	deferMu             sync.Mutex
@@ -1004,6 +1033,12 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 			_ = json.Unmarshal(job.Payload, &p)
 		}
 		return w.handleLibraryScanMode(ctx, p.Full)
+	case JobKindLibraryOrganize:
+		var p LibraryOrganizePayload
+		if len(job.Payload) > 0 {
+			_ = json.Unmarshal(job.Payload, &p)
+		}
+		return w.handleLibraryOrganize(ctx, p)
 	case JobKindLyricsBackfill:
 		var p LyricsBackfillPayload
 		if len(job.Payload) > 0 {
@@ -1012,12 +1047,26 @@ func (w *Worker) Dispatch(ctx context.Context, job *Job) error {
 		return w.handleLyricsBackfill(ctx, p)
 	case JobKindUpgradePass:
 		return w.handleUpgradePass(ctx)
+	case JobKindReplayGainPass:
+		return w.handleReplayGainPass(ctx)
+	case JobKindImportListSync:
+		var p ImportListSyncPayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode import_list_sync payload: %w", err)
+		}
+		return w.handleImportListSync(ctx, p)
 	case JobKindMetadataMatch:
 		var p MetadataMatchPayload
 		if len(job.Payload) > 0 {
 			_ = json.Unmarshal(job.Payload, &p)
 		}
 		return w.handleMetadataMatch(ctx, p)
+	case JobKindManualAlbumMatch:
+		var p ManualAlbumMatchPayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return fmt.Errorf("decode manual_album_match payload: %w", err)
+		}
+		return w.handleManualAlbumMatch(ctx, p)
 	default:
 		return fmt.Errorf("unknown job kind %q", job.Kind)
 	}
@@ -1028,6 +1077,101 @@ func (w *Worker) SetUpgradePassFn(fn func(context.Context) error) {
 	w.mu.Lock()
 	w.upgradePassFn = fn
 	w.mu.Unlock()
+}
+
+// SetManualAlbumMatchFn configures the callback executed by JobKindManualAlbumMatch.
+func (w *Worker) SetManualAlbumMatchFn(fn func(context.Context, []string, string) error) {
+	w.mu.Lock()
+	w.manualAlbumMatchFn = fn
+	w.mu.Unlock()
+}
+
+// SetLibraryOrganizeFn configures the callback executed by JobKindLibraryOrganize.
+func (w *Worker) SetLibraryOrganizeFn(fn func(context.Context, string) (int, error)) {
+	w.mu.Lock()
+	w.libraryOrganizeFn = fn
+	w.mu.Unlock()
+}
+
+// SetReplayGainPassFn configures the callback executed by JobKindReplayGainPass.
+func (w *Worker) SetReplayGainPassFn(fn func(context.Context) error) {
+	w.mu.Lock()
+	w.replayGainPassFn = fn
+	w.mu.Unlock()
+}
+
+// SetImportListSyncFn configures the callback executed by JobKindImportListSync.
+func (w *Worker) SetImportListSyncFn(fn func(context.Context, int64) (int, error)) {
+	w.mu.Lock()
+	w.importListSyncFn = fn
+	w.mu.Unlock()
+}
+
+func (w *Worker) handleManualAlbumMatch(ctx context.Context, p ManualAlbumMatchPayload) error {
+	w.mu.RLock()
+	fn := w.manualAlbumMatchFn
+	w.mu.RUnlock()
+	if fn == nil {
+		return fmt.Errorf("manual album match handler is not configured")
+	}
+	return fn(ctx, p.Paths, p.TargetReleaseMBID)
+}
+
+func (w *Worker) handleLibraryOrganize(ctx context.Context, p LibraryOrganizePayload) error {
+	w.mu.RLock()
+	fn := w.libraryOrganizeFn
+	w.mu.RUnlock()
+	if fn == nil {
+		return fmt.Errorf("library organize handler is not configured")
+	}
+	runCtx := ctx
+	if p.Actor != "" {
+		runCtx = domain.WithActor(ctx, p.Actor)
+	}
+	_, err := fn(runCtx, p.Actor)
+	return err
+}
+
+func (w *Worker) handleReplayGainPass(ctx context.Context) error {
+	w.mu.RLock()
+	fn := w.replayGainPassFn
+	w.mu.RUnlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	if w.st == nil || !w.st.HasDB() {
+		return fmt.Errorf("database unavailable")
+	}
+	return fmt.Errorf("replaygain pass handler is not configured")
+}
+
+func (w *Worker) handleImportListSync(ctx context.Context, p ImportListSyncPayload) error {
+	w.mu.RLock()
+	fn := w.importListSyncFn
+	w.mu.RUnlock()
+	if fn != nil {
+		_, err := fn(ctx, p.ListID)
+		return err
+	}
+	if w.st == nil || !w.st.HasDB() {
+		return fmt.Errorf("store unavailable")
+	}
+	rec, ok, err := w.st.State().GetImportList(ctx, p.ListID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return store.ErrNotFound
+	}
+	list := ImportList{
+		ID:      rec.ID,
+		Name:    rec.Name,
+		Kind:    rec.Kind,
+		Source:  rec.Source,
+		Enabled: rec.Enabled,
+	}
+	_, err = SyncImportList(ctx, w.st, w.queue, list, nil)
+	return err
 }
 
 // SetSecretKey configures the 32-byte AES-256-GCM key used to decrypt stored secrets.

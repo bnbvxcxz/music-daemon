@@ -240,18 +240,24 @@ func (b *StoreBackend) validateAlbumMatchTarget(paths []string, newReleaseMBID s
 }
 
 func (b *StoreBackend) runMatchAlbumAsync(ctx context.Context, paths []string, normTarget, label string) error {
-	log.Printf("%s: queued background match target=%s tracks=%d", label, normTarget, len(paths))
-	b.cat.setRelSyncRunning(normTarget, true)
-	b.goTracked(ctx, func(bgCtx context.Context) {
-		defer b.cat.setRelSyncRunning(normTarget, false)
-		if mErr := b.matchAlbumPathsToRelease(bgCtx, paths, normTarget); mErr != nil {
-			b.cat.setRelSyncErr(normTarget, mErr.Error())
-			log.Printf("WARN background %s -> %s: %v", label, normTarget, mErr)
-			return
-		}
-		log.Printf("%s: completed target=%s tracks=%d", label, normTarget, len(paths))
-	})
+	if b.queue == nil {
+		return fmt.Errorf("job queue is not configured")
+	}
+	payload := worker.ManualAlbumMatchPayload{
+		TargetReleaseMBID: normTarget,
+		Paths:             append([]string(nil), paths...),
+		Source:            "manual",
+	}
+	if _, err := b.queue.EnqueueIdempotent(ctx, worker.JobKindManualAlbumMatch, payload, "target_release_mbid", normTarget, time.Now().UTC()); err != nil {
+		return fmt.Errorf("enqueue manual album match: %w", err)
+	}
+	log.Printf("%s: enqueued manual_album_match target=%s tracks=%d", label, normTarget, len(paths))
 	return nil
+}
+
+// MatchAlbumPathsToRelease executes a manual album match against MusicBrainz for the given file paths.
+func (b *StoreBackend) MatchAlbumPathsToRelease(ctx context.Context, paths []string, newReleaseMBID string) error {
+	return b.matchAlbumPathsToRelease(ctx, paths, newReleaseMBID)
 }
 
 func (b *StoreBackend) matchAlbumPathsToRelease(ctx context.Context, paths []string, newReleaseMBID string) error {
