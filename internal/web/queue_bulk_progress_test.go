@@ -54,12 +54,12 @@ func TestQueueBulkHandlers(t *testing.T) {
 		t.Fatalf("POST /queue/17/delete failed: code=%d id=%d", rec.Code, be.deletedID)
 	}
 
-	// Delete single wanted item via HTMX returns 200 empty body + HX-Trigger toast
+	// Delete single wanted item via HTMX returns 200 with OOB #activity-tabs + HX-Trigger toast
 	hxReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/18/delete", nil)
 	hxReq.Header.Set("HX-Request", "true")
 	hxRec := httptest.NewRecorder()
 	h.ServeHTTP(hxRec, hxReq)
-	if hxRec.Code != http.StatusOK || be.deletedID != 18 || strings.TrimSpace(hxRec.Body.String()) != "" {
+	if hxRec.Code != http.StatusOK || be.deletedID != 18 || !strings.Contains(hxRec.Body.String(), `id="activity-tabs"`) || !strings.Contains(hxRec.Body.String(), `hx-swap-oob="outerHTML"`) {
 		t.Fatalf("HTMX POST /queue/18/delete = (%d, id=%d, body=%q)", hxRec.Code, be.deletedID, hxRec.Body.String())
 	}
 	if !strings.Contains(hxRec.Header().Get("HX-Trigger"), "showToast") {

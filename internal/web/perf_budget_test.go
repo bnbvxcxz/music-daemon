@@ -407,7 +407,7 @@ func TestStructuralCodebaseAndTemplateGuards(t *testing.T) {
 	}
 	idRe := regexp.MustCompile(`id="([A-Za-z0-9_-]+)"`)
 	hxTargetRe := regexp.MustCompile(`hx-target="#([A-Za-z0-9_-]+)"`)
-	hxGetMutRe := regexp.MustCompile(`(?:hx-get|<a[^>]+href)="[^"]*(?:/delete|/purge|/undo|/unmatch|/scan|/sync-starred|/toggle-|/blacklist-retry|/ytdlp|/force-import)`)
+	hxGetMutRe := regexp.MustCompile(`(?:hx-get|<a[^>]+href)="[^"]*(?:/delete|/purge|/undo|/unmatch|/library/scan|/settings/subsonic/scan|/sync-starred|/toggle-|/blacklist-retry|/ytdlp|/force-import)`)
 	hxDangerRe := regexp.MustCompile(`<button[^>]*hx-post="[^"]*(?:/delete|/purge)"[^>]*>`)
 
 	knownIDs := make(map[string]bool)

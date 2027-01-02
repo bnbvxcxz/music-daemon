@@ -75,25 +75,27 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 		},
 	})
 
-	// 1. MusicBrainz release-group URL redirects straight to /release-groups/mbz/{rgID}.
+	// 1. MusicBrainz release-group URL resolves via /search/results async poll with HX-Redirect.
 	srv, err := NewServer(sb, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q=https://musicbrainz.org/release-group/"+rgID, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search/results?scope=unified&q=https://musicbrainz.org/release-group/"+rgID, nil)
+	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/release-groups/mbz/"+rgID {
-		t.Fatalf("rg URL search = %d location=%q, want 303 /release-groups/mbz/%s", rec.Code, rec.Header().Get("Location"), rgID)
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/release-groups/mbz/"+rgID {
+		t.Fatalf("rg URL search poll = %d HX-Redirect=%q, want 200 /release-groups/mbz/%s", rec.Code, rec.Header().Get("HX-Redirect"), rgID)
 	}
 
-	// 2. Prefixed release:mbid redirects to its parent release-group with ?release={relID}.
-	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q=release:"+relID, nil)
+	// 2. Prefixed release:mbid resolves via /search/results to its parent release-group with ?release={relID}.
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search/results?scope=unified&q=release:"+relID, nil)
+	req2.Header.Set("HX-Request", "true")
 	rec2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec2, req2)
 	wantRelLoc := "/release-groups/mbz/" + rgID + "?release=" + relID
-	if rec2.Code != http.StatusSeeOther || rec2.Header().Get("Location") != wantRelLoc {
-		t.Fatalf("release:mbid search = %d location=%q, want 303 %s", rec2.Code, rec2.Header().Get("Location"), wantRelLoc)
+	if rec2.Code != http.StatusOK || rec2.Header().Get("HX-Redirect") != wantRelLoc {
+		t.Fatalf("release:mbid search poll = %d HX-Redirect=%q, want 200 %s", rec2.Code, rec2.Header().Get("HX-Redirect"), wantRelLoc)
 	}
 
 	// 3. Bare UUID falls through release-group -> release -> recording -> artist.
@@ -108,11 +110,11 @@ func TestUniversalSearchMBIDAndURLResolution(t *testing.T) {
 		t.Fatalf("bare artist UUID resolve = (%+v, %v)", view, ok)
 	}
 
-	// 4. Unknown MBID returns clear "MBID not found on MusicBrainz" state.
-	reqMiss := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q="+missID, nil)
+	// 4. Unknown MBID returns clear "MBID not found on MusicBrainz" state on /search/results poll.
+	reqMiss := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search/results?scope=unified&q="+missID, nil)
 	recMiss := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(recMiss, reqMiss)
 	if recMiss.Code != http.StatusOK || !strings.Contains(recMiss.Body.String(), "MBID not found on MusicBrainz") {
-		t.Fatalf("missing MBID search = %d, expected 'MBID not found on MusicBrainz' in body", recMiss.Code)
+		t.Fatalf("missing MBID search poll = %d, expected 'MBID not found on MusicBrainz' in body", recMiss.Code)
 	}
 }
