@@ -1169,6 +1169,9 @@ func (nopExtendedServices) RefreshLabelDetail(context.Context, string) error { r
 func (nopExtendedServices) DeleteWanted(context.Context, int64) error { return nil }
 
 func (nopExtendedServices) ClearWanted(context.Context, string) (int, error) { return 0, nil }
+func (nopExtendedServices) ClearInvalidFailedWanted(context.Context) (int, error) {
+	return 0, nil
+}
 func (nopExtendedServices) GrabAllMissing(context.Context) (int, error)      { return 0, nil }
 
 func (nopExtendedServices) RetryFailedWanted(context.Context) (RetryFailedSummary, error) {

@@ -115,6 +115,24 @@ func (r *pgWantedRepo) ClearWantedByStatuses(ctx context.Context, statuses []str
 	return n, nil
 }
 
+// DeleteInvalidFailedWanted removes failed wanted rows whose last_error indicates
+// the permanently invalid missing-MBID state ("release_mbid or release_group_mbid required"),
+// preserving valid failed grabs such as "No Match" or transient peer errors.
+func (r *pgWantedRepo) DeleteInvalidFailedWanted(ctx context.Context) (int64, error) {
+	if r.db == nil {
+		return 0, nil
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM wanted_items
+		WHERE status = 'failed'
+		  AND LOWER(COALESCE(last_error, '')) LIKE '%release_mbid or release_group_mbid required%'`)
+	if err != nil {
+		return 0, fmt.Errorf("DeleteInvalidFailedWanted: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 func (r *pgWantedRepo) OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) (string, string, error) {
 	if r.db == nil {
 		return "", "", fmt.Errorf("store is nil")

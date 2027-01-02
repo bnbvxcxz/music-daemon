@@ -15,9 +15,10 @@ import (
 
 type stubQueueBulkBackend struct {
 	*StoreBackend
-	deletedID    int64
-	clearedScope string
-	retried      bool
+	deletedID      int64
+	clearedScope   string
+	clearedInvalid bool
+	retried        bool
 }
 
 func (b *stubQueueBulkBackend) DeleteWanted(_ context.Context, id int64) error {
@@ -28,6 +29,11 @@ func (b *stubQueueBulkBackend) DeleteWanted(_ context.Context, id int64) error {
 func (b *stubQueueBulkBackend) ClearWanted(_ context.Context, scope string) (int, error) {
 	b.clearedScope = scope
 	return 3, nil
+}
+
+func (b *stubQueueBulkBackend) ClearInvalidFailedWanted(context.Context) (int, error) {
+	b.clearedInvalid = true
+	return 4, nil
 }
 
 func (b *stubQueueBulkBackend) RetryFailedWanted(context.Context) (RetryFailedSummary, error) {
@@ -101,6 +107,26 @@ func TestQueueBulkHandlers(t *testing.T) {
 	}
 	if sum.Retried != 2 || sum.SkippedInvalid != 1 || sum.Failed != 0 {
 		t.Fatalf("unexpected retry-failed summary: %+v", sum)
+	}
+
+	// Clear invalid failed items (HTML flash)
+	creq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/clear-invalid", nil)
+	crec := httptest.NewRecorder()
+	h.ServeHTTP(crec, creq)
+	if crec.Code != http.StatusSeeOther || !be.clearedInvalid {
+		t.Fatalf("POST /queue/clear-invalid failed: code=%d cleared=%v", crec.Code, be.clearedInvalid)
+	}
+	if loc := crec.Header().Get("Location"); !strings.Contains(loc, "Cleared+4+invalid+item") {
+		t.Fatalf("POST /queue/clear-invalid flash missing count: %q", loc)
+	}
+
+	// Clear invalid failed items (JSON)
+	cjreq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/queue/clear-invalid", nil)
+	cjreq.Header.Set("Accept", "application/json")
+	cjrec := httptest.NewRecorder()
+	h.ServeHTTP(cjrec, cjreq)
+	if cjrec.Code != http.StatusOK || !strings.Contains(cjrec.Body.String(), `"cleared":4`) {
+		t.Fatalf("JSON POST /queue/clear-invalid code=%d body=%s", cjrec.Code, cjrec.Body.String())
 	}
 }
 

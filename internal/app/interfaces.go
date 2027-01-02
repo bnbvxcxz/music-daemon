@@ -31,6 +31,7 @@ type QueueService interface {
 	AddReleaseWanted(ctx context.Context, mbid, artistName, title, mode string) (int64, error)
 	DeleteWanted(ctx context.Context, id int64) error
 	ClearWanted(ctx context.Context, scope string) (int, error)
+	ClearInvalidFailedWanted(ctx context.Context) (int, error)
 	GrabAllMissing(ctx context.Context) (int, error)
 	RetryFailedWanted(ctx context.Context) (RetryFailedSummary, error)
 	OverrideReleaseMBID(ctx context.Context, wantedID int64, releaseMBID string) error

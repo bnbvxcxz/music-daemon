@@ -103,6 +103,7 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /queue/resume", s.handleResumeQueue)
 	mux.HandleFunc("POST /queue/{id}/delete", s.handleDeleteWanted)
 	mux.HandleFunc("POST /queue/clear", s.handleClearWanted)
+	mux.HandleFunc("POST /queue/clear-invalid", s.handleClearInvalidFailedWanted)
 	mux.HandleFunc("POST /queue/retry-failed", s.requireWritable(s.handleRetryFailedWanted))
 	mux.HandleFunc("POST /activity/missing/grab-all", s.requireWritable(s.handleGrabAllMissing))
 	mux.HandleFunc("POST /wanted", s.requireWritable(s.handleAddWanted))

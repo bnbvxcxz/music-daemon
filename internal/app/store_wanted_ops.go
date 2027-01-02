@@ -193,6 +193,7 @@ func (b *StoreBackend) DeleteWanted(ctx context.Context, id int64) error {
 	if err := b.st.Wanted().DeleteWanted(ctx, id); err != nil {
 		return err
 	}
+	b.invalidateFooterCache()
 	b.recordAudit(ctx, "wanted_delete", fmt.Sprintf("%d", id), "deleted wanted item")
 	log.Printf("wanted deleted id=%d (actor=%s)", id, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	return nil
@@ -243,10 +244,27 @@ func (b *StoreBackend) ClearWanted(ctx context.Context, scope string) (int, erro
 	}
 	n, err := b.st.Wanted().ClearWantedByStatuses(ctx, statuses)
 	if err == nil {
+		b.invalidateFooterCache()
 		b.recordAudit(ctx, "wanted_clear", scope, fmt.Sprintf("deleted=%d", n))
 		log.Printf("wanted cleared scope=%q deleted=%d (actor=%s)", scope, n, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
 	}
 	return int(n), err
+}
+
+// ClearInvalidFailedWanted deletes permanently invalid failed wanted rows
+// matching the missing-MBID error ("release_mbid or release_group_mbid required").
+func (b *StoreBackend) ClearInvalidFailedWanted(ctx context.Context) (int, error) {
+	if !b.st.HasDB() {
+		return 0, fmt.Errorf("database unavailable")
+	}
+	n, err := b.st.Wanted().DeleteInvalidFailedWanted(ctx)
+	if err != nil {
+		return 0, err
+	}
+	b.invalidateFooterCache()
+	b.recordAudit(ctx, "wanted_clear_invalid", "failed", fmt.Sprintf("deleted=%d", n))
+	log.Printf("wanted cleared invalid failed deleted=%d (actor=%s)", n, domain.FirstNonEmpty(domain.ActorFromContext(ctx), "system"))
+	return int(n), nil
 }
 
 // RetryFailedSummary reports the outcome of retrying failed wanted items.
@@ -313,6 +331,9 @@ func (b *StoreBackend) RetryFailedWanted(ctx context.Context) (RetryFailedSummar
 				firstErr = enqErr
 			}
 		}
+	}
+	if sum.Retried > 0 {
+		b.invalidateFooterCache()
 	}
 	if sum.Failed > 0 || sum.SkippedInvalid > 0 {
 		log.Printf("WARN retry_failed_wanted partial: retried=%d skipped_invalid=%d failed=%d err=%v", sum.Retried, sum.SkippedInvalid, sum.Failed, firstErr)

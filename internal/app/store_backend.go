@@ -295,11 +295,15 @@ func (b *StoreBackend) getSlskdClient(ctx context.Context) (*slskd.Client, error
 	return cli, nil
 }
 
-func (b *StoreBackend) invalidateSettingsCache() {
-	b.cfgCache.invalidate()
+func (b *StoreBackend) invalidateFooterCache() {
 	b.lib.mu.Lock()
 	b.lib.footer.invalidate()
 	b.lib.mu.Unlock()
+}
+
+func (b *StoreBackend) invalidateSettingsCache() {
+	b.cfgCache.invalidate()
+	b.invalidateFooterCache()
 }
 
 // SetTagBackend implements SetTagBackend.

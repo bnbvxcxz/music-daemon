@@ -128,6 +128,7 @@ type WantedRepo interface {
 	AppendWantedFailedPeer(ctx context.Context, id int64, peer string) error
 	DeleteWanted(ctx context.Context, id int64) error
 	ClearWantedByStatuses(ctx context.Context, statuses []string) (int64, error)
+	DeleteInvalidFailedWanted(ctx context.Context) (int64, error)
 	CountActiveWanted(ctx context.Context) (int, error)
 	CountWantedActivity(ctx context.Context, filter string) (queueCount, historyCount int, err error)
 	ListWantedActivity(ctx context.Context, history bool, filter string, limit int) ([]WantedRow, error)

@@ -100,9 +100,14 @@ type failedReasonCount struct {
 }
 
 type failedGrabSummary struct {
-	Total   int
-	Shown   int
-	Reasons []failedReasonCount
+	Total        int
+	Shown        int
+	InvalidCount int
+	Reasons      []failedReasonCount
+}
+
+func isInvalidMissingMBIDError(raw string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(raw)), "release_mbid or release_group_mbid required")
 }
 
 func classifyFailureReason(raw string) string {
@@ -114,7 +119,7 @@ func classifyFailureReason(raw string) string {
 		return "MB 503/429"
 	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out") || strings.Contains(low, "deadline exceeded"):
 		return "Timeout"
-	case strings.Contains(low, "invalid") && strings.Contains(low, "mbid"):
+	case isInvalidMissingMBIDError(low) || (strings.Contains(low, "invalid") && strings.Contains(low, "mbid")):
 		return "Invalid MBID"
 	case strings.Contains(low, "no match") || strings.Contains(low, "not found") || strings.Contains(low, "no results") || strings.Contains(low, "0 results") || strings.Contains(low, "no eligible"):
 		return "No Match"
@@ -127,8 +132,12 @@ func classifyFailureReason(raw string) string {
 
 func buildFailedGrabSummary(all []WantedRow, shownCount int) failedGrabSummary {
 	counts := make(map[string]int)
+	invalidCount := 0
 	for _, it := range all {
 		counts[classifyFailureReason(it.LastError)]++
+		if isInvalidMissingMBIDError(it.LastError) {
+			invalidCount++
+		}
 	}
 	reasons := make([]failedReasonCount, 0, len(counts))
 	for k, v := range counts {
@@ -141,9 +150,10 @@ func buildFailedGrabSummary(all []WantedRow, shownCount int) failedGrabSummary {
 		return reasons[i].Label < reasons[j].Label
 	})
 	return failedGrabSummary{
-		Total:   len(all),
-		Shown:   shownCount,
-		Reasons: reasons,
+		Total:        len(all),
+		Shown:        shownCount,
+		InvalidCount: invalidCount,
+		Reasons:      reasons,
 	}
 }
 

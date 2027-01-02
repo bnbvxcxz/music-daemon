@@ -132,6 +132,12 @@
     {{end}}
   </div>
   <div class="actions">
+    {{if gt .FailedSummary.InvalidCount 0}}
+    <form method="post" action="/queue/clear-invalid" class="inline" data-confirm="Delete {{.FailedSummary.InvalidCount}} permanently invalid failed item(s) (missing release/release-group MBID)?">
+      <input type="hidden" name="redirect" value="/review?tab=failed">
+      <button type="submit" class="btn-danger">Clear Invalid ({{.FailedSummary.InvalidCount}})</button>
+    </form>
+    {{end}}
     <form method="post" action="/queue/retry-failed" class="inline" data-confirm="Retry {{.ItemsTotal}} failed item(s)?">
       <input type="hidden" name="redirect" value="/review?tab=failed">
       <button type="submit" {{if eq .ItemsTotal 0}}disabled{{end}}>Retry Failed</button>

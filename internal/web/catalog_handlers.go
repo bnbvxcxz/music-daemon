@@ -191,6 +191,24 @@ func (s *Server) handleClearWanted(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, redirectTarget(r, "/activity"), fmt.Sprintf("Cleared %d item(s)", n))
 }
 
+func (s *Server) handleClearInvalidFailedWanted(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	n, err := s.backend.ClearInvalidFailedWanted(r.Context())
+	if err != nil {
+		writeUserError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]int{"cleared": n})
+		return
+	}
+	msg := "No invalid items to clear"
+	if n > 0 {
+		msg = fmt.Sprintf("Cleared %d invalid item(s)", n)
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/review?tab=failed"), msg)
+}
+
 func (s *Server) handleRetryFailedWanted(w http.ResponseWriter, r *http.Request) {
 	sum, err := s.backend.RetryFailedWanted(r.Context())
 	if err != nil {

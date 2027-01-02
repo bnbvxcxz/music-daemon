@@ -64,6 +64,9 @@ func TestReviewFailedGrabsShowsSummaryAndColumns(t *testing.T) {
 			t.Errorf("missing %q in /review?tab=failed HTML", want)
 		}
 	}
+	if strings.Contains(body, "Clear Invalid") {
+		t.Errorf("unexpected Clear Invalid button when InvalidCount=0")
+	}
 }
 
 func TestReviewCleanupScanningShowsProgressBarAndHidesZeroCounts(t *testing.T) {
@@ -117,5 +120,35 @@ func TestReviewCleanupScanningShowsProgressBarAndHidesZeroCounts(t *testing.T) {
 	}
 	if payload["scanning"] != true || payload["percent"] != float64(42) || payload["processed"] != float64(42) {
 		t.Fatalf("unexpected cleanup status payload: %#v", payload)
+	}
+}
+
+func TestReviewFailedGrabsShowsClearInvalidButton(t *testing.T) {
+	be := &reviewStatsBackend{
+		wanted: []WantedRow{
+			{ID: 1, Kind: domain.WantedKindRelease, ArtistName: "A", Title: "Bad 1", LastError: "release_mbid or release_group_mbid required"},
+			{ID: 2, Kind: domain.WantedKindReleaseGroup, ArtistName: "B", Title: "Bad 2", LastError: "release_acquire: release_mbid or release_group_mbid required"},
+			{ID: 3, Kind: domain.WantedKindRelease, ArtistName: "C", Title: "Real Miss", LastError: "no matching release found on slskd"},
+		},
+	}
+	srv, err := NewServer(be, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/review?tab=failed", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Invalid MBID: 2",
+		"No Match: 1",
+		`action="/queue/clear-invalid"`,
+		"Clear Invalid (2)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in /review?tab=failed HTML", want)
+		}
 	}
 }
