@@ -1035,6 +1035,39 @@ async function runForBrowser(browserName) {
       }
     }
 
+    // Mobile viewport (390x844) overflow and bottom-bar clearance check
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const route of ["/", "/activity?tab=queue", "/maintenance/health?tab=missing_mbids"]) {
+      await page.goto(`${BASE_URL}${route}`, { waitUntil: "networkidle" });
+      const mobileIssues = await page.evaluate(() => {
+        const issues = [];
+        if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+          issues.push(`horizontal overflow: scrollWidth=${document.documentElement.scrollWidth} > innerWidth=${window.innerWidth}`);
+        }
+        const tabBar = document.querySelector(".mobile-tab-bar");
+        if (!tabBar) {
+          issues.push("missing .mobile-tab-bar");
+        } else {
+          const tbRect = tabBar.getBoundingClientRect();
+          if (tbRect.height < 40) {
+            issues.push(`mobile-tab-bar height too small: ${tbRect.height}`);
+          }
+          for (const sel of [".floating-bulk-bar", ".upload-float-pill"]) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            const bottomPx = parseFloat(getComputedStyle(el).bottom || "0");
+            if (bottomPx < tbRect.height - 1) {
+              issues.push(`${sel} bottom=${bottomPx}px overlaps .mobile-tab-bar height=${tbRect.height}px`);
+            }
+          }
+        }
+        return issues;
+      });
+      for (const issue of mobileIssues) {
+        failures.push(`[${browserName}] mobile ${route}: ${issue}`);
+      }
+    }
+
     if (failures.length > 0) {
       throw new Error(`E2E smoke failures (${browserName}):\n- ${failures.join("\n- ")}`);
     }
