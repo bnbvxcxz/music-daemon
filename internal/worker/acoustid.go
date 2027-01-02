@@ -21,9 +21,16 @@ import (
 )
 
 const (
-	defaultAcoustIDBaseURL = "https://api.acoustid.org/v2"
-	defaultAcoustIDSpacing = 350 * time.Millisecond
+	defaultAcoustIDBaseURL  = "https://api.acoustid.org/v2"
+	defaultAcoustIDSpacing  = 350 * time.Millisecond
+	defaultAcoustIDCacheTTL = 15 * time.Minute
+	defaultAcoustIDCacheMax = 512
 )
+
+type acoustIDCacheEntry struct {
+	matches   []AcoustIDMatch
+	expiresAt time.Time
+}
 
 // AcoustIDReleaseHit represents a MusicBrainz release linked from AcoustID metadata.
 type AcoustIDReleaseHit struct {
@@ -60,6 +67,13 @@ type AcoustIDClient struct {
 
 	fpcalcMu sync.Mutex
 	fpcalcOK bool
+
+	cacheMu    sync.Mutex
+	cache      map[string]acoustIDCacheEntry
+	cacheOrder []string
+	cacheTTL   time.Duration
+	cacheMax   int
+	nowFn      func() time.Time
 }
 
 // NewAcoustIDClient constructs an AcoustIDClient with sensible defaults.
@@ -72,6 +86,11 @@ func NewAcoustIDClient(apiKey, fpcalcBin string) *AcoustIDClient {
 		FpcalcBin:  strings.TrimSpace(fpcalcBin),
 		BaseURL:    defaultAcoustIDBaseURL,
 		HTTPClient: httpclient.NewClient(10 * time.Second),
+		Spacing:    defaultAcoustIDSpacing,
+		cache:      make(map[string]acoustIDCacheEntry),
+		cacheTTL:   defaultAcoustIDCacheTTL,
+		cacheMax:   defaultAcoustIDCacheMax,
+		nowFn:      time.Now,
 	}
 }
 
@@ -112,6 +131,10 @@ func (c *AcoustIDClient) LookupFingerprint(ctx context.Context, durationSec int,
 	if durationSec <= 0 || strings.TrimSpace(fingerprint) == "" {
 		return nil, fmt.Errorf("valid duration and fingerprint required")
 	}
+	cacheKey := strconv.Itoa(durationSec) + "|" + strings.TrimSpace(fingerprint)
+	if cached, ok := c.getCachedMatches(cacheKey); ok {
+		return cached, nil
+	}
 	baseURL := strings.TrimRight(domain.FirstNonEmpty(c.BaseURL, defaultAcoustIDBaseURL), "/")
 	form := url.Values{
 		"client":      {c.APIKey},
@@ -147,8 +170,77 @@ func (c *AcoustIDClient) LookupFingerprint(ctx context.Context, durationSec int,
 		return nil, formatAcoustIDError(err)
 	}
 	matches, decErr := decodeAcoustIDPayload(payload)
+	if decErr == nil {
+		c.setCachedMatches(cacheKey, matches)
+	}
 	domain.Debugf("acoustid: lookup dur_sec=%d dur=%s matches=%d err=%v", durationSec, time.Since(started).Round(time.Millisecond), len(matches), decErr)
 	return matches, decErr
+}
+
+func (c *AcoustIDClient) now() time.Time {
+	if c.nowFn != nil {
+		return c.nowFn()
+	}
+	return time.Now()
+}
+
+func (c *AcoustIDClient) getCachedMatches(key string) ([]AcoustIDMatch, bool) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.cache == nil {
+		return nil, false
+	}
+	ent, ok := c.cache[key]
+	if !ok {
+		return nil, false
+	}
+	if !ent.expiresAt.IsZero() && c.now().After(ent.expiresAt) {
+		delete(c.cache, key)
+		return nil, false
+	}
+	return cloneAcoustIDMatches(ent.matches), true
+}
+
+func (c *AcoustIDClient) setCachedMatches(key string, matches []AcoustIDMatch) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.cache == nil {
+		c.cache = make(map[string]acoustIDCacheEntry)
+	}
+	ttl := c.cacheTTL
+	if ttl <= 0 {
+		ttl = defaultAcoustIDCacheTTL
+	}
+	maxEntries := c.cacheMax
+	if maxEntries <= 0 {
+		maxEntries = defaultAcoustIDCacheMax
+	}
+	if _, exists := c.cache[key]; !exists {
+		if len(c.cacheOrder) >= maxEntries && maxEntries > 0 {
+			oldest := c.cacheOrder[0]
+			c.cacheOrder = c.cacheOrder[1:]
+			delete(c.cache, oldest)
+		}
+		c.cacheOrder = append(c.cacheOrder, key)
+	}
+	c.cache[key] = acoustIDCacheEntry{
+		matches:   cloneAcoustIDMatches(matches),
+		expiresAt: c.now().Add(ttl),
+	}
+}
+
+func cloneAcoustIDMatches(in []AcoustIDMatch) []AcoustIDMatch {
+	if in == nil {
+		return nil
+	}
+	out := make([]AcoustIDMatch, len(in))
+	for i, m := range in {
+		if len(m.Releases) > 0 {
+			m.Releases = append([]AcoustIDReleaseHit(nil), m.Releases...)
+		}
+		out[i] = m
+	}
+	return out
 }
 
 func formatAcoustIDAPIError(code int, msg string) error {

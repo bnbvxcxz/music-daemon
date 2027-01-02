@@ -91,6 +91,9 @@ type StoreBackend struct {
 	subsonicNotifier   worker.SubsonicNotifier
 	onMutationWrite    func()
 	acoustIDBaseURL    string
+	acoustIDInst       *worker.AcoustIDClient
+	acoustIDKey        string
+	acoustIDURL        string
 	slskdClient        *slskd.Client
 	slskdURL           string
 	slskdAPIKey        string
@@ -306,6 +309,9 @@ func (b *StoreBackend) SetTagBackend(tb tagger.TagBackend) {
 func (b *StoreBackend) SetProviderBudget(pb *store.ProviderBudget) {
 	b.mu.Lock()
 	b.budget = pb
+	if b.acoustIDInst != nil && pb != nil {
+		b.acoustIDInst.Budget = pb
+	}
 	b.mu.Unlock()
 	b.cover.mu.Lock()
 	if b.cover.registry != nil {

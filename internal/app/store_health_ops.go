@@ -82,13 +82,24 @@ func (b *StoreBackend) QuarantineStreamPath(path string) (string, error) {
 
 func (b *StoreBackend) acoustIDClient(ctx context.Context) *worker.AcoustIDClient {
 	dc := b.loadDownloaderConfig(ctx)
-	cli := worker.NewAcoustIDClient(dc.AcoustIDAPIKey, "fpcalc")
-	b.mu.RLock()
+	key := strings.TrimSpace(dc.AcoustIDAPIKey)
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	baseURL := b.acoustIDBaseURL
-	b.mu.RUnlock()
+	if b.acoustIDInst != nil && b.acoustIDKey == key && b.acoustIDURL == baseURL {
+		return b.acoustIDInst
+	}
+	cli := worker.NewAcoustIDClient(key, "fpcalc")
 	if baseURL != "" {
 		cli.BaseURL = baseURL
 	}
+	if b.budget != nil {
+		cli.Budget = b.budget
+	}
+	b.acoustIDInst = cli
+	b.acoustIDKey = key
+	b.acoustIDURL = baseURL
 	return cli
 }
 
