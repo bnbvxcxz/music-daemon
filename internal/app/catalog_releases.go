@@ -791,27 +791,34 @@ func (b *StoreBackend) knownReleaseGroupForRelease(ctx context.Context, releaseM
 	return ""
 }
 
-func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
-	var rel domain.Release
+func (b *StoreBackend) fetchReleaseForSync(ctx context.Context, mbid string) domain.Release {
 	r, err := b.catalog.GetRelease(ctx, mbid)
 	if err == nil && r.MBID != "" {
-		rel = r
-	} else if err != nil {
-		var apiErr *mb.APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-			if rgMBID := b.knownReleaseGroupForRelease(ctx, mbid); rgMBID != "" {
-				if rgRel, rgErr := b.catalog.ResolveBestRelease(ctx, rgMBID); rgErr == nil && rgRel.MBID != "" {
-					rel = rgRel
-				} else if rgErr != nil {
-					log.Printf("WARN release sync fallback %s (rg=%s): %v", mbid, rgMBID, rgErr)
-				}
-			} else {
-				log.Printf("WARN release sync %s: %v", mbid, err)
-			}
-		} else {
-			log.Printf("WARN release sync %s: %v", mbid, err)
-		}
+		return r
 	}
+	if err == nil {
+		return domain.Release{}
+	}
+	var apiErr *mb.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		log.Printf("WARN release sync %s: %v", mbid, err)
+		return domain.Release{}
+	}
+	rgMBID := b.knownReleaseGroupForRelease(ctx, mbid)
+	if rgMBID == "" {
+		log.Printf("WARN release sync %s: %v", mbid, err)
+		return domain.Release{}
+	}
+	rgRel, rgErr := b.catalog.ResolveBestRelease(ctx, rgMBID)
+	if rgErr != nil {
+		log.Printf("WARN release sync fallback %s (rg=%s): %v", mbid, rgMBID, rgErr)
+		return domain.Release{}
+	}
+	return rgRel
+}
+
+func (b *StoreBackend) runReleaseSync(ctx context.Context, mbid string) bool {
+	rel := b.fetchReleaseForSync(ctx, mbid)
 	if rel.MBID == "" {
 		return false
 	}

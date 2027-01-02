@@ -2,15 +2,10 @@ package worker
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,64 +13,6 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
 )
-
-type memEntityCacheConnector struct {
-	mu   sync.Mutex
-	rows map[string]string // "kind|mbid" -> payload_json
-}
-
-func (c *memEntityCacheConnector) Connect(context.Context) (driver.Conn, error) { return c, nil }
-func (c *memEntityCacheConnector) Driver() driver.Driver                        { return nil }
-func (c *memEntityCacheConnector) Prepare(string) (driver.Stmt, error)          { return nil, errors.New("unused") }
-func (c *memEntityCacheConnector) Close() error                                 { return nil }
-func (c *memEntityCacheConnector) Begin() (driver.Tx, error)                    { return nil, errors.New("unused") }
-
-func (c *memEntityCacheConnector) ExecContext(_ context.Context, _ string, args []driver.NamedValue) (driver.Result, error) {
-	if len(args) >= 3 {
-		k, _ := args[0].Value.(string)
-		id, _ := args[1].Value.(string)
-		payload, _ := args[2].Value.(string)
-		c.mu.Lock()
-		c.rows[k+"|"+id] = payload
-		c.mu.Unlock()
-	}
-	return driver.RowsAffected(1), nil
-}
-
-func (c *memEntityCacheConnector) QueryContext(_ context.Context, _ string, args []driver.NamedValue) (driver.Rows, error) {
-	if len(args) >= 2 {
-		k, _ := args[0].Value.(string)
-		id, _ := args[1].Value.(string)
-		c.mu.Lock()
-		payload, ok := c.rows[k+"|"+id]
-		c.mu.Unlock()
-		if ok {
-			now := time.Now().UTC()
-			return &memCacheRow{
-				cols: []string{"payload_json", "cached_at", "last_accessed_at", "hit_count"},
-				vals: []driver.Value{payload, now, now, int64(1)},
-			}, nil
-		}
-	}
-	return &memCacheRow{done: true}, nil
-}
-
-type memCacheRow struct {
-	cols []string
-	vals []driver.Value
-	done bool
-}
-
-func (r *memCacheRow) Columns() []string { return r.cols }
-func (r *memCacheRow) Close() error      { return nil }
-func (r *memCacheRow) Next(dest []driver.Value) error {
-	if r.done {
-		return io.EOF
-	}
-	copy(dest, r.vals)
-	r.done = true
-	return nil
-}
 
 type countingISRCLookup struct {
 	calls atomic.Int32
@@ -89,10 +26,8 @@ func (c *countingISRCLookup) LookupISRC(context.Context, string) ([]mb.Recording
 }
 
 func TestCachedLookupISRCReusesCacheForHitsAndNotFound(t *testing.T) {
-	conn := &memEntityCacheConnector{rows: make(map[string]string)}
-	db := sql.OpenDB(conn)
-	t.Cleanup(func() { _ = db.Close() })
-	w := NewWorker(Config{}, store.New(db), nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	st := openTestPostgres(t)
+	w := NewWorker(Config{}, st, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	lookup := &countingISRCLookup{
 		hits: []mb.RecordingSearchHit{{MBID: "rec-1", Title: "Song"}},

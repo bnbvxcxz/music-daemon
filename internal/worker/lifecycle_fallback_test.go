@@ -208,13 +208,16 @@ type pruneCaptureConnector struct {
 
 func (c *pruneCaptureConnector) Connect(context.Context) (driver.Conn, error) { return c, nil }
 func (c *pruneCaptureConnector) Driver() driver.Driver                        { return nil }
-func (c *pruneCaptureConnector) Prepare(string) (driver.Stmt, error)          { return nil, errors.New("unused") }
-func (c *pruneCaptureConnector) Close() error                                 { return nil }
-func (c *pruneCaptureConnector) Begin() (driver.Tx, error)                    { return nil, errors.New("unused") }
+func (c *pruneCaptureConnector) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unused")
+}
+func (c *pruneCaptureConnector) Close() error              { return nil }
+func (c *pruneCaptureConnector) Begin() (driver.Tx, error) { return nil, errors.New("unused") }
 func (c *pruneCaptureConnector) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
 	c.execs = append(c.execs, q)
 	return driver.RowsAffected(0), nil
 }
+
 func (c *pruneCaptureConnector) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
 	return &auditRetentionRows{}, nil
 }

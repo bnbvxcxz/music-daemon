@@ -11,9 +11,9 @@ import (
 
 type stubHydratingMBClient struct {
 	fakeMBClient
-	editions     []domain.Release
-	releases     map[string]domain.Release
-	getRelCalls  []string
+	editions    []domain.Release
+	releases    map[string]domain.Release
+	getRelCalls []string
 }
 
 func (s *stubHydratingMBClient) GetReleaseGroupReleases(context.Context, string) ([]domain.Release, error) {

@@ -2,8 +2,6 @@ package worker
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,22 +11,9 @@ import (
 	"testing"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
-	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 	"github.com/bnbvxcxz/music-daemon/internal/store"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
-
-type emptyPathsConnector struct{}
-
-func (emptyPathsConnector) Connect(context.Context) (driver.Conn, error) {
-	return emptyPathsConnector{}, nil
-}
-func (emptyPathsConnector) Driver() driver.Driver                        { return nil }
-func (emptyPathsConnector) Prepare(string) (driver.Stmt, error)          { return nil, errors.New("unused") }
-func (emptyPathsConnector) Close() error                                 { return nil }
-func (emptyPathsConnector) Begin() (driver.Tx, error)                    { return nil, errors.New("unused") }
-func (emptyPathsConnector) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
-	return &auditRetentionRows{cols: []string{"path"}}, nil
-}
 
 type failOnResolveMB struct {
 	fakeMBClient
@@ -48,10 +33,9 @@ func (f *failOnResolveMB) GetReleaseGroupReleases(context.Context, string) ([]do
 }
 
 func TestIsReleaseGroupCompleteInLibrarySkipsMBWhenNoLocalPaths(t *testing.T) {
-	db := sql.OpenDB(emptyPathsConnector{})
-	t.Cleanup(func() { _ = db.Close() })
+	st := openTestPostgres(t)
 	mbMock := &failOnResolveMB{}
-	w := NewWorker(Config{}, store.New(db), nil, mbMock, nil, nil, nil, nil, nil, nil, nil)
+	w := NewWorker(Config{}, st, nil, mbMock, nil, nil, nil, nil, nil, nil, nil)
 
 	complete := w.isReleaseGroupCompleteInLibrary(context.Background(), "11111111-1111-4111-8111-111111111111")
 	if complete {

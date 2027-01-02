@@ -72,6 +72,20 @@ func (w *Worker) buildFallbackCoverCandidates(ctx context.Context, baseURL strin
 	return candidates
 }
 
+func isFatalCoverHTTPErr(err error) bool {
+	var co *httpclient.CircuitOpenError
+	if errors.As(err, &co) {
+		return true
+	}
+	var se *httpclient.HTTPStatusError
+	return errors.As(err, &se) && (se.IsForbidden() || se.IsRateLimited() || se.StatusCode >= 500)
+}
+
+func isNotFoundCoverErr(err error) bool {
+	var se *httpclient.HTTPStatusError
+	return errors.As(err, &se) && se.StatusCode == http.StatusNotFound
+}
+
 func tryFetchCoverEndpoints(ctx context.Context, hc *http.Client, budget httpclient.ProviderBudget, endpoints []string) ([]byte, string, bool, error) {
 	var lastErr error
 	allNotFound := true
@@ -85,19 +99,10 @@ func tryFetchCoverEndpoints(ctx context.Context, hc *http.Client, budget httpcli
 		})
 		if err != nil {
 			lastErr = err
-			var co *httpclient.CircuitOpenError
-			if errors.As(err, &co) {
+			if isFatalCoverHTTPErr(err) {
 				return nil, "", false, lastErr
 			}
-			var se *httpclient.HTTPStatusError
-			if errors.As(err, &se) {
-				if se.IsForbidden() || se.IsRateLimited() || se.StatusCode >= 500 {
-					return nil, "", false, lastErr
-				}
-				if se.StatusCode != http.StatusNotFound {
-					allNotFound = false
-				}
-			} else {
+			if !isNotFoundCoverErr(err) {
 				allNotFound = false
 			}
 			continue

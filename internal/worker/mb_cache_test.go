@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"testing"
@@ -244,9 +243,7 @@ func TestCachedResolveBestReleaseReusesEditionsAndReleaseCache(t *testing.T) {
 		rgMBID  = "22222222-2222-4222-8222-222222222222"
 		relMBID = "33333333-3333-4333-8333-333333333333"
 	)
-	conn := &memEntityCacheConnector{rows: make(map[string]string)}
-	db := sql.OpenDB(conn)
-	t.Cleanup(func() { _ = db.Close() })
+	st := openTestPostgres(t)
 
 	mbCli := &countingCacheMBClient{
 		rgRels: []domain.Release{{MBID: relMBID, ReleaseGroupMBID: rgMBID, Title: "GAME", Status: "Official", Format: "CD"}},
@@ -257,7 +254,7 @@ func TestCachedResolveBestReleaseReusesEditionsAndReleaseCache(t *testing.T) {
 			Tracks:           []domain.TrackManifest{{Title: "Track 1", DurationMS: 180000}},
 		},
 	}
-	w := &Worker{st: store.New(db), mb: mbCli}
+	w := &Worker{st: st, mb: mbCli}
 
 	got1, err := w.cachedResolveBestRelease(context.Background(), rgMBID, releaseGroupCacheTTL)
 	if err != nil || got1.MBID != relMBID {
