@@ -415,6 +415,8 @@ func loadStaticAssets() (map[string]staticAssetEntry, string) {
 			ct = "application/javascript; charset=utf-8"
 		case ".css":
 			ct = "text/css; charset=utf-8"
+		case ".svg":
+			ct = "image/svg+xml"
 		}
 		assets[name] = staticAssetEntry{
 			data:        data,
@@ -628,6 +630,8 @@ func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
 			ent.contentType = "application/javascript; charset=utf-8"
 		case ".css":
 			ent.contentType = "text/css; charset=utf-8"
+		case ".svg":
+			ent.contentType = "image/svg+xml"
 		}
 	}
 	if ent.contentType != "" {
