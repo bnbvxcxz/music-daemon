@@ -196,7 +196,10 @@
   <div class="grid">
     {{range .Detail.LocalAlbums}}
     {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $artName) "ArtistMBID" $mbid "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $isMatched))}}
+    {{$sameArtist := eqFold .AlbumArtist $artName}}
+    {{$cardArtistMBID := .ArtistMBID}}
+    {{if and (not $cardArtistMBID) $sameArtist}}{{$cardArtistMBID = $mbid}}{{end}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $cardArtistMBID))}}
     {{end}}
   </div>
   {{else if not .Detail.LocalAlbums}}
@@ -316,7 +319,10 @@
   <div class="grid">
     {{range .Detail.UnmatchedLocalAlbums}}
     {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
-    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "ArtistMBID" $.Detail.Artist.MBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "Local Only")}}
+    {{$sameArtist := eqFold .AlbumArtist (or $.Detail.Artist.Name $.Detail.Profile.Name)}}
+    {{$cardArtistMBID := .ArtistMBID}}
+    {{if and (not $cardArtistMBID) $sameArtist}}{{$cardArtistMBID = $.Detail.Artist.MBID}}{{end}}
+    {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "StatusLabel" "Local Only" "LocalOnly" (not $cardArtistMBID))}}
     {{end}}
   </div>
   {{end}}
@@ -335,7 +341,10 @@
 <div class="grid">
   {{range .Items}}
   {{$yr := ""}}{{if gt .Year 0}}{{$yr = printf "%d" .Year}}{{end}}
-  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" (eqFold .AlbumArtist $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $.ArtistMBID))}}
+  {{$sameArtist := eqFold .AlbumArtist $.ArtistName}}
+  {{$cardArtistMBID := .ArtistMBID}}
+  {{if and (not $cardArtistMBID) $sameArtist}}{{$cardArtistMBID = $.ArtistMBID}}{{end}}
+  {{template "album_card" (dict "Href" .DetailURL "LocalDetailURL" .DetailURL "Title" .Title "Artist" .AlbumArtist "HideArtistLink" $sameArtist "ArtistMBID" $cardArtistMBID "MBID" .ReleaseMBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "ReadOnly" .ReadOnly "Date" $yr "TrackCount" .TrackCount "Quality" .Quality "LocalOnly" (not $cardArtistMBID))}}
   {{end}}
 </div>
 {{end}}
