@@ -19,6 +19,8 @@ func TestUploadRepoRoundTripAndPartialRetry(t *testing.T) {
 		Phase:         "extracting",
 		Message:       "Extracting archive",
 		Mode:          "library",
+		Source:        "inbox",
+		SourcePath:    "/inbox/Test OST",
 		TotalBytes:    123456,
 		ReceivedBytes: 123456,
 		FilesJSON:     json.RawMessage(`[{"relpath":"album.zip","size":123456,"done":true}]`),
@@ -31,7 +33,7 @@ func TestUploadRepoRoundTripAndPartialRetry(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("GetSession ok=%v err=%v", ok, err)
 	}
-	if got.Phase != "extracting" || got.TotalBytes != 123456 {
+	if got.Phase != "extracting" || got.TotalBytes != 123456 || got.Source != "inbox" || got.SourcePath != "/inbox/Test OST" {
 		t.Fatalf("unexpected session row: %+v", got)
 	}
 
@@ -101,5 +103,23 @@ func TestUploadRepoRoundTripAndPartialRetry(t *testing.T) {
 	page, total, err := st.Uploads().ListSessionsPage(ctx, 10, 0)
 	if err != nil || total != 1 || len(page) != 1 {
 		t.Fatalf("ListSessionsPage = len %d total=%d err=%v", len(page), total, err)
+	}
+
+	// Verify badge state counting across error/paused, ready/partial_failed, and active states.
+	for _, extra := range []UploadSessionRow{
+		{ID: "sess-err-1", Status: "error", Source: "browser"},
+		{ID: "sess-paused-1", Status: "paused", Source: "inbox"},
+		{ID: "sess-ready-1", Status: "ready", Source: "browser"},
+	} {
+		if err := st.Uploads().UpsertSession(ctx, extra); err != nil {
+			t.Fatalf("UpsertSession %s: %v", extra.ID, err)
+		}
+	}
+	errCnt, warnCnt, activeCnt, err := st.Uploads().CountSessionBadgeStates(ctx)
+	if err != nil {
+		t.Fatalf("CountSessionBadgeStates: %v", err)
+	}
+	if errCnt != 2 || warnCnt != 1 || activeCnt != 1 {
+		t.Fatalf("CountSessionBadgeStates = (%d, %d, %d), want (2, 1, 1)", errCnt, warnCnt, activeCnt)
 	}
 }

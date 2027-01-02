@@ -934,6 +934,8 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
     message             TEXT NOT NULL DEFAULT '',
     last_error          TEXT NOT NULL DEFAULT '',
     mode                TEXT NOT NULL DEFAULT 'library',
+    source              TEXT NOT NULL DEFAULT 'browser',
+    source_path         TEXT NOT NULL DEFAULT '',
     actor               TEXT NOT NULL DEFAULT '',
     total_bytes         BIGINT NOT NULL DEFAULT 0,
     received_bytes      BIGINT NOT NULL DEFAULT 0,

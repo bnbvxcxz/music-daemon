@@ -19,6 +19,8 @@ type UploadSessionRow struct {
 	Message            string
 	LastError          string
 	Mode               string
+	Source             string
+	SourcePath         string
 	Actor              string
 	TotalBytes         int64
 	ReceivedBytes      int64
@@ -110,6 +112,7 @@ type UploadRepo interface {
 	GetSession(ctx context.Context, id string) (UploadSessionRow, bool, error)
 	ListSessionsPage(ctx context.Context, limit, offset int) ([]UploadSessionRow, int, error)
 	UpdateSessionProgress(ctx context.Context, id, status, phase, message string, done, total, etaSec int) error
+	CountSessionBadgeStates(ctx context.Context) (errCnt, warnCnt, activeCnt int, err error)
 	DeleteSession(ctx context.Context, id string) error
 
 	ReplaceAlbumGroups(ctx context.Context, sessionID string, groups []UploadAlbumGroupRow) error
@@ -141,18 +144,22 @@ func (r *pgUploadRepo) UpsertSession(ctx context.Context, row UploadSessionRow) 
 	if r.db == nil || row.ID == "" {
 		return nil
 	}
+	source := row.Source
+	if source == "" {
+		source = "browser"
+	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO upload_sessions (
-			id, status, phase, message, last_error, mode, actor,
+			id, status, phase, message, last_error, mode, source, source_path, actor,
 			total_bytes, received_bytes, done, total, eta_sec,
 			imported_count, total_tracks, result_url, result_label,
 			files_json, can_retry, can_import_unmatched, retry_at, updated_at
 		)
 		VALUES (
-			$1, $2, $3, $4, $5, $6, $7,
-			$8, $9, $10, $11, $12,
-			$13, $14, $15, $16,
-			$17::jsonb, $18, $19, $20, NOW()
+			$1, $2, $3, $4, $5, $6, $7, $8, $9,
+			$10, $11, $12, $13, $14,
+			$15, $16, $17, $18,
+			$19::jsonb, $20, $21, $22, NOW()
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			status = EXCLUDED.status,
@@ -160,6 +167,8 @@ func (r *pgUploadRepo) UpsertSession(ctx context.Context, row UploadSessionRow) 
 			message = EXCLUDED.message,
 			last_error = EXCLUDED.last_error,
 			mode = EXCLUDED.mode,
+			source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE upload_sessions.source END,
+			source_path = CASE WHEN EXCLUDED.source_path <> '' THEN EXCLUDED.source_path ELSE upload_sessions.source_path END,
 			actor = CASE WHEN EXCLUDED.actor <> '' THEN EXCLUDED.actor ELSE upload_sessions.actor END,
 			total_bytes = EXCLUDED.total_bytes,
 			received_bytes = EXCLUDED.received_bytes,
@@ -175,7 +184,7 @@ func (r *pgUploadRepo) UpsertSession(ctx context.Context, row UploadSessionRow) 
 			can_import_unmatched = EXCLUDED.can_import_unmatched,
 			retry_at = EXCLUDED.retry_at,
 			updated_at = NOW()`,
-		row.ID, row.Status, row.Phase, row.Message, row.LastError, row.Mode, row.Actor,
+		row.ID, row.Status, row.Phase, row.Message, row.LastError, row.Mode, source, row.SourcePath, row.Actor,
 		row.TotalBytes, row.ReceivedBytes, row.Done, row.Total, row.ETASec,
 		row.ImportedCount, row.TotalTracks, row.ResultURL, row.ResultLabel,
 		jsonOrDefault(row.FilesJSON, "[]"), row.CanRetry, row.CanImportUnmatched, row.RetryAt,
@@ -191,7 +200,7 @@ func scanUploadSessionRow(sc interface{ Scan(...any) error }) (UploadSessionRow,
 	var filesBytes []byte
 	var retryAt sql.NullTime
 	if err := sc.Scan(
-		&row.ID, &row.Status, &row.Phase, &row.Message, &row.LastError, &row.Mode, &row.Actor,
+		&row.ID, &row.Status, &row.Phase, &row.Message, &row.LastError, &row.Mode, &row.Source, &row.SourcePath, &row.Actor,
 		&row.TotalBytes, &row.ReceivedBytes, &row.Done, &row.Total, &row.ETASec,
 		&row.ImportedCount, &row.TotalTracks, &row.ResultURL, &row.ResultLabel,
 		&filesBytes, &row.CanRetry, &row.CanImportUnmatched, &retryAt, &row.CreatedAt, &row.UpdatedAt,
@@ -209,7 +218,7 @@ func scanUploadSessionRow(sc interface{ Scan(...any) error }) (UploadSessionRow,
 }
 
 const uploadSessionCols = `
-	id, status, phase, message, last_error, mode, actor,
+	id, status, phase, message, last_error, mode, source, source_path, actor,
 	total_bytes, received_bytes, done, total, eta_sec,
 	imported_count, total_tracks, result_url, result_label,
 	files_json, can_retry, can_import_unmatched, retry_at, created_at, updated_at`
@@ -282,6 +291,22 @@ func (r *pgUploadRepo) UpdateSessionProgress(ctx context.Context, id, status, ph
 		return fmt.Errorf("update upload session progress %s: %w", id, err)
 	}
 	return nil
+}
+
+func (r *pgUploadRepo) CountSessionBadgeStates(ctx context.Context) (errCnt, warnCnt, activeCnt int, err error) {
+	if r.db == nil {
+		return 0, 0, 0, nil
+	}
+	err = r.db.QueryRowContext(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN status IN ('error', 'paused') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status IN ('ready', 'partial_failed') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status IN ('uploading', 'extracting', 'importing') THEN 1 ELSE 0 END), 0)
+		FROM upload_sessions`).Scan(&errCnt, &warnCnt, &activeCnt)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("count upload session badge states: %w", err)
+	}
+	return errCnt, warnCnt, activeCnt, nil
 }
 
 func (r *pgUploadRepo) DeleteSession(ctx context.Context, id string) error {

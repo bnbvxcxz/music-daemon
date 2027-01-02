@@ -132,8 +132,10 @@ type UploadAlbumGroup struct {
 // UploadSession represents UploadSession data.
 type UploadSession struct {
 	ID                 string               `json:"id"`
-	Status             string               `json:"status"` // uploading, extracting, ready, importing, partial_failed, done, error
+	Status             string               `json:"status"` // uploading, paused, extracting, ready, importing, partial_failed, done, error
 	Phase              string               `json:"phase,omitempty"`
+	Source             string               `json:"source,omitempty"`      // "browser" | "inbox"
+	SourcePath         string               `json:"source_path,omitempty"` // original inbox/folder path when applicable
 	Message            string               `json:"message,omitempty"`
 	Error              string               `json:"error,omitempty"`
 	Files              []UploadFileEntry    `json:"files"`
@@ -748,6 +750,8 @@ func (b *StoreBackend) ListUploadSessionsPage(ctx context.Context, limit, offset
 				ID:                 r.ID,
 				Status:             r.Status,
 				Phase:              r.Phase,
+				Source:             r.Source,
+				SourcePath:         r.SourcePath,
 				Message:            r.Message,
 				Error:              r.LastError,
 				Files:              files,

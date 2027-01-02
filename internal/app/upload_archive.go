@@ -443,6 +443,10 @@ func uploadSessionToRow(sess *UploadSession, mode string) store.UploadSessionRow
 	if mode == "" {
 		mode = "library"
 	}
+	source := sess.Source
+	if source == "" {
+		source = "browser"
+	}
 	return store.UploadSessionRow{
 		ID:                 sess.ID,
 		Status:             sess.Status,
@@ -450,6 +454,8 @@ func uploadSessionToRow(sess *UploadSession, mode string) store.UploadSessionRow
 		Message:            sess.Message,
 		LastError:          sess.Error,
 		Mode:               mode,
+		Source:             source,
+		SourcePath:         sess.SourcePath,
 		TotalBytes:         sess.TotalBytes,
 		ReceivedBytes:      sess.ReceivedBytes,
 		Done:               sess.Done,

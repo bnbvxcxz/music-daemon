@@ -81,7 +81,9 @@ func (s *Server) handleListUploadSessions(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Files []struct {
+		Source     string `json:"source"`
+		SourcePath string `json:"source_path"`
+		Files      []struct {
 			RelPath string `json:"relpath"`
 			Size    int64  `json:"size"`
 		} `json:"files"`
@@ -94,11 +96,17 @@ func (s *Server) handleCreateUploadSession(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, "no files specified")
 		return
 	}
+	source := strings.ToLower(strings.TrimSpace(req.Source))
+	if source != "inbox" {
+		source = "browser"
+	}
 	sess := &UploadSession{
-		ID:        NewUploadSessionID(),
-		Status:    "uploading",
-		Message:   "Upload session created",
-		CreatedAt: app.UploadNowFn(),
+		ID:         NewUploadSessionID(),
+		Status:     "uploading",
+		Source:     source,
+		SourcePath: strings.TrimSpace(req.SourcePath),
+		Message:    "Upload session created",
+		CreatedAt:  app.UploadNowFn(),
 	}
 	const (
 		maxUploadFileBytes    = 4 << 30  // 4 GiB per file
