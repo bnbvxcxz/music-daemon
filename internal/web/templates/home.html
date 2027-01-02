@@ -94,7 +94,7 @@
       {{range .Home.ActiveQueue}}
       <tr>
         <td>{{template "artist_link" (dict "Name" .ArtistName "MBID" .ArtistMBID)}}</td>
-        <td>{{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}} <span class="muted" title="{{.LastError}}">({{formatReadableError .LastError}})</span>{{end}}</td>
+        <td>{{$ak := .ActiveMBIDKind}}{{if and (eq $ak "release") .ActiveMBID}}<a href="/releases/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else if and (eq $ak "release_group") .ActiveMBID}}<a href="/release-groups/mbz/{{.ActiveMBID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .LastError}}<details class="queue-reason" title="{{.LastError}}"><summary class="badge-err queue-reason-summary">{{formatReadableError .LastError}}</summary><div class="queue-reason-detail muted">{{.LastError}}</div></details>{{end}}</td>
         <td><span class="badge {{.HomeStatusBadgeClass}}">{{.Status}}</span></td>
       </tr>
       {{end}}
@@ -112,7 +112,7 @@
   </div>
   <div class="actions">
     {{range .Home.Health}}
-    <span class="badge {{if .OK}}badge-ok{{else}}badge-err{{end}}" title="{{.Detail}}">{{.Name}}</span>
+    <a href="/maintenance/health" class="badge {{if .OK}}badge-ok{{else}}badge-err{{end}}" title="{{.Detail}}" style="text-decoration:none;">{{.Name}}</a>
     {{end}}
   </div>
 </div>

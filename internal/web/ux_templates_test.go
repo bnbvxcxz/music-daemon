@@ -1,0 +1,101 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bnbvxcxz/music-daemon/internal/app"
+	"github.com/bnbvxcxz/music-daemon/internal/tagger"
+)
+
+type uxTemplatesBackend struct {
+	*fakeWebBackend
+	searchView app.SearchView
+	homeView   app.HomeView
+}
+
+func (b *uxTemplatesBackend) GetSearch(_ context.Context, q string) (app.SearchView, error) {
+	v := b.searchView
+	v.Query = q
+	return v, nil
+}
+
+func (b *uxTemplatesBackend) GetHome(_ context.Context) (app.HomeView, error) {
+	return b.homeView, nil
+}
+
+func TestSearchPlainStatusLabels(t *testing.T) {
+	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"idle", "Ready"},
+		{"loading", "Searching MusicBrainz…"},
+		{"ready", "Up to date"},
+		{"not_found", "Not found"},
+		{"error", "Error"},
+	}
+	for _, tc := range cases {
+		be := &uxTemplatesBackend{
+			fakeWebBackend: &fakeWebBackend{guard: guard},
+			searchView:     app.SearchView{Status: tc.raw, Scope: "unified"},
+		}
+		srv, err := NewServer(be, guard)
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/search?scope=unified&q=perfume", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /search status=%d for %q", rec.Code, tc.raw)
+		}
+		wantBadge := `<span class="badge">` + tc.want + `</span>`
+		if !strings.Contains(rec.Body.String(), wantBadge) {
+			t.Fatalf("status=%q: expected %q in search page", tc.raw, wantBadge)
+		}
+	}
+}
+
+func TestHomeHealthLinksAndExpandableQueueError(t *testing.T) {
+	guard := tagger.NewPathGuard([]string{t.TempDir()}, nil)
+	be := &uxTemplatesBackend{
+		fakeWebBackend: &fakeWebBackend{guard: guard},
+		homeView: app.HomeView{
+			ActiveQueue: []app.WantedRow{
+				{
+					ID:         9,
+					ArtistName: "Perfume",
+					Title:      "GAME",
+					Status:     "failed",
+					LastError:  "slskd timeout waiting for peer",
+				},
+			},
+			Health: []app.HealthCheckItem{
+				{Name: "slskd", OK: false, Detail: "connection refused"},
+			},
+		},
+	}
+	srv, err := NewServer(be, guard)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status=%d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`<a href="/maintenance/health" class="badge badge-err"`,
+		`<details class="queue-reason" title="slskd timeout waiting for peer">`,
+		`<div class="queue-reason-detail muted">slskd timeout waiting for peer</div>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in Home HTML", want)
+		}
+	}
+}

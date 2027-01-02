@@ -20,7 +20,7 @@
   </form>
   {{if and .Search.Query (ne .Search.Scope "local")}}
   <div class="actions">
-    <span class="badge">{{.Search.Status}}</span>
+    <span class="badge">{{if eq .Search.Status "idle"}}Ready{{else if eq .Search.Status "loading"}}Searching MusicBrainz…{{else if eq .Search.Status "ready"}}Up to date{{else if eq .Search.Status "not_found"}}Not found{{else if eq .Search.Status "error"}}Error{{else}}{{.Search.Status}}{{end}}</span>
     {{if .Search.Error}}<span class="badge badge-err">{{.Search.Error}}</span>{{end}}
     <form method="post" action="/search/refresh" class="inline">
       <input type="hidden" name="q" value="{{.Search.Query}}">
