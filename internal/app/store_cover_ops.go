@@ -21,6 +21,7 @@ import (
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
 	"github.com/bnbvxcxz/music-daemon/internal/httpclient"
 	"github.com/bnbvxcxz/music-daemon/internal/mb"
+	"github.com/bnbvxcxz/music-daemon/internal/store"
 	"github.com/bnbvxcxz/music-daemon/internal/tagger"
 )
 
@@ -394,7 +395,7 @@ func (b *StoreBackend) isCAAKnownMissing(ctx context.Context, mbid string) bool 
 		return true
 	}
 	var missing bool
-	if ok, _ := b.getCachedStateJSON(ctx, "caa_missing:"+norm, 7*24*time.Hour, &missing); ok && missing {
+	if found, stale := store.GetEntityCacheJSON(ctx, b.st, store.EntityCacheKindCAAMissing, norm, 7*24*time.Hour, &missing); found && !stale && missing {
 		return true
 	}
 	return false
@@ -554,7 +555,7 @@ func (b *StoreBackend) FetchRemoteCover(ctx context.Context, mbid string) ([]byt
 	b.cover.mu.Unlock()
 	if res.notFound {
 		if b.st != nil && b.st.HasDB() {
-			_ = b.st.State().SetJSON(ctx, "caa_missing:"+norm, true)
+			_ = store.PutEntityCacheJSON(ctx, b.st, store.EntityCacheKindCAAMissing, norm, true)
 		}
 	}
 	if len(res.data) > 0 {
@@ -741,7 +742,7 @@ func (b *StoreBackend) ProposeAlbumCovers(ctx context.Context, releaseMBID strin
 	if len(remoteOut) > 0 {
 		_ = stateSet(ctx, b, cacheKey, remoteOut)
 	} else if domain.IsValidMBID(mbid) {
-		_ = stateSet(ctx, b, "caa_missing:"+mbid, true)
+		_ = store.PutEntityCacheJSON(ctx, b.st, store.EntityCacheKindCAAMissing, mbid, true)
 	}
 	return append(localOut, remoteOut...)
 }

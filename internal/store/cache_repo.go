@@ -24,6 +24,8 @@ const (
 	EntityCacheKindReleaseGroup EntityCacheKind = "release_group"
 	// EntityCacheKindRelease stores detailed release payloads with editions and checked timestamp.
 	EntityCacheKindRelease EntityCacheKind = "release"
+	// EntityCacheKindCAAMissing stores negative Cover Art Archive lookups with a TTL.
+	EntityCacheKindCAAMissing EntityCacheKind = "caa_missing"
 )
 
 // AllEntityCacheKinds returns every defined EntityCacheKind value.
@@ -33,6 +35,7 @@ func AllEntityCacheKinds() []EntityCacheKind {
 		EntityCacheKindArtistRGs,
 		EntityCacheKindReleaseGroup,
 		EntityCacheKindRelease,
+		EntityCacheKindCAAMissing,
 	}
 }
 

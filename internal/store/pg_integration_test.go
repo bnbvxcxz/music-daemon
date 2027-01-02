@@ -2198,3 +2198,46 @@ func TestPostgresPruneCompletedIncludesOldFailedJobsAndStalePeerReputation(t *te
 		t.Fatalf("expected expired-cool-peer cooldown_until to be cleared, got %v", expiredCooldown.Time)
 	}
 }
+
+func TestPostgresEntityCacheCAAMissingTTLExpiryAndPrune(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	const oldMBID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+	const freshMBID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"
+	if err := PutEntityCacheJSON(ctx, st, EntityCacheKindCAAMissing, oldMBID, true); err != nil {
+		t.Fatalf("put old caa_missing: %v", err)
+	}
+	if err := PutEntityCacheJSON(ctx, st, EntityCacheKindCAAMissing, freshMBID, true); err != nil {
+		t.Fatalf("put fresh caa_missing: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `
+		UPDATE mb_entity_cache
+		SET cached_at = NOW() - INTERVAL '8 days', last_accessed_at = NOW() - INTERVAL '8 days'
+		WHERE kind = $1 AND mbid = $2`, string(EntityCacheKindCAAMissing), oldMBID); err != nil {
+		t.Fatalf("age old caa_missing: %v", err)
+	}
+
+	var v bool
+	if found, stale := GetEntityCacheJSON(ctx, st, EntityCacheKindCAAMissing, oldMBID, 7*24*time.Hour, &v); !found || !stale {
+		t.Fatalf("expected old caa_missing to be stale, got found=%v stale=%v", found, stale)
+	}
+	if found, stale := GetEntityCacheJSON(ctx, st, EntityCacheKindCAAMissing, freshMBID, 7*24*time.Hour, &v); !found || stale || !v {
+		t.Fatalf("expected fresh caa_missing to be fresh true, got found=%v stale=%v v=%v", found, stale, v)
+	}
+
+	if _, err := st.EntityCache().Prune(ctx, map[EntityCacheKind]time.Duration{
+		EntityCacheKindCAAMissing: 7 * 24 * time.Hour,
+	}, 0); err != nil {
+		t.Fatalf("Prune caa_missing: %v", err)
+	}
+	if found, _ := GetEntityCacheJSON(ctx, st, EntityCacheKindCAAMissing, oldMBID, 7*24*time.Hour, &v); found {
+		t.Fatalf("expected old caa_missing to be pruned")
+	}
+	if found, _ := GetEntityCacheJSON(ctx, st, EntityCacheKindCAAMissing, freshMBID, 7*24*time.Hour, &v); !found {
+		t.Fatalf("expected fresh caa_missing to remain after prune")
+	}
+}
