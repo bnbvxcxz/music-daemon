@@ -295,7 +295,7 @@
 <div class="grid">
   {{range .Items}}
   {{$href := printf "/release-groups/mbz/%s" .ReleaseGroup.MBID}}{{if .ReleaseMBID}}{{$href = printf "/release-groups/mbz/%s?release=%s" .ReleaseGroup.MBID .ReleaseMBID}}{{end}}
-  {{template "album_card" (dict "Href" $href "LocalDetailURL" .LocalDetailURL "Title" .ReleaseGroup.Title "Artist" .ReleaseGroup.ArtistCredit "HideArtistLink" (eqFold .ReleaseGroup.ArtistCredit $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroup.MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "Date" .ReleaseGroup.FirstReleaseDate "PrimaryType" .ReleaseGroup.PrimaryType "StatusLabel" .StatusLabel "TrackCount" .LocalTrackCount "Quality" .Quality "ReadOnly" .ReadOnly)}}
+  {{template "album_card" (dict "Href" $href "LocalDetailURL" .LocalDetailURL "Title" .ReleaseGroup.Title "Artist" .ReleaseGroup.ArtistCredit "ArtistCreditParts" .ReleaseGroup.ArtistCreditParts "HideArtistLink" (eqFold .ReleaseGroup.ArtistCredit $.ArtistName) "ArtistMBID" $.ArtistMBID "MBID" .ReleaseMBID "ReleaseGroupMBID" .ReleaseGroup.MBID "TrackID" .FirstTrackID "CoverURL" .CoverURL "Date" .ReleaseGroup.FirstReleaseDate "PrimaryType" .ReleaseGroup.PrimaryType "StatusLabel" .StatusLabel "TrackCount" .LocalTrackCount "Quality" .Quality "ReadOnly" .ReadOnly)}}
   {{end}}
 </div>
 {{end}}

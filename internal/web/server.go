@@ -225,6 +225,8 @@ func templateFuncs() template.FuncMap {
 		},
 		"join":                strings.Join,
 		"artistURL":           canonicalArtistURL,
+		"artistCreditParts":   splitArtistCreditParts,
+		"firstArtistPart":     firstArtistCreditPart,
 		"releaseURL":          canonicalReleaseURL,
 		"discographySections": buildDiscographySections,
 		"hasPrefix":           strings.HasPrefix,

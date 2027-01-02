@@ -1,12 +1,18 @@
 {{define "artist_link"}}
-{{- if .Name -}}
-  {{- if and .MBID (not .LocalOnly) -}}
-    <a class="md-artist-link" href="{{artistURL .MBID .Name}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.MBID}}" data-artist="{{.Name}}" data-mbid="{{.MBID}}">{{.Name}}</a>
-  {{- else -}}
-    <a class="md-artist-link" href="{{artistURL "" .Name}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}"{{if .MBID}} data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}"{{end}}{{if .LocalOnly}} data-local-view="1"{{end}} data-artist="{{.Name}}" title="Open artist profile · Alt+Click: MusicBrainz lookup">{{.Name}}</a>
+{{- $parts := artistCreditParts .Name .MBID .Parts -}}
+{{- if $parts -}}
+  {{- range $parts -}}
+    {{- if .Name -}}
+      {{- if and .ArtistMBID (not $.LocalOnly) -}}
+        <a class="md-artist-link" href="{{artistURL .ArtistMBID .Name}}{{if $.From}}?from={{urlquery $.From}}{{end}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}" data-ctx-artist-mbid="{{.ArtistMBID}}" data-artist="{{.Name}}" data-mbid="{{.ArtistMBID}}">{{.Name}}</a>
+      {{- else -}}
+        <a class="md-artist-link" href="{{artistURL "" .Name}}" data-ctx-type="artist" data-ctx-artist="{{.Name}}"{{if .ArtistMBID}} data-ctx-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ArtistMBID}}"{{end}}{{if $.LocalOnly}} data-local-view="1"{{end}} data-artist="{{.Name}}" title="Open artist profile · Alt+Click: MusicBrainz lookup">{{.Name}}</a>
+      {{- end -}}
+    {{- else if and .ArtistMBID (not $.LocalOnly) -}}
+      <a class="md-artist-link" href="{{artistURL .ArtistMBID ""}}{{if $.From}}?from={{urlquery $.From}}{{end}}" data-ctx-type="artist" data-ctx-artist-mbid="{{.ArtistMBID}}" data-mbid="{{.ArtistMBID}}">{{.ArtistMBID}}</a>
+    {{- end -}}
+    {{- .JoinPhrase -}}
   {{- end -}}
-{{- else if and .MBID (not .LocalOnly) -}}
-  <a class="md-artist-link" href="{{artistURL .MBID ""}}{{if .From}}?from={{urlquery .From}}{{end}}" data-ctx-type="artist" data-ctx-artist-mbid="{{.MBID}}" data-mbid="{{.MBID}}">{{.MBID}}</a>
 {{- end -}}
 {{end}}
 
@@ -19,7 +25,7 @@
     <strong><a href="{{.Href}}">{{.Title}}</a></strong>
     {{if .PrimaryType}}<span class="badge">{{.PrimaryType}}</span>{{end}}
   </div>
-  <div class="muted">{{if .HideArtistLink}}{{.Artist}}{{else}}{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "LocalOnly" .LocalOnly)}}{{end}}{{if .Date}} · {{.Date}}{{end}}</div>
+  <div class="muted">{{if .HideArtistLink}}{{.Artist}}{{else}}{{template "artist_link" (dict "Name" .Artist "MBID" .ArtistMBID "Parts" .ArtistCreditParts "LocalOnly" .LocalOnly)}}{{end}}{{if .Date}} · {{.Date}}{{end}}</div>
   <div class="actions" style="justify-content:space-between; align-items:center;">
     <div class="actions">
       {{if .StatusLabel}}<span class="badge {{if or (eq .StatusLabel "Owned") (eq .StatusLabel "In Library")}}badge-ok{{else if or (hasPrefix .StatusLabel "Partial") (eq .StatusLabel "Wanted") (eq .StatusLabel "Downloading")}}badge-warn{{end}}">{{.StatusLabel}}</span>{{end}}

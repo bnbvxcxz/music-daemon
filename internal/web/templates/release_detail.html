@@ -65,8 +65,9 @@
       </div>
     </div>
     <div class="actions page-header-actions" style="flex-shrink:0;">
-      {{- if or $artMBID .Detail.Release.ArtistCredit}}
-      <a class="btn" href="{{artistURL $artMBID .Detail.Release.ArtistCredit}}">← {{if .Detail.Release.ArtistCredit}}{{.Detail.Release.ArtistCredit}}{{else}}Artist{{end}}</a>
+      {{- $backArtist := firstArtistPart .Detail.Release.ArtistCredit $artMBID nil -}}
+      {{- if or $backArtist.ArtistMBID $backArtist.Name}}
+      <a class="btn" href="{{artistURL $backArtist.ArtistMBID $backArtist.Name}}">← {{if $backArtist.Name}}{{$backArtist.Name}}{{else}}Artist{{end}}</a>
       {{- else}}
       <a class="btn" href="/library?tab=albums">← Albums</a>
       {{- end}}
