@@ -2241,3 +2241,95 @@ func TestPostgresEntityCacheCAAMissingTTLExpiryAndPrune(t *testing.T) {
 		t.Fatalf("expected fresh caa_missing to remain after prune")
 	}
 }
+
+func TestPostgresNoOrphansOnTrackMetaAndArtistDelete(t *testing.T) {
+	st := openTestPostgres(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	const p1 = "/music/orphan-test/01.flac"
+	const p1Renamed = "/music/orphan-test/01-renamed.flac"
+	const p2 = "/music/orphan-test/02.flac"
+	const relMBID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+	const artistMBID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+
+	if err := st.Tracks().UpsertTrackMeta(ctx, TrackMetaRow{Path: p1, Format: "FLAC"}); err != nil {
+		t.Fatalf("UpsertTrackMeta p1: %v", err)
+	}
+	if err := st.Tracks().PutLoudnessCache(ctx, p1, 100, 10, "-5.0", "0.9"); err != nil {
+		t.Fatalf("PutLoudnessCache p1: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO track_lyrics_meta (path, lyric_tier) VALUES ($1, 'synced')`, p1); err != nil {
+		t.Fatalf("insert track_lyrics_meta p1: %v", err)
+	}
+
+	// Rename mirrors to loudness_cache and track_lyrics_meta.
+	if err := st.Tracks().UpdateTrackMetaPath(ctx, p1, p1Renamed); err != nil {
+		t.Fatalf("UpdateTrackMetaPath: %v", err)
+	}
+	var c int
+	_ = st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM loudness_cache WHERE path = $1`, p1Renamed).Scan(&c)
+	if c != 1 {
+		t.Fatalf("expected loudness_cache path renamed, got count=%d", c)
+	}
+	_ = st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM track_lyrics_meta WHERE path = $1`, p1Renamed).Scan(&c)
+	if c != 1 {
+		t.Fatalf("expected track_lyrics_meta path renamed, got count=%d", c)
+	}
+
+	// DeleteTrackMetaByPaths deletes sidecars.
+	if err := st.Tracks().DeleteTrackMetaByPaths(ctx, []string{p1Renamed}); err != nil {
+		t.Fatalf("DeleteTrackMetaByPaths: %v", err)
+	}
+	_ = st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM loudness_cache WHERE path = $1`, p1Renamed).Scan(&c)
+	if c != 0 {
+		t.Fatalf("expected loudness_cache deleted, got count=%d", c)
+	}
+	_ = st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM track_lyrics_meta WHERE path = $1`, p1Renamed).Scan(&c)
+	if c != 0 {
+		t.Fatalf("expected track_lyrics_meta deleted, got count=%d", c)
+	}
+
+	// DeleteTrackMetaByReleaseMBID deletes sidecars for tracks belonging to release.
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO releases (mbid, title, artist_credit) VALUES ($1::uuid, 'Orphan Rel', 'A')`, relMBID); err != nil {
+		t.Fatalf("insert release: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO library_tracks (path, release_mbid, artist_credit, album_title, track_title) VALUES ($1, $2::uuid, 'A', 'R', 'T')`, p2, relMBID); err != nil {
+		t.Fatalf("insert library_track p2: %v", err)
+	}
+	if err := st.Tracks().UpsertTrackMeta(ctx, TrackMetaRow{Path: p2, Format: "FLAC"}); err != nil {
+		t.Fatalf("UpsertTrackMeta p2: %v", err)
+	}
+	if err := st.Tracks().PutLoudnessCache(ctx, p2, 100, 10, "-4.0", "0.8"); err != nil {
+		t.Fatalf("PutLoudnessCache p2: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO track_lyrics_meta (path, lyric_tier) VALUES ($1, 'plain')`, p2); err != nil {
+		t.Fatalf("insert track_lyrics_meta p2: %v", err)
+	}
+	if err := st.Tracks().DeleteTrackMetaByReleaseMBID(ctx, relMBID); err != nil {
+		t.Fatalf("DeleteTrackMetaByReleaseMBID: %v", err)
+	}
+	for _, tbl := range []string{"library_track_meta", "loudness_cache", "track_lyrics_meta"} {
+		_ = st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM `+tbl+` WHERE path = $1`, p2).Scan(&c)
+		if c != 0 {
+			t.Errorf("expected %s row for %s deleted, got %d", tbl, p2, c)
+		}
+	}
+
+	// DeleteArtist removes artist_monitoring_rules cleanly.
+	if err := st.Artists().UpsertArtist(ctx, artistMBID, "Orphan Artist", true); err != nil {
+		t.Fatalf("UpsertArtist: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO artist_monitoring_rules (artist_mbid, mode, scope) VALUES ($1::uuid, 'custom', 'all')`, artistMBID); err != nil {
+		t.Fatalf("insert artist_monitoring_rules: %v", err)
+	}
+	if err := st.Artists().DeleteArtist(ctx, artistMBID); err != nil {
+		t.Fatalf("DeleteArtist: %v", err)
+	}
+	_ = st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM artist_monitoring_rules WHERE artist_mbid = $1::uuid`, artistMBID).Scan(&c)
+	if c != 0 {
+		t.Fatalf("expected artist_monitoring_rules deleted with artist, got %d", c)
+	}
+}

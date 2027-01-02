@@ -353,11 +353,16 @@ func (r *pgArtistRepo) DeleteArtist(ctx context.Context, mbid string) error {
 	if r.db == nil || !domain.IsValidMBID(mbid) {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `DELETE FROM artists WHERE mbid = $1::uuid`, domain.NormalizeMBID(mbid))
-	if err != nil {
-		return fmt.Errorf("delete artist: %w", err)
-	}
-	return nil
+	norm := domain.NormalizeMBID(mbid)
+	return runConnTx(ctx, r.db, "delete artist", func(tx dbConn) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM artist_monitoring_rules WHERE artist_mbid = $1::uuid`, norm); err != nil {
+			return fmt.Errorf("delete artist monitoring rules: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM artists WHERE mbid = $1::uuid`, norm); err != nil {
+			return fmt.Errorf("delete artist: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *pgArtistRepo) ReleaseExists(ctx context.Context, mbid string) (bool, error) {

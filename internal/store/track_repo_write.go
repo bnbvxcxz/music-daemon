@@ -444,9 +444,13 @@ func (r *pgTrackRepo) UpdateTrackMetaPath(ctx context.Context, oldPath, newPath 
 	if r.db == nil {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE library_track_meta SET path = $2, updated_at = NOW() WHERE path = $1`, oldPath, newPath)
-	if err != nil {
-		return fmt.Errorf("UpdateTrackMetaPath: %w", err)
+	if err := r.runTx(ctx, "update track meta path", func(tx dbConn) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE library_track_meta SET path = $2, updated_at = NOW() WHERE path = $1`, oldPath, newPath); err != nil {
+			return fmt.Errorf("UpdateTrackMetaPath: %w", err)
+		}
+		return r.updateSidecarPathsTx(ctx, tx, oldPath, newPath)
+	}); err != nil {
+		return err
 	}
 	return r.refreshSummariesIfStandalone(ctx)
 }
@@ -455,9 +459,20 @@ func (r *pgTrackRepo) DeleteTrackMetaByPaths(ctx context.Context, paths []string
 	if r.db == nil || len(paths) == 0 {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `DELETE FROM library_track_meta WHERE path = ANY($1)`, pq.Array(paths))
-	if err != nil {
-		return fmt.Errorf("DeleteTrackMetaByPaths: %w", err)
+	arr := pq.Array(paths)
+	if err := r.runTx(ctx, "delete track meta by paths", func(tx dbConn) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM loudness_cache WHERE path = ANY($1)`, arr); err != nil {
+			return fmt.Errorf("DeleteTrackMetaByPaths loudness: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics_meta WHERE path = ANY($1)`, arr); err != nil {
+			return fmt.Errorf("DeleteTrackMetaByPaths lyrics: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_track_meta WHERE path = ANY($1)`, arr); err != nil {
+			return fmt.Errorf("DeleteTrackMetaByPaths: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	return r.refreshSummariesIfStandalone(ctx)
 }
@@ -466,12 +481,26 @@ func (r *pgTrackRepo) DeleteTrackMetaByReleaseMBID(ctx context.Context, releaseM
 	if r.db == nil || !domain.IsValidMBID(releaseMBID) {
 		return nil
 	}
-	_, err := r.db.ExecContext(ctx, `
-		DELETE FROM library_track_meta
-		WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`,
-		domain.NormalizeMBID(releaseMBID))
-	if err != nil {
-		return fmt.Errorf("DeleteTrackMetaByReleaseMBID: %w", err)
+	norm := domain.NormalizeMBID(releaseMBID)
+	if err := r.runTx(ctx, "delete track meta by release", func(tx dbConn) error {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM loudness_cache
+			WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`, norm); err != nil {
+			return fmt.Errorf("DeleteTrackMetaByReleaseMBID loudness: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM track_lyrics_meta
+			WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`, norm); err != nil {
+			return fmt.Errorf("DeleteTrackMetaByReleaseMBID lyrics: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM library_track_meta
+			WHERE path IN (SELECT path FROM library_tracks WHERE release_mbid = $1::uuid)`, norm); err != nil {
+			return fmt.Errorf("DeleteTrackMetaByReleaseMBID: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	return r.refreshSummariesIfStandalone(ctx)
 }
