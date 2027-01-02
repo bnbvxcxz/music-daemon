@@ -179,16 +179,28 @@ func (s *Server) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	_ = r.ParseForm()
+	unmonitor := r.FormValue("unmonitor") == "1"
+	artistMBID := domain.NormalizeMBID(r.FormValue("artist_mbid"))
 	n, err := s.backend.DeleteRelease(r.Context(), mbid)
 	if err != nil {
 		handlePathGuardError(w, err, false)
 		return
 	}
+	msg := fmt.Sprintf("Deleted %d release file(s)", n)
+	if unmonitor && domain.IsValidMBID(artistMBID) {
+		if uErr := s.backend.UpdateArtistRuleAssignment(r.Context(), artistMBID, domain.ArtistRuleAssignment{
+			Mode: domain.RuleModeCustom,
+			Rule: domain.MonitoringRule{Scope: "none"},
+		}); uErr == nil {
+			msg += " and unmonitored artist"
+		}
+	}
 	target := redirectTarget(r, "/library?tab=albums")
 	if strings.HasPrefix(target, "/releases/"+mbid) || strings.HasPrefix(target, "/releases/mbz/"+mbid) {
 		target = "/library?tab=albums"
 	}
-	redirectWithFlash(w, r, target, fmt.Sprintf("Deleted %d release file(s)", n))
+	redirectWithFlash(w, r, target, msg)
 }
 
 func (s *Server) handleBackfillReleaseLyrics(w http.ResponseWriter, r *http.Request) {

@@ -246,8 +246,17 @@ func templateFuncs() template.FuncMap {
 		"editionGroups":       buildEditionGroups,
 		"hasPrefix":           strings.HasPrefix,
 		"formatReadableError": formatReadableError,
-		"sub":                 func(a, b int) int { return a - b },
-		"thumbURL":            thumbURLForCover,
+		"formatPercent": func(v float64) string {
+			if v <= 0 {
+				return "0.0%"
+			}
+			if v < 0.1 {
+				return "<0.1%"
+			}
+			return fmt.Sprintf("%.1f%%", v)
+		},
+		"sub":      func(a, b int) int { return a - b },
+		"thumbURL": thumbURLForCover,
 		"eqFold": func(a, b string) bool {
 			return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 		},

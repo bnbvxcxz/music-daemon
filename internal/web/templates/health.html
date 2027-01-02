@@ -45,6 +45,7 @@
   <a href="/maintenance/health?tab=missing_tags" {{if eq .HealthTab "missing_tags"}}class="active"{{end}}>Missing Tags ({{index .HealthCounts "missing_tags"}})</a>
   <a href="/maintenance/health?tab=missing_covers" {{if eq .HealthTab "missing_covers"}}class="active"{{end}}>Missing Covers ({{index .HealthCounts "missing_covers"}})</a>
   <a href="/maintenance/health?tab=missing_mbids" {{if eq .HealthTab "missing_mbids"}}class="active"{{end}}>Missing MBIDs ({{index .HealthCounts "missing_mbids"}})</a>
+  <a href="/maintenance/health?tab=storage" {{if eq .HealthTab "storage"}}class="active"{{end}}>Storage</a>
 </div>
 
 {{if or (eq .HealthTab "overview") (eq .HealthTab "")}}
@@ -425,7 +426,191 @@
 </table></div>
 {{end}}
 {{end}}
-{{if ne .HealthTab "overview"}}
+{{if eq .HealthTab "storage"}}
+{{$sv := .Storage}}
+<div class="grid" style="margin-bottom:1rem;">
+  <div class="grid-card"><div class="muted">Indexed Audio</div><strong class="storage-num">{{formatBytes $sv.TotalBytes}}</strong></div>
+  <div class="grid-card"><div class="muted">Artists</div><strong class="storage-num">{{$sv.ArtistCount}}</strong></div>
+  <div class="grid-card"><div class="muted">Albums</div><strong class="storage-num">{{$sv.AlbumCount}}</strong></div>
+  <div class="grid-card"><div class="muted">Tracks</div><strong class="storage-num">{{$sv.TrackCount}}</strong></div>
+</div>
+
+<div class="card" style="display:block;margin-bottom:1rem;">
+  <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.65rem;flex-wrap:wrap;">
+    <div>
+      <h3 style="margin:0;">Storage Distribution</h3>
+      <div class="muted" style="font-size:0.82rem;">Top artists by indexed audio size ({{formatBytes $sv.TotalBytes}} total). Click a segment to jump to the artist.</div>
+    </div>
+    {{if not $sv.PlayCountsEnabled}}
+      <span class="badge" title="Configure Subsonic/Navidrome in Settings to enable play-count dead-weight filters">Play counts: unconfigured</span>
+    {{else if not $sv.PlayCountsOK}}
+      <span class="badge badge-warn" title="Subsonic/Navidrome could not be reached right now; showing size data without play counts">Play counts: unavailable</span>
+    {{else}}
+      <span class="badge badge-ok">Play counts: synced</span>
+    {{end}}
+  </div>
+  {{if $sv.StackedSegments}}
+  <div class="storage-stacked-bar" role="img" aria-label="Horizontal stacked bar chart of storage usage by top artists">
+    {{range $sv.StackedSegments}}
+      {{if .DetailURL}}
+      <a href="{{.DetailURL}}" class="storage-seg" style="width:{{printf "%.3f" .Percent}}%;background:{{.Color}};" title="{{.Label}}: {{formatBytes .TotalBytes}} ({{formatPercent .Percent}})"></a>
+      {{else}}
+      <span class="storage-seg" style="width:{{printf "%.3f" .Percent}}%;background:{{.Color}};" title="{{.Label}}: {{formatBytes .TotalBytes}} ({{formatPercent .Percent}})"></span>
+      {{end}}
+    {{end}}
+  </div>
+  <div class="storage-legend">
+    {{range $sv.StackedSegments}}
+      {{if .DetailURL}}
+      <a href="{{.DetailURL}}" class="storage-legend-item" title="{{.Label}}: {{formatBytes .TotalBytes}} ({{formatPercent .Percent}})">
+        <span class="storage-swatch" style="background:{{.Color}};"></span>
+        <span>{{.Label}}</span>
+        <span class="muted">{{formatPercent .Percent}}</span>
+      </a>
+      {{else}}
+      <span class="storage-legend-item" title="{{.Label}}: {{formatBytes .TotalBytes}} ({{formatPercent .Percent}})">
+        <span class="storage-swatch" style="background:{{.Color}};"></span>
+        <span>{{.Label}}</span>
+        <span class="muted">{{formatPercent .Percent}}</span>
+      </span>
+      {{end}}
+    {{end}}
+  </div>
+  {{else}}
+  <div class="muted" style="font-size:0.86rem;">No indexed audio files with recorded size yet.</div>
+  {{end}}
+</div>
+
+<div class="card" style="display:block;margin-bottom:1rem;">
+  <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.5rem;flex-wrap:wrap;">
+    <div>
+      <h3 style="margin:0;">Configured Directories</h3>
+      <div class="muted" style="font-size:0.8rem;">Music Root uses SQL <code>size_bytes</code> rollups (no full disk crawl). Cache/temp sizes are cached for 10 min{{if $sv.DirsCachedAt}} (updated {{$sv.DirsCachedAt}}){{end}}.</div>
+    </div>
+    <form method="post" action="/maintenance/health/storage/refresh" class="inline">
+      <input type="hidden" name="redirect" value="{{$.HealthReturnURL}}">
+      <button type="submit">Refresh Sizes</button>
+    </form>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Directory</th><th>Path</th><th>Used Size</th><th>Disk Free</th><th>Disk Total</th></tr></thead>
+    <tbody>
+      {{range $sv.Dirs}}
+      <tr>
+        <td><strong>{{.Label}}</strong></td>
+        <td class="muted"><code>{{.Path}}</code></td>
+        <td class="storage-num">{{if .Exists}}{{formatBytes .SizeBytes}}{{else}}<span class="muted">Missing</span>{{end}}</td>
+        <td class="storage-num">{{if .HasDisk}}{{formatBytes .FreeBytes}}{{else}}—{{end}}</td>
+        <td class="storage-num muted">{{if .HasDisk}}{{formatBytes .TotalBytes}}{{else}}—{{end}}</td>
+      </tr>
+      {{else}}
+      <tr><td colspan="5" class="muted">No directories configured.</td></tr>
+      {{end}}
+    </tbody>
+  </table></div>
+</div>
+
+<div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:0.65rem;flex-wrap:wrap;gap:0.5rem;">
+  <div class="actions" role="group" aria-label="Storage view mode">
+    <a href="/maintenance/health?tab=storage&mode=artists&sort={{if eq $sv.Sort "plays"}}size{{else}}{{$sv.Sort}}{{end}}" class="btn{{if ne $sv.Mode "albums"}} btn-primary{{end}}">Artists</a>
+    <a href="/maintenance/health?tab=storage&mode=albums&sort={{$sv.Sort}}&filter={{$sv.Filter}}" class="btn{{if eq $sv.Mode "albums"}} btn-primary{{end}}">Albums</a>
+  </div>
+  <div class="actions" role="group" aria-label="Storage sort order">
+    <span class="muted" style="font-size:0.82rem;">Sort:</span>
+    <a href="/maintenance/health?tab=storage&mode={{$sv.Mode}}&sort=size&filter={{$sv.Filter}}" class="btn{{if eq $sv.Sort "size"}} btn-primary{{end}}">Size</a>
+    <a href="/maintenance/health?tab=storage&mode={{$sv.Mode}}&sort=tracks&filter={{$sv.Filter}}" class="btn{{if eq $sv.Sort "tracks"}} btn-primary{{end}}">Tracks</a>
+    {{if and (eq $sv.Mode "albums") $sv.PlayCountsOK}}
+    <a href="/maintenance/health?tab=storage&mode=albums&sort=plays&filter={{$sv.Filter}}" class="btn{{if eq $sv.Sort "plays"}} btn-primary{{end}}">Plays</a>
+    {{end}}
+  </div>
+</div>
+
+{{if eq $sv.Mode "albums"}}
+<div class="actions" style="margin-bottom:0.75rem;flex-wrap:wrap;gap:0.4rem;" role="group" aria-label="Storage album filters">
+  <a href="/maintenance/health?tab=storage&mode=albums&sort={{$sv.Sort}}&filter=all" class="btn{{if or (eq $sv.Filter "all") (eq $sv.Filter "")}} btn-primary{{end}}">All</a>
+  <a href="/maintenance/health?tab=storage&mode=albums&sort={{$sv.Sort}}&filter=large" class="btn{{if eq $sv.Filter "large"}} btn-primary{{end}}">Hi-Res / Large (&gt; 500 MiB) ({{$sv.LargeCount}})</a>
+  {{if $sv.PlayCountsOK}}
+  <a href="/maintenance/health?tab=storage&mode=albums&sort={{$sv.Sort}}&filter=never_played" class="btn{{if eq $sv.Filter "never_played"}} btn-primary{{end}}">Never Played ({{$sv.NeverPlayedCount}})</a>
+  <a href="/maintenance/health?tab=storage&mode=albums&sort={{$sv.Sort}}&filter=dead_weight" class="btn{{if eq $sv.Filter "dead_weight"}} btn-primary{{end}}">0 Plays &amp; &gt; 500 MiB ({{$sv.DeadWeightCount}})</a>
+  {{end}}
+</div>
+
+<div class="table-wrap" style="margin-bottom:1.25rem;"><table>
+  <thead>
+    <tr>
+      <th>Album</th>
+      <th>Artist</th>
+      <th>Quality</th>
+      <th class="storage-num">Tracks</th>
+      {{if $sv.PlayCountsOK}}<th class="storage-num">Plays</th>{{end}}
+      <th class="storage-num">Size</th>
+      <th>Share</th>
+      <th class="col-actions">Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range $sv.Albums}}
+    <tr>
+      <td>
+        <a href="{{.DetailURL}}"><strong>{{.Title}}</strong></a>
+        {{if .DirPath}}<div class="muted" style="font-size:0.74rem;overflow-wrap:anywhere;"><code>{{.DirPath}}</code></div>{{end}}
+      </td>
+      <td class="muted">{{template "artist_link" (dict "Name" .AlbumArtist "MBID" .ArtistMBID)}}</td>
+      <td><span class="badge">{{.QualityLabel}}</span>{{if .ReadOnly}} <span class="badge">RO</span>{{end}}</td>
+      <td class="storage-num">{{.TrackCount}}</td>
+      {{if $sv.PlayCountsOK}}<td class="storage-num">{{if .HasPlayCount}}{{.PlayCount}}{{else}}—{{end}}</td>{{end}}
+      <td class="storage-num">{{formatBytes .TotalBytes}}</td>
+      <td>
+        <div class="storage-row-bar-wrap">
+          <div class="storage-row-bar"><div class="storage-row-bar-fill" style="width:{{printf "%.2f" .Percent}}%;background:var(--accent);"></div></div>
+          <span class="storage-pct">{{formatPercent .Percent}}</span>
+        </div>
+      </td>
+      <td class="col-actions">
+        <button type="button" class="btn-danger" data-storage-remove-album="1" data-title="{{.Title}}" data-action="{{if .ReleaseMBID}}/releases/mbz/{{.ReleaseMBID}}/delete{{else}}/library/albums/batch{{end}}" data-album-id="{{.FirstTrackID}}" data-artist-mbid="{{.ArtistMBID}}" data-redirect="{{$.HealthReturnURL}}" {{if or .ReadOnly $.RootsReadOnlyMode}}disabled title="{{if .ReadOnly}}Read-only mount{{else}}Configure writable roots first{{end}}"{{end}}>Remove Files</button>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="{{if $sv.PlayCountsOK}}8{{else}}7{{end}}" class="muted">No albums match the current storage filter.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{else}}
+<div class="table-wrap" style="margin-bottom:1.25rem;"><table>
+  <thead>
+    <tr>
+      <th>Artist</th>
+      <th>Dominant Quality</th>
+      <th class="storage-num">Albums</th>
+      <th class="storage-num">Tracks</th>
+      <th class="storage-num">Size</th>
+      <th>Share</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range $sv.Artists}}
+    <tr>
+      <td><a href="{{.DetailURL}}" style="display:inline-flex;align-items:center;gap:0.4rem;"><span class="storage-swatch" style="background:{{.Color}};"></span><strong>{{.Name}}</strong></a></td>
+      <td><span class="badge">{{.QualityLabel}}</span></td>
+      <td class="storage-num">{{.AlbumCount}}</td>
+      <td class="storage-num">{{.TrackCount}}</td>
+      <td class="storage-num">{{formatBytes .TotalBytes}}</td>
+      <td>
+        <div class="storage-row-bar-wrap">
+          <div class="storage-row-bar"><div class="storage-row-bar-fill" style="width:{{printf "%.2f" .Percent}}%;background:{{.Color}};"></div></div>
+          <span class="storage-pct">{{formatPercent .Percent}}</span>
+        </div>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="muted">No indexed artists with recorded size yet.</td></tr>
+    {{end}}
+  </tbody>
+</table></div>
+{{end}}
+{{end}}
+
+{{if and (ne .HealthTab "overview") (ne .HealthTab "storage")}}
 {{template "pagination" (dict "Pagination" .Pagination "BaseURL" .PaginationBaseURL "Label" "items")}}
 {{end}}
 {{end}}

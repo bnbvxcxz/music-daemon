@@ -1073,15 +1073,24 @@ document.addEventListener("DOMContentLoaded", () => {
     const titleEl = document.getElementById("md-confirm-title");
     const msgEl = document.getElementById("md-confirm-message");
     const inpEl = document.getElementById("md-confirm-input");
+    const checkWrap = document.getElementById("md-confirm-check-wrap");
+    const checkEl = document.getElementById("md-confirm-check");
+    const checkLabel = document.getElementById("md-confirm-check-label");
     const okBtn = document.getElementById("md-confirm-ok");
     const cancelBtn = document.getElementById("md-confirm-cancel");
     const cancelX = document.getElementById("md-confirm-cancel-x");
     const isPrompt = opts && opts.defaultValue !== undefined;
+    const hasCheck = !!(opts && opts.checkboxLabel);
     if (titleEl) titleEl.textContent = (opts && opts.title) || (isPrompt ? "Enter Value" : "Confirm Action");
     if (msgEl) msgEl.textContent = (opts && opts.message) || "";
     if (inpEl) {
       inpEl.style.display = isPrompt ? "block" : "none";
       inpEl.value = isPrompt ? String(opts.defaultValue || "") : "";
+    }
+    if (checkWrap && checkEl && checkLabel) {
+      checkWrap.style.display = hasCheck ? "flex" : "none";
+      checkEl.checked = hasCheck ? opts.checkboxDefault !== false : false;
+      checkLabel.textContent = hasCheck ? String(opts.checkboxLabel) : "";
     }
     if (okBtn) {
       okBtn.textContent = (opts && opts.confirmLabel) || (isPrompt ? "OK" : "Confirm");
@@ -1099,8 +1108,12 @@ document.addEventListener("DOMContentLoaded", () => {
         OverlayManager.closeElement(modal);
         resolve(val);
       };
-      const onOK = () => finish(isPrompt ? (inpEl ? inpEl.value : "") : true);
-      const onCancel = () => finish(isPrompt ? null : false);
+      const onOK = () => {
+        if (isPrompt) return finish(inpEl ? inpEl.value : "");
+        if (hasCheck) return finish({ confirmed: true, checked: !!(checkEl && checkEl.checked) });
+        return finish(true);
+      };
+      const onCancel = () => finish(isPrompt ? null : (hasCheck ? { confirmed: false, checked: false } : false));
       const onInpKey = (ev) => {
         if (ev.key === "Enter") { ev.preventDefault(); onOK(); }
       };
@@ -1112,6 +1125,55 @@ document.addEventListener("DOMContentLoaded", () => {
       if (isPrompt && inpEl) { inpEl.focus(); inpEl.select(); }
     });
   };
+  // Delegated handler for safe album file removal on the Storage visualizer tab.
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-storage-remove-album]");
+    if (!btn || btn.disabled) return;
+    ev.preventDefault();
+    const title = btn.dataset.title || "this album";
+    const action = btn.dataset.action || "";
+    const albumId = btn.dataset.albumId || "";
+    const artistMbid = btn.dataset.artistMbid || "";
+    const redirect = btn.dataset.redirect || "/maintenance/health?tab=storage&mode=albums";
+    if (!action) return;
+    const opts = {
+      title: "Remove Album Files",
+      message: "Delete writable audio files for \"" + title + "\" from disk?",
+      confirmLabel: "Remove Files",
+      danger: true,
+    };
+    if (artistMbid) {
+      opts.checkboxLabel = "Unmonitor artist so it doesn't silently re-download";
+      opts.checkboxDefault = true;
+    }
+    window.mdConfirmDialog(opts).then((res) => {
+      const confirmed = typeof res === "object" && res !== null ? !!res.confirmed : !!res;
+      if (!confirmed) return;
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = action;
+      const addField = (name, val) => {
+        if (!val) return;
+        const inp = document.createElement("input");
+        inp.type = "hidden";
+        inp.name = name;
+        inp.value = val;
+        form.appendChild(inp);
+      };
+      addField("redirect", redirect);
+      if (action === "/library/albums/batch") {
+        addField("action", "delete");
+        addField("album_ids", albumId);
+      }
+      if (typeof res === "object" && res !== null && res.checked && artistMbid) {
+        addField("unmonitor", "1");
+        addField("artist_mbid", artistMbid);
+      }
+      document.body.appendChild(form);
+      form.submit();
+    });
+  });
+
   // Shortcut precedence: Esc closes topmost OverlayManager overlay; ? opens shortcuts help; / focuses search; Space/arrows control player when no modal/input is focused.
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "?" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {

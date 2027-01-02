@@ -7,12 +7,29 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"github.com/bnbvxcxz/music-daemon/internal/app"
 )
+
+type storageViewProvider interface {
+	GetStorageView(ctx context.Context, q app.StorageQuery) (app.StorageView, error)
+}
+
+type storageDirCacheInvalidator interface {
+	InvalidateStorageDirCache()
+}
+
+func (s *Server) handleRefreshStorageDirs(w http.ResponseWriter, r *http.Request) {
+	if inv, ok := s.backend.(storageDirCacheInvalidator); ok {
+		inv.InvalidateStorageDirCache()
+	}
+	redirectWithFlash(w, r, redirectTarget(r, "/maintenance/health?tab=storage"), "Refreshed directory size summary")
+}
 
 func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request) {
 	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
 	switch tab {
-	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids":
+	case "jobs", "corrupt", "missing_tags", "missing_covers", "missing_mbids", "storage":
 	default:
 		tab = "overview"
 	}
@@ -34,17 +51,42 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	}
 	var (
 		hv       LibraryHealthView
+		sv       app.StorageView
 		err      error
 		footer   FooterStatus
 		hasShell bool
 		wg       sync.WaitGroup
 	)
+	sq := app.StorageQuery{
+		Mode:   r.URL.Query().Get("mode"),
+		Sort:   r.URL.Query().Get("sort"),
+		Filter: r.URL.Query().Get("filter"),
+	}
 	ctx := r.Context()
 	wg.Add(1)
 	go func(ctx context.Context) {
 		defer wg.Done()
 		hv, err = s.backend.GetLibraryHealth(ctx, backendTab, page, limit)
 	}(ctx)
+	if tab == "storage" {
+		if sp, ok := s.backend.(storageViewProvider); ok {
+			wg.Add(1)
+			go func(ctx context.Context) {
+				defer wg.Done()
+				if got, sErr := sp.GetStorageView(ctx, sq); sErr == nil {
+					sv = got
+				}
+			}(ctx)
+		} else {
+			norm := app.NormalizeStorageQuery(sq, false)
+			sv = app.StorageView{
+				Mode:             norm.Mode,
+				Sort:             norm.Sort,
+				Filter:           norm.Filter,
+				PlayCountsStatus: "unconfigured",
+			}
+		}
+	}
 	if r.Header.Get("HX-Boosted") != "true" || r.Header.Get("HX-Target") != "main-content" {
 		hasShell = true
 		wg.Add(1)
@@ -91,12 +133,26 @@ func (s *Server) handleLibraryHealthPage(w http.ResponseWriter, r *http.Request)
 	if tab == "missing_covers" && coverFilter != "" {
 		baseURL += "&cover_filter=" + url.QueryEscape(coverFilter)
 	}
+	if tab == "storage" {
+		if sv.Mode != "" {
+			baseURL += "&mode=" + url.QueryEscape(sv.Mode)
+		}
+		if sv.Sort != "" {
+			baseURL += "&sort=" + url.QueryEscape(sv.Sort)
+		}
+		if sv.Filter != "" && sv.Filter != "all" {
+			baseURL += "&filter=" + url.QueryEscape(sv.Filter)
+		}
+	}
 	retURL := baseURL
-	if tab != "overview" {
+	if tab != "overview" && tab != "storage" {
 		retURL += fmt.Sprintf("&page=%d&limit=%d", pg.Page, pg.Limit)
 	}
 	pageData := buildHealthPageData(hv, tab, view, coverFilter, counts, retURL, baseURL, pg, strings.TrimSpace(r.URL.Query().Get("msg")), footer, hasShell)
 	pageData["ShowDismissed"] = showDismissed
+	if tab == "storage" {
+		pageData["Storage"] = sv
+	}
 	s.renderPage(w, r, "health", pageData)
 }
 

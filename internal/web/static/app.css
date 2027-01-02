@@ -268,6 +268,20 @@ table.health-missing-tags-table .track-path, table.health-corrupt-table .track-p
 .cover-option { border: 2px solid var(--border); border-radius: var(--radius); padding: 0.25rem; background: var(--input-bg); cursor: pointer; text-align: center; transition: border-color 85ms var(--ease-snappy); }
 .cover-option:hover, .cover-option.selected { border-color: var(--accent); }
 .cover-option img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); display: block; }
+/* Storage visualizer (/maintenance/health?tab=storage) */
+.storage-stacked-bar { display: flex; width: 100%; height: 28px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: var(--surface-2); }
+.storage-seg { display: block; height: 100%; min-width: 2px; transition: opacity 85ms var(--ease-snappy); }
+.storage-seg:hover { opacity: 0.85; }
+.storage-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; margin-top: 0.65rem; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.storage-legend-item { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--fg); text-decoration: none; min-width: 0; }
+.storage-legend-item:hover { color: var(--accent); }
+.storage-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; display: inline-block; }
+.storage-row-bar-wrap { display: flex; align-items: center; gap: 0.5rem; min-width: 140px; }
+.storage-row-bar { flex: 1 1 auto; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--hairline); }
+.storage-row-bar-fill { height: 100%; border-radius: 4px; }
+.storage-pct { font-variant-numeric: tabular-nums; font-size: 0.8rem; min-width: 3.4rem; text-align: right; }
+.storage-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 .badge { display: inline-block; padding: 0.15rem 0.45rem; border-radius: var(--radius); font-size: 0.76rem; background: var(--surface-2); color: var(--fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .badge-ok { color: var(--ok); }
 .badge-err { color: var(--danger); }
