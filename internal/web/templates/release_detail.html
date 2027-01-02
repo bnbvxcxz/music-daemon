@@ -22,7 +22,7 @@
         </div>
         <div class="actions" style="margin-top:0.35rem;">
           {{if .Detail.IsReleaseGroupView}}<span class="badge">Release Group</span>{{end}}
-          {{if .Detail.Release.MBID}}<button type="button" class="btn-compact copy-mbid-btn" data-copy-mbid="{{.Detail.Release.MBID}}" title="Click to copy Release MBID" style="font-family:monospace;">{{.Detail.Release.MBID}}</button>{{else if .Detail.ReleaseGroupMBID}}<button type="button" class="btn-compact copy-mbid-btn" data-copy-mbid="{{.Detail.ReleaseGroupMBID}}" title="Click to copy Release Group MBID" style="font-family:monospace;">{{.Detail.ReleaseGroupMBID}}</button>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
+          {{if .Detail.Release.MBID}}<button type="button" class="btn-compact copy-mbid-btn" data-copy-mbid="{{.Detail.Release.MBID}}" title="Click to copy Release MBID" style="font-family:monospace;">{{.Detail.Release.MBID}}</button><a class="btn btn-compact" href="https://musicbrainz.org/release/{{.Detail.Release.MBID}}" target="_blank" rel="noopener noreferrer" title="Open on MusicBrainz">MB ↗</a><a class="btn btn-compact" href="https://listenbrainz.org/release/{{.Detail.Release.MBID}}/" target="_blank" rel="noopener noreferrer" title="Open on ListenBrainz">LB ↗</a>{{else if .Detail.ReleaseGroupMBID}}<button type="button" class="btn-compact copy-mbid-btn" data-copy-mbid="{{.Detail.ReleaseGroupMBID}}" title="Click to copy Release Group MBID" style="font-family:monospace;">{{.Detail.ReleaseGroupMBID}}</button><a class="btn btn-compact" href="https://musicbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}" target="_blank" rel="noopener noreferrer" title="Open Release Group on MusicBrainz">MB ↗</a><a class="btn btn-compact" href="https://listenbrainz.org/release-group/{{.Detail.ReleaseGroupMBID}}/" target="_blank" rel="noopener noreferrer" title="Open Release Group on ListenBrainz">LB ↗</a>{{else}}<span class="badge">Local Album (Untagged MBID)</span>{{if .Detail.IgnoreMBMatching}} <span class="badge">Local-Only (MB Ignored)</span>{{end}}{{end}}
           {{if .Detail.Queued}}<a href="/activity?tab=queue" class="badge badge-warn" style="text-decoration:none;" title="View queued download progress in Activity Queue">Queued{{if and .Detail.QueuedStatus (ne .Detail.QueuedStatus "queued")}} ({{.Detail.QueuedStatus}}){{end}} →</a>{{end}}
           {{if .Detail.HasAliases}}<button type="button" class="btn-compact" id="toggle-pseudo-titles-btn" data-ui-action="toggle-pseudo-titles">Romanized / Native Titles</button>{{end}}
           {{if .Detail.NavidromeSynced}}<a href="{{.Detail.NavidromeURL}}" target="_blank" rel="noopener noreferrer"><span class="badge badge-ok">Navidrome ✓ ↗</span></a>{{end}}
@@ -36,22 +36,70 @@
             <summary style="padding:0.2rem 0.55rem;font-size:0.8rem;">
               {{if .Detail.SelectedEditionLabel}}{{.Detail.SelectedEditionLabel}}{{else}}{{if eq .Detail.Release.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Detail.Release.Disambiguation}}{{.Detail.Release.Disambiguation}}{{else}}Standard{{end}}{{if .Detail.Release.ReleaseDate}} · {{.Detail.Release.ReleaseDate}}{{end}}{{end}} ▾
             </summary>
-            <div class="menu-pop" style="left:0;right:auto;min-width:min(19rem, calc(100vw - 1.5rem));max-width:calc(100vw - 1.5rem);max-height:320px;overflow-y:auto;">
-              {{range .Detail.Editions}}
-              {{$rowDict := dict "Edition" . "PrimaryMBID" $.Detail.PrimaryEditionMBID "InLibrary" $.Detail.InLibraryEditions "CurrentMBID" $.Detail.Release.MBID}}
-              {{if $.Detail.IsReleaseGroupView}}
-              <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
-                {{template "edition_row_body" $rowDict}}
-              </a>
-              {{else if eq .MBID $.Detail.Release.MBID}}
-              <div style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:rgba(99,102,241,0.16);border-bottom:1px solid var(--border);">
-                {{template "edition_row_body" $rowDict}}
+            <div class="menu-pop" style="left:0;right:auto;min-width:min(20rem, calc(100vw - 1.5rem));max-width:calc(100vw - 1.5rem);max-height:360px;overflow-y:auto;">
+              {{$groups := editionGroups .Detail.Editions .Detail.InLibraryEditions .Detail.PrimaryEditionMBID .Detail.Release.MBID (len .Detail.Tracks)}}
+              {{range $groups}}
+              {{$rep := .Representative}}
+              <div style="border-bottom:1px solid var(--border);background:{{if .IsCurrent}}rgba(99,102,241,0.12){{else}}transparent{{end}};">
+                {{$edLabel := printf "%d tracks" .TrackCount}}{{if eq .TrackCount 1}}{{$edLabel = "1 track"}}{{end}}{{if gt .DiscCount 1}}{{$edLabel = printf "%d discs · %s" .DiscCount $edLabel}}{{end}}
+                {{$headerBody := $edLabel}}{{if .Year}}{{$headerBody = printf "%s · %s" $edLabel .Year}}{{end}}
+                {{if $.Detail.IsReleaseGroupView}}
+                <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{$rep.MBID}}" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.55rem;text-decoration:none;color:inherit;">
+                  <div style="display:flex;flex-direction:column;gap:0.1rem;min-width:0;">
+                    <strong>{{$headerBody}}{{if .IsCurrent}} ✓{{end}}</strong>
+                    <span class="muted" style="font-size:0.74rem;">{{if $rep.Disambiguation}}{{$rep.Disambiguation}}{{else if $rep.Format}}{{$rep.Format}}{{else}}Standard{{end}}{{if gt (len .Pressings) 1}} · {{len .Pressings}} pressings{{end}}</span>
+                  </div>
+                  <span style="display:flex;gap:0.25rem;flex-shrink:0;align-items:center;">
+                    {{if gt .TrackDiff 0}}<span class="badge">+{{.TrackDiff}} tracks</span>{{end}}
+                    {{if .Owned}}<span class="badge badge-ok">Owned</span>{{end}}
+                  </span>
+                </a>
+                {{else if .IsCurrent}}
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.55rem;">
+                  <div style="display:flex;flex-direction:column;gap:0.1rem;min-width:0;">
+                    <strong>{{$headerBody}} ✓</strong>
+                    <span class="muted" style="font-size:0.74rem;">{{if $rep.Disambiguation}}{{$rep.Disambiguation}}{{else if $rep.Format}}{{$rep.Format}}{{else}}Standard{{end}}{{if gt (len .Pressings) 1}} · {{len .Pressings}} pressings{{end}}</span>
+                  </div>
+                  <span style="display:flex;gap:0.25rem;flex-shrink:0;align-items:center;">
+                    {{if .Owned}}<span class="badge badge-ok">Owned</span>{{end}}
+                  </span>
+                </div>
+                {{else}}
+                <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{$rep.MBID}}" data-target-label="{{if eq $rep.Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if $rep.Disambiguation}}{{$rep.Disambiguation}}{{else if $rep.Format}}{{$rep.Format}}{{else}}Standard{{end}}{{if $rep.ReleaseDate}} · {{$rep.ReleaseDate}}{{end}}" data-target-tracks="{{.TrackCount}}" data-target-discs="{{.DiscCount}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{$rep.MBID}}{{else}}/releases/mbz/{{$rep.MBID}}{{end}}" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.55rem;background:transparent;border:none;width:100%;text-align:left;">
+                  <div style="display:flex;flex-direction:column;gap:0.1rem;min-width:0;">
+                    <strong>{{$headerBody}}</strong>
+                    <span class="muted" style="font-size:0.74rem;">{{if $rep.Disambiguation}}{{$rep.Disambiguation}}{{else if $rep.Format}}{{$rep.Format}}{{else}}Standard{{end}}{{if gt (len .Pressings) 1}} · {{len .Pressings}} pressings{{end}}</span>
+                  </div>
+                  <span style="display:flex;gap:0.25rem;flex-shrink:0;align-items:center;">
+                    {{if gt .TrackDiff 0}}<span class="badge">+{{.TrackDiff}} tracks</span>{{end}}
+                    {{if .Owned}}<span class="badge badge-ok">Owned</span>{{end}}
+                  </span>
+                </button>
+                {{end}}
+                {{if gt (len .Pressings) 1}}
+                <details class="edition-pressings" style="padding:0 0.55rem 0.35rem 0.85rem;">
+                  <summary class="muted" style="font-size:0.74rem;cursor:pointer;padding:0.15rem 0;">Pressings ({{len .Pressings}})</summary>
+                  <div style="border-left:2px solid var(--border);margin-top:0.2rem;">
+                  {{range .Pressings}}
+                  {{$rowDict := dict "Edition" . "PrimaryMBID" $.Detail.PrimaryEditionMBID "InLibrary" $.Detail.InLibraryEditions "CurrentMBID" $.Detail.Release.MBID}}
+                  {{if $.Detail.IsReleaseGroupView}}
+                  <a href="/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.35rem 0.5rem;background:{{if eq .MBID $.Detail.Release.MBID}}rgba(99,102,241,0.16){{else}}transparent{{end}};text-decoration:none;color:inherit;border-bottom:1px solid var(--border);">
+                    {{template "edition_row_body" $rowDict}}
+                  </a>
+                  {{else if eq .MBID $.Detail.Release.MBID}}
+                  <div style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.35rem 0.5rem;background:rgba(99,102,241,0.16);border-bottom:1px solid var(--border);">
+                    {{template "edition_row_body" $rowDict}}
+                  </div>
+                  {{else}}
+                  <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-target-discs="{{.DiscCount}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.35rem 0.5rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
+                    {{template "edition_row_body" $rowDict}}
+                  </button>
+                  {{end}}
+                  {{end}}
+                  </div>
+                </details>
+                {{end}}
               </div>
-              {{else}}
-              <button type="button" data-ui-action="preview-switch-edition" data-target-mbid="{{.MBID}}" data-target-label="{{if eq .Status "Pseudo-Release"}}Pseudo-Release · {{end}}{{if .Disambiguation}}{{.Disambiguation}}{{else if .Format}}{{.Format}}{{else}}Standard{{end}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}" data-target-tracks="{{if gt .TrackCount 0}}{{.TrackCount}}{{else}}{{len .Tracks}}{{end}}" data-target-discs="{{.DiscCount}}" data-owned-discs="{{$.Detail.TotalDiscs}}" data-preview-url="{{if $.Detail.ReleaseGroupMBID}}/release-groups/mbz/{{$.Detail.ReleaseGroupMBID}}?release={{.MBID}}{{else}}/releases/mbz/{{.MBID}}{{end}}" style="display:flex;flex-direction:column;align-items:flex-start;gap:0.1rem;padding:0.45rem 0.55rem;background:transparent;border:none;border-bottom:1px solid var(--border);width:100%;text-align:left;">
-                {{template "edition_row_body" $rowDict}}
-              </button>
-              {{end}}
               {{end}}
               {{if and .Detail.ReleaseGroupMBID (not .Detail.IsReleaseGroupView)}}
               <div style="padding:0.35rem 0.55rem;border-top:1px solid var(--border);background:var(--sidebar);">

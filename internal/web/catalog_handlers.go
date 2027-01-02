@@ -1011,6 +1011,97 @@ func buildDiscographySections(d ArtistDetailView) []DiscographySection {
 	return out
 }
 
+// EditionGroup represents a distinct content edition grouped by (disc_count, track_count).
+type EditionGroup struct {
+	Representative domain.Release
+	Pressings      []domain.Release
+	DiscCount      int
+	TrackCount     int
+	Year           string
+	Owned          bool
+	IsCurrent      bool
+	IsPrimary      bool
+	TrackDiff      int
+}
+
+func editionTrackCount(rel domain.Release) int {
+	if rel.TrackCount > 0 {
+		return rel.TrackCount
+	}
+	return len(rel.Tracks)
+}
+
+func editionDiscCount(rel domain.Release) int {
+	if rel.DiscCount > 0 {
+		return rel.DiscCount
+	}
+	return 1
+}
+
+func editionYear(rel domain.Release) string {
+	d := strings.TrimSpace(rel.ReleaseDate)
+	if len(d) >= 4 {
+		return d[:4]
+	}
+	return ""
+}
+
+func buildEditionGroups(editions []domain.Release, inLib map[string]bool, primaryMBID, currentMBID string, currentTracks int) []EditionGroup {
+	if len(editions) == 0 {
+		return nil
+	}
+	if currentTracks <= 0 {
+		for _, ed := range editions {
+			if ed.MBID == currentMBID {
+				currentTracks = editionTrackCount(ed)
+				break
+			}
+		}
+	}
+	type groupKey struct{ discs, tracks int }
+	byKey := make(map[groupKey]int)
+	var groups []EditionGroup
+	for _, ed := range editions {
+		k := groupKey{discs: editionDiscCount(ed), tracks: editionTrackCount(ed)}
+		idx, ok := byKey[k]
+		if !ok {
+			idx = len(groups)
+			byKey[k] = idx
+			groups = append(groups, EditionGroup{
+				Representative: ed,
+				DiscCount:      k.discs,
+				TrackCount:     k.tracks,
+				Year:           editionYear(ed),
+			})
+		}
+		g := &groups[idx]
+		g.Pressings = append(g.Pressings, ed)
+		if inLib[ed.MBID] {
+			g.Owned = true
+		}
+		if ed.MBID == currentMBID {
+			g.IsCurrent = true
+			g.Representative = ed
+		} else if !g.IsCurrent && inLib[ed.MBID] && !inLib[g.Representative.MBID] {
+			g.Representative = ed
+		} else if !g.IsCurrent && !inLib[g.Representative.MBID] && ed.MBID == primaryMBID {
+			g.Representative = ed
+		}
+		if ed.MBID == primaryMBID {
+			g.IsPrimary = true
+		}
+		if y := editionYear(ed); y != "" && (g.Year == "" || y < g.Year) {
+			g.Year = y
+		}
+	}
+	for i := range groups {
+		if currentTracks > 0 && groups[i].TrackCount > currentTracks {
+			groups[i].TrackDiff = groups[i].TrackCount - currentTracks
+		}
+	}
+	return groups
+}
+
 func (s *Server) handleArtistDetailDiscography(w http.ResponseWriter, r *http.Request) {
 	mbid, ok := parseMBIDParam(w, r.PathValue("mbid"))
 	if !ok {

@@ -86,6 +86,79 @@ func TestReleaseDetailEditionSwitcherUsesPreviewModal(t *testing.T) {
 	}
 }
 
+func TestReleaseDetailExternalLinksAndTwoTierEditions(t *testing.T) {
+	const (
+		relStdWhite = "11111111-1111-4111-8111-111111111111"
+		relStdRed   = "22222222-2222-4222-8222-222222222222"
+		relDeluxe   = "33333333-3333-4333-8333-333333333333"
+		rgMBID      = "44444444-4444-4444-8444-444444444444"
+	)
+
+	backend := &stubEditionSwitchBackend{
+		fakeWebBackend: &fakeWebBackend{},
+		detail: app.ReleaseDetailView{
+			Release: domain.Release{
+				MBID:         relStdWhite,
+				Title:        "Edition Album",
+				ArtistCredit: "Edition Artist",
+				ReleaseDate:  "2020-05-01",
+			},
+			ReleaseGroupMBID: rgMBID,
+			TotalDiscs:       1,
+			InLibraryEditions: map[string]bool{
+				relStdWhite: true,
+				relDeluxe:   true,
+			},
+			Editions: []domain.Release{
+				{MBID: relStdWhite, Title: "Edition Album", DiscCount: 1, TrackCount: 10, Format: "Vinyl", Disambiguation: "white vinyl", ReleaseDate: "2020-05-01", Country: "US"},
+				{MBID: relStdRed, Title: "Edition Album", DiscCount: 1, TrackCount: 10, Format: "Vinyl", Disambiguation: "red vinyl", ReleaseDate: "2020-05-01", Country: "EU"},
+				{MBID: relDeluxe, Title: "Edition Album", DiscCount: 2, TrackCount: 14, Format: "CD", Disambiguation: "Deluxe", ReleaseDate: "2021-01-01", Country: "JP"},
+			},
+			Tracks: make([]app.TrackRow, 10),
+		},
+	}
+	srv, err := NewServer(backend, tagger.NewPathGuard(nil, nil))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+relStdWhite, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`https://musicbrainz.org/release/` + relStdWhite,
+		`https://listenbrainz.org/release/` + relStdWhite + `/`,
+		"MB ↗",
+		"LB ↗",
+		"10 tracks · 2020",
+		"2 discs · 14 tracks · 2021",
+		"+4 tracks",
+		"Pressings (2)",
+		">Owned<",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in release_detail HTML", want)
+		}
+	}
+
+	// Fallback to release-group links when no release MBID is selected.
+	backend.detail.Release.MBID = ""
+	backend.detail.IsReleaseGroupView = true
+	rgRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rgRec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/releases/mbz/"+relStdWhite, nil))
+	rgBody := rgRec.Body.String()
+	for _, want := range []string{
+		`https://musicbrainz.org/release-group/` + rgMBID,
+		`https://listenbrainz.org/release-group/` + rgMBID + `/`,
+	} {
+		if !strings.Contains(rgBody, want) {
+			t.Errorf("missing fallback RG link %q in release_detail HTML", want)
+		}
+	}
+}
+
 func TestReleaseDetailEmptyMBIDGuards(t *testing.T) {
 	backend := &stubEditionSwitchBackend{
 		fakeWebBackend: &fakeWebBackend{},

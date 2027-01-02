@@ -231,6 +231,7 @@ func templateFuncs() template.FuncMap {
 		"firstArtistPart":     firstArtistCreditPart,
 		"releaseURL":          canonicalReleaseURL,
 		"discographySections": buildDiscographySections,
+		"editionGroups":       buildEditionGroups,
 		"hasPrefix":           strings.HasPrefix,
 		"formatReadableError": formatReadableError,
 		"sub":                 func(a, b int) int { return a - b },
