@@ -397,23 +397,12 @@ func (b *StoreBackend) GetLibraryHealth(ctx context.Context, tab string, page, l
 		}()
 	}
 
-	if b.st != nil && b.st.HasDB() {
-		if tab != "overview" {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				if total, err := b.st.Jobs().CountFailedOrStale(ctx); err == nil {
-					out.JobsTotal = total
-				}
-			}()
-		}
-		if tab == "jobs" {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				b.populateHealthJobsPage(ctx, &out, limit, offset)
-			}()
-		}
+	if b.st != nil && b.st.HasDB() && tab == "jobs" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.populateHealthJobsPage(ctx, &out, limit, offset)
+		}()
 	}
 
 	wg.Add(1)
@@ -425,7 +414,7 @@ func (b *StoreBackend) GetLibraryHealth(ctx context.Context, tab string, page, l
 	if dbErr != nil {
 		return out, dbErr
 	}
-	if tab == "overview" && out.JobsTotal == 0 {
+	if out.JobsTotal == 0 {
 		out.JobsTotal = out.Diagnostics.FailedJobs + out.Diagnostics.StaleJobs
 	}
 

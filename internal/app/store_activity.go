@@ -52,7 +52,7 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		mbzSummary               MBZRequestSummary
 		wg                       sync.WaitGroup
 	)
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		queueItems, historyItems, queueCount, historyCount, wantedErr = b.loadActivityWantedTab(ctx, tab, fl)
@@ -84,10 +84,13 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		defer wg.Done()
 		cutoffUnmet, cutoffAlbums, cutoffCount = b.loadActivityCutoffSection(ctx, tab, fl)
 	}()
-	if tab == "mbz_sync" {
-		mbzSync = b.loadActivityMBZSync(ctx, fl)
-	}
-	mbzReqs, mbzSummary = LoadMBZRequestLog(ctx, fl)
+	go func() {
+		defer wg.Done()
+		if tab == "mbz_sync" {
+			mbzSync = b.loadActivityMBZSync(ctx, fl)
+		}
+		mbzReqs, mbzSummary = LoadMBZRequestLog(ctx, fl)
+	}()
 	wg.Wait()
 	if wantedErr != nil {
 		return ActivityView{}, wantedErr
@@ -126,6 +129,9 @@ func (b *StoreBackend) loadActivityCutoffSection(ctx context.Context, tab, fl st
 		if gErr != nil {
 			grps = nil
 			totalTracks = 0
+		}
+		if totalTracks > 0 || fl != "" {
+			return nil, grps, totalTracks
 		}
 		return nil, grps, b.resolveCutoffCount(ctx, fl, totalTracks)
 	}
