@@ -261,6 +261,11 @@ func TestReleaseDetailSingleHeroAndGroupedMenu(t *testing.T) {
 				ArtistCredit: "Test Artist",
 			},
 			ReleaseGroupMBID: rgMBID,
+			FirstTrackID:     1,
+			HasWritable:      true,
+			Tracks: []TrackRow{
+				{ID: 1, TrackNumber: 1, DiscNumber: 1, Title: "Track 1", ArtistCredit: "Test Artist", Owned: true},
+			},
 			Editions: []domain.Release{
 				{MBID: curMBID, Title: "Single Hero Album"},
 				{MBID: altMBID, Title: "Single Hero Album", Disambiguation: "Deluxe"},
