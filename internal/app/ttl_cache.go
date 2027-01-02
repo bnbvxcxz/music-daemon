@@ -227,6 +227,7 @@ type librarySnapshotCache struct {
 	healthSF      singleflight.Group
 	sidecars      map[string]sidecarCacheEntry
 	missingCovers ttlEntry[int]
+	missingCount  ttlEntry[int]
 	belowCutoff   ttlEntry[int]
 }
 

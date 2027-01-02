@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bnbvxcxz/music-daemon/internal/domain"
@@ -36,20 +37,60 @@ func (b *StoreBackend) GetActivity(ctx context.Context, tab, filter string) (Act
 		return ActivityView{}, err
 	}
 
-	queueItems, historyItems, queueCount, historyCount, err := b.loadActivityWantedTab(ctx, tab, fl)
-	if err != nil {
-		return ActivityView{}, err
-	}
-	missing := b.loadActivityMissingItems(ctx, fl)
-	missingCount := len(missing)
-	if tab != "missing" {
-		missing = nil
-	}
-	cutoffUnmet, cutoffAlbums, cutoffCount := b.loadActivityCutoffSection(ctx, tab, fl)
-	var mbzSync []MBZSyncRow
-	mbzReqs, mbzSummary := LoadMBZRequestLog(ctx, fl)
+	const missingCountTTL = 60 * time.Second
+	var (
+		queueItems, historyItems []WantedRow
+		queueCount, historyCount int
+		wantedErr                error
+		missing                  []MissingItemRow
+		missingCount             int
+		cutoffUnmet              []LibraryTrackRow
+		cutoffAlbums             []CutoffAlbumGroup
+		cutoffCount              int
+		mbzSync                  []MBZSyncRow
+		mbzReqs                  []MBZRequestRow
+		mbzSummary               MBZRequestSummary
+		wg                       sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		queueItems, historyItems, queueCount, historyCount, wantedErr = b.loadActivityWantedTab(ctx, tab, fl)
+	}()
+	go func() {
+		defer wg.Done()
+		seq := b.currentLibrarySeq()
+		if tab != "missing" && fl == "" {
+			b.lib.mu.RLock()
+			cnt, ok := b.lib.missingCount.getWithSeq(missingCountTTL, seq, time.Now())
+			b.lib.mu.RUnlock()
+			if ok {
+				missingCount = cnt
+				return
+			}
+		}
+		loaded := b.loadActivityMissingItems(ctx, fl)
+		missingCount = len(loaded)
+		if fl == "" {
+			b.lib.mu.Lock()
+			b.lib.missingCount.setWithSeq(missingCount, seq, time.Now())
+			b.lib.mu.Unlock()
+		}
+		if tab == "missing" {
+			missing = loaded
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		cutoffUnmet, cutoffAlbums, cutoffCount = b.loadActivityCutoffSection(ctx, tab, fl)
+	}()
 	if tab == "mbz_sync" {
 		mbzSync = b.loadActivityMBZSync(ctx, fl)
+	}
+	mbzReqs, mbzSummary = LoadMBZRequestLog(ctx, fl)
+	wg.Wait()
+	if wantedErr != nil {
+		return ActivityView{}, wantedErr
 	}
 
 	view := ActivityView{

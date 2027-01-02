@@ -81,6 +81,16 @@ func TestActivityQueueHistorySeparationAndMissingRuleFilter(t *testing.T) {
 	if queueView.MissingCount != missingView.MissingCount {
 		t.Fatalf("MissingCount flipped across tabs: queue=%d missing=%d", queueView.MissingCount, missingView.MissingCount)
 	}
+	if len(queueView.Missing) != 0 {
+		t.Fatalf("queue view must not include Missing slice, got %d", len(queueView.Missing))
+	}
+	// Verify second queue call hits the cached missingCount without rescanning monitored RGs.
+	b.lib.mu.RLock()
+	cachedCnt, cachedOK := b.lib.missingCount.getWithSeq(60*time.Second, b.currentLibrarySeq(), time.Now())
+	b.lib.mu.RUnlock()
+	if !cachedOK || cachedCnt != missingView.MissingCount {
+		t.Fatalf("expected missingCount cached (%d, true), got (%d, %v)", missingView.MissingCount, cachedCnt, cachedOK)
+	}
 }
 
 func TestGetActivityQueueUsesStatusScopedQuery(t *testing.T) {
