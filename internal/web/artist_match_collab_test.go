@@ -57,9 +57,9 @@ func TestMatchArtistCollabFallbackGroupsConstituents(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
-		Status     string             `json:"status"`
-		SplitTerms []string           `json:"split_terms"`
-		Groups     []artistMatchGroup `json:"groups"`
+		Status     string                 `json:"status"`
+		SplitTerms []string               `json:"split_terms"`
+		Groups     []artistMatchGroup     `json:"groups"`
 		Artists    []artistMatchCandidate `json:"artists"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {

@@ -136,6 +136,8 @@ func TestHealthCountParityInvariant(t *testing.T) {
 			switch {
 			case strings.Contains(q, "FROM daemon_state"):
 				return []string{"key", "value_json"}, nil
+			case strings.Contains(q, "FROM jobs") && strings.Contains(q, "FILTER"):
+				return []string{"queued", "failed", "stale"}, [][]driver.Value{{int64(1), int64(12), int64(7)}}
 			case strings.Contains(q, "FROM jobs") && strings.Contains(q, "COUNT("):
 				return []string{"failed_count"}, [][]driver.Value{{int64(19)}}
 			case strings.Contains(q, "FROM jobs"):

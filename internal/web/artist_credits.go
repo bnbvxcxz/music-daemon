@@ -13,10 +13,11 @@ var artistCreditJoinRe = regexp.MustCompile(`(?i)(\s+(?:feat\.?|ft\.?|featuring|
 // splitArtistCreditParts returns structured artist-credit parts for rendering individual
 // clickable artist links with plain unlinked join phrases. When structured MusicBrainz
 // parts are unavailable, it falls back to splitting raw credit strings on common separators.
-func splitArtistCreditParts(name, primaryMBID string, parts []domain.ArtistCreditPart) []domain.ArtistCreditPart {
-	if len(parts) > 0 {
-		out := make([]domain.ArtistCreditPart, 0, len(parts))
-		for _, p := range parts {
+// Arguments accept any so Go templates omitting optional dict keys (passing nil) never error.
+func splitArtistCreditParts(name string, primaryMBID any, parts any) []domain.ArtistCreditPart {
+	if structured, ok := parts.([]domain.ArtistCreditPart); ok && len(structured) > 0 {
+		out := make([]domain.ArtistCreditPart, 0, len(structured))
+		for _, p := range structured {
 			n := strings.TrimSpace(p.Name)
 			m := domain.NormalizeMBID(p.ArtistMBID)
 			if n == "" && m == "" {
@@ -33,7 +34,11 @@ func splitArtistCreditParts(name, primaryMBID string, parts []domain.ArtistCredi
 		}
 	}
 	trimmed := strings.TrimSpace(name)
-	normMBID := domain.NormalizeMBID(primaryMBID)
+	var mbidStr string
+	if s, ok := primaryMBID.(string); ok {
+		mbidStr = s
+	}
+	normMBID := domain.NormalizeMBID(mbidStr)
 	if trimmed == "" {
 		if normMBID != "" {
 			return []domain.ArtistCreditPart{{ArtistMBID: normMBID}}

@@ -118,7 +118,7 @@ func classifyFailureReason(raw string) string {
 		return "Invalid MBID"
 	case strings.Contains(low, "no match") || strings.Contains(low, "not found") || strings.Contains(low, "no results") || strings.Contains(low, "0 results") || strings.Contains(low, "no eligible"):
 		return "No Match"
-	case strings.Contains(low, "peer") || strings.Contains(low, "transfer") || strings.Contains(low, "aborted") || strings.Contains(low, "rejected") || strings.Contains(low, "denied") || strings.Contains(low, "disconnected"):
+	case strings.Contains(low, "peer") || strings.Contains(low, "transfer") || strings.Contains(low, "aborted") || strings.Contains(low, "reject") || strings.Contains(low, "denied") || strings.Contains(low, "disconnected"):
 		return "Peer Error"
 	default:
 		return "Other"
