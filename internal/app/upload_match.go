@@ -200,6 +200,9 @@ func (b *StoreBackend) cachedGetRelease(ctx context.Context, relMBID string) (do
 		return domain.Release{}, err
 	}
 	b.cat.mu.Lock()
+	if b.cat.relCache == nil {
+		b.cat.relCache = make(map[string]cachedReleaseMeta)
+	}
 	b.cat.relCache[norm] = cachedReleaseMeta{Release: rel, CheckedAt: time.Now().UTC()}
 	b.cat.mu.Unlock()
 	return rel, nil

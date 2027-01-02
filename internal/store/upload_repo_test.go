@@ -9,6 +9,9 @@ import (
 func TestUploadRepoRoundTripAndPartialRetry(t *testing.T) {
 	ctx := context.Background()
 	st := openTestPostgres(t)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
 
 	sess := UploadSessionRow{
 		ID:            "sess-pg-001",
