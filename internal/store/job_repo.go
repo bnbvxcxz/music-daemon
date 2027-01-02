@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // JobRow represents a row in the jobs table.
@@ -28,6 +30,7 @@ type JobRepo interface {
 	Enqueue(ctx context.Context, kind string, payload []byte, runAt time.Time) (int64, error)
 	EnqueueIdempotent(ctx context.Context, kind string, payload []byte, entityField, entityMBID string, runAt time.Time) (int64, error)
 	ClaimNext(ctx context.Context, now time.Time, leaseDuration time.Duration) (JobRow, bool, error)
+	ClaimNextByKinds(ctx context.Context, now time.Time, leaseDuration time.Duration, kinds []string) (JobRow, bool, error)
 	ExtendLease(ctx context.Context, jobID int64, now time.Time, leaseDuration time.Duration) error
 	Complete(ctx context.Context, jobID int64) error
 	Fail(ctx context.Context, jobID int64, errMsg string, retryAt time.Time) error
@@ -122,6 +125,10 @@ func (r *pgJobRepo) EnqueueIdempotent(ctx context.Context, kind string, payload 
 }
 
 func (r *pgJobRepo) ClaimNext(ctx context.Context, now time.Time, leaseDuration time.Duration) (JobRow, bool, error) {
+	return r.ClaimNextByKinds(ctx, now, leaseDuration, nil)
+}
+
+func (r *pgJobRepo) ClaimNextByKinds(ctx context.Context, now time.Time, leaseDuration time.Duration, kinds []string) (JobRow, bool, error) {
 	if r.db == nil {
 		return JobRow{}, false, nil
 	}
@@ -130,7 +137,38 @@ func (r *pgJobRepo) ClaimNext(ctx context.Context, now time.Time, leaseDuration 
 	err := runConnTx(ctx, r.db, "claim job", func(tx dbConn) error {
 		var lease sql.NullTime
 		var lastErr sql.NullString
-		err := tx.QueryRowContext(ctx, `
+		var query string
+		var args []any
+		if len(kinds) > 0 {
+			query = `
+			WITH next_job AS (
+				SELECT id
+				FROM jobs
+				WHERE status = 'pending' AND run_at <= $1 AND kind = ANY($3)
+				ORDER BY
+					CASE
+						WHEN kind IN ('release_acquire', 'recording_acquire', 'artist_monitor', 'library_scan', 'metadata_match', 'manual_album_match', 'library_organize', 'replaygain_pass', 'import_list_sync')
+						     AND (payload->>'source' = 'manual' OR payload->>'origin' = 'manual' OR payload->>'manual' = 'true')
+						     AND COALESCE(last_error, '') = ''
+						THEN 0
+						ELSE 1
+					END ASC,
+					run_at ASC,
+					id ASC
+				FOR UPDATE SKIP LOCKED
+				LIMIT 1
+			)
+			UPDATE jobs j
+			SET status = 'running',
+			    attempts = j.attempts + 1,
+			    lease_expires_at = $2,
+			    updated_at = NOW()
+			FROM next_job
+			WHERE j.id = next_job.id
+			RETURNING j.id, j.kind, j.payload, j.status, j.attempts, j.max_attempts, j.run_at, j.lease_expires_at, j.last_error`
+			args = []any{now, leaseUntil, pq.Array(kinds)}
+		} else {
+			query = `
 			WITH next_job AS (
 				SELECT id
 				FROM jobs
@@ -155,8 +193,10 @@ func (r *pgJobRepo) ClaimNext(ctx context.Context, now time.Time, leaseDuration 
 			    updated_at = NOW()
 			FROM next_job
 			WHERE j.id = next_job.id
-			RETURNING j.id, j.kind, j.payload, j.status, j.attempts, j.max_attempts, j.run_at, j.lease_expires_at, j.last_error`,
-			now, leaseUntil).Scan(
+			RETURNING j.id, j.kind, j.payload, j.status, j.attempts, j.max_attempts, j.run_at, j.lease_expires_at, j.last_error`
+			args = []any{now, leaseUntil}
+		}
+		err := tx.QueryRowContext(ctx, query, args...).Scan(
 			&job.ID, &job.Kind, &job.Payload, &job.Status,
 			&job.Attempts, &job.MaxAttempts, &job.RunAt, &lease, &lastErr,
 		)

@@ -269,6 +269,7 @@ type Worker struct {
 	deferCounts         map[int64]deferTracker
 	active              *ActiveDownloadRegistry
 	wakeCh              chan struct{}
+	laneWakeCh          [3]chan struct{}
 	lastBreakerWarnUnix atomic.Int64
 	mbCooldownUntilUnix atomic.Int64
 	mbOutageStreak      atomic.Int64
@@ -311,12 +312,25 @@ func (w *Worker) ClearCanceledWanted(wantedID int64) {
 
 // Wake nudges the worker loop to poll immediately instead of waiting for PollInterval.
 func (w *Worker) Wake() {
-	if w == nil || w.wakeCh == nil {
+	if w == nil {
 		return
 	}
-	select {
-	case w.wakeCh <- struct{}{}:
-	default:
+	if w.wakeCh != nil {
+		select {
+		case w.wakeCh <- struct{}{}:
+		default:
+		}
+	}
+	w.mu.RLock()
+	lanes := w.laneWakeCh
+	w.mu.RUnlock()
+	for _, ch := range lanes {
+		if ch != nil {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
 	}
 }
 
@@ -473,6 +487,10 @@ func (w *Worker) Start(ctx context.Context) error {
 	stopLoops := w.startBackgroundLoops(ctx, w.cfg.SweepInterval, 10*time.Second, 1*time.Minute)
 	defer stopLoops()
 
+	if _, ok := w.queue.(LaneClaimer); ok {
+		return w.runLanes(ctx)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -515,17 +533,24 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	now := time.Now().UTC()
+	var job *Job
+	var err error
 	if until := w.mbBreakerOpenUntil(now); until.After(now) {
-		return false, nil
+		lc, ok := w.queue.(LaneClaimer)
+		if !ok {
+			return false, nil
+		}
+		job, err = lc.ClaimNextByKinds(ctx, w.cfg.LeaseDuration, laneMaintenance.kinds)
+	} else {
+		job, err = w.queue.ClaimNext(ctx, w.cfg.LeaseDuration)
 	}
-	job, err := w.queue.ClaimNext(ctx, w.cfg.LeaseDuration)
-	if err != nil {
+	if err != nil || job == nil {
 		return false, err
 	}
-	if job == nil {
-		return false, nil
-	}
+	return w.executeJob(ctx, job)
+}
 
+func (w *Worker) executeJob(ctx context.Context, job *Job) (bool, error) {
 	log.Printf("worker claimed job_id=%d kind=%s attempt=%d", job.ID, job.Kind, job.Attempts)
 	start := time.Now()
 	jobCtx, stopLease := w.startLeaseHeartbeat(ctx, job.ID)

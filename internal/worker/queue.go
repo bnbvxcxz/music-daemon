@@ -66,6 +66,11 @@ type LeaseExtender interface {
 	ExtendLease(ctx context.Context, jobID int64, leaseDuration time.Duration) error
 }
 
+// LaneClaimer is optionally implemented by JobQueue backends to claim jobs for a specific resource lane.
+type LaneClaimer interface {
+	ClaimNextByKinds(ctx context.Context, leaseDuration time.Duration, kinds []string) (*Job, error)
+}
+
 // JobDeferrer is optionally implemented by JobQueue backends to reschedule a job past an upstream cooldown without burning an attempt.
 type JobDeferrer interface {
 	Defer(ctx context.Context, jobID int64, runAt time.Time, reason string) error
@@ -204,13 +209,18 @@ func (q *PostgresQueue) EnqueueIdempotent(ctx context.Context, kind string, payl
 
 // ClaimNext claims one due pending job inside a short FOR UPDATE SKIP LOCKED transaction.
 func (q *PostgresQueue) ClaimNext(ctx context.Context, leaseDuration time.Duration) (*Job, error) {
+	return q.ClaimNextByKinds(ctx, leaseDuration, nil)
+}
+
+// ClaimNextByKinds claims one due pending job matching kinds (or any kind when kinds is empty).
+func (q *PostgresQueue) ClaimNextByKinds(ctx context.Context, leaseDuration time.Duration, kinds []string) (*Job, error) {
 	if q.st == nil {
 		return nil, fmt.Errorf("store is nil")
 	}
 	if leaseDuration <= 0 {
 		leaseDuration = defaultLeaseDuration
 	}
-	row, ok, err := q.st.Jobs().ClaimNext(ctx, time.Now().UTC(), leaseDuration)
+	row, ok, err := q.st.Jobs().ClaimNextByKinds(ctx, time.Now().UTC(), leaseDuration, kinds)
 	if err != nil || !ok {
 		return nil, err
 	}
