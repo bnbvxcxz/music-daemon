@@ -398,6 +398,10 @@ func (b *StoreBackend) AddWanted(ctx context.Context, kind domain.WantedKind, mb
 	if !b.st.HasDB() {
 		return 0, fmt.Errorf("store is nil")
 	}
+	mbid = domain.NormalizeMBID(mbid)
+	if !domain.IsValidMBID(mbid) {
+		return 0, fmt.Errorf("invalid or empty %s MBID", kind)
+	}
 	if b.isAlreadyOwnedOrImported(ctx, kind, mbid) {
 		return 0, ErrAlreadyInLibrary
 	}
@@ -427,6 +431,10 @@ func (b *StoreBackend) AddWanted(ctx context.Context, kind domain.WantedKind, mb
 }
 
 func (b *StoreBackend) addWantedRelease(ctx context.Context, kind domain.WantedKind, mbid, artistName, title, actor string) (int64, error) {
+	mbid = domain.NormalizeMBID(mbid)
+	if !domain.IsValidMBID(mbid) {
+		return 0, fmt.Errorf("invalid or empty release MBID")
+	}
 	isRelease := false
 	if kind == domain.WantedKindRelease {
 		isRelease, _ = b.st.Artists().ReleaseExists(ctx, mbid)
@@ -445,7 +453,9 @@ func (b *StoreBackend) addWantedRelease(ctx context.Context, kind domain.WantedK
 	}
 	if isRelease {
 		ins.ReleaseMBID = mbid
-	} else if kind == domain.WantedKindReleaseGroup {
+	} else {
+		// Mirror enqueueReleaseJob, which passes mbid as ReleaseGroupMBID when
+		// no local release row exists yet, preventing orphaned NULL/NULL wanted rows.
 		ins.ReleaseGroupMBID = mbid
 	}
 	id, err := b.st.Wanted().InsertWanted(ctx, ins)
